@@ -1,0 +1,104 @@
+namespace term_mux
+
+priv fn usage_text() -> str {
+    """
+term-mux — Scriptable Terminal Multiplexer & Live PTY Workbench (Blood)
+
+USAGE:
+  term-mux [OPTIONS]
+
+OPTIONS:
+  --gui               Launch native Metal GPU multiplexer with live interactive PTY shells (default)
+  --demo              Launch native GPU window with 4-pane 24-bit ANSI showcase workspace
+  --lua SCRIPT        Execute a sandboxed Lua 5.1 script headlessly and print workspace summary
+  --screenshot DIR    Render 4 Retina 2x Metal GPU screenshots into DIR:
+                        gui-multipane-dark.png, gui-lua-repl.png,
+                        gui-light-emerald.png, gui-theme-studio.png
+  --help, -h          Print this help message
+
+KEYBINDINGS (GUI):
+  Cmd+D / Cmd+Shift+D Split focused pane vertically / horizontally
+  Cmd+W               Close focused pane
+  Cmd+Z               Toggle focused pane zoom
+  Ctrl+L / Cmd+L      Toggle Lua 5.1 Sandbox Console Drawer
+  Cmd+P               Open Theme & Accent Studio
+  Cmd+T / Cmd+Shift+T Cycle accent preset / Toggle Dark ↔ Light mode
+  Cmd+[ / Cmd+]       Focus previous / next pane (or Cmd+Arrows)
+
+"""
+}
+
+/// Runs a Lua 5.1 script headlessly against a fresh `SplitTree` + `LuaHost`, printing results.
+pub fn run_lua_cli(script: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let host_res = try term_mux.lua_host.LuaHost.new()
+    let .Ok(host) = move host_res else {
+        std.sys.Stdio.eprintln("term-mux: failed to initialize Lua 5.1 sandbox")
+        return 2u8
+    }
+    let state = term_mux.gui.build_demo_state(.Dark, .Indigo)
+    let snap = term_mux.gui.lua_snapshot(state)
+    let res = host.eval_script(script, snap)
+    for line in res.prints {
+        std.sys.Stdio.write_out("$line\n")?
+    }
+    if !res.ok {
+        std.sys.Stdio.eprintln("lua error: ${res.error}")
+        return 1u8
+    }
+    if res.value_str != "" {
+        std.sys.Stdio.write_out("=> ${res.value_str}\n")?
+    }
+    term_mux.gui.apply_lua_result(mut state, script, res)
+    let summary = "workspace: panes=${state.tree.pane_count()} focused=#${state.tree.focused} theme=${state.theme_mode.name()} accent=${state.accent.short_name()} zoomed=${state.tree.zoomed is .Some(_)}\n"
+    std.sys.Stdio.write_out(summary)?
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
+        let args = std.os.args()
+        if args.len() == 0u64 {
+            let cwd = std.sys.Env.var("PWD") ?? "."
+            return term_mux.gui.run_gui(true, cwd)
+        }
+        let flag = args[0]
+        if flag == "--help" || flag == "-h" {
+            return match (try std.sys.Stdio.write_out(usage_text())) {
+                .Ok(_) => 0u8
+                .Err(e) => {
+                    std.sys.Stdio.eprintln("term-mux: failed to write help: $e")
+                    1u8
+                }
+            }
+        }
+        if flag == "--gui" {
+            let cwd = std.sys.Env.var("PWD") ?? "."
+            return term_mux.gui.run_gui(true, cwd)
+        }
+        if flag == "--demo" {
+            let cwd = std.sys.Env.var("PWD") ?? "."
+            return term_mux.gui.run_gui(false, cwd)
+        }
+        if flag == "--lua" {
+            if args.len() < 2u64 {
+                std.sys.Stdio.eprintln("term-mux: --lua requires a SCRIPT argument")
+                return 2u8
+            }
+            return (try run_lua_cli(args[1])).ok() ?? 1u8
+        }
+        if flag == "--screenshot" {
+            if args.len() < 2u64 {
+                std.sys.Stdio.eprintln("term-mux: --screenshot requires a DIR argument")
+                return 2u8
+            }
+            let dir = args[1]
+            if (try std.sys.Fs.make_dir_all(dir)) is .Err(e) {
+                std.sys.Stdio.eprintln("term-mux: cannot create screenshot dir '$dir': $e")
+                return 1u8
+            }
+            return term_mux.gui.render_screenshots(dir)
+        }
+        std.sys.Stdio.eprintln("term-mux: unknown argument '$flag' (try --help)")
+        2u8
+    }
+}

@@ -1,0 +1,548 @@
+namespace term_mux.layout
+
+/// Minimum split ratio in basis points (20.00%).
+pub const MIN_RATIO_BPS: u16 = 2000u16
+
+/// Maximum split ratio in basis points (80.00%).
+pub const MAX_RATIO_BPS: u16 = 8000u16
+
+/// Default 50/50 split ratio in basis points.
+pub const DEFAULT_RATIO_BPS: u16 = 5000u16
+
+/// Maximum concurrent panes allowed in one workspace.
+pub const MAX_PANES: u64 = 8u64
+
+/// Axis along which a binary split divides its viewport rectangle.
+@derive(Copy, Eq, Hash, Show)
+pub enum SplitAxis {
+    /// Side-by-side split (left | right, separated by a vertical divider).
+    Vertical
+    /// Top-and-bottom split (top / bottom, separated by a horizontal divider).
+    Horizontal
+}
+
+/// Cardinal focus navigation direction.
+@derive(Copy, Eq, Hash, Show)
+pub enum FocusDir {
+    Left
+    Right
+    Up
+    Down
+}
+
+pub fn FocusDir.from_name(name: str) -> Option<FocusDir> {
+    if name == "left" || name == "h" { return .Some(.Left) }
+    if name == "right" || name == "l" { return .Some(.Right) }
+    if name == "up" || name == "k" { return .Some(.Up) }
+    if name == "down" || name == "j" { return .Some(.Down) }
+    .None
+}
+
+/// Exact integer-coordinate viewport rectangle for one leaf pane.
+@derive(Copy, Eq, Hash, Show)
+pub struct PaneRect {
+    pub pane_id: u64
+    pub x: i32
+    pub y: i32
+    pub w: i32
+    pub h: i32
+}
+
+/// Clamps any requested split ratio into `2000..=8000` basis points (`0.20..=0.80`).
+@budget(max_heap_allocs: 0)
+pub fn clamp_ratio_bps(raw: i32) -> u16
+    ensures { r => r >= MIN_RATIO_BPS && r <= MAX_RATIO_BPS }
+{
+    if raw < 2000i32 {
+        MIN_RATIO_BPS
+    } else if raw > 8000i32 {
+        MAX_RATIO_BPS
+    } else {
+        raw.to_u16()
+    }
+}
+
+/// Splits an integer span `total >= 2` into `(first, second)` summing exactly to `total`.
+@budget(max_heap_allocs: 0)
+pub fn split_span(total: i32, ratio_bps: u16) -> (i32, i32)
+    requires total >= 0i32
+    ensures { pair => pair.0 >= 0i32 && pair.1 >= 0i32 && pair.0 + pair.1 == total }
+{
+    if total <= 1i32 {
+        return (total, 0i32)
+    }
+    let clamped = clamp_ratio_bps(ratio_bps.to_i32())
+    let raw_first = (total.to_i64() * clamped.to_i64()) / 10000i64
+    let first = if raw_first < 1i64 {
+        1i32
+    } else if raw_first >= total.to_i64() {
+        total - 1i32
+    } else {
+        raw_first.to_i32()
+    }
+    (first, total - first)
+}
+
+/// Converts basis points (`2000..=8000`) to a normalized `f32` ratio (`0.2..=0.8`).
+@budget(max_heap_allocs: 0)
+pub fn ratio_f32(ratio_bps: u16) -> f32 {
+    clamp_ratio_bps(ratio_bps.to_i32()).to_f32() / 10000.0
+}
+
+/// Recursive binary split-tree node (uniquely owned, zero reference counts).
+@derive(Eq, Show)
+pub enum LayoutNode {
+    Leaf {
+        pane_id: u64
+    }
+    Split {
+        id: u64
+        axis: SplitAxis
+        ratio_bps: u16
+        first: LayoutNode
+        second: LayoutNode
+    }
+}
+
+/// Complete binary split-tree workspace layout with focus and zoom state.
+@derive(Eq, Show)
+pub struct SplitTree {
+    pub root: LayoutNode
+    pub focused: u64
+    pub zoomed: Option<u64>
+    pub next_pane_id: u64
+    pub next_split_id: u64
+}
+
+priv fn node_pane_count(node: LayoutNode) -> u64 {
+    match node {
+        .Leaf { .. } => 1u64
+        .Split { first, second, .. } => node_pane_count(first) + node_pane_count(second)
+    }
+}
+
+priv fn node_collect_ids(node: LayoutNode, mut out: Vec<u64>) {
+    match node {
+        .Leaf { pane_id } => out.push(pane_id)
+        .Split { first, second, .. } => {
+            node_collect_ids(first, mut out)
+            node_collect_ids(second, mut out)
+        }
+    }
+}
+
+priv fn node_collect_split_ids(node: LayoutNode, mut out: Vec<u64>) {
+    match node {
+        .Leaf { .. } => {}
+        .Split { id, first, second, .. } => {
+            out.push(id)
+            node_collect_split_ids(first, mut out)
+            node_collect_split_ids(second, mut out)
+        }
+    }
+}
+
+priv fn node_first_leaf(node: LayoutNode) -> u64 {
+    match node {
+        .Leaf { pane_id } => pane_id
+        .Split { first, .. } => node_first_leaf(first)
+    }
+}
+
+priv fn node_contains(node: LayoutNode, target: u64) -> bool {
+    match node {
+        .Leaf { pane_id } => pane_id == target
+        .Split { first, second, .. } => node_contains(first, target) || node_contains(second, target)
+    }
+}
+
+priv fn node_split_leaf(
+    move node: LayoutNode,
+    target_pane: u64,
+    new_pane: u64,
+    split_id: u64,
+    axis: SplitAxis,
+    ratio_bps: u16,
+) -> (LayoutNode, bool) {
+    match move node {
+        .Leaf { pane_id } => {
+            if pane_id == target_pane {
+                let split = LayoutNode.Split {
+                    id: split_id
+                    axis
+                    ratio_bps: clamp_ratio_bps(ratio_bps.to_i32())
+                    first: .Leaf { pane_id }
+                    second: .Leaf { pane_id: new_pane }
+                }
+                (move split, true)
+            } else {
+                (.Leaf { pane_id }, false)
+            }
+        }
+        .Split { id, axis: a, ratio_bps: r, first, second } => {
+            let (next_first, done_l) = node_split_leaf(move first, target_pane, new_pane, split_id, axis, ratio_bps)
+            if done_l {
+                (.Split { id, axis: a, ratio_bps: r, first: move next_first, second: move second }, true)
+            } else {
+                let (next_second, done_r) = node_split_leaf(move second, target_pane, new_pane, split_id, axis, ratio_bps)
+                (.Split { id, axis: a, ratio_bps: r, first: move next_first, second: move next_second }, done_r)
+            }
+        }
+    }
+}
+
+/// Removes `target_pane` and promotes its sibling.
+/// Returns `(Option<LayoutNode>, removed, fallback_focus)`.
+priv fn node_remove_leaf(move node: LayoutNode, target_pane: u64) -> (Option<LayoutNode>, bool, u64) {
+    match move node {
+        .Leaf { pane_id } => {
+            if pane_id == target_pane {
+                (.None, true, 0u64)
+            } else {
+                (.Some(.Leaf { pane_id }), false, pane_id)
+            }
+        }
+        .Split { id, axis, ratio_bps, first, second } => {
+            let (opt_l, rem_l, focus_l) = node_remove_leaf(move first, target_pane)
+            if rem_l {
+                match move opt_l {
+                    .None => {
+                        let fb = node_first_leaf(second)
+                        (.Some(move second), true, fb)
+                    }
+                    .Some(new_l) => {
+                        (.Some(.Split { id, axis, ratio_bps, first: move new_l, second: move second }), true, focus_l)
+                    }
+                }
+            } else {
+                let kept_l: LayoutNode = match move opt_l {
+                    .Some(nl) => move nl
+                    .None => LayoutNode.Leaf { pane_id: 0u64 }
+                }
+                let (opt_r, rem_r, focus_r) = node_remove_leaf(move second, target_pane)
+                if rem_r {
+                    match move opt_r {
+                        .None => {
+                            let fb = node_first_leaf(kept_l)
+                            (.Some(move kept_l), true, fb)
+                        }
+                        .Some(new_r) => {
+                            (.Some(.Split { id, axis, ratio_bps, first: move kept_l, second: move new_r }), true, focus_r)
+                        }
+                    }
+                } else {
+                    let kept_r: LayoutNode = match move opt_r {
+                        .Some(nr) => move nr
+                        .None => LayoutNode.Leaf { pane_id: 0u64 }
+                    }
+                    (.Some(.Split { id, axis, ratio_bps, first: move kept_l, second: move kept_r }), false, 0u64)
+                }
+            }
+        }
+    }
+}
+
+priv fn node_set_ratio(move node: LayoutNode, target_split: u64, new_ratio: u16) -> (LayoutNode, bool) {
+    match move node {
+        .Leaf { pane_id } => (.Leaf { pane_id }, false)
+        .Split { id, axis, ratio_bps, first, second } => {
+            if id == target_split {
+                (.Split { id, axis, ratio_bps: clamp_ratio_bps(new_ratio.to_i32()), first: move first, second: move second }, true)
+            } else {
+                let (nf, dl) = node_set_ratio(move first, target_split, new_ratio)
+                if dl {
+                    (.Split { id, axis, ratio_bps, first: move nf, second: move second }, true)
+                } else {
+                    let (ns, dr) = node_set_ratio(move second, target_split, new_ratio)
+                    (.Split { id, axis, ratio_bps, first: move nf, second: move ns }, dr)
+                }
+            }
+        }
+    }
+}
+
+priv fn node_find_ratio(node: LayoutNode, target_split: u64) -> Option<u16> {
+    match node {
+        .Leaf { .. } => .None
+        .Split { id, ratio_bps, first, second, .. } => {
+            if id == target_split {
+                .Some(ratio_bps)
+            } else if node_find_ratio(first, target_split) is .Some(r) {
+                .Some(r)
+            } else {
+                node_find_ratio(second, target_split)
+            }
+        }
+    }
+}
+
+priv fn node_compute_rects(node: LayoutNode, x: i32, y: i32, w: i32, h: i32, mut out: Vec<PaneRect>) {
+    match node {
+        .Leaf { pane_id } => {
+            out.push(PaneRect { pane_id, x, y, w, h })
+        }
+        .Split { axis, ratio_bps, first, second, .. } => {
+            match axis {
+                .Vertical => {
+                    let (w1, w2) = split_span(w, ratio_bps)
+                    node_compute_rects(first, x, y, w1, h, mut out)
+                    node_compute_rects(second, x + w1, y, w2, h, mut out)
+                }
+                .Horizontal => {
+                    let (h1, h2) = split_span(h, ratio_bps)
+                    node_compute_rects(first, x, y, w, h1, mut out)
+                    node_compute_rects(second, x, y + h1, w, h2, mut out)
+                }
+            }
+        }
+    }
+}
+
+/// Creates a new single-pane workspace with pane `1` focused.
+pub fn SplitTree.new() -> SplitTree {
+    SplitTree {
+        root: .Leaf { pane_id: 1u64 }
+        focused: 1u64
+        zoomed: .None
+        next_pane_id: 2u64
+        next_split_id: 1u64
+    }
+}
+
+/// Number of leaf panes in the split tree (always >= 1).
+pub fn SplitTree.pane_count(t: SplitTree) -> u64 {
+    node_pane_count(t.root)
+}
+
+/// Ordered list of leaf pane IDs in pre-order traversal.
+pub fn SplitTree.pane_ids(t: SplitTree) -> Vec<u64> {
+    let out: Vec<u64> = []
+    node_collect_ids(t.root, mut out)
+    move out
+}
+
+/// Ordered list of internal split node IDs.
+pub fn SplitTree.split_ids(t: SplitTree) -> Vec<u64> {
+    let out: Vec<u64> = []
+    node_collect_split_ids(t.root, mut out)
+    move out
+}
+
+/// Returns true if `pane_id` exists in the tree.
+pub fn SplitTree.contains(t: SplitTree, pane_id: u64) -> bool {
+    node_contains(t.root, pane_id)
+}
+
+/// Splits the currently focused pane along `axis` with clamped `ratio_bps`.
+/// Returns the newly created pane ID, or `.None` if `MAX_PANES` is reached.
+pub fn SplitTree.split_focused(mut t: SplitTree, axis: SplitAxis, ratio_bps: u16 = DEFAULT_RATIO_BPS) -> Option<u64> {
+    if t.pane_count() >= MAX_PANES {
+        return .None
+    }
+    let new_id = t.next_pane_id
+    let split_id = t.next_split_id
+    let old_root = std.mem.replace(mut t.root, .Leaf { pane_id: 0u64 })
+    let (next_root, ok) = node_split_leaf(move old_root, t.focused, new_id, split_id, axis, ratio_bps)
+    t.root = move next_root
+    if !ok {
+        return .None
+    }
+    t.next_pane_id += 1u64
+    t.next_split_id += 1u64
+    t.focused = new_id
+    t.zoomed = .None
+    .Some(new_id)
+}
+
+/// Closes `pane_id` if more than 1 pane exists, reparenting its sibling.
+pub fn SplitTree.close_pane(mut t: SplitTree, pane_id: u64) -> bool {
+    if t.pane_count() <= 1u64 || !t.contains(pane_id) {
+        return false
+    }
+    let old_root = std.mem.replace(mut t.root, .Leaf { pane_id: 0u64 })
+    let (opt_root, removed, fallback) = node_remove_leaf(move old_root, pane_id)
+    match move opt_root {
+        .Some(nr) => t.root = move nr
+        .None => t.root = .Leaf { pane_id: 1u64 }
+    }
+    if !removed {
+        return false
+    }
+    if t.focused == pane_id {
+        t.focused = if fallback != 0u64 && t.contains(fallback) {
+            fallback
+        } else {
+            node_first_leaf(t.root)
+        }
+    }
+    if t.zoomed is .Some(z) && z == pane_id {
+        t.zoomed = .None
+    }
+    true
+}
+
+/// Closes the currently focused pane and returns its ID (or `.None` if it is the last pane).
+pub fn SplitTree.close_focused(mut t: SplitTree) -> Option<u64> {
+    let target = t.focused
+    if t.close_pane(target) {
+        .Some(target)
+    } else {
+        .None
+    }
+}
+
+/// Focuses `pane_id` if it exists; clears zoom if focusing a different pane.
+pub fn SplitTree.focus_pane(mut t: SplitTree, pane_id: u64) -> bool {
+    if !t.contains(pane_id) {
+        return false
+    }
+    if t.zoomed is .Some(z) && z != pane_id {
+        t.zoomed = .None
+    }
+    t.focused = pane_id
+    true
+}
+
+/// Cycles focus forward through pre-order leaf panes.
+pub fn SplitTree.focus_next(mut t: SplitTree) {
+    let ids = t.pane_ids()
+    if ids.len() <= 1u64 { return }
+    for i in 0..ids.len() {
+        if ids[i] == t.focused {
+            let next_id = ids[(i + 1u64) % ids.len()]
+            let _ = t.focus_pane(next_id)
+            return
+        }
+    }
+}
+
+/// Cycles focus backward through pre-order leaf panes.
+pub fn SplitTree.focus_prev(mut t: SplitTree) {
+    let ids = t.pane_ids()
+    if ids.len() <= 1u64 { return }
+    for i in 0..ids.len() {
+        if ids[i] == t.focused {
+            let prev_idx = if i == 0u64 { ids.len() - 1u64 } else { i - 1u64 }
+            let _ = t.focus_pane(ids[prev_idx])
+            return
+        }
+    }
+}
+
+/// Toggles zoom on the focused pane.
+pub fn SplitTree.toggle_zoom(mut t: SplitTree) {
+    if t.zoomed is .Some(_) {
+        t.zoomed = .None
+    } else {
+        t.zoomed = .Some(t.focused)
+    }
+}
+
+/// Explicitly sets zoom on or off for the focused pane.
+pub fn SplitTree.set_zoom(mut t: SplitTree, on: bool) {
+    if on {
+        t.zoomed = .Some(t.focused)
+    } else {
+        t.zoomed = .None
+    }
+}
+
+/// Updates a specific split node's ratio (clamped to `2000..=8000` bps).
+pub fn SplitTree.set_split_ratio(mut t: SplitTree, split_id: u64, ratio_bps: i32) -> bool {
+    let clamped = clamp_ratio_bps(ratio_bps)
+    let old_root = std.mem.replace(mut t.root, .Leaf { pane_id: 0u64 })
+    let (next_root, ok) = node_set_ratio(move old_root, split_id, clamped)
+    t.root = move next_root
+    ok
+}
+
+/// Nudges a split node's ratio by `delta_bps` (clamped to `2000..=8000` bps).
+pub fn SplitTree.nudge_split(mut t: SplitTree, split_id: u64, delta_bps: i32) -> bool {
+    let .Some(cur) = node_find_ratio(t.root, split_id) else { return false }
+    t.set_split_ratio(split_id, cur.to_i32() + delta_bps)
+}
+
+/// Returns the split ratio for `split_id`, if present.
+pub fn SplitTree.split_ratio(t: SplitTree, split_id: u64) -> Option<u16> {
+    node_find_ratio(t.root, split_id)
+}
+
+/// Computes exact non-overlapping viewport rectangles covering `(x, y, w, h)`.
+/// When zoomed, returns a single full-viewport rect for the zoomed pane.
+pub fn SplitTree.compute_rects(t: SplitTree, x: i32, y: i32, w: i32, h: i32) -> Vec<PaneRect>
+    requires w >= 0i32 && h >= 0i32
+{
+    let out: Vec<PaneRect> = []
+    if t.zoomed is .Some(z) {
+        if t.contains(z) {
+            out.push(PaneRect { pane_id: z, x, y, w, h })
+            return move out
+        }
+    }
+    node_compute_rects(t.root, x, y, w, h, mut out)
+    move out
+}
+
+/// Finds the computed rectangle for `pane_id` inside `(0, 0, vp_w, vp_h)`.
+pub fn SplitTree.find_rect(t: SplitTree, pane_id: u64, vp_w: i32, vp_h: i32) -> Option<PaneRect>
+    requires vp_w >= 0i32 && vp_h >= 0i32
+{
+    let rects = t.compute_rects(0i32, 0i32, vp_w, vp_h)
+    for r in rects {
+        if r.pane_id == pane_id {
+            return .Some(r)
+        }
+    }
+    .None
+}
+
+/// Moves focus geometrically to the nearest adjacent pane in direction `dir`.
+pub fn SplitTree.focus_dir(mut t: SplitTree, dir: FocusDir, vp_w: i32, vp_h: i32) -> bool
+    requires vp_w > 0i32 && vp_h > 0i32
+{
+    if t.zoomed is .Some(_) {
+        return false
+    }
+    let rects = t.compute_rects(0i32, 0i32, vp_w, vp_h)
+    let cur_opt: Option<PaneRect> = .None
+    for r in rects {
+        if r.pane_id == t.focused {
+            cur_opt = .Some(r)
+        }
+    }
+    let .Some(cur) = cur_opt else { return false }
+    let cx = cur.x + cur.w / 2i32
+    let cy = cur.y + cur.h / 2i32
+    let best_id: u64 = 0u64
+    let best_score: i64 = 9_999_999_999i64
+    for r in rects {
+        if r.pane_id == cur.pane_id { continue }
+        let rx = r.x + r.w / 2i32
+        let ry = r.y + r.h / 2i32
+        let candidate = match dir {
+            .Left => r.x + r.w <= cur.x + 1i32 && r.y < cur.y + cur.h && r.y + r.h > cur.y
+            .Right => r.x >= cur.x + cur.w - 1i32 && r.y < cur.y + cur.h && r.y + r.h > cur.y
+            .Up => r.y + r.h <= cur.y + 1i32 && r.x < cur.x + cur.w && r.x + r.w > cur.x
+            .Down => r.y >= cur.y + cur.h - 1i32 && r.x < cur.x + cur.w && r.x + r.w > cur.x
+        }
+        if !candidate { continue }
+        let dx = (rx - cx).to_i64()
+        let dy = (ry - cy).to_i64()
+        let adx = if dx < 0i64 { -dx } else { dx }
+        let ady = if dy < 0i64 { -dy } else { dy }
+        let score = match dir {
+            .Left | .Right => adx * 4i64 + ady
+            .Up | .Down => ady * 4i64 + adx
+        }
+        if score < best_score {
+            best_score = score
+            best_id = r.pane_id
+        }
+    }
+    if best_id != 0u64 {
+        t.focused = best_id
+        true
+    } else {
+        false
+    }
+}
