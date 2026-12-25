@@ -348,7 +348,20 @@ priv fn draw_query_tab_tui(mut v: tui.View<sql_workbench.model.Msg>, p: TuiPalet
                     }
 
                     let (rs, re) = window_bounds(s.result.rows.len(), s.row_sel, 15)
+                    let vis_rows = if re > rs { re - rs } else { 1u64 }
+                    let tot_rows = if s.result.rows.len() == 0 { 1u64 } else { s.result.rows.len() }
+                    let thumb_h = if tot_rows <= vis_rows { vis_rows } else {
+                        let h = (vis_rows * vis_rows) / tot_rows
+                        if h == 0 { 1u64 } else { h }
+                    }
+                    let thumb_top = if tot_rows <= vis_rows { 0u64 } else {
+                        (rs * (vis_rows - thumb_h)) / (tot_rows - vis_rows)
+                    }
                     for ri in rs..re {
+                        let slot = ri - rs
+                        let on_thumb = slot >= thumb_top && slot < thumb_top + thumb_h
+                        let sb_glyph = if on_thumb { "┃" } else { "│" }
+                        let sb_col = if on_thumb { p.accent } else { p.border }
                         let is_sel = ri == s.row_sel
                         let rbg = if is_sel { p.selected } else { p.surface }
                         v.rich(tui.TextOptions { width: .Fill, background: rbg }) { mut v =>
@@ -367,6 +380,7 @@ priv fn draw_query_tab_tui(mut v: tui.View<sql_workbench.model.Msg>, p: TuiPalet
                                 v.span(fit_cell(txt, 12), tui.Style { foreground: fg, background: rbg, bold: cell.kind is .Decimal || is_sel })
                                 v.span(" │ ", tui.Style { foreground: p.border, background: rbg })
                             }
+                            v.span(sb_glyph, tui.Style { foreground: sb_col, background: rbg, bold: on_thumb })
                         }
                     }
                 }

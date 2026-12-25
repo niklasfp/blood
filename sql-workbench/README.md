@@ -6,17 +6,17 @@ A standalone dual-frontend **Local SQLite + Parquet + CSV Workbench** built in [
 
 ### Native Metal GPU GUI (`--screenshot`, Retina 2x)
 
-#### Query & Grid — Dark Obsidian + Electric Indigo
-![SQL Query Editor with pkg/syntax SQL highlighting, HashJoin timing badge, exact pkg/decimal total_amount summary pill, draggable Liquid-Glass splitters, and typed Result Data Grid](assets/gui-query-dark.png)
+#### Query & Grid — Dark TablePlus IDE + Electric Indigo
+![Edge-to-edge TablePlus-style SQL Data-IDE with full-bleed macOS titlebar, live interactive multiline syntax-highlighted SQL editor, razor-sharp 1pt splitters, spreadsheet grid with vertical column rules and proportional scrollbar, and sticky exact pkg/decimal status bar](assets/gui-query-dark.png)
 
-#### Analytics Charts — Dark Obsidian + Solar Amber
-![Analytics Charts tab in Solar Amber accent with 4 KPI Liquid-Glass cards, smooth GPU vector cubic Bézier 12-month revenue area chart, spring-animated category bars, and radial telemetry donut](assets/gui-charts-amber.png)
+#### Analytics Charts — Dark IDE + Solar Amber
+![Analytics Charts tab in Solar Amber accent with 4 KPI cards, smooth GPU vector cubic Bézier 12-month revenue area chart, spring-animated category bars, and radial telemetry donut](assets/gui-charts-amber.png)
 
-#### Light Porcelain Glass — Light Mode + Mint Emerald
-![Light Porcelain Glass theme with Mint Emerald accent on Query & Grid showing exact decimal Revenue by Category aggregation](assets/gui-light-emerald.png)
+#### Light Native Data-IDE — Light Mode + Mint Emerald
+![Light Apple-native TablePlus Data-IDE with Mint Emerald accent on Query & Grid showing exact decimal Revenue by Category aggregation and proportional scrollbar](assets/gui-light-emerald.png)
 
-#### Frosted Liquid-Glass Theme & Accent Studio — Dark Obsidian + Blood Crimson
-![Frosted Liquid Glass Theme & Accent Studio modal (frost: 0.82) with Dark/Light switcher and 6 live accent presets with Blood Crimson active](assets/gui-theme-studio.png)
+#### Theme & Accent Studio — Dark IDE + Blood Crimson
+![Native IDE Theme & Accent Studio modal with Dark/Light switcher and 6 live accent presets with Blood Crimson active](assets/gui-theme-studio.png)
 
 ### Terminal UI (`--tui`, captured from 24-bit truecolor `--tui-dump`)
 
@@ -37,7 +37,7 @@ A standalone dual-frontend **Local SQLite + Parquet + CSV Workbench** built in [
 - **Synchronized Dark/Light Theming & Live Accent Studio**:
   - Instant Dark Obsidian / Light Porcelain switching (`T`) and **6 live accent presets** (`t` to cycle, `p` or the toolbar swatch pill to open **Theme & Accent Studio**): **Electric Indigo**, **Mint Emerald**, **Blood Crimson**, **Solar Amber**, **Arctic Cyan**, and **Neon Rose**.
 - **Two frontends in one binary (`main.blood`)**:
-  - **GUI (`gui_app.blood`)**: Native macOS Metal GPU desktop window (`ui.SurfaceMode.Standard { unified_toolbar: true }` with reserved top-left macOS traffic-light safe zone), **Liquid Glass** cards & pills (`ui.Glass`, `ui.GlassRim` Fresnel glow + chromatic prism), draggable vertical & horizontal splitters (`v.on_drag`), GPU vector `v.canvas` smooth cubic Bézier area charts with animated sliding energy pulses (`Drift.Slide`), radial telemetry donut arcs, spring-animated category bars (`v.spring_size()`), frosted blur modals (`frost: 0.82`), and Retina 2x headless PNG capture (`--screenshot`).
+  - **GUI (`gui_app.blood`)**: Distinct **edge-to-edge TablePlus / DataGrip Data-IDE** with full-bleed macOS unified titlebar (`ui.SurfaceMode.Standard { unified_toolbar: true }` + `84pt` left traffic-light inset), **live interactive multiline syntax-highlighted SQL editor** (`View.on_input` — click to focus, type multi-line SQL with live `pkg/syntax` coloring, arrow/Home/End cursor navigation, `⌘Enter` to execute against SQLite), razor-sharp `1pt` draggable splitters, high-density spreadsheet grid with vertical column dividers & proportional vertical scrollbar, sticky bottom Status & Exact Decimal Aggregation Bar, GPU vector `v.canvas` smooth cubic Bézier charts & radial telemetry donut, and Retina 2x headless PNG capture (`--screenshot`).
   - **TUI (`tui_app.blood`)**: Full-screen 24-bit truecolor retained-frame terminal UI with a non-blocking background SQLite/CSV/Parquet worker (`scope`/`fork` + `std.sync.Channel` + `terminal.WakeChannel`), resizable split pane (`<`/`>`), Unicode block charts, syntax-highlighted SQL & DDL, and headless 24-bit ANSI capture (`--tui-dump`).
 - **Formal verification & tests (`verify_tests.blood`)**:
   - Exhaustive BFS state-space model checking (`verify.spec.explore` with deadlock checking), Tarjan SCC temporal liveness (`Spec.liveness`), formal conformance replay against the real `sql_workbench.state.reduce` (`Spec.conform`), fail-first mutation gate (`verify.breaks`), **420 property-based testing trials** (`verify.property` on RFC 4180 CSV round-trip, exact `pkg/decimal` summation vs integer cents, and splitter drag/nudge invariants), `ensures` postconditions, `@budget(max_heap_allocs: 0)` zero-alloc verification, real temporary SQLite DB E2E (seed + JOIN/GROUP BY + decimal sum + CSV export/re-import + Parquet guard), and headless `ui.FakeShell` + `tui.TestApp` tests.
@@ -52,7 +52,7 @@ Measured on Apple Silicon (`macos-arm64`, Apple Clang 21, `blood 0.0.23`, releas
 |---|---|---|
 | `blood check` (warm) | **118.8 ms** | `ok: check` (full type, ownership & effect verification) |
 | `blood lint` | **106.2 ms** | `ok: 0 lint findings` across all modules |
-| `blood test` (all 9 tests, uncached `BLOOD_NO_VERDICT_CACHE=1`) | **7.32 s** | `passed=9 failed=0 skipped=0 refused=0` (BFS model check, Tarjan liveness, real reducer conformance, mutation gate, 420 PBT trials, zero-alloc budget, real SQLite E2E, headless GUI & TUI tests) |
+| `blood test` (all 10 tests) | **7.5 s** | `passed=10 failed=0 skipped=0 refused=0` (BFS model check, Tarjan liveness, real reducer conformance, mutation gate, 420 PBT trials, zero-alloc budget, real SQLite E2E, live multiline SQL editor editing/execution, headless GUI & TUI tests) |
 
 ### Build Times & Executable Sizes
 

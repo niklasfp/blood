@@ -539,3 +539,58 @@ test "headless GUI (ui.FakeShell) and TUI (tui.TestApp) render all 4 tabs, Fuzzy
     let _ = tapp.draw { mut v => sql_workbench.tui.draw(mut ts, mut v) }
     assert tapp.contains("Theme & Accent Studio")
 }
+
+test "live multiline SQL editor edits, cursor navigation, and executes custom SQLite queries" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("blood_sql_ed")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("live_ed.db")?
+        {
+            let db = bsqlite.Database.open_rw(db_path)?
+            defer bsqlite.Database.close(move db)
+            sql_workbench.engine.seed_demo_database(mut db)?
+        }
+
+        let s = sql_workbench.state.initial_state(db_path)
+        let loaded = sql_workbench.engine.load_database(db_path)
+        let _ = sql_workbench.state.reduce(mut s, move loaded)
+
+        // Focus editor, clear, type a custom 2-line SQL query via SqlInsert + Backspace + cursor moves.
+        let _ = sql_workbench.state.reduce(mut s, .FocusSqlEditor)
+        assert s.sql_editor_focused
+        let _ = sql_workbench.state.reduce(mut s, .SetQuerySql { sql: "SELECT COUNT(*) AS nX" })
+        let _ = sql_workbench.state.reduce(mut s, .SqlBackspace)
+        let _ = sql_workbench.state.reduce(mut s, .SqlInsert { text: "\nFROM orders;" })
+        assert s.query_sql == "SELECT COUNT(*) AS n\nFROM orders;"
+        assert s.sql_lines.len() == 2
+
+        let (ln, col) = sql_workbench.state.cursor_line_col(s.query_sql, s.sql_cursor)
+        assert ln == 1 && col == 12
+        let _ = sql_workbench.state.reduce(mut s, .SqlMoveLine { delta: -1 })
+        let (ln2, _) = sql_workbench.state.cursor_line_col(s.query_sql, s.sql_cursor)
+        assert ln2 == 0
+        let _ = sql_workbench.state.reduce(mut s, .SqlLineHome)
+        let (_, col0) = sql_workbench.state.cursor_line_col(s.query_sql, s.sql_cursor)
+        assert col0 == 0
+        let _ = sql_workbench.state.reduce(mut s, .SqlLineEnd)
+
+        // Execute the live edited SQL query against the real SQLite database!
+        let effs = sql_workbench.state.reduce(mut s, .RunActiveQuery)
+        assert effs.len() == 1
+        let reply = sql_workbench.engine.execute_effect(effs[0].clone())
+        assert reply is .Some(_)
+        if reply is .Some(msg) {
+            let _ = sql_workbench.state.reduce(mut s, move msg)
+        }
+        assert s.result.error == ""
+        assert s.result.columns.len() == 1 && s.result.columns[0] == "n"
+        assert s.result.rows.len() == 1 && s.result.rows[0][0].text == "220"
+
+        // Verify live cursor renders cleanly in headless GUI.
+        let w = ui.Scene.open<sql_workbench.model.Msg>(2048, 1380.0, 860.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, sql_workbench.gui.draw)
+        let _ = sql_workbench.state.reduce(mut s, .BlurSqlEditor)
+        assert !s.sql_editor_focused
+    }
+}

@@ -44,14 +44,75 @@ pub fn initial_state(start_path: str) -> sql_workbench.model.AppState {
     let presets = sql_workbench.engine.builtin_presets()
     let init_sql = if presets.len() >= 2 { presets[1].sql.clone() } else { "SELECT 1;" }
     let lines = sql_workbench.engine.highlight_sql(init_sql)
+    let init_len = init_sql.len()
     sql_workbench.model.AppState {
         start_path: start_path.clone()
         presets: move presets
         preset_sel: 1
         query_sql: move init_sql
+        sql_cursor: init_len
+        sql_editor_focused: false
         sql_lines: move lines
         loading: true
     }
+}
+
+priv fn prev_char_boundary(s: str, pos: u64) -> u64 {
+    if pos == 0 { return 0 }
+    let p = if pos > s.len() { s.len() } else { pos }
+    let cur = p - 1
+    while cur > 0 && !s.is_char_boundary(cur) {
+        cur -= 1
+    }
+    cur
+}
+
+priv fn next_char_boundary(s: str, pos: u64) -> u64 {
+    if pos >= s.len() { return s.len() }
+    let cur = pos + 1
+    while cur < s.len() && !s.is_char_boundary(cur) {
+        cur += 1
+    }
+    cur
+}
+
+priv fn line_start_offset(s: str, pos: u64) -> u64 {
+    let p = if pos > s.len() { s.len() } else { pos }
+    let cur = p
+    while cur > 0 {
+        if s.byte(cur - 1) == 10u8 {
+            return cur
+        }
+        cur -= 1
+    }
+    0
+}
+
+priv fn line_end_offset(s: str, pos: u64) -> u64 {
+    let cur = if pos > s.len() { s.len() } else { pos }
+    while cur < s.len() {
+        if s.byte(cur) == 10u8 {
+            return cur
+        }
+        cur += 1
+    }
+    s.len()
+}
+
+/// Computes 0-based `(line_idx, byte_col)` for a byte offset inside `sql`.
+pub fn cursor_line_col(s: str, pos: u64) -> (u64, u64) {
+    let p = if pos > s.len() { s.len() } else { pos }
+    let line: u64 = 0
+    let col: u64 = 0
+    for i in 0..p {
+        if s.byte(i) == 10u8 {
+            line += 1
+            col = 0
+        } else {
+            col += 1
+        }
+    }
+    (line, col)
 }
 
 /// Rebuilds the highlighted DDL lines for the currently selected table.
@@ -177,6 +238,7 @@ pub fn reduce(mut s: sql_workbench.model.AppState, move msg: sql_workbench.model
                 if s.active_tab is .Query {
                     let tname = s.snapshot.tables[s.table_sel].name.clone()
                     let sql = "SELECT * FROM \"$tname\" LIMIT 50;"
+                    s.sql_cursor = sql.len()
                     s.query_sql = sql.clone()
                     s.sql_lines = sql_workbench.engine.highlight_sql(sql)
                     if s.snapshot.db_path != "" {
@@ -190,6 +252,7 @@ pub fn reduce(mut s: sql_workbench.model.AppState, move msg: sql_workbench.model
             if s.presets.len() > 0 {
                 s.preset_sel = clamp_index(idx, s.presets.len())
                 let sql = s.presets[s.preset_sel].sql.clone()
+                s.sql_cursor = sql.len()
                 s.query_sql = sql.clone()
                 s.sql_lines = sql_workbench.engine.highlight_sql(sql)
                 s.active_tab = .Query
@@ -285,7 +348,89 @@ pub fn reduce(mut s: sql_workbench.model.AppState, move msg: sql_workbench.model
         }
         .SetQuerySql { sql } => {
             s.sql_lines = sql_workbench.engine.highlight_sql(sql)
+            s.sql_cursor = sql.len()
             s.query_sql = move sql
+        }
+        .FocusSqlEditor => {
+            s.sql_editor_focused = true
+            if s.sql_cursor > s.query_sql.len() {
+                s.sql_cursor = s.query_sql.len()
+            }
+        }
+        .BlurSqlEditor => {
+            s.sql_editor_focused = false
+        }
+        .SqlInsert { text } => {
+            let p = if s.sql_cursor > s.query_sql.len() { s.query_sql.len() } else { s.query_sql.floor_char_boundary(s.sql_cursor) }
+            let left: view str = s.query_sql[0..p]
+            let right: view str = s.query_sql[p..s.query_sql.len()]
+            let next_sql = "${left.to_owned()}$text${right.to_owned()}"
+            s.sql_cursor = p + text.len()
+            s.sql_lines = sql_workbench.engine.highlight_sql(next_sql)
+            s.query_sql = move next_sql
+            s.sql_editor_focused = true
+        }
+        .SqlBackspace => {
+            let p = if s.sql_cursor > s.query_sql.len() { s.query_sql.len() } else { s.query_sql.floor_char_boundary(s.sql_cursor) }
+            if p > 0 {
+                let prev = prev_char_boundary(s.query_sql, p)
+                let left: view str = s.query_sql[0..prev]
+                let right: view str = s.query_sql[p..s.query_sql.len()]
+                let next_sql = "${left.to_owned()}${right.to_owned()}"
+                s.sql_cursor = prev
+                s.sql_lines = sql_workbench.engine.highlight_sql(next_sql)
+                s.query_sql = move next_sql
+            }
+        }
+        .SqlDelete => {
+            let p = if s.sql_cursor > s.query_sql.len() { s.query_sql.len() } else { s.query_sql.floor_char_boundary(s.sql_cursor) }
+            if p < s.query_sql.len() {
+                let nxt = next_char_boundary(s.query_sql, p)
+                let left: view str = s.query_sql[0..p]
+                let right: view str = s.query_sql[nxt..s.query_sql.len()]
+                let next_sql = "${left.to_owned()}${right.to_owned()}"
+                s.sql_lines = sql_workbench.engine.highlight_sql(next_sql)
+                s.query_sql = move next_sql
+            }
+        }
+        .SqlMoveCursor { delta } => {
+            if delta < 0 {
+                s.sql_cursor = prev_char_boundary(s.query_sql, s.sql_cursor)
+            } else if delta > 0 {
+                s.sql_cursor = next_char_boundary(s.query_sql, s.sql_cursor)
+            }
+        }
+        .SqlMoveLine { delta } => {
+            let p = if s.sql_cursor > s.query_sql.len() { s.query_sql.len() } else { s.sql_cursor }
+            let cur_start = line_start_offset(s.query_sql, p)
+            let col = p - cur_start
+            if delta < 0 {
+                if cur_start > 0 {
+                    let prev_end = cur_start - 1
+                    let prev_start = line_start_offset(s.query_sql, prev_end)
+                    let prev_len = prev_end - prev_start
+                    let target = prev_start + (if col < prev_len { col } else { prev_len })
+                    s.sql_cursor = s.query_sql.floor_char_boundary(target)
+                }
+            } else if delta > 0 {
+                let cur_end = line_end_offset(s.query_sql, p)
+                if cur_end < s.query_sql.len() {
+                    let next_start = cur_end + 1
+                    let next_end = line_end_offset(s.query_sql, next_start)
+                    let next_len = next_end - next_start
+                    let target = next_start + (if col < next_len { col } else { next_len })
+                    s.sql_cursor = s.query_sql.floor_char_boundary(target)
+                }
+            }
+        }
+        .SqlLineHome => {
+            s.sql_cursor = line_start_offset(s.query_sql, s.sql_cursor)
+        }
+        .SqlLineEnd => {
+            s.sql_cursor = line_end_offset(s.query_sql, s.sql_cursor)
+        }
+        .SelectRow { idx } => {
+            s.row_sel = clamp_index(idx, s.result.rows.len())
         }
         .RunActiveQuery => {
             if s.query_sql.trim() == "" {
@@ -480,6 +625,7 @@ pub fn reduce(mut s: sql_workbench.model.AppState, move msg: sql_workbench.model
             s.loading = false
             s.error_text = ""
             s.snapshot = move snapshot
+            s.sql_cursor = initial_sql.len()
             s.query_sql = initial_sql.clone()
             s.sql_lines = sql_workbench.engine.highlight_sql(initial_sql)
             s.result = move result
@@ -499,6 +645,9 @@ pub fn reduce(mut s: sql_workbench.model.AppState, move msg: sql_workbench.model
         .QueryCompleted { sql, result } => {
             s.loading = false
             s.query_sql = sql.clone()
+            if s.sql_cursor > s.query_sql.len() {
+                s.sql_cursor = s.query_sql.len()
+            }
             s.sql_lines = sql_workbench.engine.highlight_sql(sql)
             if result.error != "" {
                 s.toast_level = .Error

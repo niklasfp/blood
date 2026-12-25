@@ -335,6 +335,8 @@ pub struct AppState {
     pub preset_sel: u64 = 0
     pub presets: Vec<SavedQuery> = []
     pub query_sql: str = ""
+    pub sql_cursor: u64 = 0
+    pub sql_editor_focused: bool = false
     pub sql_lines: Vec<HighlightedLine> = []
     pub ddl_lines: Vec<HighlightedLine> = []
     pub result: QueryResult = QueryResult {}
@@ -381,6 +383,16 @@ pub enum Msg {
     JumpBottom
     ScrollCols { delta: i64 }
     SetQuerySql { sql: str }
+    FocusSqlEditor
+    BlurSqlEditor
+    SqlInsert { text: str }
+    SqlBackspace
+    SqlDelete
+    SqlMoveCursor { delta: i64 }
+    SqlMoveLine { delta: i64 }
+    SqlLineHome
+    SqlLineEnd
+    SelectRow { idx: u64 }
     RunActiveQuery
     QueryTablePreview { table_name: str }
     ToggleCsvDelimiter

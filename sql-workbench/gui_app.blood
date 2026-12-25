@@ -1,28 +1,27 @@
 namespace sql_workbench.gui
 
-/// Dynamic GPU palette resolved from `(ThemeMode, AccentPreset)`.
+/// Crisp TablePlus / DataGrip Data-IDE palette resolved from `(ThemeMode, AccentPreset)`.
 priv struct GuiPalette {
     kit_theme: ui.tokens.Theme
     is_light: bool
-    bg_top: ui.Color
-    bg_bot: ui.Color
-    glass_surface: ui.Color
-    glass_active: ui.Color
-    glass_bar: ui.Color
-    glass_pill: ui.Color
-    glass_modal: ui.Color
+    canvas: ui.Color
+    titlebar_bg: ui.Color
+    sidebar_bg: ui.Color
+    editor_bg: ui.Color
+    grid_bg: ui.Color
+    header_bg: ui.Color
+    status_bg: ui.Color
+    card_bg: ui.Color
+    modal_bg: ui.Color
     hover: ui.Color
-    tray_bg: ui.Color
-    input_bg: ui.Color
     zebra_bg: ui.Color
-    selected_from: ui.Color
-    selected_to: ui.Color
-    border: ui.Color
-    border_glow: ui.Color
+    selected_bg: ui.Color
+    active_line_bg: ui.Color
+    divider: ui.Color
+    divider_strong: ui.Color
     accent: ui.Color
     accent_alt: ui.Color
     violet: ui.Color
-    pink: ui.Color
     emerald: ui.Color
     emerald_bg: ui.Color
     rose: ui.Color
@@ -34,16 +33,18 @@ priv struct GuiPalette {
     muted: ui.Color
     on_accent: ui.Color
     backdrop: ui.Color
+    scroll_track: ui.Color
+    scroll_thumb: ui.Color
 }
 
 priv fn accent_pair(a: sql_workbench.model.AccentPreset) -> (ui.Color, ui.Color) {
     match a {
-        .Indigo => (ui.Color.srgb(122, 168, 255, 1.0), ui.Color.srgb(186, 138, 255, 1.0))
-        .Emerald => (ui.Color.srgb(52, 211, 153, 1.0), ui.Color.srgb(45, 212, 191, 1.0))
+        .Indigo => (ui.Color.srgb(96, 152, 255, 1.0), ui.Color.srgb(148, 122, 255, 1.0))
+        .Emerald => (ui.Color.srgb(34, 197, 134, 1.0), ui.Color.srgb(20, 184, 166, 1.0))
         .Crimson => (ui.Color.srgb(239, 68, 68, 1.0), ui.Color.srgb(249, 115, 22, 1.0))
         .Amber => (ui.Color.srgb(245, 158, 11, 1.0), ui.Color.srgb(251, 146, 60, 1.0))
-        .Cyan => (ui.Color.srgb(56, 189, 248, 1.0), ui.Color.srgb(129, 140, 248, 1.0))
-        .Rose => (ui.Color.srgb(251, 113, 133, 1.0), ui.Color.srgb(232, 121, 249, 1.0))
+        .Cyan => (ui.Color.srgb(14, 165, 233, 1.0), ui.Color.srgb(99, 102, 241, 1.0))
+        .Rose => (ui.Color.srgb(244, 114, 182, 1.0), ui.Color.srgb(192, 132, 252, 1.0))
     }
 }
 
@@ -53,70 +54,72 @@ priv fn resolve_palette(mode: sql_workbench.model.ThemeMode, accent: sql_workben
         .Dark => GuiPalette {
             kit_theme: .Dark
             is_light: false
-            bg_top: ui.Color.srgb(10, 12, 22, 1.0)
-            bg_bot: ui.Color.srgb(16, 20, 36, 1.0)
-            glass_surface: ui.Color.srgb(24, 29, 46, 0.80)
-            glass_active: ui.Color.srgb(28, 35, 56, 0.88)
-            glass_bar: ui.Color.srgb(26, 32, 52, 0.86)
-            glass_pill: ui.Color.srgb(38, 46, 74, 0.74)
-            glass_modal: ui.Color.srgb(24, 29, 48, 0.88)
-            hover: ui.Color.srgb(46, 56, 88, 0.55)
-            tray_bg: ui.Color.srgb(14, 18, 30, 0.76)
-            input_bg: ui.Color.srgb(12, 15, 26, 0.92)
-            zebra_bg: ui.Color.srgb(30, 36, 58, 0.36)
-            selected_from: acc.with_alpha(0.32)
-            selected_to: acc_alt.with_alpha(0.24)
-            border: ui.Color.srgb(112, 132, 186, 0.22)
-            border_glow: acc.with_alpha(0.70)
+            canvas: ui.Color.srgb(22, 24, 29, 1.0)
+            titlebar_bg: ui.Color.srgb(28, 31, 38, 1.0)
+            sidebar_bg: ui.Color.srgb(25, 28, 34, 1.0)
+            editor_bg: ui.Color.srgb(18, 20, 25, 1.0)
+            grid_bg: ui.Color.srgb(21, 23, 28, 1.0)
+            header_bg: ui.Color.srgb(28, 31, 38, 1.0)
+            status_bg: ui.Color.srgb(24, 27, 34, 1.0)
+            card_bg: ui.Color.srgb(26, 29, 36, 1.0)
+            modal_bg: ui.Color.srgb(27, 30, 38, 1.0)
+            hover: ui.Color.srgb(38, 43, 54, 1.0)
+            zebra_bg: ui.Color.srgb(25, 28, 35, 1.0)
+            selected_bg: acc.with_alpha(0.22)
+            active_line_bg: acc.with_alpha(0.10)
+            divider: ui.Color.srgb(44, 49, 60, 1.0)
+            divider_strong: ui.Color.srgb(58, 65, 80, 1.0)
             accent: acc
             accent_alt: acc_alt
-            violet: ui.Color.srgb(192, 153, 255, 1.0)
-            pink: ui.Color.srgb(255, 122, 162, 1.0)
+            violet: ui.Color.srgb(199, 146, 234, 1.0)
             emerald: ui.Color.srgb(115, 226, 167, 1.0)
-            emerald_bg: ui.Color.srgb(24, 58, 44, 0.72)
+            emerald_bg: ui.Color.srgb(20, 52, 38, 1.0)
             rose: ui.Color.srgb(255, 117, 143, 1.0)
-            rose_bg: ui.Color.srgb(68, 26, 38, 0.72)
-            amber: ui.Color.srgb(246, 193, 119, 1.0)
-            cyan: ui.Color.srgb(125, 219, 255, 1.0)
-            orange: ui.Color.srgb(255, 158, 100, 1.0)
-            text: ui.Color.srgb(236, 240, 250, 1.0)
-            muted: ui.Color.srgb(144, 156, 188, 1.0)
-            on_accent: ui.Color.srgb(248, 250, 255, 1.0)
-            backdrop: ui.Color.srgb(5, 7, 14, 0.62)
+            rose_bg: ui.Color.srgb(64, 22, 34, 1.0)
+            amber: ui.Color.srgb(255, 203, 107, 1.0)
+            cyan: ui.Color.srgb(137, 221, 255, 1.0)
+            orange: ui.Color.srgb(247, 140, 108, 1.0)
+            text: ui.Color.srgb(232, 236, 244, 1.0)
+            muted: ui.Color.srgb(136, 145, 164, 1.0)
+            on_accent: ui.Color.srgb(255, 255, 255, 1.0)
+            backdrop: ui.Color.srgb(8, 10, 14, 0.68)
+            scroll_track: ui.Color.srgb(24, 27, 34, 1.0)
+            scroll_thumb: ui.Color.srgb(82, 92, 112, 0.85)
         }
         .Light => GuiPalette {
             kit_theme: .Light
             is_light: true
-            bg_top: ui.Color.srgb(236, 241, 250, 1.0)
-            bg_bot: ui.Color.srgb(220, 228, 244, 1.0)
-            glass_surface: ui.Color.srgb(250, 252, 255, 0.86)
-            glass_active: ui.Color.srgb(255, 255, 255, 0.94)
-            glass_bar: ui.Color.srgb(248, 250, 255, 0.90)
-            glass_pill: ui.Color.srgb(232, 238, 250, 0.86)
-            glass_modal: ui.Color.srgb(252, 253, 255, 0.92)
-            hover: ui.Color.srgb(218, 226, 244, 0.65)
-            tray_bg: ui.Color.srgb(222, 230, 246, 0.82)
-            input_bg: ui.Color.srgb(255, 255, 255, 0.96)
-            zebra_bg: ui.Color.srgb(226, 234, 248, 0.55)
-            selected_from: acc.with_alpha(0.24)
-            selected_to: acc_alt.with_alpha(0.18)
-            border: ui.Color.srgb(120, 138, 178, 0.30)
-            border_glow: acc.with_alpha(0.82)
+            canvas: ui.Color.srgb(245, 246, 248, 1.0)
+            titlebar_bg: ui.Color.srgb(242, 244, 247, 1.0)
+            sidebar_bg: ui.Color.srgb(238, 240, 244, 1.0)
+            editor_bg: ui.Color.srgb(255, 255, 255, 1.0)
+            grid_bg: ui.Color.srgb(255, 255, 255, 1.0)
+            header_bg: ui.Color.srgb(244, 246, 249, 1.0)
+            status_bg: ui.Color.srgb(238, 240, 245, 1.0)
+            card_bg: ui.Color.srgb(255, 255, 255, 1.0)
+            modal_bg: ui.Color.srgb(255, 255, 255, 1.0)
+            hover: ui.Color.srgb(228, 232, 240, 1.0)
+            zebra_bg: ui.Color.srgb(247, 249, 252, 1.0)
+            selected_bg: acc.with_alpha(0.16)
+            active_line_bg: acc.with_alpha(0.08)
+            divider: ui.Color.srgb(214, 219, 228, 1.0)
+            divider_strong: ui.Color.srgb(184, 192, 206, 1.0)
             accent: acc
             accent_alt: acc_alt
             violet: ui.Color.srgb(124, 58, 237, 1.0)
-            pink: ui.Color.srgb(219, 39, 119, 1.0)
             emerald: ui.Color.srgb(16, 138, 86, 1.0)
-            emerald_bg: ui.Color.srgb(214, 248, 228, 0.90)
+            emerald_bg: ui.Color.srgb(218, 248, 232, 1.0)
             rose: ui.Color.srgb(204, 34, 72, 1.0)
-            rose_bg: ui.Color.srgb(254, 222, 228, 0.90)
-            amber: ui.Color.srgb(180, 96, 12, 1.0)
-            cyan: ui.Color.srgb(8, 126, 184, 1.0)
+            rose_bg: ui.Color.srgb(254, 226, 232, 1.0)
+            amber: ui.Color.srgb(176, 94, 8, 1.0)
+            cyan: ui.Color.srgb(8, 122, 178, 1.0)
             orange: ui.Color.srgb(194, 72, 18, 1.0)
-            text: ui.Color.srgb(22, 28, 46, 1.0)
-            muted: ui.Color.srgb(86, 100, 134, 1.0)
+            text: ui.Color.srgb(24, 28, 38, 1.0)
+            muted: ui.Color.srgb(102, 112, 132, 1.0)
             on_accent: ui.Color.srgb(255, 255, 255, 1.0)
-            backdrop: ui.Color.srgb(18, 24, 40, 0.36)
+            backdrop: ui.Color.srgb(18, 22, 32, 0.36)
+            scroll_track: ui.Color.srgb(236, 239, 245, 1.0)
+            scroll_thumb: ui.Color.srgb(166, 174, 190, 0.90)
         }
     }
 }
@@ -193,142 +196,100 @@ priv fn window_bounds(total: u64, selected: u64, visible: u64) -> (u64, u64) {
     (adj_start, end)
 }
 
-priv fn glass_card_style(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, active: bool) -> ui.StyleId {
-    let rim = if active {
-        ui.GlassRim {
-            width: 1.25
-            glow_spread: 18.0
-            glow: if p.is_light { 0.10 } else { 0.16 }
-            prism: 0.36
-            sheen: 0.65
-            corner: 0.55
-            wash: 0.04
-        }
-    } else {
-        ui.GlassRim {
-            width: 1.0
-            glow_spread: 10.0
-            glow: 0.06
-            prism: 0.14
-            sheen: 0.42
-            corner: 0.35
-            wash: 0.02
-        }
+priv fn draw_gui_scrollbar(
+    mut v: ui.View<sql_workbench.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    total_items: u64,
+    visible_items: u64,
+    selected_idx: u64,
+    height_pt: f32,
+) {
+    let track_c = p.scroll_track
+    let thumb_c = if total_items > visible_items { p.accent.with_alpha(0.76) } else { p.scroll_thumb }
+    let tot = if total_items == 0 { 1u64 } else { total_items }
+    let vis = if visible_items == 0 { 1u64 } else { visible_items }
+    let thumb_frac = if vis >= tot { 1.0 } else {
+        let f = vis.to_f64().to_f32() / tot.to_f64().to_f32()
+        if f < 0.14 { 0.14 } else { f }
     }
+    let pos_frac = if tot <= 1 { 0.0 } else {
+        let cl = if selected_idx >= tot { tot - 1 } else { selected_idx }
+        cl.to_f64().to_f32() / (tot - 1).to_f64().to_f32()
+    }
+    v.canvas(key, ui.Size { w: 7.0, h: height_pt }) { mut c, _ =>
+        c.tri_solid(ui.canvas.Pt.new(1.5, 0.0), ui.canvas.Pt.new(5.5, 0.0), ui.canvas.Pt.new(5.5, height_pt), track_c, 0u32)
+        c.tri_solid(ui.canvas.Pt.new(1.5, 0.0), ui.canvas.Pt.new(5.5, height_pt), ui.canvas.Pt.new(1.5, height_pt), track_c, 0u32)
+        let usable_h = height_pt - 4.0
+        let th_h = usable_h * thumb_frac
+        let y0 = 2.0 + (usable_h - th_h) * pos_frac
+        let y1 = y0 + th_h
+        c.tri_solid(ui.canvas.Pt.new(1.5, y0), ui.canvas.Pt.new(5.5, y0), ui.canvas.Pt.new(5.5, y1), thumb_c, 0u32)
+        c.tri_solid(ui.canvas.Pt.new(1.5, y0), ui.canvas.Pt.new(5.5, y1), ui.canvas.Pt.new(1.5, y1), thumb_c, 0u32)
+    }
+}
+
+priv fn ide_card_style(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, active: bool) -> ui.StyleId {
     v.style(ui.Style {
-        bg: .Some(if active { p.glass_active } else { p.glass_surface })
-        border_w: if active { 1.25 } else { 1.0 }
-        border: .Some(if active { p.border_glow } else { p.border })
-        radius: 14.0
-        corners: .Squircle
-        glass: .Surface
-        glass_rim: .Some(rim)
-        pad: ui.Insets.all(12.0)
-        shadow_blur: if active { 22.0 } else { 14.0 }
-        shadow_dy: 6.0
-        shadow_alpha: if p.is_light { 0.12 } else if active { 0.36 } else { 0.24 }
+        bg: .Some(p.card_bg)
+        border_w: 1.0
+        border: .Some(if active { p.accent.with_alpha(0.72) } else { p.divider })
+        radius: 6.0
+        pad: ui.Insets.all(11.0)
         clip_children: true
-        animate: true
     })
 }
 
 priv fn list_row_style(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, selected: bool) -> ui.StyleId {
     if selected {
         v.style(ui.Style {
-            gradient: .Some(ui.Gradient {
-                from: p.selected_from
-                to: p.selected_to
-                vertical: false
-                rim_alpha: 0.28
-            })
-            border_w: 1.0
-            border: .Some(p.border_glow)
-            radius: 9.0
-            corners: .Squircle
-            pad: ui.Insets.xy(10.0, 6.0)
-            shadow_blur: 10.0
-            shadow_dy: 2.0
-            shadow_alpha: if p.is_light { 0.10 } else { 0.22 }
-            animate: true
+            bg: .Some(p.selected_bg)
+            radius: 4.0
+            pad: ui.Insets.xy(8.0, 5.0)
         })
     } else {
         v.style(ui.Style {
             bg: .Some(ui.Color.clear())
             hover_bg: .Some(p.hover)
-            pressed_bg: .Some(p.selected_from)
-            border_w: 1.0
-            border: .Some(ui.Color.clear())
-            hover_border: .Some(p.border)
-            radius: 9.0
-            corners: .Squircle
-            pad: ui.Insets.xy(10.0, 6.0)
-            animate: true
+            radius: 4.0
+            pad: ui.Insets.xy(8.0, 5.0)
         })
     }
 }
 
-priv fn glass_pill_style(
+priv fn ide_pill_style(
     mut v: ui.View<sql_workbench.model.Msg>,
     tint: ui.Color,
     border: ui.Color,
-    prism: f32,
 ) -> ui.StyleId {
     v.style(ui.Style {
         bg: .Some(tint)
         border_w: 1.0
         border: .Some(border)
-        corners: .Capsule
-        glass: .Pill
-        glass_rim: .Some(ui.GlassRim {
-            width: 1.0
-            glow_spread: 12.0
-            glow: 0.14
-            prism
-            sheen: 0.70
-            corner: 0.55
-            wash: 0.05
-        })
-        pad: ui.Insets.xy(10.0, 4.5)
+        radius: 5.0
+        pad: ui.Insets.xy(8.0, 3.5)
     })
 }
 
-priv fn glass_action_button(
+priv fn ide_primary_button(
     mut v: ui.View<sql_workbench.model.Msg>,
     p: GuiPalette,
     key: str,
     symbol: str,
     label: str,
-    from: ui.Color,
-    to: ui.Color,
-    border: ui.Color,
     move msg: sql_workbench.model.Msg,
 ) {
     let st = v.style(ui.Style {
-        gradient: .Some(ui.Gradient { from, to, vertical: false, rim_alpha: 0.35 })
-        border_w: 1.0
-        border: .Some(border)
-        corners: .Capsule
-        glass: .Pill
-        glass_rim: .Some(ui.GlassRim {
-            width: 1.0
-            glow_spread: 12.0
-            glow: 0.18
-            prism: 0.28
-            sheen: 0.72
-            corner: 0.55
-            wash: 0.05
-        })
-        pad: ui.Insets.xy(11.0, 5.5)
-        shadow_blur: 10.0
-        shadow_dy: 2.0
-        shadow_alpha: if p.is_light { 0.14 } else { 0.28 }
-        animate: true
+        bg: .Some(p.accent)
+        hover_bg: .Some(p.accent_alt)
+        radius: 5.0
+        pad: ui.Insets.xy(11.0, 4.5)
     })
     let lbl_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.on_accent) })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st }) { mut v =>
         v.on_click(move msg)
         if symbol != "" {
-            sf_icon(mut v, "ic", symbol, 12.0, p.on_accent)
+            sf_icon(mut v, "ic", symbol, 11.0, p.on_accent)
         }
         v.text("lbl", label, lbl_st)
     }
@@ -336,39 +297,29 @@ priv fn glass_action_button(
 
 priv fn sidebar_width_pt(v: ui.View<sql_workbench.model.Msg>, pct: u64) -> f32 {
     let vp_w = v.vp().w
-    let usable = if vp_w > 480.0 { vp_w - 38.0 } else { 1342.0 }
+    let usable = if vp_w > 480.0 { vp_w } else { 1380.0 }
     let raw = usable * (pct.to_f64() / 100.0).to_f32()
-    if raw < 245.0 { 245.0 } else if raw > usable - 420.0 { usable - 420.0 } else { raw }
+    if raw < 220.0 { 220.0 } else if raw > usable - 460.0 { usable - 460.0 } else { raw }
 }
 
 priv fn editor_height_pt(v: ui.View<sql_workbench.model.Msg>, pct: u64) -> f32 {
     let vp_h = v.vp().h
-    let usable = if vp_h > 360.0 { vp_h - 108.0 } else { 752.0 }
+    let usable = if vp_h > 360.0 { vp_h - 72.0 } else { 788.0 }
     let raw = usable * (pct.to_f64() / 100.0).to_f32()
-    if raw < 190.0 { 190.0 } else if raw > usable - 220.0 { usable - 220.0 } else { raw }
+    if raw < 175.0 { 175.0 } else if raw > usable - 220.0 { usable - 220.0 } else { raw }
 }
 
-/// Draggable vertical Liquid-Glass splitter resizing sidebar vs. main workspace.
+/// Crisp 1pt IDE vertical splitter handle.
 priv fn draw_v_splitter(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, key: str, s: sql_workbench.model.AppState) {
     let vp_w = v.vp().w
-    let usable = if vp_w > 480.0 { vp_w - 38.0 } else { 1342.0 }
+    let usable = if vp_w > 480.0 { vp_w } else { 1380.0 }
     let anchor = s.drag_sidebar_anchor
     let track_st = v.style(ui.Style {
-        bg: .Some(ui.Color.clear())
-        hover_bg: .Some(p.accent.with_alpha(0.14))
-        pressed_bg: .Some(p.accent.with_alpha(0.24))
-        corners: .Capsule
-        animate: true
-    })
-    let grip_st = v.style(ui.Style {
-        bg: .Some(p.muted.with_alpha(0.45))
+        bg: .Some(p.divider)
         hover_bg: .Some(p.accent)
-        pressed_bg: .Some(p.accent_alt)
-        corners: .Capsule
-        inherit_hover: true
-        animate: true
+        pressed_bg: .Some(p.accent)
     })
-    v.col(key, ui.Box { w: .Fixed { pt: 10.0 }, h: .Fill, align: .Center, justify: .Center, style: track_st }) { mut v =>
+    v.col(key, ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: track_st }) { mut v =>
         v.on_drag { ev =>
             match ev.kind {
                 .Start => .Some(.StartSidebarDrag)
@@ -381,31 +332,20 @@ priv fn draw_v_splitter(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
                 .End | .Cancel => .None
             }
         }
-        v.rect("grip", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: 52.0 }, style: grip_st })
     }
 }
 
-/// Draggable horizontal Liquid-Glass splitter resizing SQL editor vs. Result Grid.
+/// Crisp 1pt IDE horizontal splitter handle.
 priv fn draw_h_splitter(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, key: str, s: sql_workbench.model.AppState) {
     let vp_h = v.vp().h
-    let usable = if vp_h > 360.0 { vp_h - 108.0 } else { 752.0 }
+    let usable = if vp_h > 360.0 { vp_h - 72.0 } else { 788.0 }
     let anchor = s.drag_editor_anchor
     let track_st = v.style(ui.Style {
-        bg: .Some(ui.Color.clear())
-        hover_bg: .Some(p.accent.with_alpha(0.14))
-        pressed_bg: .Some(p.accent.with_alpha(0.24))
-        corners: .Capsule
-        animate: true
-    })
-    let grip_st = v.style(ui.Style {
-        bg: .Some(p.muted.with_alpha(0.45))
+        bg: .Some(p.divider)
         hover_bg: .Some(p.accent)
-        pressed_bg: .Some(p.accent_alt)
-        corners: .Capsule
-        inherit_hover: true
-        animate: true
+        pressed_bg: .Some(p.accent)
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 10.0 }, align: .Center, justify: .Center, style: track_st }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 3.0 }, style: track_st }) { mut v =>
         v.on_drag { ev =>
             match ev.kind {
                 .Start => .Some(.StartEditorDrag)
@@ -418,7 +358,6 @@ priv fn draw_h_splitter(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
                 .End | .Cancel => .None
             }
         }
-        v.rect("grip", ui.Box { w: .Fixed { pt: 52.0 }, h: .Fixed { pt: 4.0 }, style: grip_st })
     }
 }
 
@@ -454,125 +393,172 @@ priv fn draw_brand_emblem(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette
     }
 }
 
-/// Renders one syntax-highlighted SQL or DDL line (`pkg/syntax`).
+/// Renders one syntax-highlighted SQL or DDL line (`pkg/syntax`), with an optional live editing cursor caret.
 priv fn draw_sql_line(
     mut v: ui.View<sql_workbench.model.Msg>,
     p: GuiPalette,
     ix: u64,
     line: sql_workbench.model.HighlightedLine,
+    show_cursor: bool,
+    cursor_col: u64,
 ) {
-    let num_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.muted) })
+    let row_bg = if show_cursor { p.active_line_bg } else { ui.Color.clear() }
+    let num_st = v.style(ui.Style {
+        font: font_mono(11.5)
+        color: .Some(if show_cursor { p.accent } else { p.muted })
+    })
+    let caret_st = v.style(ui.Style { bg: .Some(p.accent), radius: 1.0 })
+
     v.row_ix(ix, ui.Box {
         w: .Fill
         h: .Hug
         gap: 10.0
         align: .Center
-        style: v.style(ui.Style { pad: ui.Insets.xy(6.0, 1.5), clip_children: true })
+        style: v.style(ui.Style { bg: .Some(row_bg), pad: ui.Insets.xy(8.0, 1.5), clip_children: true })
     }) { mut v =>
         v.text_box("ln", pad_line_no(line.line_no), .Fixed { pt: 30.0 }, .Hug, num_st)
         if line.spans.len() == 0 {
             let txt_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
-            v.text("raw", line.text, txt_st)
+            if show_cursor {
+                let cpos = if cursor_col > line.text.len() { line.text.len() } else { line.text.floor_char_boundary(cursor_col) }
+                let left: view str = line.text[0..cpos]
+                let right: view str = line.text[cpos..line.text.len()]
+                v.row("raw_c", ui.Box { w: .Fixed { pt: 1400.0 }, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
+                    if cpos > 0 { v.text("rl", left.to_owned(), txt_st) }
+                    v.rect("caret", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 15.0 }, style: caret_st })
+                    if cpos < line.text.len() { v.text("rr", right.to_owned(), txt_st) }
+                }
+            } else {
+                v.text("raw", line.text, txt_st)
+            }
         } else {
             v.row("spans", ui.Box { w: .Fixed { pt: 1400.0 }, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
                 let pos: u64 = 0
                 let len = line.text.len()
+                let cpos = if cursor_col > len { len } else { line.text.floor_char_boundary(cursor_col) }
+                let caret_drawn = false
                 let si: u64 = 0
                 for sp in line.spans {
                     if sp.start > pos && sp.start <= len {
-                        let gap: view str = line.text[pos..sp.start]
                         let gst = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
-                        v.text("g_$si", gap.to_owned(), gst)
+                        if show_cursor && !caret_drawn && cpos >= pos && cpos <= sp.start {
+                            let l: view str = line.text[pos..cpos]
+                            let r: view str = line.text[cpos..sp.start]
+                            if cpos > pos { v.text("gl_$si", l.to_owned(), gst) }
+                            v.rect("caret", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 15.0 }, style: caret_st })
+                            if cpos < sp.start { v.text("gr_$si", r.to_owned(), gst) }
+                            caret_drawn = true
+                        } else {
+                            let gap: view str = line.text[pos..sp.start]
+                            v.text("g_$si", gap.to_owned(), gst)
+                        }
                         si += 1
                     }
                     if sp.end > sp.start && sp.end <= len {
-                        let tok: view str = line.text[sp.start..sp.end]
                         let tst = v.style(ui.Style {
                             font: if sp.tone is .Keyword { font_semibold(12.0) } else { font_mono(12.0) }
                             color: .Some(tone_color(p, sp.tone))
                         })
-                        v.text("t_$si", tok.to_owned(), tst)
+                        if show_cursor && !caret_drawn && cpos >= sp.start && cpos <= sp.end {
+                            let l: view str = line.text[sp.start..cpos]
+                            let r: view str = line.text[cpos..sp.end]
+                            if cpos > sp.start { v.text("tl_$si", l.to_owned(), tst) }
+                            v.rect("caret", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 15.0 }, style: caret_st })
+                            if cpos < sp.end { v.text("tr_$si", r.to_owned(), tst) }
+                            caret_drawn = true
+                        } else {
+                            let tok: view str = line.text[sp.start..sp.end]
+                            v.text("t_$si", tok.to_owned(), tst)
+                        }
                         si += 1
                         pos = sp.end
                     }
                 }
                 if pos < len {
-                    let tail: view str = line.text[pos..len]
                     let tst = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
-                    v.text("tail", tail.to_owned(), tst)
+                    if show_cursor && !caret_drawn && cpos >= pos && cpos <= len {
+                        let l: view str = line.text[pos..cpos]
+                        let r: view str = line.text[cpos..len]
+                        if cpos > pos { v.text("tail_l", l.to_owned(), tst) }
+                        v.rect("caret", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 15.0 }, style: caret_st })
+                        if cpos < len { v.text("tail_r", r.to_owned(), tst) }
+                        caret_drawn = true
+                    } else {
+                        let tail: view str = line.text[pos..len]
+                        v.text("tail", tail.to_owned(), tst)
+                    }
+                }
+                if show_cursor && !caret_drawn {
+                    v.rect("caret", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 15.0 }, style: caret_st })
                 }
             }
         }
     }
 }
 
-/// Renders the shared Tables + Presets sidebar for Query & Grid tab.
+/// Edge-to-edge native TablePlus Object Navigator sidebar (Tables + Saved Queries).
 priv fn draw_query_sidebar(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s: sql_workbench.model.AppState) {
     let w_pt = sidebar_width_pt(v, s.sidebar_pct)
-    let tbl_card = glass_card_style(mut v, p, s.sidebar_section is .Tables)
-    let pre_card = glass_card_style(mut v, p, s.sidebar_section is .Presets)
-    let hdr_st = v.style(ui.Style { font: font_semibold(12.5), color: .Some(p.text) })
-    let name_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
-    let pre_st = v.style(ui.Style { font: font_medium(12.0), color: .Some(p.text) })
-    let cnt_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.muted) })
+    let side_st = v.style(ui.Style { bg: .Some(p.sidebar_bg) })
+    let sec_hdr_st = v.style(ui.Style {
+        bg: .Some(p.header_bg)
+        pad: ui.Insets.xy(10.0, 6.0)
+    })
+    let sec_lbl = v.style(ui.Style { font: font_bold(10.0), color: .Some(p.muted) })
+    let name_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) })
+    let pre_st = v.style(ui.Style { font: font_medium(11.5), color: .Some(p.text) })
+    let cnt_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+    let rule_st = v.style(ui.Style { bg: .Some(p.divider) })
 
-    v.col("query_sidebar", ui.Box { w: .Fixed { pt: w_pt }, h: .Fill, gap: 10.0 }) { mut v =>
-        // Tables & Views card.
-        v.col("tables_card", ui.Box { w: .Fill, h: .Fixed { pt: 256.0 }, gap: 7.0, style: tbl_card }) { mut v =>
-            v.row("thdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-                v.row("tl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    sf_icon(mut v, "tic", "cylinder.split.1x2.fill", 14.0, p.accent)
-                    v.text("tt", "Tables & Views", hdr_st)
-                }
-                ui.kit.badge(mut v, "tcnt", "${s.snapshot.tables.len()}", .Accent, p.kit_theme)
+    v.col("query_sidebar", ui.Box { w: .Fixed { pt: w_pt }, h: .Fill, style: side_st }) { mut v =>
+        // Section 1: Tables & Views.
+        v.row("thdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: sec_hdr_st }) { mut v =>
+            v.row("tl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                sf_icon(mut v, "tic", "cylinder.split.1x2.fill", 12.0, p.accent)
+                v.text("tt", "TABLES & VIEWS", sec_lbl)
             }
-            ui.kit.divider_h(mut v, "tdiv", p.kit_theme)
-            v.scroll("tscroll", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
-                for i in 0..s.snapshot.tables.len() {
-                    let tbl = s.snapshot.tables[i]
-                    let sel = i == s.table_sel
-                    let r_st = list_row_style(mut v, p, sel)
-                    let ic = if tbl.kind == "view" { "eye.fill" } else { "tablecells.fill" }
-                    let ic_col = if tbl.kind == "view" { p.cyan } else { p.accent }
-                    v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: r_st }) { mut v =>
-                        v.on_click(.SelectTable { idx: i })
-                        v.row("nm_g", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
-                            sf_icon(mut v, "ic", ic, 12.5, ic_col)
-                            v.text("nm", truncate_str(tbl.name, 22), name_st)
-                        }
-                        v.text("rc", "${tbl.row_count}", cnt_st)
+            v.text("tcnt", "${s.snapshot.tables.len()}", cnt_st)
+        }
+        v.rect("t_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+        v.scroll("tscroll", ui.Box { w: .Fill, h: .Fixed { pt: 224.0 }, gap: 2.0, pad: ui.Insets.all(6.0) }) { mut v =>
+            for i in 0..s.snapshot.tables.len() {
+                let tbl = s.snapshot.tables[i]
+                let sel = i == s.table_sel
+                let r_st = list_row_style(mut v, p, sel)
+                let ic = if tbl.kind == "view" { "eye.fill" } else { "tablecells.fill" }
+                let ic_col = if tbl.kind == "view" { p.cyan } else { p.accent }
+                v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: r_st }) { mut v =>
+                    v.on_click(.SelectTable { idx: i })
+                    v.row("nm_g", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "ic", ic, 12.0, ic_col)
+                        v.text("nm", truncate_str(tbl.name, 22), name_st)
                     }
+                    v.text("rc", "${tbl.row_count}", cnt_st)
                 }
             }
         }
 
-        // Saved SQL Presets card.
-        v.col("presets_card", ui.Box { w: .Fill, h: .Fill, gap: 7.0, style: pre_card }) { mut v =>
-            v.row("phdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-                v.row("pl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    sf_icon(mut v, "pic", "sparkles.rectangle.stack.fill", 14.0, p.amber)
-                    v.text("pt", "SQL Presets", hdr_st)
-                }
-                ui.kit.badge(mut v, "pcnt", "${s.presets.len()}", .Neutral, p.kit_theme)
+        v.rect("mid_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+
+        // Section 2: Saved SQL Queries.
+        v.row("phdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: sec_hdr_st }) { mut v =>
+            v.row("pl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                sf_icon(mut v, "pic", "doc.text.magnifyingglass", 12.0, p.amber)
+                v.text("pt", "SAVED SQL QUERIES", sec_lbl)
             }
-            ui.kit.divider_h(mut v, "pdiv", p.kit_theme)
-            v.scroll("pscroll", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
-                for i in 0..s.presets.len() {
-                    let pr = s.presets[i]
-                    let sel = i == s.preset_sel
-                    let r_st = list_row_style(mut v, p, sel)
-                    let tone: ui.kit.BadgeTone = if pr.category == "Finance" {
-                        .Ok
-                    } else if pr.category == "Ops" {
-                        .Warn
-                    } else {
-                        .Accent
-                    }
-                    v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: r_st }) { mut v =>
-                        v.on_click(.SelectPreset { idx: i })
-                        v.text_box("pn", truncate_str(pr.name, 22), .Fill, .Hug, pre_st)
-                        ui.kit.badge(mut v, "pc", pr.category, tone, p.kit_theme)
-                    }
+            v.text("pcnt", "${s.presets.len()}", cnt_st)
+        }
+        v.rect("p_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+        v.scroll("pscroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets.all(6.0) }) { mut v =>
+            for i in 0..s.presets.len() {
+                let pr = s.presets[i]
+                let sel = i == s.preset_sel
+                let r_st = list_row_style(mut v, p, sel)
+                let cat_col = if pr.category == "Finance" { p.emerald } else if pr.category == "Ops" { p.amber } else { p.accent }
+                v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: r_st }) { mut v =>
+                    v.on_click(.SelectPreset { idx: i })
+                    v.text_box("pn", truncate_str(pr.name, 21), .Fill, .Hug, pre_st)
+                    v.text("pc", pr.category, v.style(ui.Style { font: font_mono(9.5), color: .Some(cat_col) }))
                 }
             }
         }
@@ -588,7 +574,7 @@ priv fn col_width_pt(col_name: str, col_type: str) -> f32 {
         return 96.0
     }
     if col_name == "month" || col_name == "sku" || col_name == "region" || col_name == "tier" || col_name == "status" {
-        return 102.0
+        return 104.0
     }
     if col_type == "DEC" {
         return 118.0
@@ -596,193 +582,207 @@ priv fn col_width_pt(col_name: str, col_type: str) -> f32 {
     if col_name == "customer" || col_name == "name" || col_name == "company" {
         return 154.0
     }
-    118.0
+    120.0
 }
 
-/// Tab 1: SQL Query Editor (syntax-highlighted) + Result Data Grid with exact `pkg/decimal` badge.
+/// Tab 1: Edge-to-edge TablePlus Data-IDE — Live Multiline SQL Editor (`on_input`) + Spreadsheet Grid + Scrollbar.
 priv fn draw_query_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s: sql_workbench.model.AppState) {
     let ed_h = editor_height_pt(v, s.editor_pct)
-    let ed_card = glass_card_style(mut v, p, true)
-    let grid_card = glass_card_style(mut v, p, false)
-    let hdr_st = v.style(ui.Style { font: font_semibold(13.0), color: .Some(p.text) })
-    let muted_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
+    let hdr_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.text) })
+    let muted_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
     let err_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.rose) })
-    let dec_lbl_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.emerald) })
+    let rule_st = v.style(ui.Style { bg: .Some(p.divider) })
+    let pane_hdr_st = v.style(ui.Style {
+        bg: .Some(p.header_bg)
+        pad: ui.Insets.xy(12.0, 6.0)
+    })
+    let (cur_line, cur_col) = sql_workbench.state.cursor_line_col(s.query_sql, s.sql_cursor)
 
-    v.row("query_tab", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+    v.row("query_tab", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         draw_query_sidebar(mut v, p, s)
         draw_v_splitter(mut v, p, "q_v_split", s)
 
-        v.col("query_right", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
-            // Top SQL Editor Card.
-            v.col("sql_editor_card", ui.Box { w: .Fill, h: .Fixed { pt: ed_h }, gap: 8.0, style: ed_card }) { mut v =>
-                v.row("ed_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+        v.col("query_right", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // TOP PANE: REAL INTERACTIVE MULTILINE SYNTAX-HIGHLIGHTED SQL EDITOR.
+            v.col("sql_editor_pane", ui.Box { w: .Fill, h: .Fixed { pt: ed_h }, style: v.style(ui.Style { bg: .Some(p.editor_bg) }) }) { mut v =>
+                v.row("ed_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0, style: pane_hdr_st }) { mut v =>
                     v.row("ed_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        sf_icon(mut v, "ed_ic", "chevron.left.forwardslash.chevron.right", 14.0, p.accent)
-                        v.text("ed_title", "SQL Query Editor", hdr_st)
-                        if s.result.plan_label != "" && s.result.error == "" {
-                            ui.kit.badge(mut v, "plan_b", "${s.result.plan_label} · ${s.result.elapsed_us} µs", .Accent, p.kit_theme)
+                        sf_icon(mut v, "ed_ic", "terminal.fill", 12.5, p.accent)
+                        v.text("ed_title", "SQL Query", hdr_st)
+                        let focus_lbl = if s.sql_editor_focused { "EDITING · Ln ${cur_line + 1}, Col ${cur_col + 1}" } else { "Click SQL to edit · ⌘↵ Run" }
+                        let focus_col = if s.sql_editor_focused { p.emerald } else { p.muted }
+                        let focus_bg = if s.sql_editor_focused { p.emerald_bg } else { p.canvas }
+                        v.row("ed_mode", ui.Box { w: .Hug, h: .Hug, style: ide_pill_style(mut v, focus_bg, focus_col.with_alpha(0.55)) }) { mut v =>
+                            v.text("mt", focus_lbl, v.style(ui.Style { font: font_mono(10.0), color: .Some(focus_col) }))
                         }
                     }
-                    v.row("ed_r", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        if s.result.decimal_sum_label != "" {
-                            let dec_pill = glass_pill_style(mut v, p.emerald_bg, p.emerald.with_alpha(0.55), 0.25)
-                            v.row("dec_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: dec_pill }) { mut v =>
-                                sf_icon(mut v, "d_ic", "sum", 11.5, p.emerald)
-                                v.text("d_txt", "Exact ${s.result.decimal_col_name}: ${s.result.decimal_sum_label}", dec_lbl_st)
-                            }
+                    v.row("ed_r", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        let clr_st = ide_pill_style(mut v, p.canvas, p.divider_strong)
+                        v.row("clr_btn", ui.Box { w: .Hug, h: .Hug, style: clr_st }) { mut v =>
+                            v.on_click(.SetQuerySql { sql: "" })
+                            v.text("ct", "Clear", muted_st)
                         }
-                        glass_action_button(mut v, p, "run_sql_btn", "play.fill", "Run SQL", p.accent, p.accent_alt, p.border_glow, .RunActiveQuery)
+                        ide_primary_button(mut v, p, "run_sql_btn", "play.fill", "Run SQL (⌘↵)", .RunActiveQuery)
                     }
                 }
+                v.rect("ed_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
 
-                // Syntax-highlighted SQL view.
-                let code_tray = v.style(ui.Style {
-                    bg: .Some(p.input_bg)
-                    border_w: 1.0
-                    border: .Some(p.border)
-                    radius: 10.0
-                    corners: .Squircle
-                    pad: ui.Insets.xy(8.0, 6.0)
+                // Live interactive multiline code surface capturing pointer focus + keyboard/IME text.
+                let surface_st = v.style(ui.Style {
+                    bg: .Some(p.editor_bg)
+                    border_w: if s.sql_editor_focused { 1.5 } else { 0.0 }
+                    border: .Some(if s.sql_editor_focused { p.accent.with_alpha(0.75) } else { ui.Color.clear() })
+                    pad: ui.Insets.xy(4.0, 6.0)
                     clip_children: true
                 })
-                v.scroll("sql_view", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: code_tray }) { mut v =>
-                    for i in 0..s.sql_lines.len() {
-                        draw_sql_line(mut v, p, i, s.sql_lines[i])
+                v.col("sql_code_surface", ui.Box { w: .Fill, h: .Fill, style: surface_st }) { mut v =>
+                    v.scroll("sql_view", ui.Box { w: .Fill, h: .Fill, gap: 1.0 }) { mut v =>
+                        if s.sql_lines.len() == 0 {
+                            let placeholder_line = sql_workbench.model.HighlightedLine { line_no: 1, text: "" }
+                            draw_sql_line(mut v, p, 0, placeholder_line, s.sql_editor_focused, 0)
+                        } else {
+                            for i in 0..s.sql_lines.len() {
+                                let is_cur_line = s.sql_editor_focused && i == cur_line
+                                draw_sql_line(mut v, p, i, s.sql_lines[i], is_cur_line, cur_col)
+                            }
+                        }
                     }
                 }
-
-                // Single-line quick SQL edit bar so user can edit/paste SQL live.
-                let field_st = v.style(ui.Style {
-                    bg: .Some(p.input_bg)
-                    border_w: 1.0
-                    border: .Some(p.border)
-                    radius: 8.0
-                    corners: .Squircle
-                    color: .Some(p.text)
-                    font: font_mono(11.5)
-                    pad: ui.Insets.xy(10.0, 5.0)
-                })
-                v.field("sql_quick_input", "Edit SQL query and press Run SQL...", s.query_sql, ui.FieldSpec { style: field_st }, { move sql => .SetQuerySql { sql: move sql } })
+                v.on_input { move ev =>
+                    match ev.kind {
+                        .Down { .. } => .Send(.FocusSqlEditor)
+                        .Focus => .Send(.FocusSqlEditor)
+                        .Blur => .Send(.BlurSqlEditor)
+                        .Text { text } => .Send(.SqlInsert { text: move text })
+                        .Key { key, .. } => match key {
+                            .Enter => if ev.mods.cmd { .Send(.RunActiveQuery) } else { .Send(.SqlInsert { text: "\n" }) }
+                            .Space => .Send(.SqlInsert { text: " " })
+                            .Tab => .Send(.SqlInsert { text: "  " })
+                            .Backspace => .Send(.SqlBackspace)
+                            .Delete => .Send(.SqlDelete)
+                            .Left => .Send(.SqlMoveCursor { delta: -1 })
+                            .Right => .Send(.SqlMoveCursor { delta: 1 })
+                            .Up => .Send(.SqlMoveLine { delta: -1 })
+                            .Down => .Send(.SqlMoveLine { delta: 1 })
+                            .Home => .Send(.SqlLineHome)
+                            .End => .Send(.SqlLineEnd)
+                            .Escape => .Send(.BlurSqlEditor)
+                            _ => .Pass
+                        }
+                        _ => .Pass
+                    }
+                }
             }
 
             draw_h_splitter(mut v, p, "q_h_split", s)
 
-            // Bottom Result Data Grid Card.
-            v.col("result_grid_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: grid_card }) { mut v =>
-                v.row("gr_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+            // BOTTOM PANE: CRISP TABLEPLUS SPREADSHEET RESULT DATA GRID + PROPORTIONAL SCROLLBAR.
+            v.col("result_grid_pane", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(p.grid_bg) }) }) { mut v =>
+                v.row("gr_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0, style: pane_hdr_st }) { mut v =>
                     v.row("gr_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        sf_icon(mut v, "gr_ic", "tablecells", 14.0, p.accent)
-                        v.text("gr_t", "Result Grid", hdr_st)
-                        ui.kit.badge(mut v, "gr_rows", "${s.result.total_rows} rows · ${s.result.columns.len()} cols", .Neutral, p.kit_theme)
-                        if s.result.decimal_avg_label != "" {
-                            ui.kit.badge(mut v, "gr_avg", "avg ${s.result.decimal_avg_label}", .Ok, p.kit_theme)
-                        }
+                        sf_icon(mut v, "gr_ic", "tablecells", 12.5, p.accent)
+                        v.text("gr_t", "Results", hdr_st)
+                        v.text("gr_meta", "${s.result.total_rows} rows · ${s.result.columns.len()} cols · ${s.result.elapsed_us} µs (${s.result.plan_label})", muted_st)
                     }
                     v.row("gr_r", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                        ui.kit.button(mut v, "exp_tab_btn", "CSV Export →", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .SelectTab { tab: .Export })
-                        ui.kit.button(mut v, "ch_tab_btn", "Charts →", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .SelectTab { tab: .Charts })
+                        if s.result.decimal_sum_label != "" {
+                            v.row("dec_pill", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: ide_pill_style(mut v, p.emerald_bg, p.emerald.with_alpha(0.55)) }) { mut v =>
+                                v.text("d_txt", "Σ ${s.result.decimal_col_name}: ${s.result.decimal_sum_label}", v.style(ui.Style { font: font_semibold(10.5), color: .Some(p.emerald) }))
+                            }
+                        }
+                        let btn_st = ide_pill_style(mut v, p.canvas, p.divider_strong)
+                        v.row("exp_btn", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                            v.on_click(.SelectTab { tab: .Export })
+                            v.text("et", "Export CSV →", muted_st)
+                        }
                     }
                 }
+                v.rect("gr_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
 
                 if s.result.error != "" {
-                    v.text("q_err", "SQLite error: ${s.result.error}", err_st)
+                    v.col("err_pad", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0) }) { mut v =>
+                        v.text("q_err", "SQLite error: ${s.result.error}", err_st)
+                    }
                 } else if s.result.columns.len() == 0 {
-                    v.text("q_empty", "Run a query or click a table on the left to inspect rows.", muted_st)
+                    v.col("emp_pad", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0) }) { mut v =>
+                        v.text("q_empty", "Run a query or select a table on the left to inspect rows.", muted_st)
+                    }
                 } else {
                     let ncols = s.result.columns.len()
                     let col_start = if s.col_offset < ncols { s.col_offset } else { 0 }
                     let max_cols: u64 = 8
                     let col_end = if col_start + max_cols < ncols { col_start + max_cols } else { ncols }
 
-                    // Sticky Column Header Strip.
+                    // Flat Spreadsheet Column Header Row with vertical column separators.
                     let th_bar_st = v.style(ui.Style {
-                        bg: .Some(p.tray_bg)
-                        border_w: 1.0
-                        border: .Some(p.border)
-                        radius: 8.0
-                        corners: .Squircle
-                        pad: ui.Insets.xy(10.0, 6.0)
+                        bg: .Some(p.header_bg)
+                        pad: ui.Insets.xy(10.0, 5.0)
                     })
-                    let th_txt_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.text) })
-                    let th_type_st = v.style(ui.Style { font: font_mono(9.5), color: .Some(p.accent) })
-                    let idx_hdr_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.muted) })
+                    let th_txt_st = v.style(ui.Style { font: font_semibold(11.0), color: .Some(p.text) })
+                    let th_type_st = v.style(ui.Style { font: font_mono(9.0), color: .Some(p.accent) })
+                    let idx_hdr_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+                    let vsep_st = v.style(ui.Style { bg: .Some(p.divider) })
 
-                    v.row("grid_th", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: th_bar_st }) { mut v =>
-                        v.text_box("th_idx", "#", .Fixed { pt: 32.0 }, .Hug, idx_hdr_st)
+                    v.row("grid_th", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: th_bar_st }) { mut v =>
+                        v.text_box("th_idx", "#", .Fixed { pt: 30.0 }, .Hug, idx_hdr_st)
                         for ci in col_start..col_end {
                             let cname = s.result.columns[ci]
                             let ctype = if ci < s.result.col_types.len() { s.result.col_types[ci] } else { "" }
                             let cw = col_width_pt(cname, ctype)
+                            v.rect("vs_$ci", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 14.0 }, style: vsep_st })
                             v.row("th_$ci", ui.Box { w: .Fixed { pt: cw }, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
                                 v.text("cn", truncate_str(cname, 13), th_txt_st)
                                 v.text("ct", ctype, th_type_st)
                             }
                         }
                     }
+                    v.rect("th_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
 
-                    // Windowed Data Rows.
-                    v.scroll("grid_rows", ui.Box {
-                        w: .Fill
-                        h: .Fill
-                        gap: 2.0
-                        style: v.style(ui.Style { overscroll: .Stretch })
-                    }) { mut v =>
-                        let (r_start, r_end) = window_bounds(s.result.rows.len(), s.row_sel, 36)
-                        for ri in r_start..r_end {
-                            let is_sel = ri == s.row_sel
-                            let row_st = if is_sel {
-                                v.style(ui.Style {
-                                    gradient: .Some(ui.Gradient {
-                                        from: p.selected_from
-                                        to: p.selected_to
-                                        vertical: false
-                                        rim_alpha: 0.24
-                                    })
-                                    border_w: 1.0
-                                    border: .Some(p.border_glow)
-                                    radius: 7.0
-                                    corners: .Squircle
-                                    pad: ui.Insets.xy(10.0, 4.5)
-                                })
-                            } else {
-                                v.style(ui.Style {
-                                    bg: .Some(if ri % 2 == 1 { p.zebra_bg } else { ui.Color.clear() })
+                    // Windowed Data Rows + Proportional Vertical Scrollbar.
+                    v.row("grid_scroll_row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        v.scroll("grid_rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            let (r_start, r_end) = window_bounds(s.result.rows.len(), s.row_sel, 36)
+                            for ri in r_start..r_end {
+                                let is_sel = ri == s.row_sel
+                                let row_st = v.style(ui.Style {
+                                    bg: .Some(if is_sel { p.selected_bg } else if ri % 2 == 1 { p.zebra_bg } else { p.grid_bg })
                                     hover_bg: .Some(p.hover)
-                                    radius: 7.0
                                     pad: ui.Insets.xy(10.0, 4.5)
                                 })
-                            }
-                            let rn_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.muted) })
-                            v.row_ix(ri, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: row_st }) { mut v =>
-                                v.text_box("rn", "${ri + 1}", .Fixed { pt: 32.0 }, .Hug, rn_st)
-                                let row = s.result.rows[ri]
-                                for ci in col_start..col_end {
-                                    let cname = s.result.columns[ci]
-                                    let ctype = if ci < s.result.col_types.len() { s.result.col_types[ci] } else { "" }
-                                    let cw = col_width_pt(cname, ctype)
-                                    let cell = if ci < row.len() { row[ci].clone() } else { sql_workbench.model.GridCell { kind: .Null, text: "NULL" } }
-                                    let col_ink = match cell.kind {
-                                        .Decimal => p.emerald
-                                        .Int | .Real => p.orange
-                                        .Null => p.muted
-                                        .Blob => p.violet
-                                        .Text => p.text
+                                let rn_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(if is_sel { p.accent } else { p.muted }) })
+                                v.row_ix(ri, ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: row_st }) { mut v =>
+                                    v.on_click(.SelectRow { idx: ri })
+                                    v.text_box("rn", "${ri + 1}", .Fixed { pt: 30.0 }, .Hug, rn_st)
+                                    let row = s.result.rows[ri]
+                                    for ci in col_start..col_end {
+                                        let cname = s.result.columns[ci]
+                                        let ctype = if ci < s.result.col_types.len() { s.result.col_types[ci] } else { "" }
+                                        let cw = col_width_pt(cname, ctype)
+                                        let cell = if ci < row.len() { row[ci].clone() } else { sql_workbench.model.GridCell { kind: .Null, text: "NULL" } }
+                                        let col_ink = match cell.kind {
+                                            .Decimal => p.emerald
+                                            .Int | .Real => p.orange
+                                            .Null => p.muted
+                                            .Blob => p.violet
+                                            .Text => p.text
+                                        }
+                                        let cst = v.style(ui.Style {
+                                            font: if cell.kind is .Decimal { font_semibold(11.5) } else { font_mono(11.5) }
+                                            color: .Some(col_ink)
+                                        })
+                                        let max_ch: u64 = if cw >= 145.0 { 20 } else if cw >= 110.0 { 15 } else { 11 }
+                                        let disp = if cell.kind is .Decimal {
+                                            "$$${cell.text}"
+                                        } else {
+                                            truncate_str(cell.text, max_ch)
+                                        }
+                                        v.rect("cs_$ci", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 13.0 }, style: vsep_st })
+                                        v.text_box("c_$ci", disp, .Fixed { pt: cw }, .Hug, cst)
                                     }
-                                    let cst = v.style(ui.Style {
-                                        font: if cell.kind is .Decimal { font_semibold(11.5) } else { font_mono(11.5) }
-                                        color: .Some(col_ink)
-                                    })
-                                    let max_ch: u64 = if cw >= 145.0 { 20 } else if cw >= 110.0 { 15 } else { 11 }
-                                    let disp = if cell.kind is .Decimal {
-                                        "$$${cell.text}"
-                                    } else {
-                                        truncate_str(cell.text, max_ch)
-                                    }
-                                    v.text_box("c_$ci", disp, .Fixed { pt: cw }, .Hug, cst)
                                 }
                             }
                         }
+                        draw_gui_scrollbar(mut v, p, "grid_sb", s.result.rows.len(), 18u64, s.row_sel, 420.0)
                     }
                 }
             }
@@ -793,24 +793,24 @@ priv fn draw_query_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s
 /// Tab 2: Schema Inspector + DDL Highlighter + Parquet Metadata Summary.
 priv fn draw_schema_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s: sql_workbench.model.AppState) {
     let w_pt = sidebar_width_pt(v, s.sidebar_pct)
-    let left_card = glass_card_style(mut v, p, true)
-    let right_card = glass_card_style(mut v, p, false)
-    let hdr_st = v.style(ui.Style { font: font_semibold(13.0), color: .Some(p.text) })
-    let mono_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
-    let muted_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
+    let left_card = ide_card_style(mut v, p, true)
+    let right_card = ide_card_style(mut v, p, false)
+    let hdr_st = v.style(ui.Style { font: font_semibold(12.5), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) })
+    let muted_st = v.style(ui.Style { font: font_sans(11.5), color: .Some(p.muted) })
 
-    v.row("schema_tab", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
-        v.col("schema_left", ui.Box { w: .Fixed { pt: w_pt }, h: .Fill, gap: 10.0 }) { mut v =>
+    v.row("schema_tab", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0), gap: 6.0 }) { mut v =>
+        v.col("schema_left", ui.Box { w: .Fixed { pt: w_pt }, h: .Fill, gap: 8.0 }) { mut v =>
             v.col("s_tables", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: left_card }) { mut v =>
                 v.row("shdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                     v.row("sl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                        sf_icon(mut v, "sic", "list.bullet.rectangle.portrait.fill", 14.0, p.accent)
+                        sf_icon(mut v, "sic", "list.bullet.rectangle.portrait.fill", 13.5, p.accent)
                         v.text("st", "Database Objects", hdr_st)
                     }
                     ui.kit.badge(mut v, "scnt", "${s.snapshot.tables.len()}", .Accent, p.kit_theme)
                 }
                 ui.kit.divider_h(mut v, "sdiv", p.kit_theme)
-                v.scroll("sscroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                v.scroll("sscroll", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
                     for i in 0..s.snapshot.tables.len() {
                         let tbl = s.snapshot.tables[i]
                         let sel = i == s.table_sel
@@ -827,10 +827,10 @@ priv fn draw_schema_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
             }
 
             // Parquet Inspector Card.
-            v.col("pq_card", ui.Box { w: .Fill, h: .Fixed { pt: 196.0 }, gap: 8.0, style: right_card }) { mut v =>
+            v.col("pq_card", ui.Box { w: .Fill, h: .Fixed { pt: 186.0 }, gap: 8.0, style: right_card }) { mut v =>
                 v.row("pqh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                     v.row("pql", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                        sf_icon(mut v, "pqic", "shippingbox.fill", 14.0, p.cyan)
+                        sf_icon(mut v, "pqic", "shippingbox.fill", 13.5, p.cyan)
                         v.text("pqt", "Parquet Inspector", hdr_st)
                     }
                     ui.kit.button(mut v, "pq_open", "Inspect…", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenParquetModal)
@@ -842,7 +842,7 @@ priv fn draw_schema_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
                     v.text("pq_c", "Writer: ${truncate_str(s.snapshot.parquet.created_by, 30)}", muted_st)
                 } else {
                     v.text("pq_none", "Pure-Blood pkg/parquet engine ready.", muted_st)
-                    v.text("pq_hint", "Pass a .parquet file on CLI or click Inspect… to decode footer metadata & exact column min/max stats.", muted_st)
+                    v.text("pq_hint", "Pass a .parquet file on CLI or click Inspect… to decode footer metadata & column stats.", muted_st)
                 }
             }
         }
@@ -850,7 +850,7 @@ priv fn draw_schema_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
         draw_v_splitter(mut v, p, "schema_v_split", s)
 
         // Right Schema Columns + Syntax-Highlighted DDL.
-        v.col("schema_right", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        v.col("schema_right", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
             v.col("cols_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: right_card }) { mut v =>
                 if s.snapshot.tables.len() == 0 {
                     v.text("no_tbl", "No tables found in database.", muted_st)
@@ -858,21 +858,17 @@ priv fn draw_schema_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
                     let tbl = s.snapshot.tables[s.table_sel]
                     v.row("chdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                         v.row("cl", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                            sf_icon(mut v, "cic", "tablecells.badge.ellipsis", 15.0, p.accent)
+                            sf_icon(mut v, "cic", "tablecells.badge.ellipsis", 14.0, p.accent)
                             v.text("ct", "Schema: ${tbl.name}", hdr_st)
                             ui.kit.badge(mut v, "ck", tbl.kind, .Accent, p.kit_theme)
                             ui.kit.badge(mut v, "cr", "${tbl.row_count} rows", .Ok, p.kit_theme)
                         }
-                        glass_action_button(mut v, p, "preview_tbl_btn", "play.fill", "SELECT * LIMIT 50", p.accent, p.accent_alt, p.border_glow, .QueryTablePreview { table_name: tbl.name.clone() })
+                        ide_primary_button(mut v, p, "preview_tbl_btn", "play.fill", "SELECT * LIMIT 50", .QueryTablePreview { table_name: tbl.name.clone() })
                     }
                     ui.kit.divider_h(mut v, "cdiv", p.kit_theme)
 
-                    let th_st = v.style(ui.Style {
-                        bg: .Some(p.tray_bg)
-                        radius: 8.0
-                        pad: ui.Insets.xy(10.0, 6.0)
-                    })
-                    let th_lbl = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.muted) })
+                    let th_st = v.style(ui.Style { bg: .Some(p.header_bg), radius: 4.0, pad: ui.Insets.xy(10.0, 5.5) })
+                    let th_lbl = v.style(ui.Style { font: font_semibold(11.0), color: .Some(p.muted) })
                     v.row("col_th", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: th_st }) { mut v =>
                         v.text_box("h0", "#", .Fixed { pt: 34.0 }, .Hug, th_lbl)
                         v.text_box("h1", "Column Name", .Fixed { pt: 210.0 }, .Hug, th_lbl)
@@ -880,13 +876,12 @@ priv fn draw_schema_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
                         v.text_box("h3", "Flags & Precision", .Fill, .Hug, th_lbl)
                     }
 
-                    v.scroll("col_list", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
+                    v.scroll("col_list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
                         for ci in 0..tbl.columns.len() {
                             let col = tbl.columns[ci]
                             let r_st = v.style(ui.Style {
                                 bg: .Some(if ci % 2 == 1 { p.zebra_bg } else { ui.Color.clear() })
-                                radius: 7.0
-                                pad: ui.Insets.xy(10.0, 5.5)
+                                pad: ui.Insets.xy(10.0, 5.0)
                             })
                             let type_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.amber) })
                             v.row_ix(ci, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: r_st }) { mut v =>
@@ -908,22 +903,22 @@ priv fn draw_schema_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
             }
 
             // Syntax-highlighted CREATE TABLE DDL card.
-            v.col("ddl_card", ui.Box { w: .Fill, h: .Fixed { pt: 224.0 }, gap: 8.0, style: right_card }) { mut v =>
+            v.col("ddl_card", ui.Box { w: .Fill, h: .Fixed { pt: 214.0 }, gap: 6.0, style: right_card }) { mut v =>
                 v.row("dhdr", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    sf_icon(mut v, "dic", "doc.text.fill", 14.0, p.violet)
+                    sf_icon(mut v, "dic", "doc.text.fill", 13.5, p.violet)
                     v.text("dt", "SQLite DDL Definition (pkg/syntax)", hdr_st)
                 }
                 let code_tray = v.style(ui.Style {
-                    bg: .Some(p.input_bg)
+                    bg: .Some(p.editor_bg)
                     border_w: 1.0
-                    border: .Some(p.border)
-                    radius: 10.0
-                    pad: ui.Insets.xy(8.0, 6.0)
+                    border: .Some(p.divider)
+                    radius: 4.0
+                    pad: ui.Insets.xy(6.0, 6.0)
                     clip_children: true
                 })
                 v.scroll("ddl_scroll", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: code_tray }) { mut v =>
                     for i in 0..s.ddl_lines.len() {
-                        draw_sql_line(mut v, p, i, s.ddl_lines[i])
+                        draw_sql_line(mut v, p, i, s.ddl_lines[i], false, 0)
                     }
                 }
             }
@@ -931,7 +926,7 @@ priv fn draw_schema_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
     }
 }
 
-/// Renders one Liquid-Glass KPI summary card on the Analytics Charts tab.
+/// Renders one flat KPI summary card on the Analytics Charts tab.
 priv fn draw_kpi_card(
     mut v: ui.View<sql_workbench.model.Msg>,
     p: GuiPalette,
@@ -942,15 +937,15 @@ priv fn draw_kpi_card(
     value: str,
     subtitle: str,
 ) {
-    let st = glass_card_style(mut v, p, false)
-    let ttl_st = v.style(ui.Style { font: font_medium(11.5), color: .Some(p.muted) })
-    let val_st = v.style(ui.Style { font: font_bold(20.0), color: .Some(p.text) })
-    let sub_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(icon_col) })
+    let st = ide_card_style(mut v, p, false)
+    let ttl_st = v.style(ui.Style { font: font_medium(11.0), color: .Some(p.muted) })
+    let val_st = v.style(ui.Style { font: font_bold(19.0), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(icon_col) })
 
-    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: st }) { mut v =>
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 5.0, style: st }) { mut v =>
         v.row("kr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
             v.text("kt", title, ttl_st)
-            sf_icon(mut v, "kic", symbol, 15.0, icon_col)
+            sf_icon(mut v, "kic", symbol, 14.0, icon_col)
         }
         v.text("kv", value, val_st)
         v.text("ks", subtitle, sub_st)
@@ -966,7 +961,7 @@ priv fn draw_monthly_revenue_canvas(
     let pts_data = series.points.clone()
     let line_col = p.accent
     let alt_col = p.accent_alt
-    let grid_col = p.border
+    let grid_col = p.divider
     let peak_col = p.emerald
     let node_core = p.text
 
@@ -1072,7 +1067,7 @@ priv fn draw_telemetry_donut(
     let c1 = series_color(p, 1)
     let c2 = series_color(p, 2)
     let c3 = series_color(p, 3)
-    let track = p.border
+    let track = p.divider
 
     v.canvas("telemetry_donut", ui.Size { w: 176.0, h: 176.0 }) { mut c, _ =>
         let ctr = ui.canvas.Pt.new(88.0, 88.0)
@@ -1104,15 +1099,15 @@ priv fn draw_telemetry_donut(
 
 /// Tab 3: GPU Vector Analytics Charts (KPIs + 12-Month Bézier Area Curve + Category Bars + Telemetry Donut).
 priv fn draw_charts_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s: sql_workbench.model.AppState) {
-    let hero_card = glass_card_style(mut v, p, true)
-    let card = glass_card_style(mut v, p, false)
-    let hdr_st = v.style(ui.Style { font: font_semibold(13.5), color: .Some(p.text) })
+    let hero_card = ide_card_style(mut v, p, true)
+    let card = ide_card_style(mut v, p, false)
+    let hdr_st = v.style(ui.Style { font: font_semibold(13.0), color: .Some(p.text) })
     let sub_st = v.style(ui.Style { font: font_sans(11.5), color: .Some(p.muted) })
     let lbl_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) })
     let val_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.emerald) })
     let axis_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
 
-    v.col("charts_tab", ui.Box { w: .Fill, h: .Fill, gap: 11.0 }) { mut v =>
+    v.col("charts_tab", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(10.0) }) { mut v =>
         // Top 4 KPI Liquid-Glass Cards.
         v.row("kpi_row", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
             draw_kpi_card(mut v, p, "kpi_rev", "dollarsign.circle.fill", p.accent, "12-Month Gross Revenue", s.snapshot.monthly_trend.total_label, "Exact pkg/decimal sum")
@@ -1163,7 +1158,7 @@ priv fn draw_charts_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
                     if pt.value > max_cat { max_cat = pt.value }
                 }
                 let track_st = v.style(ui.Style {
-                    bg: .Some(p.tray_bg)
+                    bg: .Some(p.header_bg)
                     corners: .Capsule
                     pad: ui.Insets.all(2.0)
                 })
@@ -1226,21 +1221,20 @@ priv fn draw_charts_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
 
 /// Tab 4: RFC 4180 CSV / TSV Export & Import Studio.
 priv fn draw_export_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s: sql_workbench.model.AppState) {
-    let left_card = glass_card_style(mut v, p, true)
-    let right_card = glass_card_style(mut v, p, false)
-    let hdr_st = v.style(ui.Style { font: font_semibold(13.0), color: .Some(p.text) })
-    let sub_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
+    let left_card = ide_card_style(mut v, p, true)
+    let right_card = ide_card_style(mut v, p, false)
+    let hdr_st = v.style(ui.Style { font: font_semibold(12.5), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_sans(11.5), color: .Some(p.muted) })
     let mono_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) })
     let header_csv_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.accent) })
     let field_st = v.style(ui.Style {
-        bg: .Some(p.input_bg)
+        bg: .Some(p.editor_bg)
         border_w: 1.0
-        border: .Some(p.border_glow)
-        radius: 9.0
-        corners: .Squircle
+        border: .Some(p.divider_strong)
+        radius: 5.0
         color: .Some(p.text)
         font: font_mono(12.0)
-        pad: ui.Insets.xy(10.0, 7.0)
+        pad: ui.Insets.xy(10.0, 6.0)
     })
 
     let delim_idx: u64 = match s.csv_delimiter {
@@ -1248,10 +1242,10 @@ priv fn draw_export_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
         .Tab => 1
     }
 
-    v.row("export_tab", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+    v.row("export_tab", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(10.0) }) { mut v =>
         v.col("exp_left", ui.Box { w: .Fixed { pt: 360.0 }, h: .Fill, gap: 12.0, style: left_card }) { mut v =>
             v.row("ehdr", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                sf_icon(mut v, "eic", "square.and.arrow.up.fill", 15.0, p.accent)
+                sf_icon(mut v, "eic", "square.and.arrow.up.fill", 14.0, p.accent)
                 v.text("et", "CSV / TSV Export & Import", hdr_st)
             }
             ui.kit.divider_h(mut v, "ediv", p.kit_theme)
@@ -1267,7 +1261,7 @@ priv fn draw_export_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
             v.text("el2", "Destination File Path:", sub_st)
             v.field("exp_path_field", "export_query.csv", s.csv_export_path, ui.FieldSpec { style: field_st }, { move path => .SetExportPath { path: move path } })
             v.row("exp_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-                glass_action_button(mut v, p, "write_csv_btn", "arrow.down.doc.fill", "Write Export", p.accent, p.accent_alt, p.border_glow, .ExportCsvNow)
+                ide_primary_button(mut v, p, "write_csv_btn", "arrow.down.doc.fill", "Write Export", .ExportCsvNow)
                 ui.kit.button(mut v, "imp_csv_btn", "Import CSV…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .OpenImportModal)
             }
             ui.kit.divider_h(mut v, "ediv2", p.kit_theme)
@@ -1290,10 +1284,10 @@ priv fn draw_export_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
             }
             ui.kit.divider_h(mut v, "pdiv", p.kit_theme)
             let code_tray = v.style(ui.Style {
-                bg: .Some(p.input_bg)
+                bg: .Some(p.editor_bg)
                 border_w: 1.0
-                border: .Some(p.border)
-                radius: 10.0
+                border: .Some(p.divider)
+                radius: 4.0
                 pad: ui.Insets.xy(10.0, 8.0)
                 clip_children: true
             })
@@ -1318,50 +1312,31 @@ priv fn draw_swatch_card(
     preset: sql_workbench.model.AccentPreset,
     selected: bool,
 ) {
-    let (c1, c2) = accent_pair(preset)
-    let card_st = if selected {
-        v.style(ui.Style {
-            gradient: .Some(ui.Gradient { from: c1.with_alpha(0.28), to: c2.with_alpha(0.22), vertical: false, rim_alpha: 0.35 })
-            border_w: 1.4
-            border: .Some(c1)
-            radius: 12.0
-            corners: .Squircle
-            pad: ui.Insets.xy(12.0, 9.0)
-            animate: true
-        })
-    } else {
-        v.style(ui.Style {
-            bg: .Some(p.glass_pill)
-            hover_bg: .Some(p.hover)
-            border_w: 1.0
-            border: .Some(p.border)
-            radius: 12.0
-            corners: .Squircle
-            pad: ui.Insets.xy(12.0, 9.0)
-            animate: true
-        })
-    }
-    let dot_st = v.style(ui.Style {
-        gradient: .Some(ui.Gradient { from: c1, to: c2, vertical: false })
-        corners: .Circle
-        shadow_blur: 8.0
-        shadow_alpha: 0.45
+    let (c1, _) = accent_pair(preset)
+    let card_st = v.style(ui.Style {
+        bg: .Some(if selected { p.selected_bg } else { p.header_bg })
+        hover_bg: .Some(p.hover)
+        border_w: if selected { 1.4 } else { 1.0 }
+        border: .Some(if selected { c1 } else { p.divider })
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 9.0)
     })
-    let lbl_st = v.style(ui.Style { font: if selected { font_semibold(12.5) } else { font_medium(12.5) }, color: .Some(p.text) })
+    let dot_st = v.style(ui.Style { bg: .Some(c1), corners: .Circle })
+    let lbl_st = v.style(ui.Style { font: if selected { font_semibold(12.0) } else { font_medium(12.0) }, color: .Some(p.text) })
 
     v.row(key, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0, style: card_st }) { mut v =>
         v.on_click(.SetAccent { accent: preset })
         v.row("sw_l", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-            v.rect("dot", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: dot_st })
+            v.rect("dot", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: dot_st })
             v.text("name", preset.label(), lbl_st)
         }
         if selected {
-            sf_icon(mut v, "chk", "checkmark.circle.fill", 15.0, c1)
+            sf_icon(mut v, "chk", "checkmark.circle.fill", 14.0, c1)
         }
     }
 }
 
-/// Frosted Liquid-Glass Modal Overlay (`frost: 0.82` + chromatic prism rim).
+/// Native IDE Modal Overlay.
 priv fn draw_modal_overlay(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s: sql_workbench.model.AppState) {
     if s.modal is .None { return }
     let backdrop_st = v.style(ui.Style {
@@ -1369,47 +1344,29 @@ priv fn draw_modal_overlay(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalett
         blocks_input: true
         bg: .Some(p.backdrop)
         pad: ui.Insets.all(40.0)
-        fade_enter: true
-        animate: true
     })
     let dialog_st = v.style(ui.Style {
         overlay: true
         blocks_input: true
-        frost: 0.82
-        bg: .Some(p.glass_modal)
-        border_w: 1.4
-        border: .Some(p.border_glow)
-        radius: 18.0
-        corners: .Squircle
-        glass: .Surface
-        glass_rim: .Some(ui.GlassRim {
-            width: 1.4
-            glow_spread: 24.0
-            glow: 0.22
-            prism: 0.55
-            sheen: 0.85
-            corner: 0.75
-            wash: 0.06
-        })
-        pad: ui.Insets.all(20.0)
-        shadow_blur: 36.0
-        shadow_dy: 14.0
-        shadow_alpha: if p.is_light { 0.24 } else { 0.55 }
-        fade_enter: true
-        enter_dy: 16.0
-        animate: true
-    })
-    let title_st = v.style(ui.Style { font: font_bold(15.5), color: .Some(p.text) })
-    let sub_st = v.style(ui.Style { font: font_sans(12.5), color: .Some(p.muted) })
-    let field_st = v.style(ui.Style {
-        bg: .Some(p.input_bg)
-        border_w: 1.2
-        border: .Some(p.border_glow)
+        bg: .Some(p.modal_bg)
+        border_w: 1.0
+        border: .Some(p.divider_strong)
         radius: 10.0
-        corners: .Squircle
+        pad: ui.Insets.all(18.0)
+        shadow_blur: 28.0
+        shadow_dy: 12.0
+        shadow_alpha: 0.42
+    })
+    let title_st = v.style(ui.Style { font: font_bold(14.5), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
+    let field_st = v.style(ui.Style {
+        bg: .Some(p.editor_bg)
+        border_w: 1.0
+        border: .Some(p.accent)
+        radius: 6.0
         color: .Some(p.text)
-        font: font_mono(13.0)
-        pad: ui.Insets.xy(12.0, 8.0)
+        font: font_mono(12.5)
+        pad: ui.Insets.xy(10.0, 7.0)
     })
 
     v.col("modal_backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop_st }) { mut v =>
@@ -1479,7 +1436,7 @@ priv fn draw_modal_overlay(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalett
                         draw_swatch_card(mut v, p, "sw_rose", .Rose, s.accent is .Rose)
                     }
                     v.row("th_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
-                        glass_action_button(mut v, p, "th_done", "", "Done (Esc)", p.accent, p.accent_alt, p.border_glow, .CloseModal)
+                        ide_primary_button(mut v, p, "th_done", "", "Done (Esc)", .CloseModal)
                     }
                 }
             }
@@ -1493,7 +1450,7 @@ priv fn draw_modal_overlay(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalett
                     v.field("imp_field", "/path/to/data.csv", s.import_csv_path, ui.FieldSpec { style: field_st }, { move path => .SetImportPath { path: move path } })
                     v.row("ib", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
                         ui.kit.button(mut v, "ic", "Cancel", ui.kit.ButtonStyle { kind: .Secondary }, p.kit_theme, .CloseModal)
-                        glass_action_button(mut v, p, "io", "arrow.down.doc.fill", "Import Table", p.accent, p.accent_alt, p.border_glow, .SubmitImportCsv)
+                        ide_primary_button(mut v, p, "io", "arrow.down.doc.fill", "Import Table", .SubmitImportCsv)
                     }
                 }
             }
@@ -1507,7 +1464,7 @@ priv fn draw_modal_overlay(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalett
                     v.field("pq_field", "/path/to/dataset.parquet", s.parquet_input_path, ui.FieldSpec { style: field_st }, { move path => .SetParquetPath { path: move path } })
                     v.row("pb", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
                         ui.kit.button(mut v, "pc", "Cancel", ui.kit.ButtonStyle { kind: .Secondary }, p.kit_theme, .CloseModal)
-                        glass_action_button(mut v, p, "po", "magnifyingglass", "Decode Metadata", p.accent, p.accent_alt, p.border_glow, .SubmitInspectParquet)
+                        ide_primary_button(mut v, p, "po", "magnifyingglass", "Decode Metadata", .SubmitInspectParquet)
                     }
                 }
             }
@@ -1527,7 +1484,7 @@ priv fn draw_modal_overlay(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalett
                     v.text("h7", "< / > / { / } Resize sidebar / editor split (or drag handles)", mono_st)
                     v.text("h8", "? / Esc       Toggle help / Close modal or toast", mono_st)
                     v.row("h_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
-                        glass_action_button(mut v, p, "h_close", "", "Done", p.accent, p.accent_alt, p.border_glow, .CloseModal)
+                        ide_primary_button(mut v, p, "h_close", "", "Done", .CloseModal)
                     }
                 }
             }
@@ -1545,148 +1502,111 @@ priv fn draw_nav_tab(
     active: bool,
     tab: sql_workbench.model.Tab,
 ) {
-    let tab_st = if active {
-        v.style(ui.Style {
-            gradient: .Some(ui.Gradient {
-                from: p.accent.with_alpha(0.92)
-                to: p.accent_alt.with_alpha(0.86)
-                vertical: false
-                rim_alpha: 0.42
-            })
-            border_w: 1.0
-            border: .Some(p.border_glow)
-            corners: .Capsule
-            glass: .Pill
-            glass_rim: .Some(ui.GlassRim {
-                width: 1.1
-                glow_spread: 14.0
-                glow: 0.22
-                prism: 0.45
-                sheen: 0.80
-                corner: 0.60
-                wash: 0.06
-            })
-            pad: ui.Insets.xy(11.0, 5.5)
-            shadow_blur: 12.0
-            shadow_dy: 3.0
-            shadow_alpha: if p.is_light { 0.16 } else { 0.30 }
-            animate: true
-        })
-    } else {
-        v.style(ui.Style {
-            bg: .Some(ui.Color.clear())
-            hover_bg: .Some(p.hover)
-            pressed_bg: .Some(p.selected_from)
-            corners: .Capsule
-            pad: ui.Insets.xy(11.0, 5.5)
-            animate: true
-        })
-    }
-    let ink = if active { p.on_accent } else { p.muted }
-    let lbl_st = v.style(ui.Style {
-        font: if active { font_semibold(12.0) } else { font_medium(12.0) }
-        color: .Some(ink)
+    let tab_st = v.style(ui.Style {
+        bg: .Some(if active { p.selected_bg } else { ui.Color.clear() })
+        hover_bg: .Some(p.hover)
+        border_w: if active { 1.0 } else { 0.0 }
+        border: .Some(if active { p.accent.with_alpha(0.65) } else { ui.Color.clear() })
+        radius: 5.0
+        pad: ui.Insets.xy(10.0, 4.5)
     })
-    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: tab_st }) { mut v =>
+    let ink = if active { p.accent } else { p.muted }
+    let lbl_st = v.style(ui.Style {
+        font: if active { font_semibold(11.5) } else { font_medium(11.5) }
+        color: .Some(if active { p.text } else { p.muted })
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: tab_st }) { mut v =>
         v.on_click(.SelectTab { tab })
-        sf_icon(mut v, "ic", symbol, 13.0, ink)
+        sf_icon(mut v, "ic", symbol, 12.0, ink)
         v.text("lbl", label, lbl_st)
     }
 }
 
-/// Top-level native Metal GPU GUI declarative view builder.
+/// Top-level native Metal GPU TablePlus-style Data-IDE declarative view builder.
 pub fn draw(s: sql_workbench.model.AppState, mut v: ui.View<sql_workbench.model.Msg>) {
     let p = resolve_palette(s.theme_mode, s.accent)
-    let root_st = v.style(ui.Style {
-        gradient: .Some(ui.Gradient { from: p.bg_top, to: p.bg_bot, vertical: true })
-        pad: ui.Insets { left: 12.0, top: 6.0, right: 12.0, bottom: 12.0 }
+    let root_st = v.style(ui.Style { bg: .Some(p.canvas) })
+    let titlebar_st = v.style(ui.Style {
+        bg: .Some(p.titlebar_bg)
+        pad: ui.Insets { left: 84.0, top: 7.0, right: 12.0, bottom: 7.0 }
     })
-    let bar_st = v.style(ui.Style {
-        bg: .Some(p.glass_bar)
-        border_w: 1.2
-        border: .Some(p.border_glow.with_alpha(0.42))
-        radius: 16.0
-        corners: .Squircle
-        glass: .Surface
-        glass_rim: .Some(ui.GlassRim {
-            width: 1.2
-            glow_spread: 18.0
-            glow: if p.is_light { 0.10 } else { 0.14 }
-            prism: 0.42
-            sheen: 0.72
-            corner: 0.65
-            wash: 0.05
-        })
-        pad: ui.Insets { left: 78.0, top: 8.0, right: 14.0, bottom: 8.0 }
-        shadow_blur: 24.0
-        shadow_dy: 8.0
-        shadow_alpha: if p.is_light { 0.14 } else { 0.36 }
+    let rule_st = v.style(ui.Style { bg: .Some(p.divider_strong) })
+    let brand_st = v.style(ui.Style { font: font_bold(13.0), color: .Some(p.text) })
+    let db_txt_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.emerald) })
+    let status_bar_st = v.style(ui.Style {
+        bg: .Some(p.status_bg)
+        pad: ui.Insets.xy(12.0, 4.0)
     })
-    let brand_st = v.style(ui.Style { font: font_bold(14.0), color: .Some(p.text) })
-    let sub_st = v.style(ui.Style { font: font_medium(11.5), color: .Some(p.muted) })
-    let db_txt_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.emerald) })
+    let st_mono = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) })
+    let st_em = v.style(ui.Style { font: font_semibold(10.0), color: .Some(p.emerald) })
+    let (cur_line, cur_col) = sql_workbench.state.cursor_line_col(s.query_sql, s.sql_cursor)
 
     v.stack("window_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 11.0, style: root_st }) { mut v =>
-            // Hero Liquid-Glass Command Deck.
-            v.row("toolbar", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0, style: bar_st }) { mut v =>
-                v.row("brand_group", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+            // Full-bleed edge-to-edge native macOS unified Data-IDE titlebar (`84pt` left traffic-light inset).
+            v.row("toolbar", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, justify: .SpaceBetween, align: .Center, gap: 8.0, style: titlebar_st }) { mut v =>
+                v.row("brand_group", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                     draw_brand_emblem(mut v, p, s.loading)
-                    v.col("title_col", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
-                        v.text("app", "sql-workbench", brand_st)
-                        v.text("sub", "SQLite · Parquet · CSV · ${s.accent.label()}", sub_st)
-                    }
-                    let db_pill = glass_pill_style(mut v, p.emerald_bg, p.emerald.with_alpha(0.55), 0.28)
+                    v.text("app", "sql-workbench", brand_st)
+                    let db_pill = ide_pill_style(mut v, p.emerald_bg, p.emerald.with_alpha(0.50))
                     v.row("db_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: db_pill }) { mut v =>
-                        sf_icon(mut v, "db_ic", "cylinder.fill", 11.5, p.emerald)
-                        v.text("db_lbl", "${s.snapshot.db_label} · ${s.snapshot.total_rows} rows", db_txt_st)
+                        sf_icon(mut v, "db_ic", "cylinder.fill", 10.5, p.emerald)
+                        v.text("db_lbl", "${s.snapshot.db_label} (${s.snapshot.total_rows} rows)", db_txt_st)
                     }
                 }
 
-                // Liquid-Glass Navigation Tabs.
-                let tabs_tray = v.style(ui.Style {
-                    bg: .Some(p.tray_bg)
-                    border_w: 1.0
-                    border: .Some(p.border)
-                    corners: .Capsule
-                    pad: ui.Insets.all(3.0)
-                })
-                v.row("nav_tabs", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center, style: tabs_tray }) { mut v =>
-                    draw_nav_tab(mut v, p, "t_query", "terminal.fill", "Query & Grid", s.active_tab is .Query, .Query)
+                // Native IDE Segmented Tab Strip.
+                v.row("nav_tabs", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center }) { mut v =>
+                    draw_nav_tab(mut v, p, "t_query", "terminal.fill", "SQL & Grid", s.active_tab is .Query, .Query)
                     draw_nav_tab(mut v, p, "t_schema", "list.bullet.rectangle.fill", "Schema", s.active_tab is .Schema, .Schema)
                     draw_nav_tab(mut v, p, "t_charts", "chart.xyaxis.line", "Analytics", s.active_tab is .Charts, .Charts)
-                    draw_nav_tab(mut v, p, "t_export", "square.and.arrow.up.fill", "CSV Export", s.active_tab is .Export, .Export)
+                    draw_nav_tab(mut v, p, "t_export", "square.and.arrow.up.fill", "Export", s.active_tab is .Export, .Export)
                 }
 
-                // Action cluster + Theme Studio pill.
+                // Right Utility Controls.
                 v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    let jump_st = glass_pill_style(mut v, p.glass_pill, p.border_glow.with_alpha(0.50), 0.30)
-                    let jump_lbl = v.style(ui.Style { font: font_medium(11.5), color: .Some(p.text) })
+                    let jump_st = ide_pill_style(mut v, p.canvas, p.divider_strong)
                     v.row("find_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: jump_st }) { mut v =>
                         v.on_click(.OpenFuzzyModal)
-                        sf_icon(mut v, "find_ic", "magnifyingglass", 12.0, p.accent)
-                        v.text("find_lbl", "⌘P Jump", jump_lbl)
+                        sf_icon(mut v, "find_ic", "magnifyingglass", 11.0, p.accent)
+                        v.text("find_lbl", "⌘P Jump", v.style(ui.Style { font: font_medium(11.0), color: .Some(p.text) }))
                     }
-                    let theme_st = glass_pill_style(mut v, p.accent.with_alpha(0.18), p.border_glow, 0.36)
-                    let dot_st = v.style(ui.Style {
-                        gradient: .Some(ui.Gradient { from: p.accent, to: p.accent_alt, vertical: false })
-                        corners: .Circle
-                    })
-                    v.row("theme_pill", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: theme_st }) { mut v =>
+                    let theme_st = ide_pill_style(mut v, p.canvas, p.accent.with_alpha(0.55))
+                    let dot_st = v.style(ui.Style { bg: .Some(p.accent), corners: .Circle })
+                    v.row("theme_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: theme_st }) { mut v =>
                         v.on_click(.OpenThemeModal)
-                        v.rect("acc_dot", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: dot_st })
-                        sf_icon(mut v, "th_sym", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 12.0, p.accent)
+                        v.rect("acc_dot", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: dot_st })
+                        sf_icon(mut v, "th_sym", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 11.0, p.accent)
                     }
                     ui.kit.button(mut v, "help_btn", "?", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenHelpModal)
                 }
             }
 
-            // Active Tab Body.
+            v.rect("top_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+
+            // Active Tab Body (edge-to-edge workspace).
             match s.active_tab {
                 .Query => draw_query_tab(mut v, p, s)
                 .Schema => draw_schema_tab(mut v, p, s)
                 .Charts => draw_charts_tab(mut v, p, s)
                 .Export => draw_export_tab(mut v, p, s)
+            }
+
+            v.rect("bot_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+
+            // Sticky Full-Bleed IDE Status & Exact Decimal Aggregation Bar.
+            v.row("status_bar", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, justify: .SpaceBetween, align: .Center, style: status_bar_st }) { mut v =>
+                v.row("st_l", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                    v.text("st_db", "SQLite 3 · ${s.snapshot.db_label}", st_mono)
+                    v.text("st_q", "Query #${s.query_count} · ${s.result.total_rows} rows · ${s.result.elapsed_us} µs", st_mono)
+                    if s.result.decimal_sum_label != "" {
+                        v.text("st_dec", "Exact ${s.result.decimal_col_name}: SUM ${s.result.decimal_sum_label} · AVG ${s.result.decimal_avg_label}", st_em)
+                    }
+                }
+                v.row("st_r", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                    v.text("st_cur", "Ln ${cur_line + 1}, Col ${cur_col + 1}", st_mono)
+                    v.text("st_th", "${s.theme_mode.label()} · ${s.accent.label()}", st_mono)
+                }
             }
         }
 
@@ -1702,7 +1622,7 @@ pub fn draw(s: sql_workbench.model.AppState, mut v: ui.View<sql_workbench.model.
                 h: .Fill
                 align: .End
                 justify: .End
-                style: v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.all(22.0) })
+                style: v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: 20.0, top: 20.0, right: 20.0, bottom: 36.0 } })
             }) { mut v =>
                 ui.kit.toast(mut v, "toast_banner", tone, s.toast_text, "Dismiss", p.kit_theme, .Some(.DismissToast))
             }
@@ -1711,13 +1631,13 @@ pub fn draw(s: sql_workbench.model.AppState, mut v: ui.View<sql_workbench.model.
         draw_modal_overlay(mut v, p, s)
     }
 
-    // Shared keyboard shortcuts matching TUI.
+    // Shared keyboard shortcuts (suppressed while typing inside the live multiline SQL editor).
     let no_mod = ui.Mods {}
     let cmd_mod = ui.Mods { cmd: true }
-    v.key(ui.KeyIn.Escape, no_mod, if !(s.modal is .None) { .CloseModal } else { .DismissToast })
+    v.key(ui.KeyIn.Escape, no_mod, if !(s.modal is .None) { .CloseModal } else if s.sql_editor_focused { .BlurSqlEditor } else { .DismissToast })
     v.key(ui.KeyIn.Char { ch: 'p' }, cmd_mod, .OpenFuzzyModal)
     v.key(ui.KeyIn.Enter, cmd_mod, .RunActiveQuery)
-    if s.modal is .None {
+    if s.modal is .None && !s.sql_editor_focused {
         v.key(ui.KeyIn.Char { ch: '1' }, no_mod, .SelectTab { tab: .Query })
         v.key(ui.KeyIn.Char { ch: '2' }, no_mod, .SelectTab { tab: .Schema })
         v.key(ui.KeyIn.Char { ch: '3' }, no_mod, .SelectTab { tab: .Charts })
