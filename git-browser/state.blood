@@ -421,6 +421,10 @@ pub fn reduce(
             s.file_scroll = 0
             push_detail_effect(s, mut effects)
         }
+        .SelectCommitFile { path } => {
+            s.commit_file_filter = move path
+            s.diff_scroll = 0
+        }
         .ScrollDetail { delta } => {
             if s.active_tab is .Files {
                 let max_s = if s.file_preview_lines.len() > 8 { s.file_preview_lines.len() - 8 } else { 0 }
@@ -733,6 +737,7 @@ pub fn reduce(
         .CommitDetailLoaded { title, files, lines, split } => {
             s.diff_title = move title
             s.commit_files = move files
+            s.commit_file_filter = ""
             s.diff_lines = move lines
             s.split_rows = move split
             s.diff_scroll = 0

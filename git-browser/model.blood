@@ -228,6 +228,7 @@ pub struct DiffLine {
     pub old_no: u64 = 0
     pub new_no: u64 = 0
     pub text: str
+    pub file_path: str = ""
     pub spans: Vec<SyntaxSpan> = []
 }
 
@@ -299,6 +300,7 @@ pub struct AppState {
     pub split_rows: Vec<SplitDiffRow> = []
     pub diff_scroll: u64 = 0
     pub commit_files: Vec<CommitFileRow> = []
+    pub commit_file_filter: str = ""
     pub file_preview_path: str = ""
     pub file_preview_lines: Vec<DiffLine> = []
     pub file_scroll: u64 = 0
@@ -342,6 +344,7 @@ pub enum Msg {
     SelectLogItem { idx: u64 }
     SelectBranchItem { idx: u64 }
     SelectFileItem { idx: u64 }
+    SelectCommitFile { path: str }
     ScrollDetail { delta: i64 }
     ToggleDiffMode
     StageSelected

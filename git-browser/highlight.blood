@@ -1,30 +1,103 @@
 namespace git_browser.highlight
 
-/// Infers a `pkg/syntax` language name from a repository file path.
+/// Infers a syntax language name from a repository file path.
 pub fn lang_name_for_path(path: str) -> str {
     if path.ends_with(".blood") { return "blood" }
     if path.ends_with(".rs") { return "rust" }
     if path.ends_with(".swift") { return "swift" }
     if path.ends_with(".kt") || path.ends_with(".kts") { return "kotlin" }
-    if path.ends_with(".js") || path.ends_with(".ts") || path.ends_with(".tsx") || path.ends_with(".jsx") || path.ends_with(".mjs") {
+    if path.ends_with(".tsx") { return "tsx" }
+    if path.ends_with(".jsx") { return "jsx" }
+    if path.ends_with(".js") || path.ends_with(".ts") || path.ends_with(".mjs") || path.ends_with(".cjs") || path.ends_with(".mts") {
         return "ts"
     }
     if path.ends_with(".py") { return "python" }
     if path.ends_with(".sh") || path.ends_with(".zsh") || path.ends_with(".bash") { return "sh" }
-    if path.ends_with(".json") { return "json" }
-    if path.ends_with(".c") || path.ends_with(".h") || path.ends_with(".cc") || path.ends_with(".cpp") || path.ends_with(".hpp") {
+    if path.ends_with(".json") || path.ends_with(".jsonc") { return "json" }
+    if path.ends_with(".c") || path.ends_with(".h") || path.ends_with(".cc") || path.ends_with(".cpp") || path.ends_with(".hpp") || path.ends_with(".m") || path.ends_with(".mm") {
         return "c"
     }
     if path.ends_with(".sql") { return "sql" }
-    if path.ends_with(".toml") || path.ends_with(".yaml") || path.ends_with(".yml") || path.ends_with(".ini") || path.ends_with(".cfg") {
+    if path.ends_with(".toml") || path.ends_with(".yaml") || path.ends_with(".yml") || path.ends_with(".ini") || path.ends_with(".cfg") || path.ends_with(".lock") {
         return "toml"
     }
     if path.ends_with(".diff") || path.ends_with(".patch") { return "diff" }
+    if path.ends_with(".md") || path.ends_with(".markdown") { return "md" }
+    if path.ends_with(".gitignore") || path.ends_with(".gitattributes") || path.ends_with(".env") {
+        return "gitignore"
+    }
+    if path.ends_with(".txt") || path.ends_with(".wgsl") || path.ends_with(".metal") || path.ends_with(".css") || path.ends_with(".html") || path.ends_with(".xml") || path.ends_with(".lua") || path.ends_with(".go") {
+        return "generic"
+    }
     ""
 }
 
+priv fn lex_markdown_line(line: str) -> Vec<git_browser.model.SyntaxSpan> {
+    let n = line.len()
+    if n == 0 { return [] }
+    let trimmed = line.trim()
+    if trimmed.starts_with("#") {
+        return [git_browser.model.SyntaxSpan { start: 0, end: n, tone: .Keyword }]
+    }
+    if trimmed.starts_with(">") {
+        return [git_browser.model.SyntaxSpan { start: 0, end: n, tone: .Comment }]
+    }
+    if trimmed.starts_with("```") {
+        return [git_browser.model.SyntaxSpan { start: 0, end: n, tone: .Type }]
+    }
+    let out: Vec<git_browser.model.SyntaxSpan> = []
+    let i: u64 = 0
+    while i < n {
+        let ch = line.byte(i)
+        if ch == '`' {
+            let j = i + 1
+            while j < n && line.byte(j) != '`' { j += 1 }
+            let end = if j < n { j + 1 } else { n }
+            out.push(git_browser.model.SyntaxSpan { start: i, end, tone: .StringLit })
+            i = end
+        } else if ch == '*' && i + 1 < n && line.byte(i + 1) == '*' {
+            let j = i + 2
+            while j + 1 < n && !(line.byte(j) == '*' && line.byte(j + 1) == '*') { j += 1 }
+            let end = if j + 1 < n { j + 2 } else { n }
+            out.push(git_browser.model.SyntaxSpan { start: i, end, tone: .Function })
+            i = end
+        } else if ch == '[' || ch == '!' {
+            let start = i
+            let j = i + 1
+            while j < n && line.byte(j) != ']' { j += 1 }
+            if j < n && j + 1 < n && line.byte(j + 1) == '(' {
+                let k = j + 2
+                while k < n && line.byte(k) != ')' { k += 1 }
+                let end = if k < n { k + 1 } else { n }
+                out.push(git_browser.model.SyntaxSpan { start, end, tone: .Type })
+                i = end
+            } else {
+                i += 1
+            }
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+priv fn lex_gitignore_line(line: str) -> Vec<git_browser.model.SyntaxSpan> {
+    let n = line.len()
+    if n == 0 { return [] }
+    let trimmed = line.trim()
+    if trimmed.starts_with("#") {
+        return [git_browser.model.SyntaxSpan { start: 0, end: n, tone: .Comment }]
+    }
+    if trimmed.starts_with("!") {
+        return [git_browser.model.SyntaxSpan { start: 0, end: n, tone: .Keyword }]
+    }
+    [git_browser.model.SyntaxSpan { start: 0, end: n, tone: .StringLit }]
+}
+
 /// Converts `syntax.Span`s into `git_browser.model.SyntaxSpan`s.
-priv fn lex_single_line(mut lexer: syntax.Lexer, line: str) -> Vec<git_browser.model.SyntaxSpan> {
+priv fn lex_single_line(mut lexer: syntax.Lexer, lang: str, line: str) -> Vec<git_browser.model.SyntaxSpan> {
+    if lang == "md" { return lex_markdown_line(line) }
+    if lang == "gitignore" { return lex_gitignore_line(line) }
     let raw: Vec<syntax.Span> = []
     syntax.lex_line(mut lexer, line, mut raw)
     let out: Vec<git_browser.model.SyntaxSpan> = []
@@ -64,7 +137,7 @@ pub fn highlight_source_bytes(path: str, data: [u8], max_lines: u64) -> Vec<git_
     let limit = if max_lines > 0 && lines.len() > max_lines { max_lines } else { lines.len() }
     for i in 0..limit {
         let clean = strip_trailing_cr(lines[i])
-        let spans = if lang != "" { lex_single_line(mut lexer, clean) } else { [] }
+        let spans = if lang != "" { lex_single_line(mut lexer, lang, clean) } else { [] }
         out.push(git_browser.model.DiffLine {
             kind: .Context
             old_no: i + 1
@@ -106,7 +179,7 @@ pub fn highlight_untracked_bytes(path: str, data: [u8], max_lines: u64) -> Vec<g
     let limit = if max_lines > 0 && lines.len() > max_lines { max_lines } else { lines.len() }
     for i in 0..limit {
         let clean = strip_trailing_cr(lines[i])
-        let spans = if lang != "" { lex_single_line(mut lexer, clean) } else { [] }
+        let spans = if lang != "" { lex_single_line(mut lexer, lang, clean) } else { [] }
         out.push(git_browser.model.DiffLine {
             kind: .Added
             old_no: 0
@@ -159,7 +232,7 @@ pub fn parse_unified_patch(path: str, patch: [u8], max_lines: u64) -> Vec<git_br
             .Context { old_line, new_line, text, .. } => {
                 let clean = strip_trailing_cr(std.text.from_utf8_lossy(text.slice(patch)))
                 let lexer = syntax.start(lang)
-                let spans = if lang != "" { lex_single_line(mut lexer, clean) } else { [] }
+                let spans = if lang != "" { lex_single_line(mut lexer, lang, clean) } else { [] }
                 out.push(git_browser.model.DiffLine {
                     kind: .Context
                     old_no: old_line
@@ -171,7 +244,7 @@ pub fn parse_unified_patch(path: str, patch: [u8], max_lines: u64) -> Vec<git_br
             .Add { new_line, text, .. } => {
                 let clean = strip_trailing_cr(std.text.from_utf8_lossy(text.slice(patch)))
                 let lexer = syntax.start(lang)
-                let spans = if lang != "" { lex_single_line(mut lexer, clean) } else { [] }
+                let spans = if lang != "" { lex_single_line(mut lexer, lang, clean) } else { [] }
                 out.push(git_browser.model.DiffLine {
                     kind: .Added
                     old_no: 0
@@ -183,7 +256,7 @@ pub fn parse_unified_patch(path: str, patch: [u8], max_lines: u64) -> Vec<git_br
             .Delete { old_line, text, .. } => {
                 let clean = strip_trailing_cr(std.text.from_utf8_lossy(text.slice(patch)))
                 let lexer = syntax.start(lang)
-                let spans = if lang != "" { lex_single_line(mut lexer, clean) } else { [] }
+                let spans = if lang != "" { lex_single_line(mut lexer, lang, clean) } else { [] }
                 out.push(git_browser.model.DiffLine {
                     kind: .Deleted
                     old_no: old_line

@@ -29,6 +29,7 @@ Every experiment, prototype, or app lives in its own top-level directory (for ex
   3. `blood test`
   4. `blood build` (or `blood run`) for executable apps
 - **Verification & visual checks:** When evaluating Blood features, pair unit tests with `pkg/verify` formal model checking, conformance checks, property-based testing, `requires`/`ensures` contracts, and `@budget(max_heap_allocs: 0)` where appropriate. For `pkg/ui` apps, support headless Retina GPU screenshots (`ui.SurfaceMode.Headless` + `Window.screenshot`) so remote visual verification is fast and repeatable.
+- **macOS window chrome (`pkg/ui`):** `ui.SurfaceMode.Headless` does not draw AppKit traffic-light buttons, whereas live macOS `ui.SurfaceMode.Standard` uses a full-size transparent titlebar over the top-left corner (`~x: 12..74pt, y: 10..32pt`). Always open desktop windows with `ui.SurfaceMode.Standard { unified_toolbar: true, ... }` and render a full-bleed top titlebar/toolbar with an `84pt` left traffic-light safe inset so traffic lights sit cleanly centered and empty bar space drags the window.
 - **Pre-alpha notice:** Blood is early pre-alpha with no backward-compatibility guarantees before 1.0, and its cryptography/TLS packages are unaudited (never use them for production security).
 
 ## Git Conventions

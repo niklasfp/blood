@@ -18,3 +18,4 @@ target/
 .env.*
 __pycache__/
 /scratch/
+.worktrees/

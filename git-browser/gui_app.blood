@@ -770,21 +770,68 @@ priv fn draw_split_line(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, ix
     }
 }
 
+priv fn selected_commit_for_detail(s: git_browser.model.AppState) -> Option<git_browser.model.CommitRow> {
+    match s.active_tab {
+        .Log => {
+            if s.snapshot.commits.len() == 0 { return .None }
+            let idx = if s.log_sel < s.snapshot.commits.len() { s.log_sel } else { s.snapshot.commits.len() - 1 }
+            .Some(s.snapshot.commits[idx].clone())
+        }
+        .Branches => {
+            if s.snapshot.branches.len() == 0 { return .None }
+            let bi = if s.branch_sel < s.snapshot.branches.len() { s.branch_sel } else { s.snapshot.branches.len() - 1 }
+            let oid = s.snapshot.branches[bi].oid_hex.clone()
+            for c in s.snapshot.commits {
+                if c.oid_hex == oid { return .Some(c.clone()) }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
 priv fn draw_diff_pane(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, s: git_browser.model.AppState) {
     let card_st = glass_card_style(mut v, p, false)
     let title_st = v.style(ui.Style { font: font_semibold(13.5), color: .Some(p.text) })
-    let muted_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
-    let (adds, dels) = count_diff_stats(s.diff_lines)
+    let muted_st = v.style(ui.Style { font: font_sans(11.5), color: .Some(p.muted) })
+    let mono_dim_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.muted) })
+    let sha_pill_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.amber) })
+    let file_row_txt = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) })
+
+    // Filter commit diff lines if a specific changed file is selected.
+    let active_lines: Vec<git_browser.model.DiffLine> = if s.commit_file_filter != "" && !(s.active_tab is .Status) {
+        let filtered: Vec<git_browser.model.DiffLine> = []
+        for ln in s.diff_lines {
+            if ln.file_path == s.commit_file_filter {
+                filtered.push(ln.clone())
+            }
+        }
+        move filtered
+    } else {
+        s.diff_lines.clone()
+    }
+    let active_split: Vec<git_browser.model.SplitDiffRow> = if s.commit_file_filter != "" && !(s.active_tab is .Status) {
+        git_browser.highlight.build_split_rows(active_lines)
+    } else {
+        s.split_rows.clone()
+    }
+
+    let (adds, dels) = count_diff_stats(active_lines)
     let mode_idx: u64 = match s.diff_mode {
         .Unified => 0
         .Split => 1
     }
 
-    v.col("diff_pane", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: card_st }) { mut v =>
+    v.col("diff_pane", ui.Box { w: .Fill, h: .Fill, gap: 9.0, style: card_st }) { mut v =>
         v.row("diff_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0 }) { mut v =>
-            v.row("diff_title_grp", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.row("diff_title_grp", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                 sf_icon(mut v, "diff_ic", "doc.text.magnifyingglass", 15.0, p.accent)
-                v.text("diff_title", s.diff_title, title_st)
+                let shown_title = if s.commit_file_filter != "" && !(s.active_tab is .Status) {
+                    s.commit_file_filter
+                } else {
+                    s.diff_title
+                }
+                v.text("diff_title", ui.tokens.fit(shown_title, 72, .Right), title_st)
             }
             v.row("diff_tools", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
                 draw_diff_meter(mut v, p, adds, dels)
@@ -798,22 +845,94 @@ priv fn draw_diff_pane(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, s: 
                 })
             }
         }
-        if s.commit_files.len() > 0 && !(s.active_tab is .Status) {
-            v.row("commit_files", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                let lim = if s.commit_files.len() > 7 { 7 } else { s.commit_files.len() }
-                for i in 0..lim {
-                    let cf = s.commit_files[i].clone()
-                    let tone: ui.kit.BadgeTone = if cf.kind_code == "A" {
-                        .Ok
-                    } else if cf.kind_code == "D" {
-                        .Danger
-                    } else {
-                        .Warn
+
+        // Structured Commit Metadata + Branch/Tag Ownership Header (Log & Branches tabs).
+        if !(s.active_tab is .Status) {
+            if selected_commit_for_detail(s) is .Some(cm) {
+                let meta_tray = v.style(ui.Style {
+                    bg: .Some(p.tray_bg)
+                    border_w: 1.0
+                    border: .Some(p.border)
+                    radius: 10.0
+                    corners: .Squircle
+                    pad: ui.Insets.xy(11.0, 8.0)
+                })
+                v.col("commit_meta", ui.Box { w: .Fill, h: .Hug, gap: 5.0, style: meta_tray }) { mut v =>
+                    v.row("cm_r1", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+                        v.row("cm_refs", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                            v.text("cm_sha", cm.short_hex, sha_pill_st)
+                            if cm.refs.len() > 0 {
+                                let lim = if cm.refs.len() > 4 { 4 } else { cm.refs.len() }
+                                for ri in 0..lim {
+                                    let r = ui.tokens.fit(cm.refs[ri], 22, .Middle)
+                                    let tone: ui.kit.BadgeTone = if cm.refs[ri].starts_with("HEAD") {
+                                        .Ok
+                                    } else if cm.refs[ri].starts_with("tag:") {
+                                        .Warn
+                                    } else {
+                                        .Accent
+                                    }
+                                    ui.kit.badge(mut v, "cmr_$ri", r, tone, p.kit_theme)
+                                }
+                                if cm.refs.len() > 4 {
+                                    ui.kit.badge(mut v, "cmr_more", "+${cm.refs.len() - 4}", .Neutral, p.kit_theme)
+                                }
+                            } else {
+                                ui.kit.badge(mut v, "cmr_branch", "branch: ${s.snapshot.head_label}", .Neutral, p.kit_theme)
+                            }
+                        }
+                        v.text("cm_dt", git_browser.state.format_timestamp(cm.timestamp), mono_dim_st)
                     }
-                    ui.kit.badge(mut v, "cf_$i", "${cf.kind_code} ${cf.path}", tone, p.kit_theme)
+                    v.row("cm_r2", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+                        v.text("cm_auth", "${cm.author} <${cm.author_email}>", muted_st)
+                        if cm.parents.len() > 0 {
+                            let p0: str = if cm.parents[0].len() >= 7 { cm.parents[0][0..7].clone() } else { cm.parents[0].clone() }
+                            let par_lbl = if cm.parents.len() > 1 { "parents: $p0 +${cm.parents.len() - 1}" } else { "parent: $p0" }
+                            v.text("cm_par", par_lbl, mono_dim_st)
+                        }
+                    }
                 }
             }
         }
+
+        // Clean Vertical Scrollable "Changed Files" Selector (replaces cramped horizontal boxes).
+        if s.commit_files.len() > 0 && !(s.active_tab is .Status) {
+            let files_tray = v.style(ui.Style {
+                bg: .Some(p.tray_bg)
+                border_w: 1.0
+                border: .Some(p.border)
+                radius: 10.0
+                corners: .Squircle
+                pad: ui.Insets.xy(8.0, 6.0)
+            })
+            let tray_h: f32 = if s.commit_files.len() <= 3 { 92.0 } else { 132.0 }
+            v.col("cf_tray", ui.Box { w: .Fill, h: .Fixed { pt: tray_h }, gap: 4.0, style: files_tray }) { mut v =>
+                v.row("cf_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("cf_lbl", "Changed Files (${s.commit_files.len()}) — click a file to filter diff", muted_st)
+                    let all_active = s.commit_file_filter == ""
+                    let all_st = list_row_style(mut v, p, all_active)
+                    v.row("cf_all", ui.Box { w: .Hug, h: .Hug, align: .Center, style: all_st }) { mut v =>
+                        v.on_click(.SelectCommitFile { path: "" })
+                        v.text("cf_all_t", "All files", mono_dim_st)
+                    }
+                }
+                v.scroll("cf_list", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: v.style(ui.Style { overscroll: .Stretch }) }) { mut v =>
+                    for i in 0..s.commit_files.len() {
+                        let cf = s.commit_files[i].clone()
+                        let sel = s.commit_file_filter == cf.path
+                        let r_st = list_row_style(mut v, p, sel)
+                        let code_col = if cf.kind_code == "A" { p.emerald } else if cf.kind_code == "D" { p.rose } else { p.amber }
+                        let code_st = v.style(ui.Style { font: font_bold(11.0), color: .Some(code_col) })
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: r_st }) { mut v =>
+                            v.on_click(.SelectCommitFile { path: cf.path.clone() })
+                            v.text_box("cf_c", cf.kind_code, .Fixed { pt: 16.0 }, .Hug, code_st)
+                            v.text("cf_p", ui.tokens.fit(cf.path, 86, .Middle), file_row_txt)
+                        }
+                    }
+                }
+            }
+        }
+
         ui.kit.divider_h(mut v, "diff_div", p.kit_theme)
         v.scroll("diff_scroll", ui.Box {
             w: .Fill
@@ -823,26 +942,26 @@ priv fn draw_diff_pane(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, s: 
         }) { mut v =>
             match s.diff_mode {
                 .Unified => {
-                    let total = s.diff_lines.len()
+                    let total = active_lines.len()
                     if total == 0 {
                         v.text("empty_diff", "Select a file or commit to inspect its diff.", muted_st)
                     } else {
                         let start = if s.diff_scroll < total { s.diff_scroll } else { 0 }
                         let max_render = if start + 300 < total { start + 300 } else { total }
                         for i in start..max_render {
-                            draw_code_line(mut v, p, i, s.diff_lines[i], true)
+                            draw_code_line(mut v, p, i, active_lines[i], true)
                         }
                     }
                 }
                 .Split => {
-                    let total = s.split_rows.len()
+                    let total = active_split.len()
                     if total == 0 {
                         v.text("empty_split", "No split diff content.", muted_st)
                     } else {
                         let start = if s.diff_scroll < total { s.diff_scroll } else { 0 }
                         let max_render = if start + 300 < total { start + 300 } else { total }
                         for i in start..max_render {
-                            draw_split_line(mut v, p, i, s.split_rows[i])
+                            draw_split_line(mut v, p, i, active_split[i])
                         }
                     }
                 }
@@ -1033,22 +1152,32 @@ priv fn draw_log_tab(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, s: gi
                         v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: r_st }) { mut v =>
                             v.on_click(.SelectLogItem { idx: i })
                             draw_commit_graph_cell(mut v, p, "g", c, is_sel, is_head)
-                            v.col("info", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
-                                v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                                    v.text("sha", c.short_hex, sha_st)
-                                    let ref_lim = if c.refs.len() > 3 { 3 } else { c.refs.len() }
+                            v.col("info", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                                let clean_sum = ui.tokens.fit(c.summary, 58, .Right)
+                                v.text("sum", clean_sum, sum_st)
+                                v.row("meta_row", ui.Box {
+                                    w: .Fill
+                                    h: .Hug
+                                    gap: 6.0
+                                    align: .Center
+                                    style: v.style(ui.Style { clip_children: true })
+                                }) { mut v =>
+                                    v.text_box("sha", c.short_hex, .Fixed { pt: 54.0 }, .Hug, sha_st)
+                                    let ref_lim = if c.refs.len() > 2 { 2 } else { c.refs.len() }
                                     for ri in 0..ref_lim {
-                                        let r = c.refs[ri].clone()
-                                        let tone: ui.kit.BadgeTone = if r.starts_with("HEAD") {
+                                        let r = ui.tokens.fit(c.refs[ri], 18, .Middle)
+                                        let tone: ui.kit.BadgeTone = if c.refs[ri].starts_with("HEAD") {
                                             .Ok
-                                        } else if r.starts_with("tag:") {
+                                        } else if c.refs[ri].starts_with("tag:") {
                                             .Warn
                                         } else {
                                             .Accent
                                         }
                                         ui.kit.badge(mut v, "ref_$ri", r, tone, p.kit_theme)
                                     }
-                                    v.text("sum", c.summary, sum_st)
+                                    if c.refs.len() > 2 {
+                                        ui.kit.badge(mut v, "ref_more", "+${c.refs.len() - 2}", .Neutral, p.kit_theme)
+                                    }
                                 }
                                 v.text("sub", "${c.author}  ·  ${git_browser.state.format_timestamp(c.timestamp)}", meta_st)
                             }
@@ -1503,29 +1632,20 @@ pub fn draw(s: git_browser.model.AppState, mut v: ui.View<git_browser.model.Msg>
     let p = resolve_palette(s.theme_mode, s.accent)
     let root_st = v.style(ui.Style {
         gradient: .Some(ui.Gradient { from: p.bg_top, to: p.bg_bot, vertical: true })
-        pad: ui.Insets.all(14.0)
+        pad: ui.Insets.zero()
     })
     let bar_st = v.style(ui.Style {
         bg: .Some(p.glass_bar)
-        border_w: 1.2
-        border: .Some(p.border_glow.with_alpha(0.40))
-        radius: 16.0
-        corners: .Squircle
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 0.0
         glass: .Surface
-        glass_rim: .Some(ui.GlassRim {
-            width: 1.2
-            glow_spread: 18.0
-            glow: if p.is_light { 0.10 } else { 0.14 }
-            prism: 0.42
-            sheen: 0.72
-            corner: 0.65
-            wash: 0.05
-        })
-        pad: ui.Insets.xy(14.0, 9.0)
-        shadow_blur: 24.0
-        shadow_dy: 8.0
-        shadow_alpha: if p.is_light { 0.14 } else { 0.36 }
+        pad: ui.Insets { left: 84.0, top: 10.0, right: 16.0, bottom: 10.0 }
+        shadow_blur: 14.0
+        shadow_dy: 4.0
+        shadow_alpha: if p.is_light { 0.08 } else { 0.24 }
     })
+    let body_pad_st = v.style(ui.Style { pad: ui.Insets.all(12.0) })
     let brand_st = v.style(ui.Style { font: font_bold(14.5), color: .Some(p.text) })
     let repo_st = v.style(ui.Style { font: font_medium(12.5), color: .Some(p.muted) })
     let branch_txt_st = v.style(ui.Style { font: font_semibold(12.0), color: .Some(p.emerald) })
@@ -1533,7 +1653,7 @@ pub fn draw(s: git_browser.model.AppState, mut v: ui.View<git_browser.model.Msg>
     let muted_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
 
     v.stack("window_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: root_st }) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_st }) { mut v =>
             // Hero Liquid-Glass Command Deck.
             v.row("toolbar", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0, style: bar_st }) { mut v =>
                 v.row("brand_group", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
@@ -1595,19 +1715,21 @@ pub fn draw(s: git_browser.model.AppState, mut v: ui.View<git_browser.model.Msg>
                 }
             }
 
-            // Main content area.
-            if s.error_text != "" {
-                let err_card = glass_card_style(mut v, p, false)
-                v.col("err_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: err_card }) { mut v =>
-                    v.text("err_msg", s.error_text, err_st)
-                    v.text("err_hint", "Launch with a Git repository path: blood run -- /path/to/repo", muted_st)
-                }
-            } else {
-                match s.active_tab {
-                    .Status => draw_status_tab(mut v, p, s)
-                    .Log => draw_log_tab(mut v, p, s)
-                    .Branches => draw_branches_tab(mut v, p, s)
-                    .Files => draw_files_tab(mut v, p, s)
+            // Main content area padded cleanly below the full-bleed macOS titlebar.
+            v.col("workspace_pad", ui.Box { w: .Fill, h: .Fill, style: body_pad_st }) { mut v =>
+                if s.error_text != "" {
+                    let err_card = glass_card_style(mut v, p, false)
+                    v.col("err_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: err_card }) { mut v =>
+                        v.text("err_msg", s.error_text, err_st)
+                        v.text("err_hint", "Launch with a Git repository path: blood run -- /path/to/repo", muted_st)
+                    }
+                } else {
+                    match s.active_tab {
+                        .Status => draw_status_tab(mut v, p, s)
+                        .Log => draw_log_tab(mut v, p, s)
+                        .Branches => draw_branches_tab(mut v, p, s)
+                        .Files => draw_files_tab(mut v, p, s)
+                    }
                 }
             }
         }
@@ -1728,6 +1850,7 @@ pub fn run_gui(start_path: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys
             "git-browser"
         }
         let mode = ui.SurfaceMode.Standard {
+            unified_toolbar: true
             min_w_pt: 1020.0
             min_h_pt: 660.0
         }

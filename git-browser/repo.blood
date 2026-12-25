@@ -432,15 +432,7 @@ pub fn load_commit_detail(
     let file_diffs = git.diff.diff_trees(mut store, parent_tree, .Some(commit.tree), git.diff.TreeDiffOptions.default()) ?? []
 
     let commit_files: Vec<git_browser.model.CommitFileRow> = []
-    let all_lines: Vec<git_browser.model.DiffLine> = [
-        git_browser.model.DiffLine { kind: .Meta, text: "commit $oid_hex" }
-        git_browser.model.DiffLine { kind: .Meta, text: "Author: ${commit.author.name} <${commit.author.email}>" }
-        git_browser.model.DiffLine { kind: .Meta, text: "" }
-    ]
-    for mline in commit.message.lines() {
-        all_lines.push(git_browser.model.DiffLine { kind: .Context, text: "    $mline" })
-    }
-    all_lines.push(git_browser.model.DiffLine { kind: .Meta, text: "" })
+    let all_lines: Vec<git_browser.model.DiffLine> = []
 
     let max_files_to_diff: u64 = 24
     for i in 0..file_diffs.len() {
@@ -459,13 +451,14 @@ pub fn load_commit_detail(
             .None => []
         }
         if diff.is_binary(old_b) || diff.is_binary(new_b) {
-            all_lines.push(git_browser.model.DiffLine { kind: .FileHeader, text: "diff --git a/${fd.path} b/${fd.path}" })
-            all_lines.push(git_browser.model.DiffLine { kind: .Meta, text: "Binary file changed" })
+            all_lines.push(git_browser.model.DiffLine { kind: .FileHeader, text: "diff --git a/${fd.path} b/${fd.path}", file_path: fd.path.clone() })
+            all_lines.push(git_browser.model.DiffLine { kind: .Meta, text: "Binary file changed (${old_b.len()} B → ${new_b.len()} B)", file_path: fd.path.clone() })
         } else {
             let patch = diff.format_unified(old_b, new_b, "a/${fd.path}", "b/${fd.path}", 3)
             let parsed = git_browser.highlight.parse_unified_patch(fd.path, patch, 200)
             for ln in move parsed {
-                all_lines.push(move ln)
+                let tagged = git_browser.model.DiffLine { file_path: fd.path.clone(), ..ln }
+                all_lines.push(move tagged)
             }
         }
     }
