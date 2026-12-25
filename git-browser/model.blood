@@ -1,0 +1,325 @@
+namespace git_browser.model
+
+/// Top-level navigation tabs shared by both the TUI and GUI frontends.
+@derive(Copy, Eq, Show)
+pub enum Tab {
+    Status
+    Log
+    Branches
+    Files
+}
+
+pub fn Tab.index(t: Tab) -> u64 {
+    match t {
+        .Status => 0
+        .Log => 1
+        .Branches => 2
+        .Files => 3
+    }
+}
+
+pub fn Tab.next(t: Tab) -> Tab {
+    match t {
+        .Status => .Log
+        .Log => .Branches
+        .Branches => .Files
+        .Files => .Status
+    }
+}
+
+pub fn Tab.prev(t: Tab) -> Tab {
+    match t {
+        .Status => .Files
+        .Log => .Status
+        .Branches => .Log
+        .Files => .Branches
+    }
+}
+
+pub fn Tab.label(t: Tab) -> str {
+    match t {
+        .Status => "Status"
+        .Log => "Log"
+        .Branches => "Branches"
+        .Files => "Files"
+    }
+}
+
+/// Active list pane inside the Status tab.
+@derive(Copy, Eq, Show)
+pub enum StatusPane {
+    Unstaged
+    Staged
+}
+
+/// Diff presentation style.
+@derive(Copy, Eq, Show)
+pub enum DiffViewMode {
+    Unified
+    Split
+}
+
+/// Semantic severity for transient feedback banners.
+@derive(Copy, Eq, Show)
+pub enum ToastLevel {
+    None
+    Info
+    Success
+    Error
+}
+
+/// Destructive or guarded operation awaiting user confirmation.
+@derive(Eq, Show)
+pub enum ConfirmKind {
+    DiscardFile { path: str, untracked: bool }
+    StashPop
+}
+
+/// Active modal dialog overlay.
+@derive(Eq, Show)
+pub enum Modal {
+    None
+    Commit
+    CreateBranch
+    FuzzyFinder
+    Confirm { kind: ConfirmKind, title: str, detail: str }
+    Help
+}
+
+/// One working-tree or index status item.
+@derive(Eq, Show)
+pub struct StatusRow {
+    pub path: str
+    pub code: str
+    pub staged: bool = false
+    pub unstaged: bool = false
+    pub untracked: bool = false
+    pub conflicted: bool = false
+}
+
+/// One directed edge from a commit row to the next row's lane in the commit graph.
+@derive(Copy, Eq, Show)
+pub struct GraphEdge {
+    pub from_lane: u64
+    pub to_lane: u64
+    pub color_idx: u64
+}
+
+/// One commit row in the history log, enriched with ref badges and graph geometry.
+@derive(Eq, Show)
+pub struct CommitRow {
+    pub oid_hex: str
+    pub short_hex: str
+    pub summary: str
+    pub message: str
+    pub author: str
+    pub author_email: str
+    pub timestamp: i64
+    pub parents: Vec<str>
+    pub refs: Vec<str>
+    pub lane: u64 = 0
+    pub lane_count: u64 = 1
+    pub color_idx: u64 = 0
+    pub edges_out: Vec<GraphEdge> = []
+    pub graph_text: str = "●"
+}
+
+/// One branch or tag reference row.
+@derive(Eq, Show)
+pub struct BranchRow {
+    pub name: str
+    pub short_name: str
+    pub oid_hex: str
+    pub short_hex: str
+    pub is_head: bool = false
+    pub is_remote: bool = false
+    pub is_tag: bool = false
+}
+
+/// Visual classification of a rendered diff or preview line.
+@derive(Copy, Eq, Show)
+pub enum DiffLineKind {
+    FileHeader
+    HunkHeader
+    Context
+    Added
+    Deleted
+    Meta
+}
+
+/// One syntax-highlighted byte span within a single line of text.
+@derive(Copy, Eq, Show)
+pub struct SyntaxSpan {
+    pub start: u64
+    pub end: u64
+    pub tone: syntax.Tone
+}
+
+/// One line in a unified diff or syntax-highlighted file preview.
+@derive(Eq, Show)
+pub struct DiffLine {
+    pub kind: DiffLineKind
+    pub old_no: u64 = 0
+    pub new_no: u64 = 0
+    pub text: str
+    pub spans: Vec<SyntaxSpan> = []
+}
+
+/// One paired row for side-by-side split diff display.
+@derive(Eq, Show)
+pub struct SplitDiffRow {
+    pub left_no: u64 = 0
+    pub left_kind: DiffLineKind = .Meta
+    pub left_text: str = ""
+    pub right_no: u64 = 0
+    pub right_kind: DiffLineKind = .Meta
+    pub right_text: str = ""
+}
+
+/// Summary of one file changed in a commit.
+@derive(Eq, Show)
+pub struct CommitFileRow {
+    pub path: str
+    pub kind_code: str
+}
+
+/// Category of an item surfaced by the global fuzzy picker.
+@derive(Copy, Eq, Show)
+pub enum FuzzyItemKind {
+    File
+    Branch
+    Commit
+}
+
+/// One scored fuzzy picker hit.
+@derive(Eq, Show)
+pub struct FuzzyItem {
+    pub kind: FuzzyItemKind
+    pub label: str
+    pub detail: str
+    pub target_idx: u64
+    pub score: i64
+}
+
+/// Complete read-only snapshot of a local Git repository.
+@derive(Eq, Show)
+pub struct RepoSnapshot {
+    pub repo_root: str = ""
+    pub repo_name: str = ""
+    pub head_label: str = "(unborn)"
+    pub head_oid: str = ""
+    pub is_bare: bool = false
+    pub unstaged: Vec<StatusRow> = []
+    pub staged: Vec<StatusRow> = []
+    pub commits: Vec<CommitRow> = []
+    pub branches: Vec<BranchRow> = []
+    pub files: Vec<str> = []
+}
+
+/// Complete shared application state used identically by TUI and GUI views.
+pub struct AppState {
+    pub start_path: str = "."
+    pub snapshot: RepoSnapshot = RepoSnapshot {}
+    pub active_tab: Tab = .Status
+    pub status_pane: StatusPane = .Unstaged
+    pub unstaged_sel: u64 = 0
+    pub staged_sel: u64 = 0
+    pub log_sel: u64 = 0
+    pub branch_sel: u64 = 0
+    pub file_sel: u64 = 0
+    pub diff_mode: DiffViewMode = .Unified
+    pub diff_title: str = "Select a file or commit to inspect its diff"
+    pub diff_lines: Vec<DiffLine> = []
+    pub split_rows: Vec<SplitDiffRow> = []
+    pub diff_scroll: u64 = 0
+    pub commit_files: Vec<CommitFileRow> = []
+    pub file_preview_path: str = ""
+    pub file_preview_lines: Vec<DiffLine> = []
+    pub file_scroll: u64 = 0
+    pub modal: Modal = .None
+    pub input_text: str = ""
+    pub fuzzy_query: str = ""
+    pub fuzzy_sel: u64 = 0
+    pub fuzzy_results: Vec<FuzzyItem> = []
+    pub toast_level: ToastLevel = .None
+    pub toast_text: str = ""
+    pub sidebar_pct: u64 = 38
+    pub status_top_pct: u64 = 54
+    pub drag_sidebar_anchor: u64 = 38
+    pub drag_status_anchor: u64 = 54
+    pub loading: bool = false
+    pub error_text: str = ""
+}
+
+/// Pure application messages (Portable + Clone + Storable for both `ui.run` and `tui.run`).
+pub enum Msg {
+    SelectTab { tab: Tab }
+    NextTab
+    PrevTab
+    SetStatusPane { pane: StatusPane }
+    ToggleStatusPane
+    MoveUp
+    MoveDown
+    PageUp
+    PageDown
+    JumpTop
+    JumpBottom
+    StartSidebarDrag
+    DragSidebarTo { pct: u64 }
+    NudgeSidebar { delta: i64 }
+    StartStatusSplitDrag
+    DragStatusSplitTo { pct: u64 }
+    NudgeStatusSplit { delta: i64 }
+    SelectStatusItem { pane: StatusPane, idx: u64 }
+    SelectLogItem { idx: u64 }
+    SelectBranchItem { idx: u64 }
+    SelectFileItem { idx: u64 }
+    ScrollDetail { delta: i64 }
+    ToggleDiffMode
+    StageSelected
+    UnstageSelected
+    StageAll
+    PromptDiscard
+    OpenCommitModal
+    OpenBranchModal
+    OpenFuzzyModal
+    OpenHelpModal
+    CloseModal
+    SetInputText { text: str }
+    SubmitModal
+    ConfirmPending
+    FuzzyQueryChanged { query: str }
+    FuzzyMove { delta: i64 }
+    FuzzySelect { idx: u64 }
+    FuzzyAccept
+    CheckoutSelectedBranch
+    StashPush
+    PromptStashPop
+    Refresh
+    DismissToast
+    Quit
+    SnapshotLoaded { snapshot: RepoSnapshot }
+    DiffLoaded { title: str, lines: Vec<DiffLine>, split: Vec<SplitDiffRow> }
+    CommitDetailLoaded { title: str, files: Vec<CommitFileRow>, lines: Vec<DiffLine>, split: Vec<SplitDiffRow> }
+    FileLoaded { path: str, lines: Vec<DiffLine> }
+    ActionCompleted { notice: str }
+    ActionFailed { message: str }
+}
+
+/// Side-effect commands returned by the pure state reducer.
+pub enum AppEffect {
+    LoadSnapshot { path: str }
+    LoadStatusDiff { repo_root: str, path: str, staged: bool, untracked: bool }
+    LoadCommitDetail { repo_root: str, oid_hex: str }
+    LoadFilePreview { repo_root: str, path: str }
+    StageFile { repo_root: str, path: str }
+    UnstageFile { repo_root: str, path: str }
+    StageAll { repo_root: str }
+    DiscardFile { repo_root: str, path: str, untracked: bool }
+    Commit { repo_root: str, message: str }
+    CheckoutBranch { repo_root: str, name: str }
+    CreateBranch { repo_root: str, name: str }
+    StashPush { repo_root: str }
+    StashPop { repo_root: str }
+    Quit
+}

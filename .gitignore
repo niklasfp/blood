@@ -6,7 +6,10 @@ target/
 *.a
 *.so
 *.dylib
+*.wasm
 *.dSYM/
+*.db
+*.db-*
 
 # OS, editor, and environment files
 .DS_Store

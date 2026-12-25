@@ -1,0 +1,299 @@
+namespace git_browser.highlight
+
+/// Infers a `pkg/syntax` language name from a repository file path.
+pub fn lang_name_for_path(path: str) -> str {
+    if path.ends_with(".blood") { return "blood" }
+    if path.ends_with(".rs") { return "rust" }
+    if path.ends_with(".swift") { return "swift" }
+    if path.ends_with(".kt") || path.ends_with(".kts") { return "kotlin" }
+    if path.ends_with(".js") || path.ends_with(".ts") || path.ends_with(".tsx") || path.ends_with(".jsx") || path.ends_with(".mjs") {
+        return "ts"
+    }
+    if path.ends_with(".py") { return "python" }
+    if path.ends_with(".sh") || path.ends_with(".zsh") || path.ends_with(".bash") { return "sh" }
+    if path.ends_with(".json") { return "json" }
+    if path.ends_with(".c") || path.ends_with(".h") || path.ends_with(".cc") || path.ends_with(".cpp") || path.ends_with(".hpp") {
+        return "c"
+    }
+    if path.ends_with(".sql") { return "sql" }
+    if path.ends_with(".toml") || path.ends_with(".yaml") || path.ends_with(".yml") || path.ends_with(".ini") || path.ends_with(".cfg") {
+        return "toml"
+    }
+    if path.ends_with(".diff") || path.ends_with(".patch") { return "diff" }
+    ""
+}
+
+/// Converts `syntax.Span`s into `git_browser.model.SyntaxSpan`s.
+priv fn lex_single_line(mut lexer: syntax.Lexer, line: str) -> Vec<git_browser.model.SyntaxSpan> {
+    let raw: Vec<syntax.Span> = []
+    syntax.lex_line(mut lexer, line, mut raw)
+    let out: Vec<git_browser.model.SyntaxSpan> = []
+    for sp in raw {
+        out.push(git_browser.model.SyntaxSpan { start: sp.start, end: sp.end, tone: sp.tone })
+    }
+    out
+}
+
+/// Strips a single trailing `\r` if present (CRLF files).
+priv fn strip_trailing_cr(line: str) -> str {
+    let n = line.len()
+    if n > 0 && line.byte(n - 1) == '\r' {
+        let trimmed: view str = line[0..n - 1]
+        return trimmed.to_owned()
+    }
+    line.clone()
+}
+
+/// Highlights raw UTF-8 source text into numbered `DiffLine` rows (capped for huge files).
+pub fn highlight_source_bytes(path: str, data: [u8], max_lines: u64) -> Vec<git_browser.model.DiffLine> {
+    if diff.is_binary(data) {
+        return [
+            git_browser.model.DiffLine {
+                kind: .Meta
+                old_no: 0
+                new_no: 0
+                text: "Binary file (${data.len()} bytes)"
+            }
+        ]
+    }
+    let text = std.text.from_utf8_lossy(data)
+    let lang = lang_name_for_path(path)
+    let lexer = syntax.start(lang)
+    let lines = text.lines()
+    let out: Vec<git_browser.model.DiffLine> = []
+    let limit = if max_lines > 0 && lines.len() > max_lines { max_lines } else { lines.len() }
+    for i in 0..limit {
+        let clean = strip_trailing_cr(lines[i])
+        let spans = if lang != "" { lex_single_line(mut lexer, clean) } else { [] }
+        out.push(git_browser.model.DiffLine {
+            kind: .Context
+            old_no: i + 1
+            new_no: i + 1
+            text: move clean
+            spans: move spans
+        })
+    }
+    if lines.len() > limit {
+        out.push(git_browser.model.DiffLine {
+            kind: .Meta
+            old_no: 0
+            new_no: 0
+            text: "... truncated (${lines.len() - limit} more lines)"
+        })
+    }
+    out
+}
+
+/// Formats a brand-new untracked file as all-added diff lines with syntax highlighting.
+pub fn highlight_untracked_bytes(path: str, data: [u8], max_lines: u64) -> Vec<git_browser.model.DiffLine> {
+    let out: Vec<git_browser.model.DiffLine> = [
+        git_browser.model.DiffLine {
+            kind: .FileHeader
+            text: "+++ b/$path (untracked)"
+        }
+    ]
+    if diff.is_binary(data) {
+        out.push(git_browser.model.DiffLine {
+            kind: .Meta
+            text: "Binary file (${data.len()} bytes)"
+        })
+        return out
+    }
+    let text = std.text.from_utf8_lossy(data)
+    let lang = lang_name_for_path(path)
+    let lexer = syntax.start(lang)
+    let lines = text.lines()
+    let limit = if max_lines > 0 && lines.len() > max_lines { max_lines } else { lines.len() }
+    for i in 0..limit {
+        let clean = strip_trailing_cr(lines[i])
+        let spans = if lang != "" { lex_single_line(mut lexer, clean) } else { [] }
+        out.push(git_browser.model.DiffLine {
+            kind: .Added
+            old_no: 0
+            new_no: i + 1
+            text: move clean
+            spans: move spans
+        })
+    }
+    if lines.len() > limit {
+        out.push(git_browser.model.DiffLine {
+            kind: .Meta
+            text: "... truncated (${lines.len() - limit} more lines)"
+        })
+    }
+    out
+}
+
+/// Parses a unified diff byte buffer into syntax-highlighted `DiffLine` rows.
+pub fn parse_unified_patch(path: str, patch: [u8], max_lines: u64) -> Vec<git_browser.model.DiffLine> {
+    let out: Vec<git_browser.model.DiffLine> = []
+    let lang = lang_name_for_path(path)
+    let rows = diff.patch_rows(patch)
+    let count: u64 = 0
+    while rows.next() is .Some(row) {
+        if max_lines > 0 && count >= max_lines {
+            out.push(git_browser.model.DiffLine {
+                kind: .Meta
+                text: "... diff truncated at $max_lines lines"
+            })
+            break
+        }
+        match row {
+            .OldFile { label, .. } => {
+                let s = std.text.from_utf8_lossy(label.slice(patch))
+                out.push(git_browser.model.DiffLine { kind: .FileHeader, text: "--- $s" })
+            }
+            .NewFile { label, .. } => {
+                let s = std.text.from_utf8_lossy(label.slice(patch))
+                out.push(git_browser.model.DiffLine { kind: .FileHeader, text: "+++ $s" })
+            }
+            .HunkHeader { header, section, .. } => {
+                let sec = std.text.from_utf8_lossy(section.slice(patch))
+                let head = if sec.len() > 0 {
+                    "@@ -${header.a_start},${header.a_count} +${header.b_start},${header.b_count} @@ $sec"
+                } else {
+                    "@@ -${header.a_start},${header.a_count} +${header.b_start},${header.b_count} @@"
+                }
+                out.push(git_browser.model.DiffLine { kind: .HunkHeader, text: move head })
+            }
+            .Context { old_line, new_line, text, .. } => {
+                let clean = strip_trailing_cr(std.text.from_utf8_lossy(text.slice(patch)))
+                let lexer = syntax.start(lang)
+                let spans = if lang != "" { lex_single_line(mut lexer, clean) } else { [] }
+                out.push(git_browser.model.DiffLine {
+                    kind: .Context
+                    old_no: old_line
+                    new_no: new_line
+                    text: move clean
+                    spans: move spans
+                })
+            }
+            .Add { new_line, text, .. } => {
+                let clean = strip_trailing_cr(std.text.from_utf8_lossy(text.slice(patch)))
+                let lexer = syntax.start(lang)
+                let spans = if lang != "" { lex_single_line(mut lexer, clean) } else { [] }
+                out.push(git_browser.model.DiffLine {
+                    kind: .Added
+                    old_no: 0
+                    new_no: new_line
+                    text: move clean
+                    spans: move spans
+                })
+            }
+            .Delete { old_line, text, .. } => {
+                let clean = strip_trailing_cr(std.text.from_utf8_lossy(text.slice(patch)))
+                let lexer = syntax.start(lang)
+                let spans = if lang != "" { lex_single_line(mut lexer, clean) } else { [] }
+                out.push(git_browser.model.DiffLine {
+                    kind: .Deleted
+                    old_no: old_line
+                    new_no: 0
+                    text: move clean
+                    spans: move spans
+                })
+            }
+            .NoNewline { .. } => {
+                out.push(git_browser.model.DiffLine { kind: .Meta, text: "\\ No newline at end of file" })
+            }
+            .Meta { text, .. } => {
+                let s = std.text.from_utf8_lossy(text.slice(patch))
+                out.push(git_browser.model.DiffLine { kind: .Meta, text: move s })
+            }
+        }
+        count += 1
+    }
+    out
+}
+
+/// Pairs unified `DiffLine` rows into side-by-side `SplitDiffRow` rows (lining up adjacent deletes & adds).
+pub fn build_split_rows(lines: [git_browser.model.DiffLine]) -> Vec<git_browser.model.SplitDiffRow> {
+    let out: Vec<git_browser.model.SplitDiffRow> = []
+    let n = lines.len()
+    let i: u64 = 0
+    while i < n {
+        let kind = lines[i].kind
+        if kind is .Deleted {
+            let del_start = i
+            while i < n && lines[i].kind is .Deleted {
+                i += 1
+            }
+            let del_end = i
+            let add_start = i
+            while i < n && lines[i].kind is .Added {
+                i += 1
+            }
+            let add_end = i
+            let del_n = del_end - del_start
+            let add_n = add_end - add_start
+            let pairs = if del_n > add_n { del_n } else { add_n }
+            for k in 0..pairs {
+                let has_l = k < del_n
+                let has_r = k < add_n
+                let l_no = if has_l { lines[del_start + k].old_no } else { 0 }
+                let l_kind: git_browser.model.DiffLineKind = if has_l { .Deleted } else { .Meta }
+                let l_txt = if has_l { lines[del_start + k].text.clone() } else { "" }
+                let r_no = if has_r { lines[add_start + k].new_no } else { 0 }
+                let r_kind: git_browser.model.DiffLineKind = if has_r { .Added } else { .Meta }
+                let r_txt = if has_r { lines[add_start + k].text.clone() } else { "" }
+                out.push(git_browser.model.SplitDiffRow {
+                    left_no: l_no
+                    left_kind: l_kind
+                    left_text: move l_txt
+                    right_no: r_no
+                    right_kind: r_kind
+                    right_text: move r_txt
+                })
+            }
+        } else if kind is .Added {
+            out.push(git_browser.model.SplitDiffRow {
+                left_no: 0
+                left_kind: .Meta
+                left_text: ""
+                right_no: lines[i].new_no
+                right_kind: .Added
+                right_text: lines[i].text.clone()
+            })
+            i += 1
+        } else if kind is .Context {
+            out.push(git_browser.model.SplitDiffRow {
+                left_no: lines[i].old_no
+                left_kind: .Context
+                left_text: lines[i].text.clone()
+                right_no: lines[i].new_no
+                right_kind: .Context
+                right_text: lines[i].text.clone()
+            })
+            i += 1
+        } else {
+            out.push(git_browser.model.SplitDiffRow {
+                left_no: 0
+                left_kind: kind
+                left_text: lines[i].text.clone()
+                right_no: 0
+                right_kind: kind
+                right_text: ""
+            })
+            i += 1
+        }
+    }
+    out
+}
+
+test "highlight parses unified diff and pairs split rows" {
+    let old_b = "fn a() -> u64 {\n    1\n}\n"
+    let new_b = "fn a() -> u64 {\n    2\n    3\n}\n"
+    let patch = diff.format_unified(old_b, new_b, "a/main.blood", "b/main.blood", 3)
+    let lines = parse_unified_patch("main.blood", patch, 500)
+    assert lines.len() >= 6
+    let saw_add = false
+    let saw_del = false
+    let saw_span = false
+    for ln in lines {
+        if ln.kind is .Added { saw_add = true }
+        if ln.kind is .Deleted { saw_del = true }
+        if ln.spans.len() > 0 { saw_span = true }
+    }
+    assert saw_add && saw_del && saw_span
+    let split = build_split_rows(lines)
+    assert split.len() > 0
+}

@@ -1,0 +1,1027 @@
+namespace git_browser.tui
+
+/// TUI wrapper holding shared `AppState` plus terminal-specific text input buffers.
+pub struct TuiState {
+    pub app: git_browser.model.AppState
+    pub modal_input: tui.TextInputState
+    pub fuzzy_input: tui.TextInputState
+    pub viewport_rows: u64 = 32
+}
+
+pub fn TuiState.new(start_path: str) -> TuiState {
+    TuiState {
+        app: git_browser.state.initial_state(start_path)
+        modal_input: tui.TextInputState.single_line()
+        fuzzy_input: tui.TextInputState.single_line()
+    }
+}
+
+priv fn c_bg() -> tui.Color { tui.Color.hex(0x11131A) }
+priv fn c_surface() -> tui.Color { tui.Color.hex(0x181B25) }
+priv fn c_raised() -> tui.Color { tui.Color.hex(0x222636) }
+priv fn c_selected() -> tui.Color { tui.Color.hex(0x2B3350) }
+priv fn c_border() -> tui.Color { tui.Color.hex(0x31384D) }
+priv fn c_border_active() -> tui.Color { tui.Color.hex(0x7AA2F7) }
+priv fn c_text() -> tui.Color { tui.Color.hex(0xE5E9F0) }
+priv fn c_muted() -> tui.Color { tui.Color.hex(0x7E88A6) }
+priv fn c_accent() -> tui.Color { tui.Color.hex(0x7AA2F7) }
+priv fn c_purple() -> tui.Color { tui.Color.hex(0xBB9AF7) }
+priv fn c_green() -> tui.Color { tui.Color.hex(0x9ECE6A) }
+priv fn c_green_bg() -> tui.Color { tui.Color.hex(0x1A2C22) }
+priv fn c_red() -> tui.Color { tui.Color.hex(0xF7768E) }
+priv fn c_red_bg() -> tui.Color { tui.Color.hex(0x311C24) }
+priv fn c_amber() -> tui.Color { tui.Color.hex(0xE0AF68) }
+priv fn c_cyan() -> tui.Color { tui.Color.hex(0x7DCFFF) }
+priv fn c_orange() -> tui.Color { tui.Color.hex(0xFF9E64) }
+
+priv fn lane_color(idx: u64) -> tui.Color {
+    match idx % 6 {
+        0 => c_accent()
+        1 => c_purple()
+        2 => c_green()
+        3 => c_amber()
+        4 => c_cyan()
+        _ => c_red()
+    }
+}
+
+priv fn tone_color(tone: syntax.Tone) -> tui.Color {
+    match tone {
+        .Keyword => c_purple()
+        .StringLit => c_green()
+        .Comment => c_muted()
+        .Number | .Constant => c_orange()
+        .Type => c_amber()
+        .Function => c_accent()
+        .Property | .Parameter => c_cyan()
+        .Operator | .Punctuation => tui.Color.hex(0x9ABDF5)
+        .Addition => c_green()
+        .Deletion => c_red()
+        .Info => c_cyan()
+        .Plain | .Space | .Variable => c_text()
+    }
+}
+
+priv fn status_badge_color(code: str) -> tui.Color {
+    if code == "A" || code == "?" { return c_green() }
+    if code == "D" || code == "U" { return c_red() }
+    if code == "M" || code == "T" { return c_amber() }
+    c_muted()
+}
+
+priv fn pad_num(n: u64) -> str {
+    if n == 0 { return "    " }
+    if n < 10 { return "   $n" }
+    if n < 100 { return "  $n" }
+    if n < 1000 { return " $n" }
+    "$n"
+}
+
+priv fn clean_text(s: str) -> str {
+    if terminal.has_term_hazard(s) {
+        terminal.sanitize(s)
+    } else {
+        s.clone()
+    }
+}
+
+priv fn window_bounds(total: u64, selected: u64, visible: u64) -> (u64, u64) {
+    if total == 0 || visible == 0 { return (0, 0) }
+    let half = visible / 2
+    let start = if selected > half { selected - half } else { 0 }
+    let end = if start + visible < total { start + visible } else { total }
+    let adj_start = if end - start < visible && end > visible { end - visible } else { start }
+    (adj_start, end)
+}
+
+/// Renders one syntax-highlighted source or diff line using `v.rich` + `v.span`.
+priv fn draw_highlighted_line(
+    mut v: tui.View<git_browser.model.Msg>,
+    line: git_browser.model.DiffLine,
+    show_both_nums: bool,
+) {
+    let row_bg = match line.kind {
+        .Added => c_green_bg()
+        .Deleted => c_red_bg()
+        .HunkHeader => c_raised()
+        .FileHeader => c_raised()
+        .Context | .Meta => c_surface()
+    }
+    let marker = match line.kind {
+        .Added => "+"
+        .Deleted => "-"
+        .Context => " "
+        .HunkHeader | .FileHeader | .Meta => " "
+    }
+    let marker_fg = match line.kind {
+        .Added => c_green()
+        .Deleted => c_red()
+        .HunkHeader => c_cyan()
+        .FileHeader => c_amber()
+        .Meta => c_muted()
+        .Context => c_muted()
+    }
+
+    let safe = clean_text(line.text)
+    v.rich(tui.TextOptions { width: .Fill, background: row_bg }) { mut v =>
+        if line.kind is .FileHeader || line.kind is .HunkHeader || line.kind is .Meta {
+            v.span(" ", tui.Style { background: row_bg })
+            v.span(safe, tui.Style { foreground: marker_fg, background: row_bg, bold: line.kind is .FileHeader })
+        } else {
+            let gutter = if show_both_nums {
+                "${pad_num(line.old_no)} ${pad_num(line.new_no)} "
+            } else {
+                "${pad_num(line.new_no)} "
+            }
+            v.span(gutter, tui.Style { foreground: c_muted(), background: row_bg, dim: true })
+            v.span("$marker ", tui.Style { foreground: marker_fg, background: row_bg, bold: true })
+
+            if line.spans.len() == 0 || terminal.has_term_hazard(line.text) {
+                let fg = match line.kind {
+                    .Added => c_green()
+                    .Deleted => c_red()
+                    _ => c_text()
+                }
+                v.span(safe, tui.Style { foreground: fg, background: row_bg })
+            } else {
+                let pos: u64 = 0
+                let len = line.text.len()
+                for sp in line.spans {
+                    if sp.start > pos && sp.start <= len {
+                        let gap: view str = line.text[pos..sp.start]
+                        v.span(gap.to_owned(), tui.Style { foreground: c_text(), background: row_bg })
+                    }
+                    if sp.end > sp.start && sp.end <= len {
+                        let tok: view str = line.text[sp.start..sp.end]
+                        v.span(tok.to_owned(), tui.Style {
+                            foreground: tone_color(sp.tone)
+                            background: row_bg
+                            italic: sp.tone is .Comment
+                        })
+                        pos = sp.end
+                    }
+                }
+                if pos < len {
+                    let tail: view str = line.text[pos..len]
+                    v.span(tail.to_owned(), tui.Style { foreground: c_text(), background: row_bg })
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_split_row(mut v: tui.View<git_browser.model.Msg>, row: git_browser.model.SplitDiffRow) {
+    let l_bg = match row.left_kind {
+        .Deleted => c_red_bg()
+        .HunkHeader | .FileHeader => c_raised()
+        _ => c_surface()
+    }
+    let l_fg = match row.left_kind {
+        .Deleted => c_red()
+        .HunkHeader => c_cyan()
+        .FileHeader => c_amber()
+        .Meta => c_muted()
+        _ => c_text()
+    }
+    let r_bg = match row.right_kind {
+        .Added => c_green_bg()
+        .HunkHeader | .FileHeader => c_raised()
+        _ => c_surface()
+    }
+    let r_fg = match row.right_kind {
+        .Added => c_green()
+        .HunkHeader => c_cyan()
+        .FileHeader => c_amber()
+        .Meta => c_muted()
+        _ => c_text()
+    }
+    v.row(tui.Box { width: .Fill, height: .Fixed { cells: 1 }, gap: 1 }) { mut v =>
+        v.rich(tui.TextOptions { width: .Fill, background: l_bg }) { mut v =>
+            v.span("${pad_num(row.left_no)} ", tui.Style { foreground: c_muted(), background: l_bg, dim: true })
+            v.span(clean_text(row.left_text), tui.Style { foreground: l_fg, background: l_bg })
+        }
+        v.rich(tui.TextOptions { width: .Fill, background: r_bg }) { mut v =>
+            v.span("${pad_num(row.right_no)} ", tui.Style { foreground: c_muted(), background: r_bg, dim: true })
+            v.span(clean_text(row.right_text), tui.Style { foreground: r_fg, background: r_bg })
+        }
+    }
+}
+
+priv fn count_tui_diff_stats(lines: [git_browser.model.DiffLine]) -> (u64, u64) {
+    let adds: u64 = 0
+    let dels: u64 = 0
+    for ln in lines {
+        match ln.kind {
+            .Added => adds += 1
+            .Deleted => dels += 1
+            _ => {}
+        }
+    }
+    (adds, dels)
+}
+
+priv fn draw_diff_panel(mut v: tui.View<git_browser.model.Msg>, s: git_browser.model.AppState, visible_rows: u64) {
+    let mode_lbl = match s.diff_mode {
+        .Unified => "Unified"
+        .Split => "Split"
+    }
+    let (adds, dels) = count_tui_diff_stats(s.diff_lines)
+    let panel_title = "${clean_text(s.diff_title)} [$mode_lbl]"
+    tui.kit.panel(mut v, "diff_panel", panel_title, tui.Box {
+        width: .Fill
+        height: .Fill
+        background: c_surface()
+        border_color: c_border()
+        border: .Rounded
+        padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+    }) { mut v =>
+        if adds > 0 || dels > 0 {
+            let total = adds + dels
+            let bar_slots: u64 = 16
+            let add_slots = (adds * bar_slots + total - 1) / total
+            let add_clamped = if add_slots > bar_slots { bar_slots } else { add_slots }
+            let del_slots = bar_slots - add_clamped
+            let add_bar = ""
+            for _ in 0..add_clamped { add_bar.push("━") }
+            let del_bar = ""
+            for _ in 0..del_slots { del_bar.push("━") }
+            v.rich(tui.TextOptions { width: .Fill, background: c_surface() }) { mut v =>
+                v.span("+$adds ", tui.Style { foreground: c_green(), background: c_surface(), bold: true })
+                v.span("-$dels ", tui.Style { foreground: c_red(), background: c_surface(), bold: true })
+                v.span(add_bar, tui.Style { foreground: c_green(), background: c_surface(), bold: true })
+                v.span(del_bar, tui.Style { foreground: c_red(), background: c_surface(), bold: true })
+            }
+        }
+        if s.commit_files.len() > 0 && !(s.active_tab is .Status) {
+            v.rich(tui.TextOptions { width: .Fill, background: c_surface() }) { mut v =>
+                v.span("Changed (${s.commit_files.len()}): ", tui.Style { foreground: c_muted(), background: c_surface(), bold: true })
+                let lim = if s.commit_files.len() > 6 { 6 } else { s.commit_files.len() }
+                for i in 0..lim {
+                    let cf = s.commit_files[i].clone()
+                    v.span("[${cf.kind_code}] ", tui.Style { foreground: status_badge_color(cf.kind_code), background: c_surface(), bold: true })
+                    v.span("${clean_text(cf.path)}  ", tui.Style { foreground: c_text(), background: c_surface() })
+                }
+            }
+        }
+        let body_rows = if visible_rows > 10 { visible_rows - 10 } else { 12 }
+        match s.diff_mode {
+            .Unified => {
+                let total = s.diff_lines.len()
+                if total == 0 {
+                    v.text("(No diff loaded)", tui.TextOptions { foreground: c_muted() })
+                } else {
+                    let start = if s.diff_scroll < total { s.diff_scroll } else { 0 }
+                    let end = if start + body_rows < total { start + body_rows } else { total }
+                    for i in start..end {
+                        draw_highlighted_line(mut v, s.diff_lines[i], true)
+                    }
+                }
+            }
+            .Split => {
+                let total = s.split_rows.len()
+                if total == 0 {
+                    v.text("(No split diff available)", tui.TextOptions { foreground: c_muted() })
+                } else {
+                    let start = if s.diff_scroll < total { s.diff_scroll } else { 0 }
+                    let end = if start + body_rows < total { start + body_rows } else { total }
+                    for i in start..end {
+                        draw_split_row(mut v, s.split_rows[i])
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_tui_v_splitter(mut v: tui.View<git_browser.model.Msg>, key: str) {
+    v.col_keyed(key, tui.Box {
+        width: .Fixed { cells: 1 }
+        height: .Fill
+        justify: .Center
+        align: .Center
+        background: c_bg()
+    }) { mut v =>
+        v.text("⋮", tui.TextOptions { foreground: c_accent(), background: c_bg(), bold: true })
+    }
+}
+
+priv fn draw_status_tab(mut v: tui.View<git_browser.model.Msg>, s: git_browser.model.AppState, visible_rows: u64) {
+    let half_rows = if visible_rows > 12 { (visible_rows - 10) / 2 } else { 6 }
+    let left_pct = s.sidebar_pct.to_u8()
+    let top_pct = s.status_top_pct.to_u8()
+    v.row_keyed("status_body", tui.Box { width: .Fill, height: .Fill, gap: 0 }) { mut v =>
+        v.col_keyed("status_left", tui.Box { width: .Percent { percent: left_pct }, height: .Fill, gap: 0 }) { mut v =>
+            let u_active = s.status_pane is .Unstaged
+            let u_border = if u_active { c_border_active() } else { c_border() }
+            tui.kit.panel(mut v, "unstaged_panel", "Unstaged (${s.snapshot.unstaged.len()})", tui.Box {
+                width: .Fill
+                height: .Percent { percent: top_pct }
+                background: c_surface()
+                border_color: u_border
+                border: .Rounded
+                padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+            }) { mut v =>
+                if s.snapshot.unstaged.len() == 0 {
+                    v.text("Working tree clean", tui.TextOptions { foreground: c_green(), dim: true })
+                } else {
+                    let (start, end) = window_bounds(s.snapshot.unstaged.len(), s.unstaged_sel, half_rows)
+                    for i in start..end {
+                        let row = s.snapshot.unstaged[i].clone()
+                        let is_sel = u_active && i == s.unstaged_sel
+                        let bg = if is_sel { c_selected() } else { c_surface() }
+                        let prefix = if is_sel { "▸ " } else { "  " }
+                        v.rich(tui.TextOptions { width: .Fill, background: bg }) { mut v =>
+                            v.span(prefix, tui.Style { foreground: c_accent(), background: bg, bold: true })
+                            v.span("${row.code} ", tui.Style { foreground: status_badge_color(row.code), background: bg, bold: true })
+                            v.span(clean_text(row.path), tui.Style { foreground: c_text(), background: bg, bold: is_sel })
+                        }
+                    }
+                }
+            }
+
+            let st_active = s.status_pane is .Staged
+            let st_border = if st_active { c_border_active() } else { c_border() }
+            tui.kit.panel(mut v, "staged_panel", "Staged (${s.snapshot.staged.len()})", tui.Box {
+                width: .Fill
+                height: .Fill
+                background: c_surface()
+                border_color: st_border
+                border: .Rounded
+                padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+            }) { mut v =>
+                if s.snapshot.staged.len() == 0 {
+                    v.text("Nothing staged (press s or a)", tui.TextOptions { foreground: c_muted(), dim: true })
+                } else {
+                    let (start, end) = window_bounds(s.snapshot.staged.len(), s.staged_sel, half_rows)
+                    for i in start..end {
+                        let row = s.snapshot.staged[i].clone()
+                        let is_sel = st_active && i == s.staged_sel
+                        let bg = if is_sel { c_selected() } else { c_surface() }
+                        let prefix = if is_sel { "▸ " } else { "  " }
+                        v.rich(tui.TextOptions { width: .Fill, background: bg }) { mut v =>
+                            v.span(prefix, tui.Style { foreground: c_green(), background: bg, bold: true })
+                            v.span("${row.code} ", tui.Style { foreground: c_green(), background: bg, bold: true })
+                            v.span(clean_text(row.path), tui.Style { foreground: c_text(), background: bg, bold: is_sel })
+                        }
+                    }
+                }
+            }
+        }
+        draw_tui_v_splitter(mut v, "status_split")
+        draw_diff_panel(mut v, s, visible_rows)
+    }
+}
+
+priv fn draw_log_tab(mut v: tui.View<git_browser.model.Msg>, s: git_browser.model.AppState, visible_rows: u64) {
+    let list_rows = if visible_rows > 10 { visible_rows - 10 } else { 14 }
+    let left_pct = s.sidebar_pct.to_u8()
+    let log_title = if s.snapshot.commits.len() > 0 {
+        "Commit Graph (#${s.log_sel + 1}/${s.snapshot.commits.len()})"
+    } else {
+        "Commit Graph (0)"
+    }
+    v.row_keyed("log_body", tui.Box { width: .Fill, height: .Fill, gap: 0 }) { mut v =>
+        tui.kit.panel(mut v, "commits_panel", log_title, tui.Box {
+            width: .Percent { percent: left_pct }
+            height: .Fill
+            background: c_surface()
+            border_color: c_border_active()
+            border: .Rounded
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            if s.snapshot.commits.len() == 0 {
+                v.text("No commits in repository", tui.TextOptions { foreground: c_muted() })
+            } else {
+                let (start, end) = window_bounds(s.snapshot.commits.len(), s.log_sel, list_rows)
+                for i in start..end {
+                    let c = s.snapshot.commits[i].clone()
+                    let is_sel = i == s.log_sel
+                    let bg = if is_sel { c_selected() } else { c_surface() }
+                    let gcol = lane_color(c.color_idx)
+                    v.rich(tui.TextOptions { width: .Fill, background: bg }) { mut v =>
+                        v.span("${c.graph_text} ", tui.Style { foreground: gcol, background: bg, bold: true })
+                        v.span("${c.short_hex} ", tui.Style { foreground: c_amber(), background: bg })
+                        for r in c.refs {
+                            let rcol = if r.starts_with("HEAD") { c_green() } else if r.starts_with("tag:") { c_amber() } else { c_purple() }
+                            v.span("[$r] ", tui.Style { foreground: rcol, background: bg, bold: true })
+                        }
+                        v.span(clean_text(c.summary), tui.Style { foreground: c_text(), background: bg, bold: is_sel })
+                        v.span("  ${clean_text(c.author)}", tui.Style { foreground: c_muted(), background: bg, dim: true })
+                    }
+                }
+            }
+        }
+        draw_tui_v_splitter(mut v, "log_split")
+        draw_diff_panel(mut v, s, visible_rows)
+    }
+}
+
+priv fn draw_branches_tab(mut v: tui.View<git_browser.model.Msg>, s: git_browser.model.AppState, visible_rows: u64) {
+    let list_rows = if visible_rows > 10 { visible_rows - 10 } else { 14 }
+    let left_pct = s.sidebar_pct.to_u8()
+    v.row_keyed("branches_body", tui.Box { width: .Fill, height: .Fill, gap: 0 }) { mut v =>
+        tui.kit.panel(mut v, "branches_panel", "Branches & Tags (${s.snapshot.branches.len()})", tui.Box {
+            width: .Percent { percent: left_pct }
+            height: .Fill
+            background: c_surface()
+            border_color: c_border_active()
+            border: .Rounded
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            if s.snapshot.branches.len() == 0 {
+                v.text("No branches or tags found", tui.TextOptions { foreground: c_muted() })
+            } else {
+                let (start, end) = window_bounds(s.snapshot.branches.len(), s.branch_sel, list_rows)
+                for i in start..end {
+                    let b = s.snapshot.branches[i].clone()
+                    let is_sel = i == s.branch_sel
+                    let bg = if is_sel { c_selected() } else { c_surface() }
+                    let kind_tag = if b.is_head { "* " } else if b.is_tag { "# " } else if b.is_remote { "@ " } else { "  " }
+                    let fg = if b.is_head { c_green() } else if b.is_tag { c_amber() } else if b.is_remote { c_cyan() } else { c_purple() }
+                    v.rich(tui.TextOptions { width: .Fill, background: bg }) { mut v =>
+                        v.span(kind_tag, tui.Style { foreground: fg, background: bg, bold: true })
+                        v.span(clean_text(b.short_name), tui.Style { foreground: if is_sel { c_text() } else { fg }, background: bg, bold: is_sel || b.is_head })
+                        v.span("  ${b.short_hex}", tui.Style { foreground: c_muted(), background: bg, dim: true })
+                    }
+                }
+            }
+        }
+        draw_tui_v_splitter(mut v, "branches_split")
+        draw_diff_panel(mut v, s, visible_rows)
+    }
+}
+
+priv fn draw_files_tab(mut v: tui.View<git_browser.model.Msg>, s: git_browser.model.AppState, visible_rows: u64) {
+    let list_rows = if visible_rows > 10 { visible_rows - 10 } else { 14 }
+    let left_pct = s.sidebar_pct.to_u8()
+    v.row_keyed("files_body", tui.Box { width: .Fill, height: .Fill, gap: 0 }) { mut v =>
+        tui.kit.panel(mut v, "files_panel", "Tracked Files (${s.snapshot.files.len()})", tui.Box {
+            width: .Percent { percent: left_pct }
+            height: .Fill
+            background: c_surface()
+            border_color: c_border_active()
+            border: .Rounded
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            if s.snapshot.files.len() == 0 {
+                v.text("No tracked files", tui.TextOptions { foreground: c_muted() })
+            } else {
+                let (start, end) = window_bounds(s.snapshot.files.len(), s.file_sel, list_rows)
+                for i in start..end {
+                    let is_sel = i == s.file_sel
+                    let bg = if is_sel { c_selected() } else { c_surface() }
+                    let prefix = if is_sel { "▸ " } else { "  " }
+                    v.rich(tui.TextOptions { width: .Fill, background: bg }) { mut v =>
+                        v.span(prefix, tui.Style { foreground: c_accent(), background: bg, bold: true })
+                        v.span(clean_text(s.snapshot.files[i]), tui.Style { foreground: c_text(), background: bg, bold: is_sel })
+                    }
+                }
+            }
+        }
+        draw_tui_v_splitter(mut v, "files_split")
+        let preview_title = if s.file_preview_path != "" { clean_text(s.file_preview_path) } else { "File Preview" }
+        tui.kit.panel(mut v, "file_preview_panel", preview_title, tui.Box {
+            width: .Fill
+            height: .Fill
+            background: c_surface()
+            border_color: c_border()
+            border: .Rounded
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            let total = s.file_preview_lines.len()
+            if total == 0 {
+                v.text("Select a file to inspect", tui.TextOptions { foreground: c_muted() })
+            } else {
+                let start = if s.file_scroll < total { s.file_scroll } else { 0 }
+                let end = if start + list_rows < total { start + list_rows } else { total }
+                for i in start..end {
+                    draw_highlighted_line(mut v, s.file_preview_lines[i], false)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_modals(mut ts: TuiState, mut v: tui.View<git_browser.model.Msg>) {
+    let modal = ts.app.modal.clone()
+    match modal {
+        .None => {}
+        .Commit => {
+            tui.kit.modal(mut v, "commit_modal", "Commit Staged Changes (${ts.app.snapshot.staged.len()} files)", tui.Overlay {
+                width: .Fixed { cells: 64 }
+                height: .Hug
+                gap: 1
+                padding: tui.Insets { top: 1, right: 2, bottom: 1, left: 2 }
+                background: c_raised()
+                border_color: c_accent()
+                border: .Rounded
+            }) { mut v =>
+                v.text("Enter commit summary (Enter to commit, Esc to cancel):", tui.TextOptions { foreground: c_muted() })
+                tui.text_input(mut v, "commit_input", mut ts.modal_input, "feat: describe your change...", tui.TextInputOptions {
+                    width: .Fill
+                    border: .Single
+                    border_color: c_accent()
+                    background: c_bg()
+                    foreground: c_text()
+                })
+                v.row_keyed("commit_btns", tui.Box { width: .Fill, gap: 2, justify: .End }) { mut v =>
+                    v.button("cancel_commit", "Cancel (Esc)", .CloseModal)
+                    v.button("submit_commit", "Commit (Enter)", .SubmitModal, tui.ButtonOptions { emphasis: .Primary })
+                }
+            }
+        }
+        .CreateBranch => {
+            tui.kit.modal(mut v, "branch_modal", "Create & Checkout Branch", tui.Overlay {
+                width: .Fixed { cells: 56 }
+                height: .Hug
+                gap: 1
+                padding: tui.Insets { top: 1, right: 2, bottom: 1, left: 2 }
+                background: c_raised()
+                border_color: c_purple()
+                border: .Rounded
+            }) { mut v =>
+                v.text("New branch name (Enter to create, Esc to cancel):", tui.TextOptions { foreground: c_muted() })
+                tui.text_input(mut v, "branch_input", mut ts.modal_input, "feature/my-branch", tui.TextInputOptions {
+                    width: .Fill
+                    border: .Single
+                    border_color: c_purple()
+                    background: c_bg()
+                    foreground: c_text()
+                })
+                v.row_keyed("branch_btns", tui.Box { width: .Fill, gap: 2, justify: .End }) { mut v =>
+                    v.button("cancel_branch", "Cancel", .CloseModal)
+                    v.button("create_branch", "Create", .SubmitModal, tui.ButtonOptions { emphasis: .Primary })
+                }
+            }
+        }
+        .FuzzyFinder => {
+            tui.kit.modal(mut v, "fuzzy_modal", "Fuzzy Jump — Files, Branches & Commits", tui.Overlay {
+                width: .Fixed { cells: 72 }
+                height: .Fixed { cells: 18 }
+                gap: 1
+                padding: tui.Insets { top: 1, right: 2, bottom: 1, left: 2 }
+                background: c_raised()
+                border_color: c_cyan()
+                border: .Rounded
+            }) { mut v =>
+                tui.text_input(mut v, "fuzzy_input", mut ts.fuzzy_input, "Type to fuzzy-search files, branches, commits...", tui.TextInputOptions {
+                    width: .Fill
+                    border: .Single
+                    border_color: c_cyan()
+                    background: c_bg()
+                    foreground: c_text()
+                })
+                let total = ts.app.fuzzy_results.len()
+                if total == 0 {
+                    v.text("No matches", tui.TextOptions { foreground: c_muted() })
+                } else {
+                    let (start, end) = window_bounds(total, ts.app.fuzzy_sel, 10)
+                    for i in start..end {
+                        let item = ts.app.fuzzy_results[i].clone()
+                        let is_sel = i == ts.app.fuzzy_sel
+                        let bg = if is_sel { c_selected() } else { c_raised() }
+                        let kind_col = match item.kind {
+                            .File => c_accent()
+                            .Branch => c_purple()
+                            .Commit => c_amber()
+                        }
+                        v.rich(tui.TextOptions { width: .Fill, background: bg }) { mut v =>
+                            v.span(if is_sel { "▸ " } else { "  " }, tui.Style { foreground: c_cyan(), background: bg, bold: true })
+                            v.span("[${item.detail}] ", tui.Style { foreground: kind_col, background: bg, bold: true })
+                            v.span(clean_text(item.label), tui.Style { foreground: c_text(), background: bg, bold: is_sel })
+                        }
+                    }
+                }
+            }
+        }
+        .Confirm { title, detail, .. } => {
+            tui.kit.confirm_dialog(
+                mut v,
+                "confirm_modal",
+                title,
+                detail,
+                .ConfirmPending,
+                .CloseModal,
+                tui.kit.ConfirmOptions { ok_label: "Confirm", cancel_label: "Cancel", width: .Fixed { cells: 52 } },
+            )
+        }
+        .Help => {
+            tui.kit.modal(mut v, "help_modal", "Keyboard Shortcuts", tui.Overlay {
+                width: .Fixed { cells: 64 }
+                height: .Hug
+                gap: 0
+                padding: tui.Insets { top: 1, right: 2, bottom: 1, left: 2 }
+                background: c_raised()
+                border_color: c_accent()
+                border: .Rounded
+            }) { mut v =>
+                v.text("1-4 / [ / ]    Switch tabs (Status, Log, Branches, Files)", tui.TextOptions { foreground: c_text() })
+                v.text("j / k / ↑ / ↓  Move selection up / down (g / G top/bottom)", tui.TextOptions { foreground: c_text() })
+                v.text("Tab            Toggle Unstaged ↔ Staged pane", tui.TextOptions { foreground: c_text() })
+                v.text("s / Space      Stage or unstage selected file", tui.TextOptions { foreground: c_text() })
+                v.text("a / x          Stage all / Discard selected unstaged file", tui.TextOptions { foreground: c_text() })
+                v.text("c / b          Commit staged / Create new branch", tui.TextOptions { foreground: c_text() })
+                v.text("Enter          Checkout branch (Branches tab)", tui.TextOptions { foreground: c_text() })
+                v.text("d / u / PgDn   Scroll diff or file preview", tui.TextOptions { foreground: c_text() })
+                v.text("v              Toggle Unified ↔ Split side-by-side diff", tui.TextOptions { foreground: c_text() })
+                v.text("/ or Ctrl+P    Open global fuzzy finder", tui.TextOptions { foreground: c_text() })
+                v.text("S / P          Stash push / Stash pop", tui.TextOptions { foreground: c_text() })
+                v.text("r / ? / q      Refresh / Toggle help / Quit", tui.TextOptions { foreground: c_text() })
+                v.row_keyed("help_close", tui.Box { width: .Fill, justify: .End, padding: tui.Insets { top: 1 } }) { mut v =>
+                    v.button("close_help", "Close (Esc)", .CloseModal, tui.ButtonOptions { emphasis: .Primary })
+                }
+            }
+        }
+    }
+}
+
+/// Top-level TUI declarative view builder.
+pub fn draw(mut ts: TuiState, mut v: tui.View<git_browser.model.Msg>) {
+    let h = v.height().to_u64()
+    if h > 0 { ts.viewport_rows = h }
+    let s = ts.app.clone()
+
+    v.col_keyed("root", tui.Box { width: .Fill, height: .Fill, background: c_bg() }) { mut v =>
+        // Header bar.
+        let repo_lbl = if s.snapshot.repo_name != "" { clean_text(s.snapshot.repo_name) } else { clean_text(s.start_path) }
+        let status_summary = if s.loading {
+            "loading..."
+        } else {
+            "+${s.snapshot.staged.len()} staged  ~${s.snapshot.unstaged.len()} unstaged  ${s.snapshot.commits.len()} commits"
+        }
+        v.row_keyed("header", tui.Box {
+            width: .Fill
+            height: .Fixed { cells: 1 }
+            background: c_raised()
+            padding: tui.Insets { left: 1, right: 1 }
+            justify: .SpaceBetween
+        }) { mut v =>
+            v.rich(tui.TextOptions { background: c_raised() }) { mut v =>
+                v.span(" git-browser ", tui.Style { foreground: c_bg(), background: c_accent(), bold: true })
+                v.span(" $repo_lbl ", tui.Style { foreground: c_text(), background: c_raised(), bold: true })
+                v.span(" ⎇ ${clean_text(s.snapshot.head_label)} ", tui.Style { foreground: c_green(), background: c_surface(), bold: true })
+            }
+            v.text(status_summary, tui.TextOptions { foreground: c_muted(), background: c_raised() })
+        }
+
+        // Tab strip.
+        let tab_items: Vec<tui.kit.TabItem> = [
+            tui.kit.TabItem { label: "[1] Status (${s.snapshot.unstaged.len()}/${s.snapshot.staged.len()})" }
+            tui.kit.TabItem { label: "[2] Log (${s.snapshot.commits.len()})" }
+            tui.kit.TabItem { label: "[3] Branches (${s.snapshot.branches.len()})" }
+            tui.kit.TabItem { label: "[4] Files (${s.snapshot.files.len()})" }
+        ]
+        tui.kit.tabs(mut v, "tabs", tab_items, s.active_tab.index())
+
+        // Main tab body (or repository error banner).
+        if s.error_text != "" {
+            tui.kit.panel(mut v, "err_panel", "Repository Error", tui.Box {
+                width: .Fill
+                height: .Fill
+                background: c_surface()
+                border_color: c_red()
+                border: .Rounded
+                padding: tui.Insets { top: 1, right: 2, bottom: 1, left: 2 }
+            }) { mut v =>
+                v.text(clean_text(s.error_text), tui.TextOptions { foreground: c_red(), bold: true })
+                v.text("Pass a path to a Git repository: blood run -- --tui /path/to/repo", tui.TextOptions { foreground: c_muted() })
+            }
+        } else {
+            match s.active_tab {
+                .Status => draw_status_tab(mut v, s, ts.viewport_rows)
+                .Log => draw_log_tab(mut v, s, ts.viewport_rows)
+                .Branches => draw_branches_tab(mut v, s, ts.viewport_rows)
+                .Files => draw_files_tab(mut v, s, ts.viewport_rows)
+            }
+        }
+
+        // Toast bar when active.
+        if !(s.toast_level is .None) && s.toast_text != "" {
+            let tk: tui.kit.ToastKind = match s.toast_level {
+                .Success => .Ok
+                .Error => .Danger
+                .Info | .None => .Info
+            }
+            tui.kit.toast(mut v, "toast", tk, clean_text(s.toast_text))
+        }
+
+        // Contextual footer key hints.
+        let hints: Vec<tui.kit.KeyHint> = match s.active_tab {
+            .Status => [
+                tui.kit.KeyHint { key: "j/k", label: "move" }
+                tui.kit.KeyHint { key: "Tab", label: "pane" }
+                tui.kit.KeyHint { key: "s", label: "stage" }
+                tui.kit.KeyHint { key: "a", label: "all" }
+                tui.kit.KeyHint { key: "x", label: "discard" }
+                tui.kit.KeyHint { key: "c", label: "commit" }
+                tui.kit.KeyHint { key: "v", label: "split" }
+                tui.kit.KeyHint { key: "/", label: "find" }
+                tui.kit.KeyHint { key: "?", label: "help" }
+                tui.kit.KeyHint { key: "q", label: "quit" }
+            ]
+            .Log => [
+                tui.kit.KeyHint { key: "j/k", label: "commit" }
+                tui.kit.KeyHint { key: "d/u", label: "scroll" }
+                tui.kit.KeyHint { key: "v", label: "split" }
+                tui.kit.KeyHint { key: "/", label: "find" }
+                tui.kit.KeyHint { key: "r", label: "refresh" }
+                tui.kit.KeyHint { key: "?", label: "help" }
+                tui.kit.KeyHint { key: "q", label: "quit" }
+            ]
+            .Branches => [
+                tui.kit.KeyHint { key: "j/k", label: "branch" }
+                tui.kit.KeyHint { key: "Enter", label: "checkout" }
+                tui.kit.KeyHint { key: "b", label: "new" }
+                tui.kit.KeyHint { key: "/", label: "find" }
+                tui.kit.KeyHint { key: "r", label: "refresh" }
+                tui.kit.KeyHint { key: "?", label: "help" }
+                tui.kit.KeyHint { key: "q", label: "quit" }
+            ]
+            .Files => [
+                tui.kit.KeyHint { key: "j/k", label: "file" }
+                tui.kit.KeyHint { key: "d/u", label: "scroll" }
+                tui.kit.KeyHint { key: "/", label: "find" }
+                tui.kit.KeyHint { key: "r", label: "refresh" }
+                tui.kit.KeyHint { key: "?", label: "help" }
+                tui.kit.KeyHint { key: "q", label: "quit" }
+            ]
+        }
+        tui.kit.key_hints(mut v, "hints", hints)
+    }
+
+    draw_modals(mut ts, mut v)
+}
+
+/// Translates a terminal input event into zero or one application `Msg`.
+pub fn handle_event(mut ts: TuiState, ev: terminal.Event) -> Option<git_browser.model.Msg> {
+    let terminal.Event.Key { code, mods, kind, .. } = ev else { return .None }
+    if kind == terminal.KEY_RELEASE { return .None }
+
+    // Modal-first key routing.
+    match ts.app.modal {
+        .Commit | .CreateBranch => {
+            let act = ts.modal_input.handle_key(tui.KeyEvent { code, mods, kind })
+            match act {
+                .Cancel => return .Some(.CloseModal)
+                .Submit => {
+                    ts.app.input_text = ts.modal_input.text()
+                    return .Some(.SubmitModal)
+                }
+                .Changed => {
+                    ts.app.input_text = ts.modal_input.text()
+                    return .Some(.SetInputText { text: ts.modal_input.text() })
+                }
+                .None => return .None
+            }
+        }
+        .FuzzyFinder => {
+            if code == terminal.KEY_UP { return .Some(.FuzzyMove { delta: -1 }) }
+            if code == terminal.KEY_DOWN { return .Some(.FuzzyMove { delta: 1 }) }
+            let act = ts.fuzzy_input.handle_key(tui.KeyEvent { code, mods, kind })
+            match act {
+                .Cancel => return .Some(.CloseModal)
+                .Submit => return .Some(.FuzzyAccept)
+                .Changed => return .Some(.FuzzyQueryChanged { query: ts.fuzzy_input.text() })
+                .None => return .None
+            }
+        }
+        .Confirm { .. } => {
+            if code == terminal.KEY_ESCAPE || code == 'n' || code == 'N' { return .Some(.CloseModal) }
+            if code == terminal.KEY_ENTER || code == 'y' || code == 'Y' { return .Some(.ConfirmPending) }
+            return .None
+        }
+        .Help => {
+            if code == terminal.KEY_ESCAPE || code == '?' || code == 'q' { return .Some(.CloseModal) }
+            return .None
+        }
+        .None => {}
+    }
+
+    // Ctrl shortcuts.
+    if (mods & terminal.MOD_CTRL) != 0 {
+        if code == 'p' || code == 'P' { return .Some(.OpenFuzzyModal) }
+        if code == 'd' { return .Some(.ScrollDetail { delta: 12 }) }
+        if code == 'u' { return .Some(.ScrollDetail { delta: -12 }) }
+        return .None
+    }
+
+    if code == 'q' { return .Some(.Quit) }
+    if code == '1' { return .Some(.SelectTab { tab: .Status }) }
+    if code == '2' { return .Some(.SelectTab { tab: .Log }) }
+    if code == '3' { return .Some(.SelectTab { tab: .Branches }) }
+    if code == '4' { return .Some(.SelectTab { tab: .Files }) }
+    if code == ']' { return .Some(.NextTab) }
+    if code == '[' { return .Some(.PrevTab) }
+    if code == terminal.KEY_TAB {
+        if ts.app.active_tab is .Status { return .Some(.ToggleStatusPane) }
+        return .Some(.NextTab)
+    }
+    if code == 'j' || code == terminal.KEY_DOWN { return .Some(.MoveDown) }
+    if code == 'k' || code == terminal.KEY_UP { return .Some(.MoveUp) }
+    if code == 'g' { return .Some(.JumpTop) }
+    if code == 'G' { return .Some(.JumpBottom) }
+    if code == '<' { return .Some(.NudgeSidebar { delta: -4 }) }
+    if code == '>' { return .Some(.NudgeSidebar { delta: 4 }) }
+    if code == '{' { return .Some(.NudgeStatusSplit { delta: -5 }) }
+    if code == '}' { return .Some(.NudgeStatusSplit { delta: 5 }) }
+    if code == 'd' { return .Some(.ScrollDetail { delta: 10 }) }
+    if code == 'u' { return .Some(.ScrollDetail { delta: -10 }) }
+    if code == terminal.KEY_PAGE_DOWN { return .Some(.PageDown) }
+    if code == terminal.KEY_PAGE_UP { return .Some(.PageUp) }
+    if code == 'v' { return .Some(.ToggleDiffMode) }
+    if code == 's' || code == ' ' { return .Some(.StageSelected) }
+    if code == 'a' { return .Some(.StageAll) }
+    if code == 'x' { return .Some(.PromptDiscard) }
+    if code == 'c' { return .Some(.OpenCommitModal) }
+    if code == 'b' { return .Some(.OpenBranchModal) }
+    if code == '/' { return .Some(.OpenFuzzyModal) }
+    if code == '?' { return .Some(.OpenHelpModal) }
+    if code == 'r' { return .Some(.Refresh) }
+    if code == 'S' { return .Some(.StashPush) }
+    if code == 'P' { return .Some(.PromptStashPop) }
+    if code == terminal.KEY_ENTER {
+        if ts.app.active_tab is .Branches { return .Some(.CheckoutSelectedBranch) }
+    }
+    if code == terminal.KEY_ESCAPE {
+        if !(ts.app.toast_level is .None) { return .Some(.DismissToast) }
+    }
+    .None
+}
+
+priv fn sync_modal_buffers(mut ts: TuiState, msg: git_browser.model.Msg) {
+    match msg {
+        .OpenCommitModal | .OpenBranchModal => {
+            ts.modal_input.clear()
+        }
+        .OpenFuzzyModal => {
+            ts.fuzzy_input.clear()
+        }
+        _ => {}
+    }
+}
+
+priv fn apply_tui_msg(
+    mut ts: TuiState,
+    move msg: git_browser.model.Msg,
+    req_ch: std.sync.Channel<git_browser.model.AppEffect>,
+) -> tui.Action {
+    sync_modal_buffers(mut ts, msg)
+    let effs = git_browser.state.reduce(mut ts.app, move msg)
+    let quit = false
+    for eff in move effs {
+        if eff is .Quit {
+            quit = true
+        } else {
+            let _ = req_ch.try_send(move eff)
+        }
+    }
+    if quit { tui.Action.Quit } else { tui.Action.Redraw }
+}
+
+priv fn git_worker(
+    req_ch: std.sync.Channel<git_browser.model.AppEffect>,
+    res_ch: std.sync.Channel<git_browser.model.Msg>,
+    waker: terminal.Waker,
+) needs { std.sys.Fs, git_browser.repo.GitWrite, terminal.TermWakeSys } {
+    loop {
+        let req_opt = try { Option.Some(req_ch.recv()?) } catch { std.sync.ChannelClosed {} => .None }
+        let .Some(eff) = req_opt else { break }
+        if git_browser.repo.execute_effect(eff) is .Some(reply) {
+            let _ = res_ch.send(move reply)
+            let _ = waker.wake()
+        }
+    }
+}
+
+/// Runs the interactive terminal UI against `start_path` with a background Git worker thread.
+pub fn run_tui(start_path: str) -> u8 needs {
+    std.sys.Host,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.tasks.Tasks,
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    terminal.TermWakeSys,
+} {
+    provide { git_browser.repo.GitWrite.Live } {
+        let config = tui.RunConfig { title: "git-browser", mouse: true }
+        let rt = tui.Runtime.new<git_browser.model.Msg>(120, 36, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+        let wake = terminal.WakeChannel.open()
+        defer terminal.WakeChannel.close(move wake)
+        let waker = wake.waker()
+
+        let req_ch = std.sync.Channel.new<git_browser.model.AppEffect>(64)
+        defer std.sync.Channel.release(move req_ch)
+        let res_ch = std.sync.Channel.new<git_browser.model.Msg>(64)
+        defer std.sync.Channel.release(move res_ch)
+
+        let state = TuiState.new(start_path)
+        let _ = req_ch.try_send(.LoadSnapshot { path: state.app.start_path.clone() })
+
+        let exit_code: i32 = 0
+        scope {
+            let worker = fork { git_worker(req_ch, res_ch, waker) }
+            exit_code = tui.run(
+                mut rt,
+                mut state,
+                config,
+                wake,
+                res_ch,
+                { mut ts, mut v => draw(mut ts, mut v) },
+                { mut ts, move msg => apply_tui_msg(mut ts, move msg, req_ch) },
+                { mut ts, ev, _ =>
+                    if handle_event(mut ts, ev) is .Some(msg) {
+                        apply_tui_msg(mut ts, move msg, req_ch)
+                    } else {
+                        tui.Action.None
+                    }
+                },
+            )
+            std.sync.Channel.close(req_ch)
+            std.sync.Channel.close(res_ch)
+            let _ = worker.join()
+        }
+        if exit_code == 0 { 0u8 } else { 1u8 }
+    }
+}
+
+/// Standalone entrypoint for running the TUI directly (`blood run git_browser.tui.main`).
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        std.tasks.PoolTasks,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        terminal.TermWakeSys,
+    } {
+        let args = std.os.args()
+        let path = if args.len() > 0 { args[0].clone() } else { "." }
+        run_tui(path)
+    }
+}
+
+test "TUI renders all four tabs and fuzzy modal headlessly" {
+    let ts = TuiState.new("/demo")
+    let snap = git_browser.model.RepoSnapshot {
+        repo_root: "/demo"
+        repo_name: "blood-demo"
+        head_label: "main"
+        unstaged: [
+            git_browser.model.StatusRow { path: "main.blood", code: "M", unstaged: true }
+        ]
+        staged: [
+            git_browser.model.StatusRow { path: "README.md", code: "A", staged: true }
+        ]
+        commits: [
+            git_browser.model.CommitRow {
+                oid_hex: "1234567890abcdef1234567890abcdef12345678"
+                short_hex: "1234567"
+                summary: "feat: dual gui and tui browser"
+                message: "feat: dual gui and tui browser"
+                author: "Ada"
+                author_email: "ada@example.com"
+                timestamp: 1700000000
+                parents: []
+                refs: ["HEAD -> main"]
+                graph_text: "●"
+            }
+        ]
+        branches: [
+            git_browser.model.BranchRow {
+                name: "refs/heads/main"
+                short_name: "main"
+                oid_hex: "1234567890abcdef1234567890abcdef12345678"
+                short_hex: "1234567"
+                is_head: true
+            }
+        ]
+        files: ["main.blood", "README.md"]
+    }
+    let _ = git_browser.state.reduce(mut ts.app, .SnapshotLoaded { snapshot: move snap })
+    let app = tui.TestApp.new<git_browser.model.Msg>(120, 34)
+
+    // Status tab.
+    let _ = app.draw { mut v => draw(mut ts, mut v) }
+    assert app.contains("blood-demo")
+    assert app.contains("main.blood")
+    assert app.contains("README.md")
+
+    // Switch to Log tab.
+    let _ = git_browser.state.reduce(mut ts.app, .SelectTab { tab: .Log })
+    let _ = app.draw { mut v => draw(mut ts, mut v) }
+    assert app.contains("1234567")
+    assert app.contains("feat: dual gui")
+
+    // Switch to Branches tab.
+    let _ = git_browser.state.reduce(mut ts.app, .SelectTab { tab: .Branches })
+    let _ = app.draw { mut v => draw(mut ts, mut v) }
+    assert app.contains("Branches & Tags")
+    assert app.contains("main")
+
+    // Open Fuzzy Finder modal.
+    let _ = git_browser.state.reduce(mut ts.app, .OpenFuzzyModal)
+    let _ = app.draw { mut v => draw(mut ts, mut v) }
+    assert app.contains("Fuzzy Jump")
+}

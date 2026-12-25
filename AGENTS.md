@@ -26,6 +26,7 @@ Every experiment, prototype, or app lives in its own top-level directory (for ex
   2. `blood lint`
   3. `blood test`
   4. `blood build` (or `blood run`) for executable apps
+- **Verification & visual checks:** When evaluating Blood features, pair unit tests with `pkg/verify` formal model checking, conformance checks, property-based testing, `requires`/`ensures` contracts, and `@budget(max_heap_allocs: 0)` where appropriate. For `pkg/ui` apps, support headless Retina GPU screenshots (`ui.SurfaceMode.Headless` + `Window.screenshot`) so remote visual verification is fast and repeatable.
 - **Pre-alpha notice:** Blood is early pre-alpha with no backward-compatibility guarantees before 1.0, and its cryptography/TLS packages are unaudited (never use them for production security).
 
 ## Git Conventions

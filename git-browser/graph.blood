@@ -1,0 +1,203 @@
+namespace git_browser.graph
+
+priv struct ActiveLane {
+    oid: str
+    color_idx: u64
+}
+
+priv fn find_lane(lanes: [ActiveLane], oid: str) -> Option<u64> {
+    for i in 0..lanes.len() {
+        if lanes[i].oid == oid { return .Some(i) }
+    }
+    .None
+}
+
+/// Computes lane indices, directed edges to the next row, and compact Unicode graph text
+/// for a topologically ordered list of commits (newest first).
+pub fn assign_lanes(mut commits: Vec<git_browser.model.CommitRow>) {
+    let active: Vec<ActiveLane> = []
+    let next_color: u64 = 0
+    for commit in mut commits {
+        let lane: u64 = 0
+        let color_idx: u64 = 0
+        if find_lane(active, commit.oid_hex) is .Some(found) {
+            lane = found
+            color_idx = active[found].color_idx
+        } else {
+            lane = active.len()
+            color_idx = next_color % 6
+            next_color += 1
+            active.push(ActiveLane { oid: commit.oid_hex.clone(), color_idx })
+        }
+
+        let before_count = active.len()
+        // Build next active lane state by replacing `lane` with this commit's parents
+        // and collapsing any duplicate lanes that already point to `commit.oid_hex`.
+        let next_active: Vec<ActiveLane> = []
+        let edges: Vec<git_browser.model.GraphEdge> = []
+        let prev_active = std.mem.take(mut active)
+
+        let l: u64 = 0
+        for al in move prev_active {
+            if l == lane {
+                let p_count = commit.parents.len()
+                if p_count > 0 {
+                    let p0 = commit.parents[0].clone()
+                    if find_lane(next_active, p0) is .Some(existing) {
+                        edges.push(git_browser.model.GraphEdge {
+                            from_lane: lane
+                            to_lane: existing
+                            color_idx
+                        })
+                    } else {
+                        let dst = next_active.len()
+                        next_active.push(ActiveLane { oid: move p0, color_idx })
+                        edges.push(git_browser.model.GraphEdge {
+                            from_lane: lane
+                            to_lane: dst
+                            color_idx
+                        })
+                    }
+                    for pi in 1..p_count {
+                        let parent_oid = commit.parents[pi].clone()
+                        if find_lane(next_active, parent_oid) is .Some(existing) {
+                            edges.push(git_browser.model.GraphEdge {
+                                from_lane: lane
+                                to_lane: existing
+                                color_idx: next_active[existing].color_idx
+                            })
+                        } else {
+                            let p_col = next_color % 6
+                            next_color += 1
+                            let dst = next_active.len()
+                            next_active.push(ActiveLane { oid: move parent_oid, color_idx: p_col })
+                            edges.push(git_browser.model.GraphEdge {
+                                from_lane: lane
+                                to_lane: dst
+                                color_idx: p_col
+                            })
+                        }
+                    }
+                }
+            } else if al.oid == commit.oid_hex {
+                // Another branch converged into this commit; connect it cleanly to this commit's first parent if any.
+                if commit.parents.len() > 0 {
+                    if find_lane(next_active, commit.parents[0]) is .Some(dst) {
+                        edges.push(git_browser.model.GraphEdge {
+                            from_lane: l
+                            to_lane: dst
+                            color_idx: al.color_idx
+                        })
+                    }
+                }
+            } else {
+                let lane_col = al.color_idx
+                if find_lane(next_active, al.oid) is .Some(existing) {
+                    edges.push(git_browser.model.GraphEdge {
+                        from_lane: l
+                        to_lane: existing
+                        color_idx: lane_col
+                    })
+                } else {
+                    let dst = next_active.len()
+                    next_active.push(ActiveLane { oid: move al.oid, color_idx: lane_col })
+                    edges.push(git_browser.model.GraphEdge {
+                        from_lane: l
+                        to_lane: dst
+                        color_idx: lane_col
+                    })
+                }
+            }
+            l += 1
+        }
+
+        // Build compact Unicode graph prefix for TUI rows (always render the commit glyph even if lane >= 6).
+        let width_lanes = if before_count > next_active.len() { before_count } else { next_active.len() }
+        let shown_lanes = if width_lanes > 6 { 6 } else if width_lanes == 0 { 1 } else { width_lanes }
+        let display_lane = if lane >= shown_lanes { shown_lanes - 1 } else { lane }
+        let gtxt = ""
+        for col in 0..shown_lanes {
+            if col == display_lane {
+                if commit.parents.len() > 1 {
+                    gtxt.push("◆")
+                } else {
+                    gtxt.push("●")
+                }
+            } else if col < before_count {
+                gtxt.push("│")
+            } else {
+                gtxt.push(" ")
+            }
+            if col + 1 < shown_lanes {
+                if col == display_lane && commit.parents.len() > 1 {
+                    gtxt.push("─")
+                } else {
+                    gtxt.push(" ")
+                }
+            }
+        }
+
+        commit.lane = lane
+        commit.lane_count = if width_lanes == 0 { 1 } else { width_lanes }
+        commit.color_idx = color_idx
+        commit.edges_out = move edges
+        commit.graph_text = move gtxt
+        active = move next_active
+    }
+}
+
+test "assign_lanes handles linear and merge history" {
+    let rows: Vec<git_browser.model.CommitRow> = [
+        git_browser.model.CommitRow {
+            oid_hex: "c3"
+            short_hex: "c3"
+            summary: "merge feature"
+            message: "merge feature"
+            author: "Ada"
+            author_email: "ada@example.com"
+            timestamp: 300
+            parents: ["c2", "f1"]
+            refs: ["HEAD -> main"]
+        }
+        git_browser.model.CommitRow {
+            oid_hex: "f1"
+            short_hex: "f1"
+            summary: "feature commit"
+            message: "feature commit"
+            author: "Ada"
+            author_email: "ada@example.com"
+            timestamp: 200
+            parents: ["c1"]
+            refs: ["feature"]
+        }
+        git_browser.model.CommitRow {
+            oid_hex: "c2"
+            short_hex: "c2"
+            summary: "main commit"
+            message: "main commit"
+            author: "Ada"
+            author_email: "ada@example.com"
+            timestamp: 150
+            parents: ["c1"]
+            refs: []
+        }
+        git_browser.model.CommitRow {
+            oid_hex: "c1"
+            short_hex: "c1"
+            summary: "initial"
+            message: "initial"
+            author: "Ada"
+            author_email: "ada@example.com"
+            timestamp: 100
+            parents: []
+            refs: []
+        }
+    ]
+    assign_lanes(mut rows)
+    assert rows[0].lane == 0
+    assert rows[0].edges_out.len() == 2
+    assert rows[1].lane == 1
+    assert rows[2].lane == 0
+    assert rows[3].lane == 0
+    assert rows[0].graph_text.contains("◆")
+}

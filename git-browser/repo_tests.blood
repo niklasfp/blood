@@ -1,0 +1,76 @@
+namespace git_browser.repo
+
+priv fn run_git_ok(root: str, args: Vec<str>) needs { std.sys.Process } fails { GitActionError } {
+    provide { GitWrite.Live } {
+        let _ = GitWrite.run_git(root, args)?
+    }
+}
+
+test "load_snapshot and diffs work end-to-end on a real git repository" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("git_browser_e2e")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+
+        run_git_ok(root, ["init", "-b", "main"])?
+        run_git_ok(root, ["config", "user.name", "Ada Lovelace"])?
+        run_git_ok(root, ["config", "user.email", "ada@example.com"])?
+        run_git_ok(root, ["config", "commit.gpgsign", "false"])?
+
+        std.sys.write_text(std.path.join(root, "hello.blood"), "pub fn greet() -> str {\n    \"hello\"\n}\n")?
+        run_git_ok(root, ["add", "hello.blood"])?
+        run_git_ok(root, ["commit", "-m", "initial commit"])?
+
+        // Create a feature branch and a second commit.
+        run_git_ok(root, ["checkout", "-b", "feature/ui"])?
+        std.sys.write_text(std.path.join(root, "hello.blood"), "pub fn greet() -> str {\n    \"hello blood\"\n}\n")?
+        run_git_ok(root, ["add", "hello.blood"])?
+        run_git_ok(root, ["commit", "-m", "update greeting"])?
+
+        // Leave an unstaged modification and an untracked file.
+        std.sys.write_text(std.path.join(root, "hello.blood"), "pub fn greet() -> str {\n    \"hello world\"\n}\n")?
+        std.sys.write_text(std.path.join(root, "notes.txt"), "todo: ship\n")?
+
+        let snap = load_snapshot(root, 50)?
+        assert snap.head_label == "feature/ui"
+        assert snap.commits.len() == 2
+        assert snap.commits[0].summary == "update greeting"
+        assert snap.commits[1].summary == "initial commit"
+        assert snap.branches.len() >= 2
+        assert snap.unstaged.len() == 2
+        assert snap.files.len() == 1
+        assert snap.files[0] == "hello.blood"
+
+        // Inspect unstaged diff natively.
+        let (title, lines, split) = load_status_diff(root, "hello.blood", .Unstaged)
+        assert title.contains("hello.blood")
+        assert lines.len() >= 4
+        assert split.len() > 0
+
+        // Inspect commit detail natively.
+        let (ctitle, cfiles, clines, _) = load_commit_detail(root, snap.commits[0].oid_hex)
+        assert ctitle.contains("update greeting")
+        assert cfiles.len() == 1
+        assert cfiles[0].path == "hello.blood"
+        assert clines.len() > 0
+
+        // Inspect file preview natively.
+        let (fpath, flines) = load_file_preview(root, "hello.blood")
+        assert fpath == "hello.blood"
+        assert flines.len() == 3
+
+        // Exercise execute_effect for staging + committing.
+        provide { GitWrite.Live } {
+            let staged_msg = execute_effect(.StageFile { repo_root: root.clone(), path: "hello.blood" })
+            assert staged_msg is .Some(.ActionCompleted { .. })
+
+            let commit_msg = execute_effect(.Commit { repo_root: root.clone(), message: "commit via git-browser" })
+            assert commit_msg is .Some(.ActionCompleted { .. })
+        }
+
+        let snap2 = load_snapshot(root, 50)?
+        assert snap2.commits.len() == 3
+        assert snap2.commits[0].summary == "commit via git-browser"
+        assert snap2.unstaged.len() == 1
+    }
+}
