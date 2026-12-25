@@ -1,0 +1,348 @@
+namespace shader_studio.pbr
+
+/// Returns all 20 calibrated OpenPBR materials from `pkg/materials`.
+pub fn all_materials() -> Vec<materials.MatSpec> {
+    materials.catalog()
+}
+
+/// Finds the catalog index matching `recipe`, defaulting to `0`.
+pub fn find_recipe_index(mats: [materials.MatSpec], recipe: materials.RecipeId) -> u64 {
+    for i in 0..mats.len() {
+        if mats[i].recipe == recipe {
+            return i
+        }
+    }
+    0u64
+}
+
+priv fn clamp01(x: f32) -> f32 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+priv fn srgb_byte(lin: f32) -> u8 {
+    color.to_srgb_u8(clamp01(lin))
+}
+
+priv fn vec3_rgb(c: materials.Rgb) -> math.Vec3 {
+    math.Vec3.new(c.r, c.g, c.b)
+}
+
+/// Trowbridge-Reitz GGX normal distribution function.
+priv fn d_ggx(ndh: f32, rough: f32) -> f32 {
+    let a = rough * rough
+    let a2 = a * a
+    let d = ndh * ndh * (a2 - 1.0) + 1.0
+    a2 / (std.f32.PI * d * d + 0.00001)
+}
+
+/// Schlick-GGX single-direction masking-shadowing term.
+priv fn g1_schlick(ndx: f32, k: f32) -> f32 {
+    ndx / (ndx * (1.0 - k) + k + 0.00001)
+}
+
+/// Smith-Schlick GGX geometry term.
+priv fn g_smith(ndv: f32, ndl: f32, rough: f32) -> f32 {
+    let r = rough + 1.0
+    let k = (r * r) / 8.0
+    g1_schlick(ndv, k) * g1_schlick(ndl, k)
+}
+
+/// Schlick Fresnel approximation for RGB base reflectance `f0`.
+priv fn f_schlick(cos_theta: f32, f0: math.Vec3) -> math.Vec3 {
+    let u = clamp01(1.0 - cos_theta)
+    let u2 = u * u
+    let u5 = u2 * u2 * u
+    let one = math.Vec3.ONE
+    f0.add(one.sub(f0).scale(u5))
+}
+
+/// Studio softbox cyclorama environment reflection sampler.
+priv fn sample_studio_env(dir: math.Vec3, rough: f32, light_theme: bool) -> math.Vec3 {
+    let y = clamp01(dir.y * 0.5 + 0.5)
+    let base_sky = if light_theme {
+        let low = math.Vec3.new(0.42, 0.45, 0.52)
+        let high = math.Vec3.new(0.76, 0.80, 0.88)
+        low.lerp(high, y)
+    } else {
+        let low = math.Vec3.new(0.032, 0.038, 0.056)
+        let high = math.Vec3.new(0.11, 0.14, 0.22)
+        low.lerp(high, y)
+    }
+
+    // Overhead warm studio softbox strip
+    let box_dir = math.Vec3.new(0.32, 0.82, 0.48).normalize_or_zero()
+    let b_dot = clamp01(dir.dot(box_dir))
+    let sharp = 4.0 + (1.0 - rough) * 44.0
+    let softbox1 = std.f32.pow(b_dot, sharp) * (0.85 + (1.0 - rough) * 1.4)
+
+    // Cool rim strip on opposite side
+    let rim_dir = math.Vec3.new(-0.78, 0.36, -0.50).normalize_or_zero()
+    let r_dot = clamp01(dir.dot(rim_dir))
+    let softbox2 = std.f32.pow(r_dot, 3.0 + (1.0 - rough) * 28.0) * (0.55 + (1.0 - rough) * 0.9)
+
+    // Subtle warm horizon bounce band
+    let horiz = std.f32.exp(-dir.y * dir.y * 14.0) * 0.22
+
+    base_sky
+        .add(math.Vec3.new(1.0, 0.95, 0.88).scale(softbox1))
+        .add(math.Vec3.new(0.52, 0.72, 1.0).scale(softbox2))
+        .add(math.Vec3.new(0.28, 0.26, 0.24).scale(horiz))
+}
+
+/// Evaluates one direct point/directional light contribution with OpenPBR base + clearcoat + fuzz + SSS.
+priv fn shade_light(
+    n: math.Vec3,
+    v: math.Vec3,
+    l: math.Vec3,
+    light_rgb: math.Vec3,
+    albedo: math.Vec3,
+    f0: math.Vec3,
+    rough: f32,
+    metallic: f32,
+    coat_w: f32,
+    coat_r: f32,
+    coat_f0: f32,
+    fuzz_w: f32,
+    fuzz_col: math.Vec3,
+    sss: f32,
+    sss_rad: math.Vec3,
+) -> math.Vec3 {
+    let ndl_raw = n.dot(l)
+    let ndl = clamp01(ndl_raw)
+    let ndv = clamp01(n.dot(v)) + 0.0005
+
+    // Wrap diffuse for subsurface scattering materials (marble, snow, plaster, leather)
+    let wrap = sss * 0.45
+    let ndl_wrap = clamp01((ndl_raw + wrap) / (1.0 + wrap))
+
+    let h = v.add(l).normalize_or_zero()
+    let ndh = clamp01(n.dot(h))
+    let vdh = clamp01(v.dot(h))
+
+    // Base Cook-Torrance GGX specular + Lambertian diffuse
+    let d = d_ggx(ndh, rough)
+    let g = g_smith(ndv, ndl, rough)
+    let f = f_schlick(vdh, f0)
+    let spec_num = f.scale(d * g)
+    let spec = spec_num.scale(1.0 / (4.0 * ndv * ndl + 0.001))
+
+    let kd = math.Vec3.ONE.sub(f).scale(1.0 - metallic)
+    let diff = kd.mul(albedo).scale(std.f32.INV_PI * ndl)
+    let sss_tint = albedo.mul(sss_rad.add(math.Vec3.splat(0.35))).scale(sss * 0.24 * ndl_wrap * (1.0 - metallic))
+
+    // Secondary clearcoat GGX lobe (piano black, automotive enamel, waxed terrazzo)
+    let coat_spec = if coat_w > 0.001 {
+        let cd = d_ggx(ndh, coat_r)
+        let cg = g_smith(ndv, ndl, coat_r)
+        let cf = f_schlick(vdh, math.Vec3.splat(coat_f0)).x
+        (cd * cg * cf) / (4.0 * ndv * ndl + 0.001) * coat_w
+    } else {
+        0.0
+    }
+    let coat_atten = 1.0 - coat_w * 0.28 * f_schlick(ndv, math.Vec3.splat(coat_f0)).x
+
+    // Grazing sheen / fuzz (velvet, wool kilim, linen, snow)
+    let graze = std.f32.pow(clamp01(1.0 - ndh), 3.0) * clamp01(ndl + 0.25)
+    let fuzz_term = fuzz_col.scale(fuzz_w * graze * 0.55)
+
+    let base = diff.add(spec).add(sss_tint).scale(coat_atten)
+    let total = base.add(math.Vec3.splat(coat_spec * ndl)).add(fuzz_term)
+    total.mul(light_rgb)
+}
+
+/// Ray-traces a 3D studio OpenPBR material sphere with tangent-space height_m bump mapping,
+/// 3-point lighting, softbox reflections, and cyclorama floor shadow.
+pub fn render_material_sphere(
+    spec: materials.MatSpec,
+    mat_idx: u64,
+    pbr: shader_studio.model.PbrParams,
+    time_s: f32,
+    light_theme: bool,
+    w: u64,
+    h: u64,
+    mut out: Vec<u8>,
+) {
+    let total = w * h * 4
+    out.clear()
+    if total == 0 { return }
+
+    // Camera & studio sphere geometry
+    let cam = math.Vec3.new(0.0, 0.24, 3.05)
+    let sphere_c = math.Vec3.new(0.0, 0.06, 0.0)
+    let sphere_r: f32 = 1.04
+    let floor_y: f32 = -0.98
+    let aspect = w.to_f32() / h.to_f32()
+    let fov_scale: f32 = 0.52
+
+    // Gentle turntable rotation driven by time_s so Play animates the 3D sphere smoothly!
+    let spin = time_s * 0.42
+    let yaw = pbr.light_yaw + time_s * 0.22
+    let elev = pbr.light_elev
+    let ce = std.f32.cos(elev)
+    let key_l = math.Vec3.new(std.f32.sin(yaw) * ce, std.f32.sin(elev), std.f32.cos(yaw) * ce).normalize_or_zero()
+    let fill_l = math.Vec3.new(-0.82, 0.34, 0.46).normalize_or_zero()
+    let rim_l = math.Vec3.new(-0.28, 0.62, -0.74).normalize_or_zero()
+
+    let key_rgb = math.Vec3.new(3.1, 2.95, 2.75)
+    let fill_rgb = math.Vec3.new(0.72, 0.88, 1.18)
+    let rim_rgb = math.Vec3.new(1.15, 1.28, 1.55)
+
+    // Safe non-overflowing seed derived from material index
+    let seed: u32 = 101u32 + (mat_idx % 256).to_u32() * 17u32
+    let tile_x = if spec.tile_x_m > 0.01 { spec.tile_x_m } else { 0.45 }
+    let tile_y = if spec.tile_y_m > 0.01 { spec.tile_y_m } else { 0.45 }
+    let uv_s = if pbr.uv_scale > 0.1 { pbr.uv_scale } else { 1.0 }
+
+    let ior_num = spec.base_ior - 1.0
+    let ior_den = spec.base_ior + 1.0
+    let f0_dielectric_s = (ior_num / ior_den) * (ior_num / ior_den) * spec.specular_weight
+    let spec_tint = vec3_rgb(spec.specular_tint)
+    let coat_num = spec.coat_ior - 1.0
+    let coat_den = spec.coat_ior + 1.0
+    let coat_f0 = (coat_num / coat_den) * (coat_num / coat_den)
+    let fuzz_col = vec3_rgb(spec.fuzz_color)
+    let sss_rad = vec3_rgb(spec.subsurface_radius_m)
+
+    for py in 0..h {
+        let ny = (1.0 - 2.0 * ((py.to_f32() + 0.5) / h.to_f32())) * fov_scale
+        for px in 0..w {
+            let nx = (2.0 * ((px.to_f32() + 0.5) / w.to_f32()) - 1.0) * aspect * fov_scale
+            let ray_dir = math.Vec3.new(nx, ny - 0.06, -1.0).normalize_or_zero()
+            let ray = math.Ray.new(cam, ray_dir)
+
+            // Sphere intersection
+            let oc = ray.origin.sub(sphere_c)
+            let b = oc.dot(ray.dir)
+            let c_term = oc.dot(oc) - sphere_r * sphere_r
+            let disc = b * b - c_term
+
+            let col = math.Vec3.ZERO
+
+            if disc >= 0.0 {
+                let t_hit = -b - std.f32.sqrt(disc)
+                if t_hit > 0.0 {
+                    let hit = ray.at(t_hit)
+                    let geom_n = hit.sub(sphere_c).normalize_or_zero()
+                    let v = ray.dir.neg()
+
+                    // Spherical UV + tangent basis (T, B)
+                    let phi = std.f32.atan2(geom_n.x, geom_n.z) + spin
+                    let theta = std.f32.acos(std.f32.clamp(geom_n.y, -1.0, 1.0))
+                    let u_m = (phi / std.f32.TAU + 0.5) * tile_x * 2.2 * uv_s
+                    let v_m = (theta / std.f32.PI) * tile_y * 1.6 * uv_s
+
+                    let smp = materials.eval_recipe(spec.recipe, u_m, v_m, seed)
+
+                    // Tangent-space bump mapping from MatSample.height_m
+                    let up_ref = if geom_n.y > 0.98 || geom_n.y < -0.98 { math.Vec3.X } else { math.Vec3.Y }
+                    let tangent = up_ref.cross(geom_n).normalize_or_zero()
+                    let bitangent = geom_n.cross(tangent).normalize_or_zero()
+
+                    let eps_m: f32 = 0.0025 * uv_s
+                    let bump_k = pbr.bump_scale * 14.0
+                    let n = if bump_k > 0.01 && (spec.height_scale_m > 0.0 || smp.height_m != 0.0) {
+                        let hx = materials.eval_recipe(spec.recipe, u_m + eps_m, v_m, seed).height_m
+                        let hy = materials.eval_recipe(spec.recipe, u_m, v_m + eps_m, seed).height_m
+                        let dhx = (hx - smp.height_m) / eps_m
+                        let dhy = (hy - smp.height_m) / eps_m
+                        let clamped_x = std.f32.clamp(dhx * bump_k * 0.04, -0.55, 0.55)
+                        let clamped_y = std.f32.clamp(dhy * bump_k * 0.04, -0.55, 0.55)
+                        geom_n.sub(tangent.scale(clamped_x)).sub(bitangent.scale(clamped_y)).normalize_or_zero()
+                    } else {
+                        geom_n
+                    }
+
+                    // Blend recipe sample with spec parameters
+                    let albedo = vec3_rgb(smp.color)
+                    let metallic = clamp01(smp.metallic)
+                    let rough = std.f32.clamp(smp.roughness + pbr.roughness_bias, 0.045, 0.98)
+                    let coat_r = std.f32.clamp(if spec.coat_weight > 0.0 { spec.coat_roughness } else { smp.coat_roughness }, 0.04, 0.95)
+                    let fuzz_w = clamp01(if smp.fuzz > spec.fuzz_weight { smp.fuzz } else { spec.fuzz_weight })
+                    let ao = std.f32.clamp(smp.ao, 0.25, 1.0)
+
+                    let f0_diel = spec_tint.scale(f0_dielectric_s)
+                    let f0 = f0_diel.lerp(albedo, metallic)
+
+                    // 3-point studio direct lighting
+                    let c_key = shade_light(n, v, key_l, key_rgb, albedo, f0, rough, metallic, spec.coat_weight, coat_r, coat_f0, fuzz_w, fuzz_col, spec.subsurface, sss_rad)
+                    let c_fill = shade_light(n, v, fill_l, fill_rgb, albedo, f0, rough, metallic, spec.coat_weight, coat_r, coat_f0, fuzz_w, fuzz_col, spec.subsurface, sss_rad)
+                    let c_rim = shade_light(n, v, rim_l, rim_rgb, albedo, f0, rough, metallic, spec.coat_weight, coat_r, coat_f0, fuzz_w, fuzz_col, spec.subsurface, sss_rad)
+
+                    // Studio IBL environment reflection + hemispherical ambient
+                    let ndv = clamp01(n.dot(v))
+                    let refl = n.scale(2.0 * n.dot(v)).sub(v).normalize_or_zero()
+                    let env_spec = sample_studio_env(refl, rough, light_theme)
+                    let env_diff = sample_studio_env(n, 0.95, light_theme)
+                    let f_env = f_schlick(ndv, f0)
+                    let spec_ibl = env_spec.mul(f_env).scale((1.0 - rough * 0.55) * pbr.env_intensity)
+                    let diff_ibl = env_diff.mul(albedo).scale((1.0 - metallic) * 0.42 * pbr.env_intensity)
+                    let coat_ibl = if spec.coat_weight > 0.001 {
+                        let cf_env = f_schlick(ndv, math.Vec3.splat(coat_f0)).x
+                        sample_studio_env(refl, coat_r, light_theme).scale(spec.coat_weight * cf_env * pbr.env_intensity)
+                    } else {
+                        math.Vec3.ZERO
+                    }
+                    let trans_glow = if spec.transmission > 0.01 {
+                        sample_studio_env(ray.dir, 0.12, light_theme).mul(albedo).scale(spec.transmission * 0.65)
+                    } else {
+                        math.Vec3.ZERO
+                    }
+
+                    // Bottom studio floor bounce AO
+                    let floor_ao = std.f32.clamp(0.55 + 0.45 * (geom_n.y + 0.65), 0.35, 1.0)
+                    col = c_key.add(c_fill).add(c_rim).add(spec_ibl).add(diff_ibl).add(coat_ibl).add(trans_glow).scale(ao * floor_ao)
+                }
+            } else {
+                // Studio cyclorama backdrop + reflective floor with analytic cast shadow
+                let bg_t = clamp01((ny / fov_scale) * 0.5 + 0.5)
+                let bg_low = if light_theme { math.Vec3.new(0.76, 0.80, 0.88) } else { math.Vec3.new(0.024, 0.028, 0.048) }
+                let bg_high = if light_theme { math.Vec3.new(0.90, 0.93, 0.97) } else { math.Vec3.new(0.068, 0.082, 0.132) }
+                let vig = std.f32.exp(-(nx * nx + ny * ny) * 1.15)
+                col = bg_low.lerp(bg_high, bg_t).scale(0.72 + 0.28 * vig)
+
+                if ray.dir.y < -0.002 {
+                    let t_fl = (floor_y - ray.origin.y) / ray.dir.y
+                    if t_fl > 0.0 && t_fl < 18.0 {
+                        let fp = ray.at(t_fl)
+                        let dist_c = std.f32.sqrt(fp.x * fp.x + fp.z * fp.z)
+                        // Subtle architectural studio grid on cyclorama floor
+                        let gx = std.f32.abs(fp.x - std.f32.floor(fp.x + 0.5))
+                        let gz = std.f32.abs(fp.z - std.f32.floor(fp.z + 0.5))
+                        let grid_line = if gx < 0.012 || gz < 0.012 { 1.0 } else { 0.0 }
+                        let fade = std.f32.exp(-dist_c * 0.24)
+
+                        // Analytic contact shadow + directional cast shadow under sphere
+                        let sh_x = fp.x + key_l.x * 0.52
+                        let sh_z = fp.z + key_l.z * 0.52
+                        let cast_r = std.f32.sqrt(sh_x * sh_x + sh_z * sh_z)
+                        let contact = 1.0 - 0.72 * std.f32.exp(-dist_c * dist_c * 1.95)
+                        let cast_sh = 1.0 - 0.45 * std.f32.exp(-cast_r * cast_r * 1.15)
+                        let shadow = std.f32.min(contact, cast_sh)
+
+                        let fl_base = if light_theme {
+                            math.Vec3.new(0.82, 0.85, 0.90)
+                        } else {
+                            math.Vec3.new(0.036, 0.042, 0.064)
+                        }
+                        let grid_col = if light_theme {
+                            math.Vec3.new(0.68, 0.72, 0.80)
+                        } else {
+                            math.Vec3.new(0.09, 0.11, 0.17)
+                        }
+                        let fl_col = fl_base.lerp(grid_col, grid_line * 0.35 * fade).scale(shadow)
+                        col = col.lerp(fl_col, clamp01(fade * 1.15))
+                    }
+                }
+            }
+
+            // Soft shoulder roll-off into display-ready sRGB8 (grading pass runs after!)
+            let r_s = col.x / (1.0 + col.x * 0.25)
+            let g_s = col.y / (1.0 + col.y * 0.25)
+            let b_s = col.z / (1.0 + col.z * 0.25)
+            out.push(srgb_byte(r_s))
+            out.push(srgb_byte(g_s))
+            out.push(srgb_byte(b_s))
+            out.push(255u8)
+        }
+    }
+}

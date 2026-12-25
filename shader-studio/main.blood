@@ -1,0 +1,144 @@
+namespace shader_studio
+
+priv fn help_text() -> str {
+    """
+shader-studio — Native Metal GPU Live WGSL Shader, OpenPBR 3D & Procedural Noise Studio
+
+USAGE:
+  shader-studio [OPTIONS]
+
+OPTIONS:
+  --gui                     Launch the native Metal GPU studio window (default)
+  --screenshot DIR          Render 5 Retina 2x Metal GPU screenshots into DIR:
+                              gui-wgsl-aurora.png, gui-pbr-brass.png, gui-noise-lab.png,
+                              gui-light-marble.png, gui-theme-studio.png
+  --export OUT.png          Render a high-resolution (960x560) graded PNG directly to OUT.png
+  --mode wgsl|pbr|noise     Engine mode for --export (default: wgsl)
+  --preset N                Preset index for --export (default: 0)
+  --lut N                   3D .cube LUT index 0..4 for --export (default: 0)
+  -h, --help                Print this help message
+
+HOTKEYS (IN GUI):
+  1 / 2 / 3        Switch WGSL Shader / OpenPBR 3D / Noise Field
+  [ / ] or ← / →   Previous / Next preset
+  Space            Play / Pause real-time animation
+  e / i            Toggle Live WGSL Code Editor / Floating Inspector HUD
+  l                Cycle 3D .cube LUTs (Neutral, Teal & Orange, Kodak 2383, Cyberpunk, Noir)
+  t / T / p        Cycle Accent / Toggle Dark↔Light / Theme & Accent Studio
+  x                Export high-res PNG to disk
+  < / >            Resize floating Inspector HUD drawer
+  r / Esc / q      Reset parameters / Close modal / Quit
+"""
+}
+
+priv fn run_export_cli(out_path: str, mode_name: str, preset_idx: u64, lut_idx: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let luts = try { shader_studio.grading.load_lut_bank()? } catch {
+        e => {
+            std.sys.Stdio.eprintln("shader-studio: failed to parse 3D LUTs: $e")
+            return 2u8
+        }
+    }
+    let mats = shader_studio.pbr.all_materials()
+    let s = shader_studio.state.initial_state()
+    if mode_name == "pbr" || mode_name == "openpbr" {
+        s.mode = .OpenPbr
+        s.material_idx = shader_studio.state.clamp_material_idx(preset_idx)
+    } else if mode_name == "noise" {
+        s.mode = .Noise
+        s.noise_idx = shader_studio.state.clamp_noise_idx(preset_idx)
+    } else {
+        s.mode = .Wgsl
+        s.shader_idx = shader_studio.state.clamp_shader_idx(preset_idx)
+    }
+    s.lut = shader_studio.model.LutPreset.from_index(lut_idx)
+
+    let rgba: Vec<u8> = []
+    let _ = shader_studio.state.render_frame_into(mut s, luts, mats.view_of(), 960, 560, mut rgba)
+    let encoded = try {
+        shader_studio.grading.encode_rgba_png(move rgba, 960u32, 560u32)?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("shader-studio: PNG encode failed: $e")
+            return 3u8
+        }
+    }
+    let n = encoded.len()
+    try {
+        std.sys.Fs.write(out_path, encoded)?
+        std.sys.Stdio.write_out("Exported $out_path ($n bytes, 960x560, mode=${s.mode.label()}, lut=${s.lut.label()})\n")?
+        0u8
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("shader-studio: write failed: $e")
+            3u8
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        let screenshot_dir = ""
+        let export_out = ""
+        let export_mode = "wgsl"
+        let export_preset: u64 = 0
+        let export_lut: u64 = 0
+
+        let i: u64 = 0
+        while i < args.len() {
+            let arg = args[i]
+            if arg == "-h" || arg == "--help" {
+                return try {
+                    std.sys.Stdio.write_out(help_text())?
+                    0u8
+                } catch {
+                    std.sys.IoError { .. } => 1u8
+                }
+            } else if arg == "--gui" {
+                i += 1
+            } else if arg == "--screenshot" && i + 1 < args.len() {
+                screenshot_dir = args[i + 1].clone()
+                i += 2
+            } else if arg == "--export" && i + 1 < args.len() {
+                export_out = args[i + 1].clone()
+                i += 2
+            } else if arg == "--mode" && i + 1 < args.len() {
+                export_mode = args[i + 1].clone()
+                i += 2
+            } else if arg == "--preset" && i + 1 < args.len() {
+                export_preset = try { std.num.parse_u64(args[i + 1])? } catch {
+                    std.Malformed { .. } => 0u64
+                    std.Overflow { .. } => 0u64
+                }
+                i += 2
+            } else if arg == "--lut" && i + 1 < args.len() {
+                export_lut = try { std.num.parse_u64(args[i + 1])? } catch {
+                    std.Malformed { .. } => 0u64
+                    std.Overflow { .. } => 0u64
+                }
+                i += 2
+            } else {
+                std.sys.Stdio.eprintln("shader-studio: unknown option '$arg' (run with --help)")
+                return 2u8
+            }
+        }
+
+        if screenshot_dir != "" {
+            let dir_ok = try {
+                std.sys.Fs.make_dir_all(screenshot_dir)?
+                true
+            } catch {
+                e => {
+                    std.sys.Stdio.eprintln("shader-studio: failed to create $screenshot_dir: $e")
+                    false
+                }
+            }
+            if !dir_ok { return 3u8 }
+            return shader_studio.gui.render_screenshots(screenshot_dir)
+        }
+        if export_out != "" {
+            return run_export_cli(export_out, export_mode, export_preset, export_lut)
+        }
+        shader_studio.gui.run_gui()
+    }
+}

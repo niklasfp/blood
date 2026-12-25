@@ -1,0 +1,7 @@
+Package {
+    name: "shader_studio"
+    version: "0.1.0"
+    entry: "shader_studio.main"
+    deps: [Dep { name: "shader", source: .Blood }, Dep { name: "materials", source: .Blood }, Dep { name: "noise", source: .Blood }, Dep { name: "color", source: .Blood }, Dep { name: "image", source: .Blood }, Dep { name: "motion", source: .Blood }, Dep { name: "math", source: .Blood }, Dep { name: "ui.tokens", source: .Blood }, Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

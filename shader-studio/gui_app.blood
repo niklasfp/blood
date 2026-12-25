@@ -1,0 +1,1676 @@
+namespace shader_studio.gui
+
+/// Dynamic Liquid-Glass palette resolved from `(ThemeMode, AccentPreset)`.
+priv struct GuiPalette {
+    kit_theme: ui.tokens.Theme
+    is_light: bool
+    bg_top: ui.Color
+    bg_bot: ui.Color
+    glass_bar: ui.Color
+    glass_hud: ui.Color
+    glass_dock: ui.Color
+    glass_modal: ui.Color
+    glass_pill: ui.Color
+    tray_bg: ui.Color
+    code_bg: ui.Color
+    hover: ui.Color
+    selected_from: ui.Color
+    selected_to: ui.Color
+    border: ui.Color
+    border_glow: ui.Color
+    accent: ui.Color
+    accent_alt: ui.Color
+    emerald: ui.Color
+    emerald_bg: ui.Color
+    rose: ui.Color
+    rose_bg: ui.Color
+    amber: ui.Color
+    cyan: ui.Color
+    violet: ui.Color
+    text: ui.Color
+    muted: ui.Color
+    on_accent: ui.Color
+    backdrop: ui.Color
+}
+
+priv fn accent_pair(a: shader_studio.model.AccentPreset) -> (ui.Color, ui.Color) {
+    match a {
+        .Indigo => (ui.Color.srgb(122, 168, 255, 1.0), ui.Color.srgb(186, 138, 255, 1.0))
+        .Emerald => (ui.Color.srgb(52, 211, 153, 1.0), ui.Color.srgb(45, 212, 191, 1.0))
+        .Crimson => (ui.Color.srgb(239, 68, 68, 1.0), ui.Color.srgb(249, 115, 22, 1.0))
+        .Amber => (ui.Color.srgb(245, 158, 11, 1.0), ui.Color.srgb(251, 146, 60, 1.0))
+        .Cyan => (ui.Color.srgb(56, 189, 248, 1.0), ui.Color.srgb(129, 140, 248, 1.0))
+        .Rose => (ui.Color.srgb(251, 113, 133, 1.0), ui.Color.srgb(232, 121, 249, 1.0))
+    }
+}
+
+priv fn resolve_palette(mode: shader_studio.model.ThemeMode, accent: shader_studio.model.AccentPreset) -> GuiPalette {
+    let (acc, acc_alt) = accent_pair(accent)
+    match mode {
+        .Dark => GuiPalette {
+            kit_theme: .Dark
+            is_light: false
+            bg_top: ui.Color.srgb(9, 11, 20, 1.0)
+            bg_bot: ui.Color.srgb(14, 18, 32, 1.0)
+            glass_bar: ui.Color.srgb(18, 22, 38, 0.86)
+            glass_hud: ui.Color.srgb(18, 22, 36, 0.80)
+            glass_dock: ui.Color.srgb(16, 20, 34, 0.82)
+            glass_modal: ui.Color.srgb(18, 22, 38, 0.90)
+            glass_pill: ui.Color.srgb(32, 40, 66, 0.78)
+            tray_bg: ui.Color.srgb(12, 16, 28, 0.76)
+            code_bg: ui.Color.srgb(11, 14, 24, 0.88)
+            hover: ui.Color.srgb(46, 56, 88, 0.55)
+            selected_from: acc.with_alpha(0.32)
+            selected_to: acc_alt.with_alpha(0.22)
+            border: ui.Color.srgb(128, 148, 204, 0.24)
+            border_glow: acc.with_alpha(0.75)
+            accent: acc
+            accent_alt: acc_alt
+            emerald: ui.Color.srgb(94, 234, 174, 1.0)
+            emerald_bg: ui.Color.srgb(18, 62, 46, 0.76)
+            rose: ui.Color.srgb(255, 114, 142, 1.0)
+            rose_bg: ui.Color.srgb(74, 22, 36, 0.78)
+            amber: ui.Color.srgb(248, 196, 112, 1.0)
+            cyan: ui.Color.srgb(112, 222, 255, 1.0)
+            violet: ui.Color.srgb(196, 158, 255, 1.0)
+            text: ui.Color.srgb(240, 244, 252, 1.0)
+            muted: ui.Color.srgb(154, 166, 198, 1.0)
+            on_accent: ui.Color.srgb(250, 252, 255, 1.0)
+            backdrop: ui.Color.srgb(5, 7, 14, 0.64)
+        }
+        .Light => GuiPalette {
+            kit_theme: .Light
+            is_light: true
+            bg_top: ui.Color.srgb(232, 238, 248, 1.0)
+            bg_bot: ui.Color.srgb(218, 226, 242, 1.0)
+            glass_bar: ui.Color.srgb(248, 250, 255, 0.90)
+            glass_hud: ui.Color.srgb(248, 251, 255, 0.86)
+            glass_dock: ui.Color.srgb(248, 251, 255, 0.88)
+            glass_modal: ui.Color.srgb(252, 253, 255, 0.94)
+            glass_pill: ui.Color.srgb(228, 235, 248, 0.88)
+            tray_bg: ui.Color.srgb(224, 232, 246, 0.84)
+            code_bg: ui.Color.srgb(244, 247, 252, 0.94)
+            hover: ui.Color.srgb(214, 224, 242, 0.65)
+            selected_from: acc.with_alpha(0.24)
+            selected_to: acc_alt.with_alpha(0.18)
+            border: ui.Color.srgb(112, 130, 170, 0.34)
+            border_glow: acc.with_alpha(0.84)
+            accent: acc
+            accent_alt: acc_alt
+            emerald: ui.Color.srgb(14, 142, 88, 1.0)
+            emerald_bg: ui.Color.srgb(212, 248, 228, 0.90)
+            rose: ui.Color.srgb(204, 34, 72, 1.0)
+            rose_bg: ui.Color.srgb(254, 222, 228, 0.90)
+            amber: ui.Color.srgb(184, 96, 10, 1.0)
+            cyan: ui.Color.srgb(10, 128, 186, 1.0)
+            violet: ui.Color.srgb(122, 58, 232, 1.0)
+            text: ui.Color.srgb(20, 26, 44, 1.0)
+            muted: ui.Color.srgb(84, 98, 132, 1.0)
+            on_accent: ui.Color.srgb(255, 255, 255, 1.0)
+            backdrop: ui.Color.srgb(18, 24, 42, 0.34)
+        }
+    }
+}
+
+priv fn font_mono(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MONO) }
+priv fn font_sans(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_REGULAR) }
+priv fn font_medium(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MEDIUM) }
+priv fn font_semibold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_SEMIBOLD) }
+priv fn font_bold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_BOLD) }
+
+priv fn sf_icon(mut v: ui.View<shader_studio.model.Msg>, key: str, symbol: str, size: f32, col: ui.Color) {
+    v.icon(
+        key,
+        symbol,
+        ui.Size { w: size, h: size },
+        ui.IconSpec {
+            kind: .Symbol
+            weight: 1u8
+            pt_size: size
+            tint: .Color { color: col }
+        },
+    )
+}
+
+priv fn fmt_f1(x: f32) -> str {
+    let neg = x < 0.0
+    let ax = if neg { -x } else { x }
+    let t = std.f32.round(ax * 10.0).to_u64()
+    let w = t / 10
+    let f = t % 10
+    if neg { "-$w.$f" } else { "$w.$f" }
+}
+
+priv fn fmt_f2(x: f32) -> str {
+    let neg = x < 0.0
+    let ax = if neg { -x } else { x }
+    let t = std.f32.round(ax * 100.0).to_u64()
+    let w = t / 100
+    let f = t % 100
+    let fs = if f < 10 { "0$f" } else { "$f" }
+    if neg { "-$w.$fs" } else { "$w.$fs" }
+}
+
+priv fn fmt_signed_f2(x: f32) -> str {
+    if x >= 0.0 { "+${fmt_f2(x)}" } else { fmt_f2(x) }
+}
+
+priv fn fmt_pct(x: f32) -> str {
+    let p = std.f32.round(std.f32.clamp(x, 0.0, 1.0) * 100.0).to_u64()
+    "$p%"
+}
+
+priv fn pad_line_no(n: u64) -> str {
+    if n < 10 { " $n" } else { "$n" }
+}
+
+/// GUI render bundle combining pure `AppState` with GPU texture handle and cached catalogs.
+pub struct GuiContext {
+    pub state: shader_studio.model.AppState
+    pub viewport_img: ui.ImageId = ui.ImageId.none()
+    pub materials: Vec<materials.MatSpec>
+    pub shaders: Vec<shader_studio.model.ShaderPreset>
+}
+
+priv fn glass_hud_style(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, bg: ui.Color, active: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(bg)
+        border_w: if active { 1.25 } else { 1.0 }
+        border: .Some(if active { p.border_glow } else { p.border })
+        radius: 15.0
+        corners: .Squircle
+        glass: .Surface
+        glass_rim: .Some(ui.GlassRim {
+            width: if active { 1.2 } else { 1.0 }
+            glow_spread: if active { 18.0 } else { 12.0 }
+            glow: if p.is_light { 0.10 } else if active { 0.18 } else { 0.10 }
+            prism: if active { 0.36 } else { 0.18 }
+            sheen: 0.64
+            corner: 0.55
+            wash: 0.04
+        })
+        pad: ui.Insets.all(11.0)
+        shadow_blur: 24.0
+        shadow_dy: 8.0
+        shadow_alpha: if p.is_light { 0.16 } else { 0.44 }
+        clip_children: true
+        animate: true
+    })
+}
+
+priv fn glass_pill_style(
+    mut v: ui.View<shader_studio.model.Msg>,
+    tint: ui.Color,
+    border: ui.Color,
+    prism: f32,
+) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(tint)
+        border_w: 1.0
+        border: .Some(border)
+        corners: .Capsule
+        glass: .Pill
+        glass_rim: .Some(ui.GlassRim {
+            width: 1.0
+            glow_spread: 11.0
+            glow: 0.14
+            prism
+            sheen: 0.70
+            corner: 0.55
+            wash: 0.04
+        })
+        pad: ui.Insets.xy(10.0, 4.5)
+        animate: true
+    })
+}
+
+priv fn draw_toolbar_pill(
+    mut v: ui.View<shader_studio.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    symbol: str,
+    label: str,
+    active: bool,
+    move msg: shader_studio.model.Msg,
+) {
+    let st = if active {
+        v.style(ui.Style {
+            gradient: .Some(ui.Gradient { from: p.accent, to: p.accent_alt, vertical: false, rim_alpha: 0.35 })
+            border_w: 1.0
+            border: .Some(p.border_glow)
+            corners: .Capsule
+            glass: .Pill
+            pad: ui.Insets.xy(10.0, 4.5)
+            shadow_blur: 10.0
+            shadow_dy: 2.0
+            shadow_alpha: if p.is_light { 0.15 } else { 0.30 }
+            animate: true
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.glass_pill)
+            hover_bg: .Some(p.hover)
+            border_w: 1.0
+            border: .Some(p.border)
+            hover_border: .Some(p.border_glow)
+            corners: .Capsule
+            glass: .Pill
+            pad: ui.Insets.xy(10.0, 4.5)
+            animate: true
+        })
+    }
+    let ic_col = if active { p.on_accent } else { p.accent }
+    let txt_st = v.style(ui.Style {
+        font: font_semibold(11.5)
+        color: .Some(if active { p.on_accent } else { p.text })
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        sf_icon(mut v, "ic", symbol, 12.0, ic_col)
+        v.text("lbl", label, txt_st)
+    }
+}
+
+/// Animated GPU prism brand emblem in the titlebar.
+priv fn draw_studio_emblem(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, playing: bool) {
+    let acc = p.accent
+    let alt = p.accent_alt
+    let glow_col = if playing { p.emerald } else { p.cyan }
+    v.canvas("studio_emblem", ui.Size { w: 22.0, h: 22.0 }) { mut ctx, _t =>
+        let c = ui.canvas.Pt.new(11.0, 11.0)
+        let ring_st = ui.canvas.StrokeStyle {
+            width: 1.8
+            ink: acc.with_alpha(0.82)
+            drift: ui.canvas.Drift.Breathe { period_ns: 2_800_000_000u64, low: 0.55 }
+        }
+        ctx.ring(c, 8.8, 0.0, std.f32.TAU, 1.0, ring_st)
+        // Rotating inner prism triangle
+        let p0 = ui.canvas.Pt.new(11.0, 4.2)
+        let p1 = ui.canvas.Pt.new(17.2, 15.4)
+        let p2 = ui.canvas.Pt.new(4.8, 15.4)
+        ctx.tri(p0, p1, p2, acc, alt, glow_col, 0u32)
+    }
+}
+
+/// Full-bleed macOS Liquid-Glass top titlebar with 84pt left traffic-light inset.
+priv fn draw_titlebar(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, ctx: GuiContext) {
+    let s = ctx.state
+    let bar_st = v.style(ui.Style {
+        bg: .Some(p.glass_bar)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 0.0
+        glass: .Surface
+        glass_rim: .Some(ui.GlassRim {
+            width: 0.75
+            glow_spread: 10.0
+            glow: 0.08
+            prism: 0.16
+            sheen: 0.50
+            corner: 0.0
+            wash: 0.02
+        })
+        pad: ui.Insets { left: 84.0, top: 9.0, right: 16.0, bottom: 9.0 }
+    })
+    let title_st = v.style(ui.Style { font: font_bold(13.0), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+
+    v.row("toolbar", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0, style: bar_st }) { mut v =>
+        // Left: Brand + live transport controls
+        v.row("tb_left", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            draw_studio_emblem(mut v, p, s.playing)
+            v.col("brand_txt", ui.Box { w: .Hug, h: .Hug, gap: 0.0 }) { mut v =>
+                v.text("app_name", "Shader Studio", title_st)
+                v.text("app_sub", "Metal · WGSL · OpenPBR", sub_st)
+            }
+
+            // Play / Pause transport pill + live time readout
+            let play_st = if s.playing {
+                glass_pill_style(mut v, p.emerald_bg, p.emerald.with_alpha(0.75), 0.30)
+            } else {
+                glass_pill_style(mut v, p.glass_pill, p.border, 0.20)
+            }
+            let play_txt = v.style(ui.Style { font: font_mono(11.0), color: .Some(if s.playing { p.emerald } else { p.text }) })
+            v.row("play_pill", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: play_st }) { mut v =>
+                v.on_click(.TogglePlay)
+                sf_icon(mut v, "pl_ic", if s.playing { "pause.fill" } else { "play.fill" }, 11.0, if s.playing { p.emerald } else { p.accent })
+                v.text("pl_t", "t=${fmt_f2(s.time_s)}s", play_txt)
+            }
+        }
+
+        // Center: 3-Engine Segmented Mode Switcher
+        let mode_tray = v.style(ui.Style {
+            bg: .Some(p.tray_bg)
+            border_w: 1.0
+            border: .Some(p.border)
+            corners: .Capsule
+            pad: ui.Insets.all(3.0)
+        })
+        v.row("mode_tabs", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: mode_tray }) { mut v =>
+            draw_toolbar_pill(mut v, p, "m_wgsl", "sparkles", "WGSL Shader", s.mode is .Wgsl, .SelectMode { mode: .Wgsl })
+            draw_toolbar_pill(mut v, p, "m_pbr", "globe.americas.fill", "OpenPBR 3D", s.mode is .OpenPbr, .SelectMode { mode: .OpenPbr })
+            draw_toolbar_pill(mut v, p, "m_noise", "waveform.path.ecg", "Noise Field", s.mode is .Noise, .SelectMode { mode: .Noise })
+        }
+
+        // Right: Live WGSL Editor toggle, HUD toggle, Export PNG, Theme Studio
+        v.row("tb_right", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            draw_toolbar_pill(mut v, p, "ed_btn", "chevron.left.forwardslash.chevron.right", "WGSL", s.wgsl_editor_open, .ToggleWgslEditor)
+            draw_toolbar_pill(mut v, p, "hud_btn", "slider.horizontal.3", "HUD", s.hud_open, .ToggleHud)
+            draw_toolbar_pill(mut v, p, "exp_btn", "square.and.arrow.down", "Export", false, .TriggerExport)
+
+            let theme_st = glass_pill_style(mut v, p.accent.with_alpha(0.18), p.border_glow, 0.35)
+            let dot_st = v.style(ui.Style {
+                gradient: .Some(ui.Gradient { from: p.accent, to: p.accent_alt, vertical: false })
+                corners: .Circle
+            })
+            v.row("theme_pill", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: theme_st }) { mut v =>
+                v.on_click(.OpenThemeModal)
+                v.rect("acc_dot", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: dot_st })
+                sf_icon(mut v, "th_ic", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 12.0, p.accent)
+            }
+            ui.kit.button(mut v, "help_btn", "?", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenHelpModal)
+        }
+    }
+}
+
+/// Computes the HUD drawer pixel width from viewport width and percentage.
+priv fn hud_width_pt(v: ui.View<shader_studio.model.Msg>, pct: u64) -> f32 {
+    let vp_w = v.vp().w
+    let usable = if vp_w > 640.0 { vp_w - 28.0 } else { 1352.0 }
+    let raw = usable * (pct.to_f64() / 100.0).to_f32()
+    if raw < 276.0 { 276.0 } else if raw > 460.0 { 460.0 } else { raw }
+}
+
+/// Draggable vertical Liquid-Glass splitter resizing the floating right HUD drawer.
+priv fn draw_hud_splitter(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, s: shader_studio.model.AppState) {
+    let vp_w = v.vp().w
+    let usable = if vp_w > 640.0 { vp_w - 28.0 } else { 1352.0 }
+    let anchor = s.drag_hud_anchor
+    let track_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.accent.with_alpha(0.16))
+        pressed_bg: .Some(p.accent.with_alpha(0.28))
+        corners: .Capsule
+        animate: true
+    })
+    let grip_st = v.style(ui.Style {
+        bg: .Some(p.muted.with_alpha(0.50))
+        hover_bg: .Some(p.accent)
+        pressed_bg: .Some(p.accent_alt)
+        corners: .Capsule
+        inherit_hover: true
+        animate: true
+    })
+    v.col("hud_v_split", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fill, align: .Center, justify: .Center, style: track_st }) { mut v =>
+        v.on_drag { ev =>
+            match ev.kind {
+                .Start => .Some(.StartHudDrag)
+                .Move => {
+                    // Dragging left (-dx) expands the right-docked HUD drawer!
+                    let dp = ((-ev.dx / usable) * 100.0).to_i64()
+                    let raw = anchor.to_i64() + dp
+                    let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+                    .Some(.DragHudTo { pct: next })
+                }
+                .End | .Cancel => .None
+            }
+        }
+        v.rect("grip", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: 54.0 }, style: grip_st })
+    }
+}
+
+/// Live 24-bin RGB Histogram scope rendered on GPU `v.canvas_static`.
+priv fn draw_rgb_histogram(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, hist: shader_studio.model.RgbHistogram, w_pt: f32) {
+    let tray_st = v.style(ui.Style {
+        bg: .Some(p.tray_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 10.0
+        corners: .Squircle
+        pad: ui.Insets.xy(8.0, 6.0)
+        clip_children: true
+    })
+    let hdr_st = v.style(ui.Style { font: font_semibold(10.5), color: .Some(p.muted) })
+    let val_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.accent) })
+    let cw = if w_pt > 64.0 { w_pt - 40.0 } else { 240.0 }
+    let ch: f32 = 64.0
+
+    let col_r = ui.Color.srgb(255, 86, 112, 0.72)
+    let col_g = ui.Color.srgb(72, 234, 156, 0.68)
+    let col_b = ui.Color.srgb(88, 168, 255, 0.78)
+    let grid_c = p.muted.with_alpha(0.18)
+
+    v.col("hist_box", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: tray_st }) { mut v =>
+        v.row("hist_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("h_lbl", "RGB SCOPE (24-BIN)", hdr_st)
+            v.text("h_lum", "Luma ${fmt_pct(hist.avg_luma)}", val_st)
+        }
+        v.canvas_static("hist_canvas", ui.Size { w: cw, h: ch }) { mut c =>
+            let max_f = if hist.max_bin > 0u32 { hist.max_bin.to_f32() } else { 1.0 }
+            let grid_st = ui.canvas.StrokeStyle.plain(grid_c)
+            // Subtle horizontal & quartile reference gridlines
+            c.line(ui.canvas.Pt.new(0.0, ch * 0.5), ui.canvas.Pt.new(cw, ch * 0.5), grid_st)
+            c.line(ui.canvas.Pt.new(cw * 0.25, 0.0), ui.canvas.Pt.new(cw * 0.25, ch), grid_st)
+            c.line(ui.canvas.Pt.new(cw * 0.50, 0.0), ui.canvas.Pt.new(cw * 0.50, ch), grid_st)
+            c.line(ui.canvas.Pt.new(cw * 0.75, 0.0), ui.canvas.Pt.new(cw * 0.75, ch), grid_st)
+
+            let step = cw / 24.0
+            let bar_w = if step > 4.0 { step * 0.30 } else { 1.5 }
+            let r_st = ui.canvas.StrokeStyle { width: bar_w, ink: col_r }
+            let g_st = ui.canvas.StrokeStyle { width: bar_w, ink: col_g }
+            let b_st = ui.canvas.StrokeStyle { width: bar_w, ink: col_b }
+
+            for i in 0..24u64 {
+                let x0 = i.to_f32() * step + step * 0.20
+                let hr = (hist.r[i].to_f32() / max_f) * (ch - 4.0)
+                let hg = (hist.g[i].to_f32() / max_f) * (ch - 4.0)
+                let hb = (hist.b[i].to_f32() / max_f) * (ch - 4.0)
+                if hr > 0.8 {
+                    c.line(ui.canvas.Pt.new(x0, ch - 1.0), ui.canvas.Pt.new(x0, ch - 1.0 - hr), r_st)
+                }
+                if hg > 0.8 {
+                    c.line(ui.canvas.Pt.new(x0 + bar_w * 0.95, ch - 1.0), ui.canvas.Pt.new(x0 + bar_w * 0.95, ch - 1.0 - hg), g_st)
+                }
+                if hb > 0.8 {
+                    c.line(ui.canvas.Pt.new(x0 + bar_w * 1.9, ch - 1.0), ui.canvas.Pt.new(x0 + bar_w * 1.9, ch - 1.0 - hb), b_st)
+                }
+            }
+        }
+    }
+}
+
+/// Compact labeled slider row wrapping `ui.kit.slider`.
+priv fn draw_slider_row(
+    mut v: ui.View<shader_studio.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    label: str,
+    val_text: str,
+    value: f32,
+    min: f32,
+    max: f32,
+    step: f32,
+    width: f32,
+    on_change: |f32| -> shader_studio.model.Msg,
+) {
+    let lbl_st = v.style(ui.Style { font: font_medium(11.0), color: .Some(p.text) })
+    let val_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.accent) })
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("l", label, lbl_st)
+            v.text("v", val_text, val_st)
+        }
+        ui.kit.slider(
+            mut v,
+            "sl",
+            label,
+            value,
+            ui.kit.SliderSpec { min, max, step, width },
+            p.kit_theme,
+            on_change,
+        )
+    }
+}
+
+/// Compact horizontal telemetry bar for OpenPBR physical channels.
+priv fn draw_telemetry_bar(
+    mut v: ui.View<shader_studio.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    label: str,
+    ratio: f32,
+    val_str: str,
+    bar_col: ui.Color,
+    bar_max_w: f32,
+) {
+    let clamped = std.f32.clamp(ratio, 0.0, 1.0)
+    let fill_w = if clamped > 0.02 { clamped * bar_max_w } else { 0.0 }
+    let lbl_st = v.style(ui.Style { font: font_sans(10.5), color: .Some(p.muted) })
+    let val_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.text) })
+    let track_st = v.style(ui.Style { bg: .Some(p.tray_bg), corners: .Capsule, clip_children: true })
+    let fill_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: bar_col, to: p.accent_alt, vertical: false })
+        corners: .Capsule
+    })
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 2.5 }) { mut v =>
+        v.row("r", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("l", label, lbl_st)
+            v.text("v", val_str, val_st)
+        }
+        v.row("tr", ui.Box { w: .Fixed { pt: bar_max_w }, h: .Fixed { pt: 5.0 }, style: track_st }) { mut v =>
+            if fill_w > 0.0 {
+                v.rect("fl", ui.Box { w: .Fixed { pt: fill_w }, h: .Fill, style: fill_st })
+            }
+        }
+    }
+}
+
+/// Collapsible & resizable floating Liquid-Glass HUD drawer on the right of the hero viewport.
+priv fn draw_right_hud(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, ctx: GuiContext) {
+    let s = ctx.state
+    let w_pt = hud_width_pt(v, s.hud_width_pct)
+    let sl_w = if w_pt > 64.0 { w_pt - 34.0 } else { 230.0 }
+    let card_st = glass_hud_style(mut v, p, p.glass_hud, true)
+    let sec_st = v.style(ui.Style { font: font_bold(10.5), color: .Some(p.muted) })
+    let title_st = v.style(ui.Style { font: font_semibold(12.5), color: .Some(p.text) })
+    let muted_st = v.style(ui.Style { font: font_sans(11.0), color: .Some(p.muted) })
+
+    v.col("hud_drawer", ui.Box { w: .Fixed { pt: w_pt }, h: .Fill, gap: 8.0, style: card_st }) { mut v =>
+        // HUD Header
+        v.row("hud_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.row("hl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                sf_icon(mut v, "hic", "dial.high.fill", 13.5, p.accent)
+                v.text("ht", "Inspector HUD", title_st)
+            }
+            v.row("hr", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                ui.kit.button(mut v, "rst_btn", "Reset", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .ResetParams)
+                ui.kit.button(mut v, "cls_hud", "×", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .ToggleHud)
+            }
+        }
+
+        // Live 24-bin RGB Histogram Scope
+        draw_rgb_histogram(mut v, p, s.histogram, w_pt)
+
+        // Scrollable controls body
+        v.scroll("hud_scroll", ui.Box { w: .Fill, h: .Fill, gap: 9.0, style: v.style(ui.Style { overscroll: .Stretch }) }) { mut v =>
+            // Engine-Specific Section
+            match s.mode {
+                .Wgsl => {
+                    v.text("sec_eng", "WGSL UNIFORMS", sec_st)
+                    draw_slider_row(mut v, p, "sl_time", "Timeline", "${fmt_f2(s.time_s)} s", s.time_s, 0.0, 20.0, 0.05, sl_w, { t => .SetTime { time_s: t } })
+                    draw_slider_row(mut v, p, "sl_int", "Intensity", fmt_f2(s.intensity), s.intensity, 0.2, 2.5, 0.05, sl_w, { x => .SetIntensity { intensity: x } })
+                    draw_slider_row(mut v, p, "sl_spd", "Speed", "${fmt_f2(s.speed)}×", s.speed, 0.0, 2.5, 0.05, sl_w, { x => .SetSpeed { speed: x } })
+
+                    if s.compiled_param_names.len() > 0 {
+                        let tray_st = v.style(ui.Style { bg: .Some(p.tray_bg), border_w: 1.0, border: .Some(p.border), radius: 9.0, corners: .Squircle, pad: ui.Insets.xy(8.0, 6.0) })
+                        v.col("wgsl_schema", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: tray_st }) { mut v =>
+                            v.text("sc_h", "Derived Schema (${s.compiled_param_count} uniforms)", muted_st)
+                            v.row("sc_chips", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                                let lim = if s.compiled_param_names.len() > 4 { 4 } else { s.compiled_param_names.len() }
+                                for i in 0..lim {
+                                    ui.kit.badge(mut v, "up_$i", ui.tokens.fit(s.compiled_param_names[i], 12, .Right), .Accent, p.kit_theme)
+                                }
+                            }
+                        }
+                    }
+                }
+                .OpenPbr => {
+                    let mat_idx = shader_studio.state.clamp_material_idx(s.material_idx)
+                    let mat = ctx.materials[mat_idx]
+                    v.text("sec_eng", "3D STUDIO LIGHT & RELIEF", sec_st)
+                    draw_slider_row(mut v, p, "sl_yaw", "Key Azimuth", "${fmt_f1(s.pbr.light_yaw * 57.3)}°", s.pbr.light_yaw, -3.14, 3.14, 0.08, sl_w, { x => .SetLightYaw { yaw: x } })
+                    draw_slider_row(mut v, p, "sl_elv", "Key Elevation", "${fmt_f1(s.pbr.light_elev * 57.3)}°", s.pbr.light_elev, -0.35, 1.45, 0.05, sl_w, { x => .SetLightElev { elev: x } })
+                    draw_slider_row(mut v, p, "sl_bmp", "Bump Relief", "${fmt_f2(s.pbr.bump_scale)}×", s.pbr.bump_scale, 0.0, 2.5, 0.05, sl_w, { x => .SetBumpScale { bump: x } })
+                    draw_slider_row(mut v, p, "sl_rgh", "Roughness Bias", fmt_signed_f2(s.pbr.roughness_bias), s.pbr.roughness_bias, -0.5, 0.5, 0.02, sl_w, { x => .SetRoughnessBias { bias: x } })
+                    draw_slider_row(mut v, p, "sl_env", "Softbox Env", "${fmt_f2(s.pbr.env_intensity)}×", s.pbr.env_intensity, 0.1, 2.5, 0.05, sl_w, { x => .SetEnvIntensity { env: x } })
+
+                    // OpenPBR Physical Telemetry Bars
+                    let tele_tray = v.style(ui.Style { bg: .Some(p.tray_bg), border_w: 1.0, border: .Some(p.border), radius: 10.0, corners: .Squircle, pad: ui.Insets.xy(8.0, 7.0) })
+                    v.col("pbr_tele", ui.Box { w: .Fill, h: .Hug, gap: 5.0, style: tele_tray }) { mut v =>
+                        v.row("pt_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("pt_t", "OPENPBR TELEMETRY", sec_st)
+                            ui.kit.badge(mut v, "pt_fam", ui.tokens.fit(mat.family, 14, .Right), .Accent, p.kit_theme)
+                        }
+                        let bw = if sl_w > 24.0 { sl_w - 18.0 } else { 190.0 }
+                        draw_telemetry_bar(mut v, p, "tb_met", "Metallic", mat.metallic, fmt_pct(mat.metallic), p.amber, bw)
+                        draw_telemetry_bar(mut v, p, "tb_rgh", "Roughness", mat.roughness, fmt_pct(mat.roughness), p.cyan, bw)
+                        draw_telemetry_bar(mut v, p, "tb_ct", "Clearcoat", mat.coat_weight, fmt_pct(mat.coat_weight), p.violet, bw)
+                        draw_telemetry_bar(mut v, p, "tb_ior", "Base IOR", (mat.base_ior - 1.0) / 1.5, fmt_f2(mat.base_ior), p.accent, bw)
+                        draw_telemetry_bar(mut v, p, "tb_fz", "Fuzz / Sheen", mat.fuzz_weight, fmt_pct(mat.fuzz_weight), p.emerald, bw)
+                        draw_telemetry_bar(mut v, p, "tb_sss", "Subsurface", mat.subsurface, fmt_pct(mat.subsurface), p.rose, bw)
+                    }
+                }
+                .Noise => {
+                    v.text("sec_eng", "NOISE FIELD PARAMETERS", sec_st)
+                    draw_slider_row(mut v, p, "sl_nsc", "Frequency Scale", fmt_f2(s.noise_params.scale), s.noise_params.scale, 0.6, 8.0, 0.1, sl_w, { x => .SetNoiseScale { scale: x } })
+                    draw_slider_row(mut v, p, "sl_noc", "Octaves", "${s.noise_params.octaves}", s.noise_params.octaves.to_f32(), 1.0, 8.0, 1.0, sl_w, { x => .SetNoiseOctaves { octaves: std.f32.round(x).to_u32() } })
+                    draw_slider_row(mut v, p, "sl_nwp", "Domain Warp", fmt_f2(s.noise_params.warp_strength), s.noise_params.warp_strength, 0.0, 2.0, 0.05, sl_w, { x => .SetNoiseWarp { warp: x } })
+                    draw_slider_row(mut v, p, "sl_nrl", "Gradient Relief", fmt_f2(s.noise_params.relief), s.noise_params.relief, 0.0, 3.0, 0.05, sl_w, { x => .SetNoiseRelief { relief: x } })
+                    v.row("seed_row", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("sd_l", "Seed #${s.noise_params.seed}", muted_st)
+                        ui.kit.button(mut v, "sd_btn", "Shuffle Seed", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .NextNoiseSeed)
+                    }
+                }
+            }
+
+            ui.kit.divider_h(mut v, "hud_div", p.kit_theme)
+
+            // 3D .cube LUT & Color Grading Section
+            v.row("lut_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("sec_lut", "3D .CUBE LUT & GRADE", sec_st)
+                let aces_st = if s.grade.aces {
+                    glass_pill_style(mut v, p.emerald_bg, p.emerald.with_alpha(0.65), 0.25)
+                } else {
+                    glass_pill_style(mut v, p.tray_bg, p.border, 0.10)
+                }
+                let aces_t = v.style(ui.Style { font: font_bold(10.0), color: .Some(if s.grade.aces { p.emerald } else { p.muted }) })
+                v.row("aces_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, style: aces_st }) { mut v =>
+                    v.on_click(.ToggleAces)
+                    v.text("at", if s.grade.aces { "ACES ON" } else { "ACES OFF" }, aces_t)
+                }
+            }
+
+            // 5 3D LUT chips in 2 clean rows (never wrapping!)
+            v.col("lut_grid", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                v.row("lut_r0", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                    draw_lut_chip(mut v, p, "l0", .Neutral, s.lut is .Neutral)
+                    draw_lut_chip(mut v, p, "l1", .TealOrange, s.lut is .TealOrange)
+                    draw_lut_chip(mut v, p, "l2", .Kodak2383, s.lut is .Kodak2383)
+                }
+                v.row("lut_r1", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                    draw_lut_chip(mut v, p, "l3", .Cyberpunk, s.lut is .Cyberpunk)
+                    draw_lut_chip(mut v, p, "l4", .Noir, s.lut is .Noir)
+                }
+            }
+
+            draw_slider_row(mut v, p, "sl_exp", "Exposure", "${fmt_signed_f2(s.grade.exposure)} EV", s.grade.exposure, -2.0, 2.0, 0.05, sl_w, { x => .SetExposure { ev: x } })
+            draw_slider_row(mut v, p, "sl_klv", "White Balance", "${std.f32.round(s.grade.kelvin).to_u64()} K", s.grade.kelvin, 3000.0, 9500.0, 100.0, sl_w, { x => .SetKelvin { kelvin: x } })
+            draw_slider_row(mut v, p, "sl_tnt", "Tint", fmt_signed_f2(s.grade.tint), s.grade.tint, -1.0, 1.0, 0.05, sl_w, { x => .SetTint { tint: x } })
+            draw_slider_row(mut v, p, "sl_ltx", "LUT Mix", fmt_pct(s.grade.lut_strength), s.grade.lut_strength, 0.0, 1.0, 0.05, sl_w, { x => .SetLutStrength { strength: x } })
+        }
+    }
+}
+
+priv fn draw_lut_chip(
+    mut v: ui.View<shader_studio.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    lut: shader_studio.model.LutPreset,
+    active: bool,
+) {
+    let st = if active {
+        v.style(ui.Style {
+            gradient: .Some(ui.Gradient { from: p.selected_from, to: p.selected_to, vertical: false })
+            border_w: 1.0
+            border: .Some(p.border_glow)
+            radius: 8.0
+            corners: .Squircle
+            pad: ui.Insets.xy(7.0, 4.0)
+            animate: true
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.tray_bg)
+            hover_bg: .Some(p.hover)
+            border_w: 1.0
+            border: .Some(p.border)
+            radius: 8.0
+            corners: .Squircle
+            pad: ui.Insets.xy(7.0, 4.0)
+            animate: true
+        })
+    }
+    let txt_st = v.style(ui.Style {
+        font: if active { font_semibold(10.5) } else { font_medium(10.5) }
+        color: .Some(if active { p.accent } else { p.text })
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, justify: .Center, align: .Center, style: st }) { mut v =>
+        v.on_click(.SelectLut { lut })
+        v.text("t", ui.tokens.fit(lut.label(), 13, .Right), txt_st)
+    }
+}
+
+/// Lightweight WGSL syntax colorizer for the live code editor.
+priv fn wgsl_line_color(p: GuiPalette, line: str) -> ui.Color {
+    let trimmed = line.trim()
+    if trimmed.starts_with("//") { return p.muted }
+    if trimmed.starts_with("fn ") || trimmed.starts_with("struct ") { return p.violet }
+    if trimmed.starts_with("return ") { return p.emerald }
+    if trimmed.starts_with("let ") || trimmed.starts_with("var ") || trimmed.starts_with("for ") || trimmed.starts_with("if ") { return p.cyan }
+    p.text
+}
+
+/// Live-editable floating WGSL code editor panel with inline `shader.load_source` diagnostics,
+/// direct keyboard typing via `v.on_input`, active-line `v.field`, and proportional scrollbar.
+priv fn draw_wgsl_editor_drawer(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, s: shader_studio.model.AppState) {
+    let card_st = glass_hud_style(mut v, p, p.glass_modal, s.editor_focused)
+    let hdr_st = v.style(ui.Style { font: font_semibold(12.5), color: .Some(p.text) })
+    let line_no_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+    let err_txt_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.rose) })
+    let ok_txt_st = v.style(ui.Style { font: font_semibold(10.5), color: .Some(p.emerald) })
+
+    let src = shader_studio.state.current_wgsl(s)
+    let lines = shader_studio.state.split_source_lines(src)
+    let total_lines = lines.len()
+    let visible_rows: u64 = 28
+    let start = if s.editor_scroll + visible_rows > total_lines && total_lines > visible_rows {
+        total_lines - visible_rows
+    } else if total_lines <= visible_rows {
+        0
+    } else {
+        s.editor_scroll
+    }
+    let end = if start + visible_rows < total_lines { start + visible_rows } else { total_lines }
+    let active_ln = if s.editor_line < total_lines { s.editor_line } else { total_lines - 1 }
+    let active_text = lines[active_ln].clone()
+
+    v.col("wgsl_editor_drawer", ui.Box { w: .Fixed { pt: 468.0 }, h: .Fill, gap: 7.0, style: card_st }) { mut v =>
+        // Editor Header + Live Compile Status Badge
+        v.row("ed_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0 }) { mut v =>
+            v.row("ed_l", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                sf_icon(mut v, "ed_ic", "chevron.left.forwardslash.chevron.right", 13.5, p.accent)
+                v.text("ed_t", "Live WGSL Editor", hdr_st)
+            }
+            v.row("ed_r", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                if s.compile_ok {
+                    let ok_pill = glass_pill_style(mut v, p.emerald_bg, p.emerald.with_alpha(0.65), 0.22)
+                    v.row("ok_p", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: ok_pill }) { mut v =>
+                        sf_icon(mut v, "ok_i", "checkmark.circle.fill", 11.0, p.emerald)
+                        v.text("ok_t", "Compiled · ${s.compiled_param_count} params", ok_txt_st)
+                    }
+                } else {
+                    let err_pill = glass_pill_style(mut v, p.rose_bg, p.rose.with_alpha(0.75), 0.22)
+                    v.row("er_p", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: err_pill }) { mut v =>
+                        sf_icon(mut v, "er_i", "exclamationmark.triangle.fill", 11.0, p.rose)
+                        v.text("er_t", "Error L${s.compile_error_line}", err_txt_st)
+                    }
+                }
+                ui.kit.button(mut v, "ed_cls", "×", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .ToggleWgslEditor)
+            }
+        }
+
+        // Inline WGSL Error Banner when shader.load_source fails!
+        if !s.compile_ok && s.compile_error != "" {
+            let err_box = v.style(ui.Style {
+                bg: .Some(p.rose_bg)
+                border_w: 1.0
+                border: .Some(p.rose.with_alpha(0.75))
+                radius: 9.0
+                corners: .Squircle
+                pad: ui.Insets.xy(9.0, 6.0)
+            })
+            v.row("wgsl_err_box", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: err_box }) { mut v =>
+                sf_icon(mut v, "ei", "xmark.octagon.fill", 13.0, p.rose)
+                v.text("em", ui.tokens.fit("Line ${s.compile_error_line}: ${s.compile_error}", 64, .Right), err_txt_st)
+            }
+        }
+
+        // Quick Live-Compile Action Chips
+        v.row("ed_actions", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            ui.kit.button(mut v, "sn_glow", "+Glow", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .EditorApplySnippet { kind: 0u8 })
+            ui.kit.button(mut v, "sn_inv", "Invert", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .EditorApplySnippet { kind: 1u8 })
+            ui.kit.button(mut v, "sn_err", "Test Error", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .EditorApplySnippet { kind: 2u8 })
+            ui.kit.button(mut v, "sn_rst", "Reset", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .EditorResetCurrent)
+        }
+
+        // Interactive Multiline Code Surface + Sleek Proportional Scrollbar
+        let code_st = v.style(ui.Style {
+            bg: .Some(p.code_bg)
+            border_w: 1.0
+            border: .Some(if s.editor_focused { p.border_glow } else { p.border })
+            radius: 10.0
+            corners: .Squircle
+            pad: ui.Insets.xy(8.0, 6.0)
+            clip_children: true
+        })
+        v.row("code_wrap", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: code_st }) { mut v =>
+            v.col("code_lines", ui.Box { w: .Fill, h: .Fill, gap: 1.5, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                for i in start..end {
+                    let is_cur = i == active_ln
+                    let is_err_line = !s.compile_ok && s.compile_error_line == i + 1
+                    let row_bg = if is_err_line {
+                        p.rose_bg
+                    } else if is_cur {
+                        p.accent.with_alpha(if p.is_light { 0.16 } else { 0.22 })
+                    } else {
+                        ui.Color.clear()
+                    }
+                    let row_st = v.style(ui.Style {
+                        bg: .Some(row_bg)
+                        hover_bg: .Some(p.hover)
+                        radius: 4.0
+                        pad: ui.Insets.xy(4.0, 1.5)
+                        clip_children: true
+                    })
+                    let txt_col = if is_err_line { p.rose } else { wgsl_line_color(p, lines[i]) }
+                    let code_txt_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(txt_col) })
+                    let shown = if is_cur && s.editor_focused {
+                        ui.tokens.fit("${lines[i]}▌", 54, .Right)
+                    } else {
+                        ui.tokens.fit(lines[i], 54, .Right)
+                    }
+                    v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: row_st }) { mut v =>
+                        v.on_click(.EditorSelectLine { line: i })
+                        v.text_box("ln", pad_line_no(i + 1), .Fixed { pt: 22.0 }, .Hug, line_no_st)
+                        v.text("tx", shown, code_txt_st)
+                    }
+                }
+            }
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Down { .. } => .Send(.EditorFocus { focused: true })
+                    .Wheel { dy, .. } => {
+                        let d: i64 = if dy > 0.0 { 2 } else if dy < 0.0 { -2 } else { 0 }
+                        if d != 0 { .Send(.EditorScroll { delta: d }) } else { .Pass }
+                    }
+                    .Text { text } => .Send(.EditorInsertText { text: move text })
+                    .Key { key, .. } => {
+                        match key {
+                            .Enter => .Send(.EditorNewline)
+                            .Backspace => .Send(.EditorBackspace)
+                            .Space => .Send(.EditorInsertText { text: " " })
+                            .Tab => .Send(.EditorInsertText { text: "  " })
+                            .Up => .Send(.EditorMoveLine { delta: -1 })
+                            .Down => .Send(.EditorMoveLine { delta: 1 })
+                            .Left => .Send(.EditorMoveCol { delta: -1 })
+                            .Right => .Send(.EditorMoveCol { delta: 1 })
+                            .Escape => .Send(.EditorFocus { focused: false })
+                            _ => .Pass
+                        }
+                    }
+                    _ => .Pass
+                }
+            }
+
+            // Sleek Proportional Vertical Scrollbar
+            if total_lines > visible_rows {
+                let sb_h: f32 = 460.0
+                let ratio = visible_rows.to_f32() / total_lines.to_f32()
+                let thumb_h = std.f32.clamp(sb_h * ratio, 26.0, sb_h - 8.0)
+                let max_s = (total_lines - visible_rows).to_f32()
+                let pos_f = if max_s > 0.0 { start.to_f32() / max_s } else { 0.0 }
+                let top_pad = pos_f * (sb_h - thumb_h)
+                let trk_st = v.style(ui.Style {
+                    bg: .Some(p.muted.with_alpha(0.14))
+                    corners: .Capsule
+                    pad: ui.Insets { left: 0.0, top: top_pad, right: 0.0, bottom: 0.0 }
+                })
+                let thm_st = v.style(ui.Style { bg: .Some(p.accent.with_alpha(0.70)), corners: .Capsule })
+                v.col("ed_sb", ui.Box { w: .Fixed { pt: 5.0 }, h: .Fill, style: trk_st }) { mut v =>
+                    v.rect("th", ui.Box { w: .Fill, h: .Fixed { pt: thumb_h }, style: thm_st })
+                }
+            }
+        }
+
+        // Direct Active-Line Live Field (instant edit/paste for current WGSL line)
+        let field_st = v.style(ui.Style {
+            bg: .Some(p.code_bg)
+            border_w: 1.0
+            border: .Some(p.border_glow)
+            radius: 8.0
+            corners: .Squircle
+            color: .Some(p.text)
+            font: font_mono(11.0)
+            pad: ui.Insets.xy(9.0, 5.0)
+        })
+        v.row("ln_edit_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            v.text("ln_tag", "L${active_ln + 1}", line_no_st)
+            v.field("wgsl_line_field", "Edit active WGSL line...", active_text, ui.FieldSpec { style: field_st }, { move txt =>
+                .EditorReplaceLine { line: active_ln, text: move txt }
+            })
+        }
+    }
+}
+
+/// Floating bottom filmstrip preset dock hovering over the hero viewport.
+priv fn draw_bottom_filmstrip(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, ctx: GuiContext) {
+    let s = ctx.state
+    let dock_st = glass_hud_style(mut v, p, p.glass_dock, false)
+    let hdr_st = v.style(ui.Style { font: font_semibold(10.5), color: .Some(p.muted) })
+
+    v.col("filmstrip_dock", ui.Box { w: .Hug, h: .Hug, gap: 6.0, style: dock_st }) { mut v =>
+        v.row("dock_row", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            match s.mode {
+                .Wgsl => {
+                    for i in 0..ctx.shaders.len() {
+                        let sh = ctx.shaders[i]
+                        let sel = i == s.shader_idx
+                        draw_swatch_card(
+                            mut v,
+                            p,
+                            "sh_$i",
+                            sh.name,
+                            "WGSL",
+                            ui.Color.srgb(sh.r0, sh.g0, sh.b0, 1.0),
+                            ui.Color.srgb(sh.r1, sh.g1, sh.b1, 1.0),
+                            sel,
+                            .SelectShader { idx: i },
+                        )
+                    }
+                }
+                .OpenPbr => {
+                    ui.kit.button(mut v, "dk_prev", "‹", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .ScrollDock { delta: -3 })
+                    let start = if s.dock_scroll > 14 { 14 } else { s.dock_scroll }
+                    let end = if start + 6 < ctx.materials.len() { start + 6 } else { ctx.materials.len() }
+                    for i in start..end {
+                        let m = ctx.materials[i]
+                        let sel = i == s.material_idx
+                        let c0 = ui.Color.srgb(
+                            color.to_srgb_u8(std.f32.clamp(m.albedo.r, 0.0, 1.0)),
+                            color.to_srgb_u8(std.f32.clamp(m.albedo.g, 0.0, 1.0)),
+                            color.to_srgb_u8(std.f32.clamp(m.albedo.b, 0.0, 1.0)),
+                            1.0,
+                        )
+                        let hi = if m.metallic > 0.5 { 1.45 } else { 1.18 }
+                        let c1 = ui.Color.srgb(
+                            color.to_srgb_u8(std.f32.clamp(m.albedo.r * hi + 0.08, 0.0, 1.0)),
+                            color.to_srgb_u8(std.f32.clamp(m.albedo.g * hi + 0.08, 0.0, 1.0)),
+                            color.to_srgb_u8(std.f32.clamp(m.albedo.b * hi + 0.08, 0.0, 1.0)),
+                            1.0,
+                        )
+                        draw_swatch_card(
+                            mut v,
+                            p,
+                            "mt_$i",
+                            m.label,
+                            m.family,
+                            c0,
+                            c1,
+                            sel,
+                            .SelectMaterial { idx: i },
+                        )
+                    }
+                    ui.kit.button(mut v, "dk_next", "›", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .ScrollDock { delta: 3 })
+                }
+                .Noise => {
+                    for i in 0..shader_studio.noise_engine.NOISE_COUNT {
+                        let nk = shader_studio.model.NoiseKind.from_index(i)
+                        let sel = i == s.noise_idx
+                        let (c0, c1) = match nk {
+                            .NebulaFbm => (ui.Color.srgb(36, 178, 224, 1.0), ui.Color.srgb(232, 92, 198, 1.0))
+                            .VolcanicRidged => (ui.Color.srgb(52, 48, 62, 1.0), ui.Color.srgb(248, 134, 34, 1.0))
+                            .WorleyCrystal => (ui.Color.srgb(38, 156, 228, 1.0), ui.Color.srgb(236, 108, 232, 1.0))
+                            .CurlTurbulence => (ui.Color.srgb(18, 192, 174, 1.0), ui.Color.srgb(244, 198, 72, 1.0))
+                            .SimplexMarble => (ui.Color.srgb(218, 214, 206, 1.0), ui.Color.srgb(178, 142, 74, 1.0))
+                        }
+                        draw_swatch_card(
+                            mut v,
+                            p,
+                            "ns_$i",
+                            nk.label(),
+                            "Noise",
+                            c0,
+                            c1,
+                            sel,
+                            .SelectNoise { idx: i },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Sleek proportional horizontal scrollbar for the 20 OpenPBR materials filmstrip
+        if s.mode is .OpenPbr {
+            let track_w: f32 = 420.0
+            let thumb_w: f32 = track_w * (6.0 / 20.0)
+            let start = if s.dock_scroll > 14 { 14 } else { s.dock_scroll }
+            let left_pad = (start.to_f32() / 14.0) * (track_w - thumb_w)
+            let trk_st = v.style(ui.Style {
+                bg: .Some(p.muted.with_alpha(0.18))
+                corners: .Capsule
+                pad: ui.Insets { left: left_pad, top: 0.0, right: 0.0, bottom: 0.0 }
+            })
+            let thm_st = v.style(ui.Style {
+                gradient: .Some(ui.Gradient { from: p.accent, to: p.accent_alt, vertical: false })
+                corners: .Capsule
+            })
+            v.row("pbr_sb_row", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0 }) { mut v =>
+                v.text("pbr_cnt", "OpenPBR Catalog · #${s.material_idx + 1}/20", hdr_st)
+                v.row("pbr_sb", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: 4.5 }, style: trk_st }) { mut v =>
+                    v.rect("th", ui.Box { w: .Fixed { pt: thumb_w }, h: .Fill, style: thm_st })
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_swatch_card(
+    mut v: ui.View<shader_studio.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    title: str,
+    tag: str,
+    c0: ui.Color,
+    c1: ui.Color,
+    selected: bool,
+    move msg: shader_studio.model.Msg,
+) {
+    let card_st = if selected {
+        v.style(ui.Style {
+            gradient: .Some(ui.Gradient { from: p.selected_from, to: p.selected_to, vertical: false, rim_alpha: 0.30 })
+            border_w: 1.25
+            border: .Some(p.border_glow)
+            radius: 10.0
+            corners: .Squircle
+            pad: ui.Insets.xy(8.0, 5.0)
+            shadow_blur: 10.0
+            shadow_dy: 2.0
+            shadow_alpha: if p.is_light { 0.12 } else { 0.28 }
+            clip_children: true
+            animate: true
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.tray_bg)
+            hover_bg: .Some(p.hover)
+            border_w: 1.0
+            border: .Some(p.border)
+            hover_border: .Some(p.border_glow)
+            radius: 10.0
+            corners: .Squircle
+            pad: ui.Insets.xy(8.0, 5.0)
+            clip_children: true
+            animate: true
+        })
+    }
+    let orb_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: c0, to: c1, vertical: true })
+        border_w: 1.0
+        border: .Some(ui.Color.srgb(255, 255, 255, 0.35))
+        corners: .Circle
+    })
+    let lbl_st = v.style(ui.Style { font: if selected { font_semibold(10.5) } else { font_medium(10.5) }, color: .Some(p.text) })
+    let tag_st = v.style(ui.Style { font: font_mono(9.5), color: .Some(if selected { p.accent } else { p.muted }) })
+
+    v.row(key, ui.Box { w: .Fixed { pt: 146.0 }, h: .Hug, gap: 7.0, align: .Center, style: card_st }) { mut v =>
+        v.on_click(move msg)
+        v.rect("orb", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, style: orb_st })
+        v.col("tx", ui.Box { w: .Fill, h: .Hug, gap: 1.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.text("n", ui.tokens.fit(title, 13, .Right), lbl_st)
+            v.text("g", ui.tokens.fit(tag, 12, .Right), tag_st)
+        }
+    }
+}
+
+/// Floating frosted Theme & Accent Studio, WGSL Source, and Help Modals.
+priv fn draw_modal_overlay(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, ctx: GuiContext) {
+    let s = ctx.state
+    if s.modal is .None { return }
+
+    let backdrop_st = v.style(ui.Style {
+        bg: .Some(p.backdrop)
+        overlay: true
+        blocks_input: true
+    })
+    let modal_st = v.style(ui.Style {
+        bg: .Some(p.glass_modal)
+        border_w: 1.25
+        border: .Some(p.border_glow)
+        radius: 18.0
+        corners: .Squircle
+        glass: .Surface
+        frost: 0.84
+        glass_rim: .Some(ui.GlassRim {
+            width: 1.25
+            glow_spread: 22.0
+            glow: 0.20
+            prism: 0.42
+            sheen: 0.72
+            corner: 0.60
+            wash: 0.05
+        })
+        pad: ui.Insets.all(18.0)
+        shadow_blur: 32.0
+        shadow_dy: 12.0
+        shadow_alpha: if p.is_light { 0.22 } else { 0.55 }
+        enter_dy: 10.0
+        animate: true
+    })
+    let title_st = v.style(ui.Style { font: font_bold(15.0), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
+    let mono_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) })
+
+    v.col("modal_backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop_st }) { mut v =>
+        let no_mod = ui.Mods {}
+        v.key(ui.KeyIn.Escape, no_mod, .CloseModal)
+        if s.modal is .ThemePicker {
+            v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+            v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+        }
+        match s.modal {
+            .ThemePicker => {
+                v.col("theme_modal", ui.Box { w: .Fixed { pt: 488.0 }, h: .Hug, gap: 14.0, style: modal_st }) { mut v =>
+                    v.row("tm_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("tm_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            sf_icon(mut v, "tm_ic", "paintpalette.fill", 16.0, p.accent)
+                            v.text("tm_t", "Theme & Accent Studio", title_st)
+                        }
+                        ui.kit.button(mut v, "tm_cls", "Done", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, p.kit_theme, .CloseModal)
+                    }
+                    v.text("tm_sub", "Live Liquid-Glass appearance · switches UI chrome & OpenPBR cyclorama", sub_st)
+
+                    // Dark vs Light Mode Toggle Cards
+                    v.row("tm_modes", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        draw_mode_choice(mut v, p, "md_dark", ModeChoiceCopy { symbol: "moon.stars.fill", title: "Dark Obsidian", sub: "Deep studio contrast" }, s.theme_mode is .Dark, .SetThemeMode { mode: .Dark })
+                        draw_mode_choice(mut v, p, "md_light", ModeChoiceCopy { symbol: "sun.max.fill", title: "Light Porcelain", sub: "Gallery daylight glass" }, s.theme_mode is .Light, .SetThemeMode { mode: .Light })
+                    }
+
+                    ui.kit.divider_h(mut v, "tm_div", p.kit_theme)
+                    v.text("acc_hdr", "Accent Preset (press 't' to cycle)", sub_st)
+
+                    // 6 Live Accent Swatches (2 rows × 3)
+                    v.col("acc_grid", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        v.row("ag0", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                            draw_accent_choice(mut v, p, "ac_0", .Indigo, s.accent is .Indigo)
+                            draw_accent_choice(mut v, p, "ac_1", .Emerald, s.accent is .Emerald)
+                            draw_accent_choice(mut v, p, "ac_2", .Crimson, s.accent is .Crimson)
+                        }
+                        v.row("ag1", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                            draw_accent_choice(mut v, p, "ac_3", .Amber, s.accent is .Amber)
+                            draw_accent_choice(mut v, p, "ac_4", .Cyan, s.accent is .Cyan)
+                            draw_accent_choice(mut v, p, "ac_5", .Rose, s.accent is .Rose)
+                        }
+                    }
+                }
+            }
+            .WgslSource => {
+                let src = shader_studio.state.current_wgsl(s)
+                let lines = shader_studio.state.split_source_lines(src)
+                v.col("wgsl_modal", ui.Box { w: .Fixed { pt: 680.0 }, h: .Fixed { pt: 540.0 }, gap: 10.0, style: modal_st }) { mut v =>
+                    v.row("wm_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("wm_t", "WGSL Shader Source", title_st)
+                        ui.kit.button(mut v, "wm_cls", "Close", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, p.kit_theme, .CloseModal)
+                    }
+                    let tray = v.style(ui.Style { bg: .Some(p.code_bg), border_w: 1.0, border: .Some(p.border), radius: 10.0, corners: .Squircle, pad: ui.Insets.all(10.0) })
+                    v.scroll("wm_sc", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: tray }) { mut v =>
+                        for i in 0..lines.len() {
+                            v.text("wl_$i", "${pad_line_no(i + 1)}  ${lines[i]}", mono_st)
+                        }
+                    }
+                }
+            }
+            .Help => {
+                v.col("help_modal", ui.Box { w: .Fixed { pt: 460.0 }, h: .Hug, gap: 8.0, style: modal_st }) { mut v =>
+                    v.row("hm_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("hm_t", "Shader Studio Shortcuts", title_st)
+                        ui.kit.button(mut v, "hm_cls", "Close", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, p.kit_theme, .CloseModal)
+                    }
+                    v.text("h1", "1 / 2 / 3        Switch WGSL / OpenPBR 3D / Noise Field", mono_st)
+                    v.text("h2", "[ / ]  or  ← / → Previous / Next preset", mono_st)
+                    v.text("h3", "Space            Play / Pause live animation", mono_st)
+                    v.text("h4", "e                Toggle live WGSL code editor", mono_st)
+                    v.text("h5", "i                Toggle floating Inspector HUD", mono_st)
+                    v.text("h6", "l                Cycle 3D .cube LUTs", mono_st)
+                    v.text("h7", "t / T / p        Cycle Accent / Dark↔Light / Theme Studio", mono_st)
+                    v.text("h8", "x                Export high-res PNG to disk", mono_st)
+                    v.text("h9", "< / >            Resize floating HUD drawer", mono_st)
+                    v.text("h10", "r / Esc          Reset params / Close modal", mono_st)
+                }
+            }
+            .None => {}
+        }
+    }
+}
+
+priv struct ModeChoiceCopy {
+    symbol: str
+    title: str
+    sub: str
+}
+
+priv fn draw_mode_choice(
+    mut v: ui.View<shader_studio.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    copy: ModeChoiceCopy,
+    selected: bool,
+    move msg: shader_studio.model.Msg,
+) {
+    let st = if selected {
+        v.style(ui.Style {
+            gradient: .Some(ui.Gradient { from: p.selected_from, to: p.selected_to, vertical: false })
+            border_w: 1.25
+            border: .Some(p.border_glow)
+            radius: 12.0
+            corners: .Squircle
+            pad: ui.Insets.all(12.0)
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.tray_bg)
+            hover_bg: .Some(p.hover)
+            border_w: 1.0
+            border: .Some(p.border)
+            radius: 12.0
+            corners: .Squircle
+            pad: ui.Insets.all(12.0)
+        })
+    }
+    let t_st = v.style(ui.Style { font: font_semibold(12.5), color: .Some(p.text) })
+    let s_st = v.style(ui.Style { font: font_sans(11.0), color: .Some(p.muted) })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        sf_icon(mut v, "ic", copy.symbol, 18.0, p.accent)
+        v.col("tx", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("t", copy.title, t_st)
+            v.text("s", copy.sub, s_st)
+        }
+    }
+}
+
+priv fn draw_accent_choice(
+    mut v: ui.View<shader_studio.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    preset: shader_studio.model.AccentPreset,
+    selected: bool,
+) {
+    let (c0, c1) = accent_pair(preset)
+    let st = if selected {
+        v.style(ui.Style {
+            gradient: .Some(ui.Gradient { from: c0.with_alpha(0.28), to: c1.with_alpha(0.20), vertical: false })
+            border_w: 1.25
+            border: .Some(c0)
+            radius: 10.0
+            corners: .Squircle
+            pad: ui.Insets.xy(10.0, 8.0)
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.tray_bg)
+            hover_bg: .Some(p.hover)
+            border_w: 1.0
+            border: .Some(p.border)
+            radius: 10.0
+            corners: .Squircle
+            pad: ui.Insets.xy(10.0, 8.0)
+        })
+    }
+    let dot_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: c0, to: c1, vertical: false })
+        corners: .Circle
+    })
+    let t_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.text) })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.SetAccent { accent: preset })
+        v.rect("dot", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: dot_st })
+        v.text("lbl", ui.tokens.fit(preset.label(), 15, .Right), t_st)
+    }
+}
+
+/// Top-left floating viewport telemetry pill (active preset, LUT, resolution & render ms).
+priv fn draw_viewport_badge(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, ctx: GuiContext) {
+    let s = ctx.state
+    let (title, sub) = match s.mode {
+        .Wgsl => {
+            let idx = shader_studio.state.clamp_shader_idx(s.shader_idx)
+            let sh = ctx.shaders[idx]
+            (sh.name, sh.subtitle)
+        }
+        .OpenPbr => {
+            let idx = shader_studio.state.clamp_material_idx(s.material_idx)
+            let m = ctx.materials[idx]
+            (m.label, "OpenPBR · ${m.family} · IOR ${fmt_f2(m.base_ior)}")
+        }
+        .Noise => {
+            let nk = shader_studio.model.NoiseKind.from_index(shader_studio.state.clamp_noise_idx(s.noise_idx))
+            (nk.label(), nk.subtitle())
+        }
+    }
+    let badge_st = glass_hud_style(mut v, p, p.glass_dock, false)
+    let t_st = v.style(ui.Style { font: font_bold(14.5), color: .Some(p.text) })
+    let s_st = v.style(ui.Style { font: font_sans(11.0), color: .Some(p.muted) })
+    let m_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.accent) })
+
+    v.col("vp_badge", ui.Box { w: .Hug, h: .Hug, gap: 3.0, style: badge_st }) { mut v =>
+        v.row("vb_r1", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.text("vb_t", title, t_st)
+            ui.kit.badge(mut v, "vb_lut", s.lut.label(), .Accent, p.kit_theme)
+        }
+        v.text("vb_s", sub, s_st)
+        v.text("vb_m", "${s.render_w}×${s.render_h} · ${s.last_render_ms} ms · ${if s.grade.aces { "ACES" } else { "Linear" }}", m_st)
+    }
+}
+
+/// Root declarative GPU UI tree for Shader Studio (Viewport-First Shadertoy / Blender layout).
+pub fn draw(ctx: GuiContext, mut v: ui.View<shader_studio.model.Msg>) {
+    let s = ctx.state
+    let p = resolve_palette(s.theme_mode, s.accent)
+    let root_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: p.bg_top, to: p.bg_bot, vertical: true })
+        pad: ui.Insets.zero()
+    })
+
+    let vp_w = if v.vp().w > 320.0 { v.vp().w } else { 1380.0 }
+    let vp_h = if v.vp().h > 240.0 { v.vp().h } else { 860.0 }
+    let stage_w = vp_w
+    let stage_h = if vp_h > 54.0 { vp_h - 54.0 } else { 806.0 }
+
+    v.stack("window_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_st }) { mut v =>
+            // Full-bleed macOS Liquid-Glass Top Titlebar (84pt left traffic-light inset)
+            draw_titlebar(mut v, p, ctx)
+
+            // Hero Viewport-First Stage filling the entire workspace below the titlebar!
+            v.stack("hero_stage", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                // Background Layer: Giant Live GPU-Uploaded Rendered Canvas
+                let img_st = v.style(ui.Style {
+                    bg: .Some(p.bg_top)
+                    clip_children: true
+                })
+                if !ctx.viewport_img.is_none() {
+                    v.image_styled("hero_viewport_img", ui.Size { w: stage_w, h: stage_h }, ctx.viewport_img, img_st)
+                } else {
+                    v.rect("hero_fallback", ui.Box { w: .Fill, h: .Fill, style: img_st })
+                }
+
+                // Foreground Layer: Floating Liquid-Glass Overlays (Left WGSL Editor, Right Resizable HUD, Bottom Filmstrip Dock)
+                v.col("floating_chrome", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0) }) }) { mut v =>
+                    v.row("middle_band", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                        // Left floating panel: Live WGSL Editor when open, else compact viewport telemetry badge
+                        if s.wgsl_editor_open {
+                            draw_wgsl_editor_drawer(mut v, p, s)
+                        } else {
+                            v.col("badge_anchor", ui.Box { w: .Hug, h: .Fill, justify: .Start }) { mut v =>
+                                draw_viewport_badge(mut v, p, ctx)
+                            }
+                        }
+
+                        // Unobstructed giant center hero viewport window!
+                        v.rect("center_stage_gap", ui.Box { w: .Fill, h: .Fill })
+
+                        // Right floating collapsible & resizable Liquid-Glass HUD drawer
+                        if s.hud_open {
+                            draw_hud_splitter(mut v, p, s)
+                            draw_right_hud(mut v, p, ctx)
+                        }
+                    }
+
+                    // Bottom floating centered filmstrip preset dock
+                    v.row("dock_anchor", ui.Box { w: .Fill, h: .Hug, justify: .Center, align: .End }) { mut v =>
+                        draw_bottom_filmstrip(mut v, p, ctx)
+                    }
+                }
+            }
+        }
+
+        // Floating Toast Notification
+        if s.toast_text != "" {
+            let tone: ui.kit.FeedbackTone = if s.toast_is_err { .Danger } else { .Ok }
+            v.col("toast_wrap", ui.Box {
+                w: .Fill
+                h: .Fill
+                align: .End
+                justify: .Start
+                style: v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: 20.0, top: 64.0, right: 20.0, bottom: 20.0 } })
+            }) { mut v =>
+                ui.kit.toast(mut v, "studio_toast", tone, s.toast_text, "OK", p.kit_theme, .Some(.DismissToast))
+            }
+        }
+
+        // Frosted Liquid-Glass Modal Overlay (Theme Studio / WGSL Source / Help)
+        draw_modal_overlay(mut v, p, ctx)
+    }
+
+    // Global Keyboard Shortcuts (guarded when WGSL editor has typing focus!)
+    let no_mod = ui.Mods {}
+    v.key(ui.KeyIn.Escape, no_mod, if !(s.modal is .None) { .CloseModal } else if s.editor_focused { .EditorFocus { focused: false } } else { .DismissToast })
+    if s.modal is .None && !s.editor_focused {
+        v.key(ui.KeyIn.Char { ch: '1' }, no_mod, .SelectMode { mode: .Wgsl })
+        v.key(ui.KeyIn.Char { ch: '2' }, no_mod, .SelectMode { mode: .OpenPbr })
+        v.key(ui.KeyIn.Char { ch: '3' }, no_mod, .SelectMode { mode: .Noise })
+        v.key(ui.KeyIn.Space, no_mod, .TogglePlay)
+        v.key(ui.KeyIn.Char { ch: 'e' }, no_mod, .ToggleWgslEditor)
+        v.key(ui.KeyIn.Char { ch: 'i' }, no_mod, .ToggleHud)
+        v.key(ui.KeyIn.Char { ch: 'l' }, no_mod, .CycleLut)
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+        v.key(ui.KeyIn.Char { ch: 'p' }, no_mod, .OpenThemeModal)
+        v.key(ui.KeyIn.Char { ch: 'x' }, no_mod, .TriggerExport)
+        v.key(ui.KeyIn.Char { ch: 'r' }, no_mod, .ResetParams)
+        v.key(ui.KeyIn.Char { ch: '?' }, no_mod, .OpenHelpModal)
+        v.key(ui.KeyIn.Char { ch: '[' }, no_mod, .StepPreset { delta: -1 })
+        v.key(ui.KeyIn.Char { ch: ']' }, no_mod, .StepPreset { delta: 1 })
+        v.key(ui.KeyIn.Left, no_mod, .StepPreset { delta: -1 })
+        v.key(ui.KeyIn.Right, no_mod, .StepPreset { delta: 1 })
+        v.key(ui.KeyIn.Char { ch: '<' }, no_mod, .NudgeHudWidth { delta: 3 })
+        v.key(ui.KeyIn.Char { ch: '>' }, no_mod, .NudgeHudWidth { delta: -3 })
+        v.key(ui.KeyIn.Char { ch: 'q' }, no_mod, .Quit)
+    } else if s.modal is .ThemePicker {
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+    }
+}
+
+/// Uploads the rendered RGBA framebuffer to Metal GPU texture memory.
+priv fn sync_gpu_texture(
+    mut sh: ui.Window,
+    mut ctx: GuiContext,
+    luts: shader_studio.grading.LutBank,
+) needs { ui.WindowHost, std.sys.Clock } {
+    if ctx.state.render_dirty || ctx.viewport_img.is_none() {
+        shader_studio.state.refresh_viewport(mut ctx.state, luts, ctx.materials.view_of())
+        if ctx.state.rgba.len() == ctx.state.render_w * ctx.state.render_h * 4 {
+            ctx.viewport_img = sh.replace_image(
+                ctx.viewport_img,
+                ctx.state.rgba.view_of(),
+                ctx.state.render_w,
+                ctx.state.render_h,
+            )
+        }
+    }
+}
+
+/// Processes one GUI message, triggers live re-render & GPU texture re-upload,
+/// drives real-time Play animation ticks, and handles high-res PNG exports.
+priv fn apply_gui_msg(
+    mut sh: ui.Window,
+    mut ctx: GuiContext,
+    luts: shader_studio.grading.LutBank,
+    move msg: shader_studio.model.Msg,
+    move cmds: ui.Cmds<shader_studio.model.Msg>,
+) -> ui.Cmds<shader_studio.model.Msg> needs { ui.WindowHost, std.sys.Fs, std.sys.Clock } {
+    let was_playing = ctx.state.playing
+    let is_tick = msg is .AnimTick
+    let effs = shader_studio.state.reduce(mut ctx.state, move msg)
+
+    for eff in move effs {
+        match move eff {
+            .Quit => cmds.quit()
+            .ExportPng { path } => {
+                // Render crisp 960x560 high-res export PNG and write to disk!
+                let hi_rgba: Vec<u8> = []
+                let _ = shader_studio.state.render_frame_into(mut ctx.state, luts, ctx.materials.view_of(), 960, 560, mut hi_rgba)
+                let encoded = try {
+                    shader_studio.grading.encode_rgba_png(move hi_rgba, 960u32, 560u32)?
+                } catch {
+                    e => {
+                        let _ = shader_studio.state.reduce(mut ctx.state, .ExportFinished { ok: false, msg: "PNG encode failed: $e" })
+                        []
+                    }
+                }
+                if encoded.len() > 0 {
+                    let res_msg = try {
+                        std.sys.Fs.write(path, encoded)?
+                        shader_studio.model.Msg.ExportFinished { ok: true, msg: "Exported $path (${encoded.len() / 1024} KiB · 960×560)" }
+                    } catch {
+                        e => shader_studio.model.Msg.ExportFinished { ok: false, msg: "Write failed: $e" }
+                    }
+                    let _ = shader_studio.state.reduce(mut ctx.state, move res_msg)
+                }
+            }
+            .None => {}
+        }
+    }
+
+    sync_gpu_texture(mut sh, mut ctx, luts)
+
+    // Schedule next animation frame when Playing!
+    if ctx.state.playing && (!was_playing || is_tick) {
+        cmds.after(std.time.millis(33), .AnimTick)
+    }
+
+    move cmds
+}
+
+/// Launches the live native Metal GPU desktop window for Shader Studio.
+pub fn run_gui() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Clock } {
+    let luts = try { shader_studio.grading.load_lut_bank()? } catch { color.CubeError { .. } => return 4u8 }
+    let ctx = GuiContext {
+        state: shader_studio.state.initial_state()
+        materials: shader_studio.pbr.all_materials()
+        shaders: shader_studio.shaders.presets()
+    }
+    let mode = ui.SurfaceMode.Standard {
+        unified_toolbar: true
+        min_w_pt: 1080.0
+        min_h_pt: 700.0
+    }
+    let sh = ui.Window.open(1380.0, 860.0, "Shader Studio — WGSL · OpenPBR · Noise", ui.tokens.Theme.Dark, mode)
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    if sh.has_cap(ui.CAP_GLASS) {
+        let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
+    }
+
+    sync_gpu_texture(mut sh, mut ctx, luts)
+
+    let scene = ui.Scene.new<shader_studio.model.Msg>(1380.0, 860.0)
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
+    let done = false
+    defer { if !done { drv.abort(mut scene) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                draw(ctx, mut scene.draft)
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
+                drv = move next_d
+                pump = move next_p
+            }
+            .On { msg } => {
+                let sink = ui.dispatch_prepare(mut scene)
+                let sink2 = apply_gui_msg(mut sh, mut ctx, luts, move msg, move sink)
+                ui.dispatch_commit(mut scene, move sink2)
+                pump = .Draw
+            }
+        }
+    }
+    done = true
+    0u8
+}
+
+priv fn pure_on_noop(
+    mut ctx: GuiContext,
+    move msg: shader_studio.model.Msg,
+    move cmds: ui.Cmds<shader_studio.model.Msg>,
+) -> ui.Cmds<shader_studio.model.Msg> {
+    let _ = shader_studio.state.reduce(mut ctx.state, move msg)
+    move cmds
+}
+
+priv fn capture_shot(
+    mut sh: ui.Window,
+    mut ctx: GuiContext,
+    luts: shader_studio.grading.LutBank,
+    out_path: str,
+) -> bool needs { ui.WindowHost, std.sys.Clock } {
+    sync_gpu_texture(mut sh, mut ctx, luts)
+    let scene = ui.Scene.new<shader_studio.model.Msg>(1380.0, 860.0)
+    let k1 = scene.step_host_with(ctx, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k1, true)
+    let k2 = scene.step_host_with(ctx, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k2, true)
+    sh.screenshot(out_path)
+}
+
+/// Captures all 5 Retina 2x headless Metal GPU screenshots into `out_dir`.
+pub fn render_screenshots(out_dir: str) -> u8 needs { ui.WindowHost, std.sys.Clock } {
+    let luts = try { shader_studio.grading.load_lut_bank()? } catch { color.CubeError { .. } => return 4u8 }
+    let ctx = GuiContext {
+        state: shader_studio.state.initial_state()
+        materials: shader_studio.pbr.all_materials()
+        shaders: shader_studio.shaders.presets()
+    }
+    // Use crisp 680x400 viewport texture for Retina 2x screenshots!
+    ctx.state.render_w = 680
+    ctx.state.render_h = 400
+
+    let sh = ui.Window.open(1380.0, 860.0, "Shader Studio", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Retina2x })
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    if sh.has_cap(ui.CAP_GLASS) {
+        let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
+    }
+
+    // 1. gui-wgsl-aurora.png — Aurora Liquid Plasma + Live WGSL Editor open + Right HUD with RGB Scope
+    ctx.state.render_w = 680
+    ctx.state.render_h = 400
+    let _ = shader_studio.state.reduce(mut ctx.state, .SelectShader { idx: 0 })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SetTime { time_s: 2.15 })
+    let _ = shader_studio.state.reduce(mut ctx.state, .ToggleWgslEditor)
+    let ok1 = capture_shot(mut sh, mut ctx, luts, std.path.join(out_dir, "gui-wgsl-aurora.png"))
+
+    // 2. gui-pbr-brass.png — Brushed Brass OpenPBR 3D sphere (crisp 1020x600) + Teal & Orange 3D LUT + OpenPBR Telemetry
+    ctx.state.render_w = 1020
+    ctx.state.render_h = 600
+    let brass_idx = shader_studio.pbr.find_recipe_index(ctx.materials.view_of(), .BrassBrushed)
+    let _ = shader_studio.state.reduce(mut ctx.state, .ToggleWgslEditor)
+    let _ = shader_studio.state.reduce(mut ctx.state, .SelectMaterial { idx: brass_idx })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SelectLut { lut: .TealOrange })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SetTime { time_s: 0.85 })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SetBumpScale { bump: 1.35 })
+    let ok2 = capture_shot(mut sh, mut ctx, luts, std.path.join(out_dir, "gui-pbr-brass.png"))
+
+    // 3. gui-noise-lab.png — Domain-Warped Nebula fBm (crisp 1020x600) + Cyberpunk Neon 3D LUT + Noise Lab HUD
+    ctx.state.render_w = 1020
+    ctx.state.render_h = 600
+    let _ = shader_studio.state.reduce(mut ctx.state, .SelectNoise { idx: 0 })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SelectLut { lut: .Cyberpunk })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SetTime { time_s: 1.8 })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SetNoiseRelief { relief: 1.65 })
+    let ok3 = capture_shot(mut sh, mut ctx, luts, std.path.join(out_dir, "gui-noise-lab.png"))
+
+    // 4. gui-light-marble.png — Light Porcelain Glass + Emerald Accent + Carrara Marble OpenPBR (crisp 1020x600) + Kodak 2383 LUT
+    ctx.state.render_w = 1020
+    ctx.state.render_h = 600
+    let marble_idx = shader_studio.pbr.find_recipe_index(ctx.materials.view_of(), .MarbleCarrara)
+    let _ = shader_studio.state.reduce(mut ctx.state, .SetThemeMode { mode: .Light })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SetAccent { accent: .Emerald })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SelectMaterial { idx: marble_idx })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SelectLut { lut: .Kodak2383 })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SetTime { time_s: 1.1 })
+    let ok4 = capture_shot(mut sh, mut ctx, luts, std.path.join(out_dir, "gui-light-marble.png"))
+
+    // 5. gui-theme-studio.png — Dark Obsidian + Blood Crimson Accent + Theme Studio Modal over Chromatic Orbital Rings
+    ctx.state.render_w = 680
+    ctx.state.render_h = 400
+    let _ = shader_studio.state.reduce(mut ctx.state, .SetThemeMode { mode: .Dark })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SetAccent { accent: .Crimson })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SelectShader { idx: 1 })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SelectLut { lut: .Neutral })
+    let _ = shader_studio.state.reduce(mut ctx.state, .SetTime { time_s: 2.6 })
+    let _ = shader_studio.state.reduce(mut ctx.state, .OpenThemeModal)
+    let ok5 = capture_shot(mut sh, mut ctx, luts, std.path.join(out_dir, "gui-theme-studio.png"))
+
+    if ok1 && ok2 && ok3 && ok4 && ok5 { 0u8 } else { 3u8 }
+}
+
+test "headless FakeShell exercises viewport-first GUI, live WGSL editor, Play/Pause, Theme Studio & Light mode" {
+    let ctx = GuiContext {
+        state: shader_studio.state.initial_state()
+        materials: shader_studio.pbr.all_materials()
+        shaders: shader_studio.shaders.presets()
+    }
+    let w = ui.Scene.open<shader_studio.model.Msg>(2048, 1380.0, 860.0)
+    let sh = ui.FakeShell {}
+
+    let _ = w.step_with(ctx, mut sh, ui.OutlineText {}, draw)
+
+    // Toggle WGSL live editor via 'e'
+    w.input_with(mut ctx, .Key { key: ui.KeyIn.Char { ch: 'e' }, mods: ui.Mods {} }, draw, pure_on_noop)
+    assert ctx.state.wgsl_editor_open
+    let _ = w.step_with(ctx, mut sh, ui.OutlineText {}, draw)
+
+    // Close WGSL editor, switch to OpenPBR 3D ('2'), then Noise ('3')
+    w.input_with(mut ctx, .Key { key: ui.KeyIn.Char { ch: 'e' }, mods: ui.Mods {} }, draw, pure_on_noop)
+    w.input_with(mut ctx, .Key { key: ui.KeyIn.Char { ch: '2' }, mods: ui.Mods {} }, draw, pure_on_noop)
+    assert ctx.state.mode is .OpenPbr
+    let _ = w.step_with(ctx, mut sh, ui.OutlineText {}, draw)
+
+    w.input_with(mut ctx, .Key { key: ui.KeyIn.Char { ch: '3' }, mods: ui.Mods {} }, draw, pure_on_noop)
+    assert ctx.state.mode is .Noise
+    let _ = w.step_with(ctx, mut sh, ui.OutlineText {}, draw)
+
+    // Toggle Play via Space, cycle Accent ('t'), open Theme Studio ('p'), switch to Light Mode ('T')
+    w.input_with(mut ctx, .Key { key: ui.KeyIn.Space, mods: ui.Mods {} }, draw, pure_on_noop)
+    assert ctx.state.playing
+    w.input_with(mut ctx, .Key { key: ui.KeyIn.Char { ch: 't' }, mods: ui.Mods {} }, draw, pure_on_noop)
+    assert ctx.state.accent is .Emerald
+    w.input_with(mut ctx, .Key { key: ui.KeyIn.Char { ch: 'p' }, mods: ui.Mods {} }, draw, pure_on_noop)
+    assert ctx.state.modal is .ThemePicker
+    let _ = w.step_with(ctx, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut ctx, .Key { key: ui.KeyIn.Char { ch: 'T' }, mods: ui.Mods {} }, draw, pure_on_noop)
+    assert ctx.state.theme_mode is .Light
+    let _ = w.step_with(ctx, mut sh, ui.OutlineText {}, draw)
+}
