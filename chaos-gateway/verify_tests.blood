@@ -508,6 +508,83 @@ test "CLI parse_args parses gui, tui, sim, seed, ticks, screenshot, tui-dump, an
 
     let c6 = chaos_gateway.parse_args(["--help"])
     assert c6.mode is .Help
+
+    let c7 = chaos_gateway.parse_args(["--serve", "9091"])
+    assert c7.mode is .Serve && c7.port == 9091u16
+
+    let c8 = chaos_gateway.parse_args(["--serve"])
+    assert c8.mode is .Serve && c8.port == 8080u16
+}
+
+priv fn dispatch_wire(mut gw: chaos_gateway.server.LiveGateway, method: http.Method, path: str) -> str {
+    let raw = std.bytes.Bytes.new()
+    raw.push_str(path)
+    let rx = raw.view_of()
+    let req = http.WireRequest {
+        head: http.RequestHead {
+            method
+            target: std.bytes.Span { off: 0u32, len: rx.len().to_u32() }
+            path_len: rx.len().to_u32()
+            minor: 1u8
+            headers: std.bytes.Span { off: 0u32, len: 0u32 }
+            header_count: 0u32
+            content_length: 0u64
+            chunked: false
+            keep_alive: true
+        }
+        body: std.bytes.Span { off: 0u32, len: 0u32 }
+    }
+    let tx = std.bytes.Bytes.new()
+    let date_b = std.bytes.Bytes.new()
+    date_b.push_str("Fri, 25 Dec 2026 20:00:00 GMT")
+    gw.handle(req, rx, date_b.view_of(), false, mut tx)
+    tx.to_str() ?? ""
+}
+
+test "live HTTP/1.1 gateway handler enforces TinyLFU cache, rate limit 429, chaos storm 503 breakers, and OpenMetrics" {
+    let gw_opt: Option<chaos_gateway.server.LiveGateway> = try chaos_gateway.server.LiveGateway.new(8080u16, .HealthySteady, 42u64, 16u64, 5u64)
+    let .Some(gw) = gw_opt else { assert false; return }
+    defer gw.close()
+
+    // 1. /health returns 200 OK JSON with W3C traceparent.
+    let h_resp = dispatch_wire(mut gw, .Get, "/health")
+    assert h_resp.contains("HTTP/1.1 200 OK")
+    assert h_resp.contains("\"status\":\"ok\"")
+    assert h_resp.contains("traceparent: 00-")
+
+    // 2. First GET /v1/catalog/featured is X-Cache: MISS, second is X-Cache: HIT via TinyLFU.
+    let r1 = dispatch_wire(mut gw, .Get, "/v1/catalog/featured")
+    assert r1.contains("HTTP/1.1 200 OK")
+    assert r1.contains("X-Cache: MISS")
+
+    let r2 = dispatch_wire(mut gw, .Get, "/v1/catalog/featured")
+    assert r2.contains("HTTP/1.1 200 OK")
+    assert r2.contains("X-Cache: HIT")
+    assert r2.contains("X-Gateway-Backend: cache.tinylfu")
+
+    // 3. Exhaust burst (5 tokens) with unique routes -> triggers real 429 Too Many Requests + Retry-After.
+    let _ = dispatch_wire(mut gw, .Get, "/v1/r3")
+    let _ = dispatch_wire(mut gw, .Get, "/v1/r4")
+    let _ = dispatch_wire(mut gw, .Get, "/v1/r5")
+    let r_lim = dispatch_wire(mut gw, .Get, "/v1/r6")
+    assert r_lim.contains("HTTP/1.1 429")
+    assert r_lim.contains("Retry-After:")
+
+    // 4. Switch to /chaos/reset then /chaos/storm -> upstream 503s trip breakers, /metrics exports OpenMetrics!
+    let _ = dispatch_wire(mut gw, .Post, "/chaos/reset")
+    let storm_ack = dispatch_wire(mut gw, .Post, "/chaos/storm")
+    assert storm_ack.contains("cascading-5xx")
+
+    let err_r = dispatch_wire(mut gw, .Get, "/v1/checkout/quote")
+    assert err_r.contains("HTTP/1.1 503")
+    assert err_r.contains("upstream_fault")
+
+    let metrics_r = dispatch_wire(mut gw, .Get, "/metrics")
+    assert metrics_r.contains("HTTP/1.1 200 OK")
+    assert metrics_r.contains("chaos_gateway_http_requests_total")
+    assert metrics_r.contains("chaos_gateway_http_cache_hits_total")
+    assert metrics_r.contains("chaos_gateway_http_rate_limited_429_total")
+    assert metrics_r.contains("chaos_gateway_http_upstream_5xx_total")
 }
 
 test "headless TUI renders all scenarios, Prometheus tab, Theme Studio, and Capability Audit" {

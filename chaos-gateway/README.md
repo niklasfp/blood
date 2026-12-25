@@ -1,22 +1,22 @@
 # chaos-gateway
 
-A standalone **Capability-Sandboxed API Gateway, Deterministic Chaos Simulator & Live Telemetry Cockpit** built in [Blood](https://github.com/anomalyco/blood), shipping a **native Metal/GPU Liquid-Glass GUI** (`pkg/ui`), a **24-bit truecolor Terminal UI** (`pkg/tui`), and a **deterministic CLI simulation runner** (`--sim`) in a single 2.70 MiB native binary.
+A standalone **Capability-Sandboxed Live HTTP/1.1 API Gateway, Deterministic Chaos Simulator & SRE NOC Wallboard** built in [Blood](https://github.com/anomalyco/blood), shipping a **real live HTTP/1.1 gateway server** (`--serve [PORT]` powered by `pkg/http`, `pkg/ratelimit`, `pkg/cache` TinyLFU, `pkg/metrics` OpenMetrics, and `pkg/otel`), a **matte-obsidian native Metal/GPU SRE NOC Ops Wallboard** (`pkg/ui`), a **24-bit truecolor Terminal UI** (`pkg/tui`), and a **deterministic CLI chaos runner** (`--sim`) in a single native binary.
 
 ## Screenshots
 
-### Native Metal GPU Liquid-Glass Cockpit (`--screenshot`, Retina 2x)
+### Native Metal GPU SRE NOC Ops Wallboard (`--screenshot`, Retina 2x)
 
-#### Telemetry Cockpit — Thundering Herd + Recovery (Dark Obsidian + Electric Indigo)
-![Dark Obsidian + Electric Indigo cockpit showing RPS surge & 429 rate-limit curve on vector sparkline, pkg/metrics latency histogram, TinyLFU cache KPIs, and OTel trace span waterfall](assets/gui-cockpit-dark.png)
+#### SRE NOC Wallboard — Thundering Herd + Recovery (Matte Obsidian + Electric Indigo)
+![Matte-obsidian SRE NOC wallboard showing 5-cell top KPI ribbon, horizontal Fault Profile & 4-node Backend Fleet strip, dual RPS/Latency charts, Circuit Breaker transitions, and OTel Trace Waterfall with proportional vertical scrollbar](assets/gui-cockpit-dark.png)
 
-#### Cascading 5xx Outage Storm — Tripped Circuit Breakers (Dark Obsidian + Blood Crimson)
-![Dark Obsidian + Blood Crimson storm view showing OPEN and CLOSED circuit-breaker badges, 12 live CLOSED/OPEN/HALF-OPEN transitions, 5xx fault spikes, and multi-retry OTel span waterfall](assets/gui-chaos-storm.png)
+#### Cascading 5xx Outage Storm — Tripped Circuit Breakers (Matte Obsidian + Blood Crimson)
+![Matte-obsidian Blood Crimson storm view showing OPEN and CLOSED fleet health LEDs, 12 live CLOSED/OPEN/HALF-OPEN transitions, 5xx fault curves, and multi-retry OTel span waterfall](assets/gui-chaos-storm.png)
 
-#### Light Porcelain Glass — Latency Spike Storm (Light Mode + Arctic Cyan)
-![Light Porcelain Glass + Arctic Cyan cockpit showing 689ms p99 tail latency spike histogram and multi-segment jittered backoff retry waterfall bars](assets/gui-light-cyan.png)
+#### Light Industrial NOC — Latency Spike Storm (Light Mode + Arctic Cyan)
+![Light industrial NOC wallboard showing 689ms p99 tail latency spike histogram and multi-segment jittered backoff retry waterfall bars](assets/gui-light-cyan.png)
 
-#### Frosted Liquid-Glass Theme & Accent Studio (`frost: 0.82`)
-![Frosted macOS Liquid Glass Theme & Accent Studio modal with Dark/Light switcher and 6 live accent presets floating over the telemetry cockpit](assets/gui-theme-studio.png)
+#### NOC Theme & Accent Studio
+![High-contrast NOC Theme & Accent Studio modal with Dark/Light switcher and 6 live accent presets](assets/gui-theme-studio.png)
 
 ### Terminal UI (`--tui`, captured from 24-bit truecolor `--tui-dump`)
 
@@ -58,8 +58,14 @@ Blood enforces **compile-time least-privilege authority** per dependency in [`pa
     2. **Latency Spike Storm** (`latency-storm`)
     3. **Cascading 5xx Outage** (`cascading-5xx`)
     4. **Thundering Herd + Recovery** (`thundering-herd`)
+- **Real Live HTTP/1.1 API Gateway Server ([`server.blood`](server.blood))**:
+  - Run `blood run -- --serve 8080` to bind a real `pkg/http` TCP server (`http.listen` + `http.serve_handler`) with live `curl`-testable endpoints:
+    - `GET /health` — JSON fleet health, active chaos mode, cache size, and per-backend circuit breaker states.
+    - `GET /metrics` — Live OpenMetrics / Prometheus exposition from `pkg/metrics` (`chaos_gateway_http_requests_total`, `chaos_gateway_http_cache_hits_total`, `chaos_gateway_http_rate_limited_429_total`, `chaos_gateway_http_latency_ms` histogram).
+    - `GET /v1/*` — Full data-plane pipeline: `pkg/ratelimit` token-bucket (`429` + `Retry-After`) → `pkg/cache` TinyLFU (`X-Cache: MISS` → `HIT`) → weighted routing over live `CircuitBreaker` nodes → W3C `traceparent` response header.
+    - `POST /chaos/{healthy,storm,latency,herd,reset}` — Mutate live chaos fault injection, flush TinyLFU cache, tighten rate-limit buckets, trip circuit breakers with real `503`s, and reset back to healthy on the fly.
 - **Dual Frontends Sharing One Elm/TEA Reducer ([`state.blood`](state.blood), [`gui_app.blood`](gui_app.blood), [`tui_app.blood`](tui_app.blood))**:
-  - **Metal GPU GUI**: Unified macOS Liquid-Glass toolbar with traffic-light clearance (`unified_toolbar: true`), animated GPU telemetry orb, vector `v.canvas` RPS/error sparklines with translucent gradient fills, 10-bucket `pkg/metrics` latency histogram, proportional multi-segment OTel trace waterfall bars, draggable vertical Liquid-Glass splitter (`v.on_drag`), Dark/Light + 6 live accent presets (`Theme & Accent Studio`), and Capability Audit modal.
+  - **Matte-Obsidian SRE NOC Wallboard (Metal GPU GUI)**: Distinct horizontal ops-wallboard architecture with full-bleed macOS unified titlebar (`unified_toolbar: true`, `84pt` left traffic-light inset), 5-cell top KPI strip with color-coded LED bars, horizontal Fault Profile & 4-node Fleet Health bar, wide dual vector telemetry charts (`RPS & Fault Timeline` + `pkg/metrics` Latency Histogram), draggable bottom split console, proportional vertical scrollbar on the OTel Trace Waterfall, Dark/Light + 6 live accents, and Capability Audit modal.
   - **24-bit Truecolor TUI**: Live KPI telemetry ribbon, Unicode RPS/p95 sparklines, colored histogram bars, circuit-breaker badges & transition feed, OTel waterfall with `traceparent`, resizable panes (`<`/`>`), and headless `--tui-dump`.
 - **Formal Verification & Testing ([`verify_tests.blood`](verify_tests.blood))**:
   - **Exhaustive BFS (`Spec.explore`)**: Explores all 12 reachable states of the Circuit Breaker FSM and proves safety (`Open` never admits traffic, `Closed` failure count `< threshold`, `HalfOpen` recovery count `< recovery_threshold`, deadlock freedom).
@@ -80,7 +86,7 @@ Measured on Apple Silicon (`macos-arm64`, `blood 0.0.23`, release builds optimiz
 |---|---|---|
 | `blood check` | **0.30 s** | `ok: check` (full type, ownership, contract, and effect check) |
 | `blood lint` | **0.90 s** | `ok: 0 lint findings` across all 8 `.blood` modules |
-| `blood test` (all 9 tests, uncached `BLOOD_NO_VERDICT_CACHE=1`) | **4.66 s** | `9/9 passed` (BFS model check, Tarjan `Open ~> Closed` liveness, real breaker conformance, mutation gate, 244 PBT trials, zero-alloc budget, CLI parser, headless GUI & TUI tests) |
+| `blood test` (all 10 tests) | **4.9 s** | `10/10 passed` (BFS model check, Tarjan `Open ~> Closed` liveness, real breaker conformance, mutation gate, 244 PBT trials, zero-alloc budget, live HTTP/1.1 `LiveGateway` handler pipeline, CLI parser, headless GUI & TUI tests) |
 
 ### Build Times & Executable Sizes
 
@@ -104,8 +110,15 @@ Measured on Apple Silicon (`macos-arm64`, `blood 0.0.23`, release builds optimiz
 Run all commands from inside `chaos-gateway/`:
 
 ```sh
-# Launch native Metal GPU Liquid-Glass cockpit (default)
+# Launch native Metal GPU SRE NOC Ops Wallboard (default)
 blood run
+
+# Start REAL live HTTP/1.1 API gateway on 127.0.0.1:8080 (testable with curl!)
+blood run -- --serve 8080
+#   curl -i http://127.0.0.1:8080/health
+#   curl -i http://127.0.0.1:8080/v1/catalog/featured   # 1st=MISS, 2nd=HIT (TinyLFU)
+#   curl -i -X POST http://127.0.0.1:8080/chaos/storm   # inject 503s & trip breakers
+#   curl -s http://127.0.0.1:8080/metrics               # live OpenMetrics exposition
 
 # Launch full-screen 24-bit truecolor TUI cockpit
 blood run -- --tui

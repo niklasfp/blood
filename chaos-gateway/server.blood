@@ -1,0 +1,449 @@
+namespace chaos_gateway.server
+
+priv struct LiveBackend {
+    name: str
+    zone: str
+    weight: u64
+    base_latency_ms: u64
+    breaker: chaos_gateway.model.CircuitBreaker
+    total_reqs: u64 = 0u64
+    ok_reqs: u64 = 0u64
+    err_reqs: u64 = 0u64
+}
+
+/// Real live HTTP/1.1 API gateway backed by `pkg/http`, `pkg/ratelimit`, `pkg/cache` (TinyLFU),
+/// `pkg/metrics` (OpenMetrics exposition), `pkg/otel` (W3C `traceparent`), and verified circuit breakers.
+pub linear struct LiveGateway {
+    pub scenario: chaos_gateway.model.ScenarioId
+    pub port: u16
+    pub rng: chaos_gateway.sim.Rng
+    pub limiter: ratelimit.Limiter
+    pub resp_cache: cache.Cache<str, str>
+    pub backends: Vec<LiveBackend>
+    pub tracer: otel.Tracer
+    pub reg: metrics.Registry
+    pub c_total: metrics.Counter
+    pub c_ok: metrics.Counter
+    pub c_err: metrics.Counter
+    pub c_limited: metrics.Counter
+    pub c_breaker: metrics.Counter
+    pub c_cache_hits: metrics.Counter
+    pub lat_hist: metrics.Histogram
+    pub tick_ns: u64
+    pub req_seq: u64
+    pub last_date: str
+}
+
+priv fn make_live_backends() -> Vec<LiveBackend> {
+    [
+        LiveBackend {
+            name: "us-east-edge"
+            zone: "iad-1a"
+            weight: 40u64
+            base_latency_ms: 5u64
+            breaker: chaos_gateway.gateway.breaker_new(3u32, 2u32, 4_000u64)
+        }
+        LiveBackend {
+            name: "us-west-core"
+            zone: "sjc-2b"
+            weight: 30u64
+            base_latency_ms: 14u64
+            breaker: chaos_gateway.gateway.breaker_new(3u32, 2u32, 4_000u64)
+        }
+        LiveBackend {
+            name: "eu-central-api"
+            zone: "fra-1c"
+            weight: 20u64
+            base_latency_ms: 22u64
+            breaker: chaos_gateway.gateway.breaker_new(3u32, 2u32, 4_000u64)
+        }
+        LiveBackend {
+            name: "ap-south-mesh"
+            zone: "sin-3a"
+            weight: 10u64
+            base_latency_ms: 34u64
+            breaker: chaos_gateway.gateway.breaker_new(3u32, 2u32, 4_000u64)
+        }
+    ]
+}
+
+/// Creates a live HTTP/1.1 gateway handler with real TinyLFU cache, token-bucket limiter,
+/// Prometheus/OpenMetrics registry, W3C OTel tracer, and 4 circuit-breaker-protected upstreams.
+pub fn LiveGateway.new(
+    port: u16,
+    scenario: chaos_gateway.model.ScenarioId,
+    seed: u64,
+    rate_per_sec: u64,
+    burst: u64,
+) -> LiveGateway fails { cache.Error, metrics.Error } {
+    let resp_cache = cache.Cache.new<str, str>(cache.Config {
+        max_entries: 64u64
+        max_weight: 0u64
+        ttl_ns: 15_000_000_000u64
+        tti_ns: 0u64
+        policy: .TinyLfu
+    })?
+    let reg = metrics.Registry.new()
+    errdefer reg.close()
+    let c_total = reg.counter("chaos_gateway_http_requests_total", "Total live HTTP requests handled")?
+    errdefer c_total.close()
+    let c_ok = reg.counter("chaos_gateway_http_ok_2xx_total", "Total 2xx HTTP responses")?
+    errdefer c_ok.close()
+    let c_err = reg.counter("chaos_gateway_http_upstream_5xx_total", "Total upstream 5xx fault responses")?
+    errdefer c_err.close()
+    let c_limited = reg.counter("chaos_gateway_http_rate_limited_429_total", "Total 429 rate-limited drops")?
+    errdefer c_limited.close()
+    let c_breaker = reg.counter("chaos_gateway_http_breaker_open_503_total", "Total 503 circuit-breaker rejections")?
+    errdefer c_breaker.close()
+    let c_cache_hits = reg.counter("chaos_gateway_http_cache_hits_total", "Total TinyLFU cache hits")?
+    errdefer c_cache_hits.close()
+    let hist_bounds: [f64; 9] = [2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0]
+    let lat_hist = reg.histogram("chaos_gateway_http_latency_ms", "Live HTTP request latency distribution (ms)", hist_bounds)?
+    errdefer lat_hist.close()
+
+    let tracer = otel.Tracer.seeded(
+        otel.TracerConfig { scope: otel.Scope.new("chaos-gateway-http", "0.1.0") },
+        seed ^ 0xBEEF_CAFEu64,
+    )
+
+    LiveGateway {
+        scenario
+        port
+        rng: chaos_gateway.sim.Rng.new(seed)
+        limiter: chaos_gateway.gateway.rate_limiter(rate_per_sec, burst)
+        resp_cache: move resp_cache
+        backends: make_live_backends()
+        tracer: move tracer
+        reg: move reg
+        c_total: move c_total
+        c_ok: move c_ok
+        c_err: move c_err
+        c_limited: move c_limited
+        c_breaker: move c_breaker
+        c_cache_hits: move c_cache_hits
+        lat_hist: move lat_hist
+        tick_ns: 1_000_000_000u64
+        req_seq: 0u64
+        last_date: ""
+    }
+}
+
+/// Releases all owned linear `pkg/metrics` handles.
+pub fn LiveGateway.close(move gw: LiveGateway) {
+    let LiveGateway {
+        reg,
+        c_total,
+        c_ok,
+        c_err,
+        c_limited,
+        c_breaker,
+        c_cache_hits,
+        lat_hist,
+        ..
+    } = move gw
+    c_total.close()
+    c_ok.close()
+    c_err.close()
+    c_limited.close()
+    c_breaker.close()
+    c_cache_hits.close()
+    lat_hist.close()
+    reg.close()
+}
+
+priv fn extract_path(head: http.RequestHead, rx: [u8]) -> str {
+    let start = head.target.off.to_u64()
+    let len = head.path_len.to_u64()
+    if start + len > rx.len() {
+        return "/"
+    }
+    let slice = rx[start..(start + len)]
+    (try std.text.from_utf8_slice(slice)).ok() ?? "/"
+}
+
+priv fn method_str(m: http.Method) -> str {
+    match m {
+        .Get => "GET"
+        .Head => "HEAD"
+        .Post => "POST"
+        .Put => "PUT"
+        .Delete => "DELETE"
+        .Patch => "PATCH"
+        .Options => "OPTIONS"
+        .Connect => "CONNECT"
+        .Trace => "TRACE"
+        .Query => "QUERY"
+    }
+}
+
+priv fn json_backends_array(backends: [LiveBackend]) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("[")
+    for i in 0u64..backends.len() {
+        if i > 0u64 {
+            b.push_str(",")
+        }
+        let bk = backends[i]
+        b.push_str("{\"name\":\"${bk.name}\",\"zone\":\"${bk.zone}\",\"weight\":${bk.weight},\"state\":\"${bk.breaker.state.label()}\",\"trips\":${bk.breaker.trips},\"total\":${bk.total_reqs},\"ok\":${bk.ok_reqs},\"err\":${bk.err_reqs}}")
+    }
+    b.push_str("]")
+    b.to_str() ?? "[]"
+}
+
+priv fn reset_gateway_state(mut gw: LiveGateway, scenario: chaos_gateway.model.ScenarioId) {
+    gw.scenario = scenario
+    gw.resp_cache.clear()
+    gw.backends = make_live_backends()
+    gw.limiter = match scenario {
+        .ThunderingHerd => chaos_gateway.gateway.rate_limiter(4u64, 3u64)
+        _ => chaos_gateway.gateway.rate_limiter(16u64, 8u64)
+    }
+}
+
+priv fn advance_clock_from_date(mut gw: LiveGateway, date: [u8]) -> u64 {
+    if (try std.text.from_utf8_slice(date)).ok() is .Some(cur) {
+        if cur != "" && gw.last_date != "" && cur != gw.last_date {
+            gw.tick_ns += 1_000_000_000u64
+        } else {
+            gw.tick_ns += 5_000_000u64
+        }
+        gw.last_date = move cur
+    } else {
+        gw.tick_ns += 5_000_000u64
+    }
+    gw.tick_ns
+}
+
+priv struct RespMeta {
+    traceparent: str
+    cache_state: str
+    backend: str
+    chaos_mode: str
+    extra: str = ""
+}
+
+priv fn build_response_headers(meta: RespMeta) -> str {
+    "traceparent: ${meta.traceparent}\r\nX-Cache: ${meta.cache_state}\r\nX-Gateway-Backend: ${meta.backend}\r\nX-Chaos-Mode: ${meta.chaos_mode}\r\n${meta.extra}"
+}
+
+impl http.Handler for LiveGateway {
+    fn check_head(mut _h: LiveGateway, _head: http.RequestHead, _rx: [u8], _date: [u8], mut _tx: std.bytes.Bytes) -> bool {
+        true
+    }
+
+    fn handle(mut h: LiveGateway, req: http.WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) {
+        let now_ns = advance_clock_from_date(mut h, date)
+        let now_ms = now_ns / 1_000_000u64
+        h.req_seq += 1u64
+
+        let path = extract_path(req.head, rx)
+        let meth = method_str(req.head.method)
+        let body_mode: http.BodyMode = if req.head.method is .Head { .HeadOnly } else { .Full }
+
+        // Advance circuit breaker cooldowns on every request.
+        for bk in mut h.backends {
+            let _ = chaos_gateway.gateway.breaker_on_tick(mut bk.breaker, now_ms)
+        }
+
+        // Mint real W3C traceparent via pkg/otel.
+        let sp = h.tracer.start_root("http.gateway", now_ns)
+        let tp = chaos_gateway.gateway.build_traceparent_header(sp.context)
+        let _ = sp.finish(now_ns + 1_000_000u64)
+
+        // 1. Admin / Observability Endpoints (bypass rate limiter so ops can always scrape).
+        if path == "/" {
+            let body = "{\"service\":\"chaos-gateway\",\"port\":${h.port},\"scenario\":\"${h.scenario.id_str()}\",\"endpoints\":[\"GET /health\",\"GET /metrics\",\"GET /v1/catalog/featured\",\"GET /v1/pricing/tiers\",\"GET /v1/users/me/profile\",\"POST /chaos/healthy\",\"POST /chaos/storm\",\"POST /chaos/latency\",\"POST /chaos/herd\",\"POST /chaos/reset\"]}"
+            let hdrs = build_response_headers(RespMeta { traceparent: tp, cache_state: "BYPASS", backend: "gateway.control", chaos_mode: h.scenario.id_str() })
+            http.write_response(mut tx, http.Response { status: 200u16, content_type: "application/json", headers: move hdrs, body: .Text(move body) }, date, close, body_mode)
+            return
+        }
+
+        if path == "/health" {
+            let open_cnt: u64 = 0u64
+            for bk in h.backends {
+                if bk.breaker.state is .Open {
+                    open_cnt += 1u64
+                }
+            }
+            let status_txt = if open_cnt == h.backends.len() { "degraded" } else { "ok" }
+            let bks_json = json_backends_array(h.backends)
+            let body = "{\"status\":\"$status_txt\",\"scenario\":\"${h.scenario.id_str()}\",\"requests\":${h.req_seq},\"cache_entries\":${h.resp_cache.len()},\"open_breakers\":$open_cnt,\"backends\":$bks_json}"
+            let hdrs = build_response_headers(RespMeta { traceparent: tp, cache_state: "BYPASS", backend: "gateway.health", chaos_mode: h.scenario.id_str() })
+            http.write_response(mut tx, http.Response { status: 200u16, content_type: "application/json", headers: move hdrs, body: .Text(move body) }, date, close, body_mode)
+            return
+        }
+
+        if path == "/metrics" {
+            let prom = h.reg.export_openmetrics()
+            let hdrs = build_response_headers(RespMeta { traceparent: tp, cache_state: "BYPASS", backend: "metrics.registry", chaos_mode: h.scenario.id_str() })
+            http.write_response(mut tx, http.Response {
+                status: 200u16
+                content_type: "text/plain; version=0.0.4; charset=utf-8"
+                headers: move hdrs
+                body: .Text(move prom)
+            }, date, close, body_mode)
+            return
+        }
+
+        // 2. Live Chaos Control Plane (`/chaos/*`).
+        if path == "/chaos/healthy" || path == "/chaos/reset" {
+            reset_gateway_state(mut h, .HealthySteady)
+            let body = "{\"ok\":true,\"scenario\":\"healthy\",\"message\":\"Reset breakers, cleared TinyLFU cache, restored HealthySteady mode.\"}"
+            let hdrs = build_response_headers(RespMeta { traceparent: tp, cache_state: "FLUSHED", backend: "chaos.control", chaos_mode: h.scenario.id_str() })
+            http.write_response(mut tx, http.Response { status: 200u16, content_type: "application/json", headers: move hdrs, body: .Text(move body) }, date, close, body_mode)
+            return
+        }
+
+        if path == "/chaos/storm" {
+            h.scenario = .CascadingOutage
+            h.resp_cache.clear()
+            let body = "{\"ok\":true,\"scenario\":\"cascading-5xx\",\"message\":\"Injecting cascading 503 failures; circuit breakers will trip open.\"}"
+            let hdrs = build_response_headers(RespMeta { traceparent: tp, cache_state: "FLUSHED", backend: "chaos.control", chaos_mode: h.scenario.id_str() })
+            http.write_response(mut tx, http.Response { status: 200u16, content_type: "application/json", headers: move hdrs, body: .Text(move body) }, date, close, body_mode)
+            return
+        }
+
+        if path == "/chaos/latency" {
+            h.scenario = .LatencyStorm
+            let body = "{\"ok\":true,\"scenario\":\"latency-storm\",\"message\":\"Injecting simulated 300-650ms tail latency and 504 timeouts.\"}"
+            let hdrs = build_response_headers(RespMeta { traceparent: tp, cache_state: "BYPASS", backend: "chaos.control", chaos_mode: h.scenario.id_str() })
+            http.write_response(mut tx, http.Response { status: 200u16, content_type: "application/json", headers: move hdrs, body: .Text(move body) }, date, close, body_mode)
+            return
+        }
+
+        if path == "/chaos/herd" {
+            reset_gateway_state(mut h, .ThunderingHerd)
+            let body = "{\"ok\":true,\"scenario\":\"thundering-herd\",\"message\":\"Flushed TinyLFU cache and tightened token bucket (4 req/s, burst 3).\"}"
+            let hdrs = build_response_headers(RespMeta { traceparent: tp, cache_state: "FLUSHED", backend: "chaos.control", chaos_mode: h.scenario.id_str() })
+            http.write_response(mut tx, http.Response { status: 200u16, content_type: "application/json", headers: move hdrs, body: .Text(move body) }, date, close, body_mode)
+            return
+        }
+
+        // 3. Data-Plane API Gateway Pipeline (`/v1/*` and all other application routes).
+        h.c_total.inc()
+
+        // Step A: Token-bucket rate limiter (`pkg/ratelimit`).
+        let rl_dec = h.limiter.check(now_ns)
+        if !rl_dec.is_allowed() {
+            h.c_limited.inc()
+            h.lat_hist.observe(1.0)
+            let retry_s: u64 = match rl_dec {
+                .Denied { retry_after_ns } => {
+                    let s = (retry_after_ns + 999_999_999u64) / 1_000_000_000u64
+                    if s == 0u64 { 1u64 } else { s }
+                }
+                _ => 1u64
+            }
+            let body = "{\"error\":\"rate_limited\",\"status\":429,\"retry_after_s\":$retry_s,\"path\":\"$path\"}"
+            let hdrs = build_response_headers(RespMeta { traceparent: tp, cache_state: "MISS", backend: "ratelimit.bucket", chaos_mode: h.scenario.id_str(), extra: "Retry-After: $retry_s\r\n" })
+            http.write_response(mut tx, http.Response { status: 429u16, content_type: "application/json", headers: move hdrs, body: .Text(move body) }, date, close, body_mode)
+            return
+        }
+
+        // Step B: TinyLFU bounded response cache (`pkg/cache`) for GET requests.
+        let cacheable = req.head.method is .Get
+        if cacheable {
+            if h.resp_cache.get_at(path, now_ns) is .Some(cached_body) {
+                h.c_cache_hits.inc()
+                h.c_ok.inc()
+                h.lat_hist.observe(2.0)
+                let hdrs = build_response_headers(RespMeta { traceparent: tp, cache_state: "HIT", backend: "cache.tinylfu", chaos_mode: h.scenario.id_str() })
+                http.write_response(mut tx, http.Response { status: 200u16, content_type: "application/json", headers: move hdrs, body: .Text(move cached_body) }, date, close, body_mode)
+                return
+            }
+        }
+
+        // Step C: Weighted routing over non-Open circuit breakers.
+        let route_weights: Vec<chaos_gateway.gateway.RouteWeight> = []
+        for bk in h.backends {
+            route_weights.push(chaos_gateway.gateway.RouteWeight {
+                weight: bk.weight
+                healthy: chaos_gateway.gateway.breaker_allows(bk.breaker)
+            })
+        }
+        let picked = chaos_gateway.gateway.select_backend_weighted(route_weights, h.rng.next_u64())
+        let .Some(b_idx) = picked else {
+            h.c_breaker.inc()
+            h.lat_hist.observe(1.0)
+            for bk in mut h.backends {
+                chaos_gateway.gateway.breaker_note_rejected(mut bk.breaker)
+            }
+            let body = "{\"error\":\"circuit_breaker_open\",\"status\":503,\"message\":\"All upstream circuit breakers are OPEN; fast-failing request.\",\"path\":\"$path\"}"
+            let hdrs = build_response_headers(RespMeta { traceparent: tp, cache_state: "MISS", backend: "circuit.open", chaos_mode: h.scenario.id_str(), extra: "X-Breaker-State: ALL-OPEN\r\n" })
+            http.write_response(mut tx, http.Response { status: 503u16, content_type: "application/json", headers: move hdrs, body: .Text(move body) }, date, close, body_mode)
+            return
+        }
+
+        // Step D: Execute upstream call according to active chaos scenario & update CircuitBreaker.
+        let fail_now = match h.scenario {
+            .HealthySteady => false
+            .CascadingOutage => true
+            .LatencyStorm => (h.rng.range(0u64, 100u64) < 35u64)
+            .ThunderingHerd => (h.rng.range(0u64, 100u64) < 20u64)
+        }
+        let sim_lat_ms: u64 = h.backends[b_idx].base_latency_ms + match h.scenario {
+            .HealthySteady => h.rng.range(1u64, 9u64)
+            .LatencyStorm => 280u64 + h.rng.range(20u64, 380u64)
+            .CascadingOutage => 120u64 + h.rng.range(10u64, 150u64)
+            .ThunderingHerd => 45u64 + h.rng.range(5u64, 90u64)
+        }
+        h.backends[b_idx].total_reqs += 1u64
+        h.lat_hist.observe(sim_lat_ms.to_f64())
+
+        if fail_now {
+            h.backends[b_idx].err_reqs += 1u64
+            h.c_err.inc()
+            let tripped = chaos_gateway.gateway.breaker_on_failure(mut h.backends[b_idx].breaker, now_ms)
+            let code: u16 = if h.scenario is .LatencyStorm { 504u16 } else { 503u16 }
+            let bk_name = h.backends[b_idx].name.clone()
+            let bk_state = h.backends[b_idx].breaker.state.label()
+            let body = "{\"error\":\"upstream_fault\",\"status\":$code,\"backend\":\"$bk_name\",\"breaker_state\":\"$bk_state\",\"breaker_tripped\":$tripped,\"simulated_ms\":$sim_lat_ms,\"path\":\"$path\"}"
+            let hdrs = build_response_headers(RespMeta { traceparent: tp, cache_state: "MISS", backend: bk_name, chaos_mode: h.scenario.id_str(), extra: "X-Breaker-State: $bk_state\r\n" })
+            http.write_response(mut tx, http.Response { status: code, content_type: "application/json", headers: move hdrs, body: .Text(move body) }, date, close, body_mode)
+        } else {
+            h.backends[b_idx].ok_reqs += 1u64
+            h.c_ok.inc()
+            let _ = chaos_gateway.gateway.breaker_on_success(mut h.backends[b_idx].breaker)
+            let bk_name = h.backends[b_idx].name.clone()
+            let bk_zone = h.backends[b_idx].zone.clone()
+            let bk_state = h.backends[b_idx].breaker.state.label()
+            let body = "{\"ok\":true,\"method\":\"$meth\",\"path\":\"$path\",\"backend\":\"$bk_name\",\"zone\":\"$bk_zone\",\"breaker_state\":\"$bk_state\",\"latency_ms\":$sim_lat_ms,\"seq\":${h.req_seq}}"
+            if cacheable {
+                let _ = h.resp_cache.put_at(path, body.clone(), now_ns)
+            }
+            let hdrs = build_response_headers(RespMeta { traceparent: tp, cache_state: "MISS", backend: bk_name, chaos_mode: h.scenario.id_str(), extra: "X-Breaker-State: $bk_state\r\n" })
+            http.write_response(mut tx, http.Response { status: 200u16, content_type: "application/json", headers: move hdrs, body: .Text(move body) }, date, close, body_mode)
+        }
+    }
+}
+
+/// Runs the real live HTTP/1.1 API gateway server on `127.0.0.1:<port>`.
+pub fn serve_live(
+    port: u16,
+    scenario: chaos_gateway.model.ScenarioId,
+    seed: u64,
+) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let gw_opt: Option<LiveGateway> = try LiveGateway.new(port, scenario, seed, 16u64, 8u64)
+    let .Some(gw) = gw_opt else {
+        std.sys.Stdio.write_out("chaos-gateway: failed to initialize live metrics/cache\n")?
+        return 2u8
+    }
+    defer gw.close()
+
+    let listener = http.listen(port)?
+    defer { let _ = try std.sys.Net.close(move listener) }
+    let banner = """
+    chaos-gateway live HTTP/1.1 server listening on http://127.0.0.1:$port
+      Active Chaos Mode : ${scenario.label()} (${scenario.id_str()})
+      Try with curl:
+        curl -i http://127.0.0.1:$port/health
+        curl -i http://127.0.0.1:$port/v1/catalog/featured   # 1st=MISS, 2nd=HIT (TinyLFU)
+        curl -i http://127.0.0.1:$port/metrics               # live OpenMetrics exposition
+        curl -i -X POST http://127.0.0.1:$port/chaos/storm   # inject 503s & trip breakers
+        curl -i -X POST http://127.0.0.1:$port/chaos/herd    # tighten rate limiter -> 429s
+        curl -i -X POST http://127.0.0.1:$port/chaos/reset   # recover to HealthySteady
+    """
+    std.sys.Stdio.write_out(banner)?
+    http.serve_handler(listener, mut gw, http.Config {}, 256u64)?
+    0u8
+}
