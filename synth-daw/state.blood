@@ -538,6 +538,7 @@ pub fn reduce_with_opts(
             s.toast_level = .None
             s.toast_text = ""
         }
+        .AudioTick => {}
         .Quit => {
             s.quit_requested = true
             effects.push(.Quit)

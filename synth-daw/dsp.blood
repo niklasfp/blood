@@ -388,6 +388,45 @@ pub fn SynthEngine.from_state(s: synth_daw.model.AppState, sample_rate: u32) -> 
     }
 }
 
+/// Updates live mix and filter parameters on an active `SynthEngine` without resetting
+/// running voice envelopes, oscillator phases, or reverb tails.
+pub fn SynthEngine.update_live_params(
+    mut eng: SynthEngine,
+    track_gains: [f32; 8],
+    track_pans: [f32; 8],
+    track_audible: [bool; 8],
+    cutoff_hz: f32,
+    resonance: f32,
+    reverb_mix: f32,
+    drive: f32,
+    is_minor: bool,
+) {
+    eng.track_gains = track_gains
+    eng.track_pans = track_pans
+    eng.track_audible = track_audible
+    eng.cutoff_hz = audio.clamp_f32(cutoff_hz, 180.0, 14000.0)
+    eng.resonance = audio.clamp_f32(resonance, 0.0, 0.92)
+    eng.reverb_mix = audio.clamp_f32(reverb_mix, 0.0, 0.80)
+    eng.drive = audio.clamp_f32(drive, 0.0, 1.0)
+    eng.is_minor = is_minor
+}
+
+/// Triggers a single track voice `ti` with explicit MIDI note and normalized velocity.
+pub fn SynthEngine.trigger_voice(mut eng: SynthEngine, ti: u64, note: u8, vel: f32) {
+    if ti >= 8u64 || !eng.track_audible[ti] { return }
+    let v = audio.clamp_f32(vel, 0.1, 1.0)
+    match ti {
+        0 => eng.kick.trigger(v, 48.0 + (note.to_f32() - 36.0) * 0.5)
+        1 => eng.snare.trigger(v, eng.sr_f32)
+        2 => eng.hihat.trigger(v, v > 0.88, eng.sr_f32)
+        3 => eng.clap.trigger(v, eng.sr_f32)
+        4 => eng.bass.trigger(note, v, eng.cutoff_hz, eng.resonance, eng.drive, eng.sr_f32)
+        5 => eng.lead.trigger(note, v, eng.cutoff_hz, eng.resonance, eng.sr_f32)
+        6 => eng.pad.trigger(note, eng.is_minor, v, eng.cutoff_hz, eng.sr_f32)
+        _ => eng.arp.trigger(note, v, eng.cutoff_hz, eng.sr_f32)
+    }
+}
+
 /// Triggers all active tracks scheduled on `step_idx` (0..16). Zero heap allocations.
 pub fn SynthEngine.trigger_step(
     mut eng: SynthEngine,
@@ -531,7 +570,7 @@ pub fn compute_spectrum_24(mono_window: [f32]) -> [f32; 24] {
 }
 
 /// Extracts 48 trigger-aligned oscilloscope samples from a mono audio slice.
-priv fn extract_scope_48(mono: [f32]) -> [f32; 48] {
+pub fn extract_scope_48(mono: [f32]) -> [f32; 48] {
     let out: [f32; 48] = [0.0; 48]
     let len = mono.len()
     if len < 96 { return out }

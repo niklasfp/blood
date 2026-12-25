@@ -282,6 +282,7 @@ pub struct AppState {
     pub drag_split_anchor: u64 = 56u64
     pub toast_level: ToastLevel = .None
     pub toast_text: str = ""
+    pub audio_active: bool = false
     pub quit_requested: bool = false
 }
 
@@ -327,6 +328,7 @@ pub enum Msg {
     OpenHelpModal
     CloseModal
     DismissToast
+    AudioTick
     Quit
 }
 

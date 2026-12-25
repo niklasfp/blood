@@ -2,7 +2,15 @@ Package {
     name: "synth_daw"
     version: "0.1.0"
     entry: "synth_daw.main"
-    ffi: Ffi {}
+    ffi: Ffi {
+        symbols: ["synth_audio_*"]
+        common: Link {
+            c_sources: ["native/coreaudio_out.c"]
+        }
+        macos: Link {
+            frameworks: ["AudioToolbox"]
+        }
+    }
     deps: [
         Dep { name: "audio", source: .Blood, caps: [.Fs] }
         Dep { name: "flac", source: .Blood }

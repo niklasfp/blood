@@ -1,0 +1,452 @@
+namespace synth_daw.audio_engine
+
+/// Native macOS CoreAudio (`AudioQueue`, `-framework AudioToolbox`) stereo f32 streaming output.
+/// Only provided by interactive GUI/TUI modes — automated tests remain 100% silent.
+pub shareable extern service CoreAudioSys {
+    fn open(sample_rate: u32) -> i32 = "synth_audio_open"
+    fn write(samples: [f32]) -> u32 = "synth_audio_write"
+    fn queued_samples() -> u32 = "synth_audio_queued_samples"
+    fn clear() = "synth_audio_clear"
+    fn close() = "synth_audio_close"
+}
+
+/// Compact track snapshot transferred zero-alloc from UI to the audio thread.
+@derive(Eq)
+pub struct AudioTrackParams {
+    pub steps: [bool; 16] = [false; 16]
+    pub velocities: [u8; 16] = [104u8; 16]
+    pub notes: [u8; 16] = [38u8; 16]
+    pub gain_pct: u64 = 85u64
+    pub pan_pct: i64 = 0i64
+    pub muted: bool = false
+    pub solo: bool = false
+}
+
+/// Compact synth & sequencer parameter snapshot shared between UI and audio worker thread.
+@derive(Eq)
+pub struct AudioParams {
+    pub playing: bool = true
+    pub bpm: u64 = 118u64
+    pub swing_pct: u64 = 54u64
+    pub cutoff_hz: u64 = 4200u64
+    pub resonance_pct: u64 = 34u64
+    pub reverb_pct: u64 = 38u64
+    pub drive_pct: u64 = 24u64
+    pub is_minor: bool = true
+    pub version: u64 = 0u64
+    pub jump_seq: u64 = 0u64
+    pub jump_step: u64 = 0u64
+    pub tracks: [AudioTrackParams; 8] = [
+        AudioTrackParams {}, AudioTrackParams {}, AudioTrackParams {}, AudioTrackParams {},
+        AudioTrackParams {}, AudioTrackParams {}, AudioTrackParams {}, AudioTrackParams {},
+    ]
+}
+
+/// Live audio-reactive meter, oscilloscope, FFT spectrum, and playhead snapshot published
+/// by the real-time audio engine back to the GUI/TUI at ~45 Hz.
+pub struct LiveMeterFrame {
+    pub seq: u64 = 0u64
+    pub ack_jump_seq: u64 = 0u64
+    pub playhead: u64 = 0u64
+    pub playing: bool = false
+    pub audio_active: bool = false
+    pub track_peaks: [f32; 8] = [0.0; 8]
+    pub track_rms: [f32; 8] = [0.0; 8]
+    pub scope: [f32; 48] = [0.0; 48]
+    pub spectrum: [f32; 24] = [0.0; 24]
+    pub peak_l: f32 = 0.0
+    pub peak_r: f32 = 0.0
+    pub rms_l: f32 = 0.0
+    pub rms_r: f32 = 0.0
+    pub lufs_db: f32 = -60.0
+    pub peak_track_idx: u64 = 0u64
+}
+
+/// Builds an `AudioParams` snapshot from the current UI `AppState`.
+pub fn params_from_state(
+    s: synth_daw.model.AppState,
+    version: u64,
+    jump_seq: u64,
+    jump_step: u64,
+) -> AudioParams {
+    let tracks: [AudioTrackParams; 8] = [
+        AudioTrackParams {}, AudioTrackParams {}, AudioTrackParams {}, AudioTrackParams {},
+        AudioTrackParams {}, AudioTrackParams {}, AudioTrackParams {}, AudioTrackParams {},
+    ]
+    for i in 0..8u64 {
+        tracks[i] = AudioTrackParams {
+            steps: s.tracks[i].steps
+            velocities: s.tracks[i].velocities
+            notes: s.tracks[i].notes
+            gain_pct: s.tracks[i].gain_pct
+            pan_pct: s.tracks[i].pan_pct
+            muted: s.tracks[i].muted
+            solo: s.tracks[i].solo
+        }
+    }
+    AudioParams {
+        playing: s.playing
+        bpm: s.bpm
+        swing_pct: s.swing_pct
+        cutoff_hz: s.cutoff_hz
+        resonance_pct: s.resonance_pct
+        reverb_pct: s.reverb_pct
+        drive_pct: s.drive_pct
+        is_minor: !(s.preset is .AmbientGlass)
+        version
+        jump_seq
+        jump_step: jump_step % 16
+        tracks
+    }
+}
+
+/// Applies the latest real-time audio meter snapshot onto `AppState` for GUI/TUI rendering.
+pub fn apply_live_meters(mut s: synth_daw.model.AppState, frame: LiveMeterFrame, expected_jump_seq: u64) {
+    s.audio_active = frame.audio_active
+    if s.playing && frame.playing {
+        if frame.ack_jump_seq == expected_jump_seq {
+            s.playhead = frame.playhead % 16
+        }
+        for i in 0..8u64 {
+            s.tracks[i].peak_vu = frame.track_peaks[i]
+            s.tracks[i].rms_vu = frame.track_rms[i]
+        }
+        s.telemetry = synth_daw.model.TelemetrySnapshot {
+            scope: frame.scope
+            spectrum: frame.spectrum
+            peak_l: frame.peak_l
+            peak_r: frame.peak_r
+            rms_l: frame.rms_l
+            rms_r: frame.rms_r
+            lufs_db: frame.lufs_db
+            rendered_frames: s.telemetry.rendered_frames + 512u64
+            peak_track_idx: frame.peak_track_idx
+        }
+    }
+}
+
+/// Stateful real-time streaming synthesizer & swung step clock (pure Blood, no OS I/O).
+pub struct LiveSequencer {
+    pub eng: synth_daw.dsp.SynthEngine
+    pub sample_rate: u32
+    pub current_step: u64 = 0u64
+    pub frames_to_next_step: u64 = 0u64
+    pub was_playing: bool = false
+    pub last_jump_seq: u64 = 0u64
+    pub mono_ring: Vec<f32>
+    pub ring_pos: u64 = 0u64
+    pub meter_seq: u64 = 0u64
+    pub chunks_since_fft: u64 = 0u64
+    pub last_meter: LiveMeterFrame = LiveMeterFrame {}
+}
+
+pub fn LiveSequencer.new(init: AudioParams, sample_rate: u32) -> LiveSequencer {
+    let eng = synth_daw.dsp.SynthEngine { sr_f32: sample_rate.to_f32() }
+    let seq = LiveSequencer {
+        eng: move eng
+        sample_rate
+        current_step: init.jump_step % 16
+        frames_to_next_step: 0u64
+        was_playing: false
+        last_jump_seq: init.jump_seq
+        mono_ring: Vec.filled(512u64, 0.0f32)
+        ring_pos: 0u64
+        meter_seq: 0u64
+        chunks_since_fft: 0u64
+        last_meter: LiveMeterFrame { playhead: init.jump_step % 16 }
+    }
+    sync_engine_params(mut seq.eng, init)
+    seq
+}
+
+priv fn approx_sqrt(x: f32) -> f32 {
+    if x <= 0.0 { return 0.0 }
+    let g = if x > 1.0 { x * 0.5 } else { 0.5 }
+    for _ in 0..8u64 {
+        g = 0.5 * (g + x / g)
+    }
+    g
+}
+
+priv fn sync_engine_params(mut eng: synth_daw.dsp.SynthEngine, p: AudioParams) {
+    let any_solo = false
+    for i in 0..8u64 {
+        if p.tracks[i].solo { any_solo = true }
+    }
+    let gains: [f32; 8] = [0.0; 8]
+    let pans: [f32; 8] = [0.0; 8]
+    let audible: [bool; 8] = [false; 8]
+    for i in 0..8u64 {
+        gains[i] = audio.clamp_f32(p.tracks[i].gain_pct.to_f32() / 100.0, 0.0, 1.0)
+        pans[i] = audio.clamp_f32(p.tracks[i].pan_pct.to_f32() / 50.0, -1.0, 1.0)
+        audible[i] = !p.tracks[i].muted && (!any_solo || p.tracks[i].solo)
+    }
+    eng.update_live_params(
+        gains,
+        pans,
+        audible,
+        p.cutoff_hz.to_f32(),
+        p.resonance_pct.to_f32() / 100.0,
+        p.reverb_pct.to_f32() / 100.0,
+        p.drive_pct.to_f32() / 100.0,
+        p.is_minor,
+    )
+}
+
+/// Computes the exact swung frame duration of `step_idx` (0..15) using `audio.Groove.mpc`.
+pub fn step_duration_frames(bpm: u64, swing_pct: u64, step_idx: u64, sample_rate: u32) -> u64 {
+    let clamped_bpm = if bpm < 60 { 60u64 } else if bpm > 200 { 200u64 } else { bpm }
+    let groove = audio.Groove.mpc(clamped_bpm.to_f64(), swing_pct.to_f32())
+    let st = step_idx % 16
+    let t0 = groove.swung_step_ns(st)
+    let t1 = if st + 1 < 16 {
+        groove.swung_step_ns(st + 1)
+    } else {
+        groove.grid.bars_ns(1u32)
+    }
+    let dt_ns = if t1 > t0 { t1 - t0 } else { groove.grid.step_ns() }
+    let frames = audio.ns_to_frame(dt_ns, sample_rate)
+    if frames < 512u64 { 512u64 } else { frames }
+}
+
+priv fn trigger_step_params(mut eng: synth_daw.dsp.SynthEngine, p: AudioParams, step_idx: u64) {
+    let st = step_idx % 16
+    for ti in 0..8u64 {
+        if !eng.track_audible[ti] { continue }
+        if !p.tracks[ti].steps[st] { continue }
+        let vel = p.tracks[ti].velocities[st].to_f32() / 127.0
+        let note = p.tracks[ti].notes[st]
+        eng.trigger_voice(ti, note, vel)
+    }
+}
+
+/// Renders one `frames`-frame stereo interleaved chunk (`frames * 2` floats into `out_pcm`),
+/// updating live step sequencing, voices, and returning `true` when `last_meter` was refreshed.
+pub fn LiveSequencer.render_chunk(
+    mut seq: LiveSequencer,
+    p: AudioParams,
+    frames: u64,
+    audio_active: bool,
+    mut out_pcm: Vec<f32>,
+) -> bool {
+    sync_engine_params(mut seq.eng, p)
+
+    if p.jump_seq != seq.last_jump_seq {
+        seq.last_jump_seq = p.jump_seq
+        seq.current_step = p.jump_step % 16
+        seq.frames_to_next_step = 0u64
+    }
+    seq.last_meter.ack_jump_seq = seq.last_jump_seq
+
+    if !p.playing {
+        seq.was_playing = false
+        out_pcm.clear()
+        return false
+    }
+
+    if !seq.was_playing {
+        seq.was_playing = true
+        seq.frames_to_next_step = 0u64
+    }
+
+    out_pcm.clear()
+    let track_peaks: [f32; 8] = [0.0; 8]
+    let track_sq: [f64; 8] = [0.0; 8]
+    let peak_l: f32 = 0.0
+    let peak_r: f32 = 0.0
+    let sq_l: f64 = 0.0
+    let sq_r: f64 = 0.0
+
+    for _ in 0..frames {
+        if seq.frames_to_next_step == 0u64 {
+            let firing_step = seq.current_step
+            trigger_step_params(mut seq.eng, p, firing_step)
+            seq.frames_to_next_step = step_duration_frames(p.bpm, p.swing_pct, firing_step, seq.sample_rate)
+            seq.last_meter.playhead = firing_step
+            seq.current_step = (firing_step + 1) % 16
+        }
+        seq.frames_to_next_step -= 1u64
+
+        let fr = seq.eng.step_sample()
+        out_pcm.push(fr.l)
+        out_pcm.push(fr.r)
+
+        let al = if fr.l < 0.0 { -fr.l } else { fr.l }
+        let ar = if fr.r < 0.0 { -fr.r } else { fr.r }
+        if al > peak_l { peak_l = al }
+        if ar > peak_r { peak_r = ar }
+        sq_l += (fr.l * fr.l).to_f64()
+        sq_r += (fr.r * fr.r).to_f64()
+
+        for ti in 0..8u64 {
+            let lv = fr.track_lvl[ti]
+            if lv > track_peaks[ti] { track_peaks[ti] = lv }
+            track_sq[ti] += (lv * lv).to_f64()
+        }
+
+        let pos = seq.ring_pos & 511u64
+        seq.mono_ring[pos] = (fr.l + fr.r) * 0.5
+        seq.ring_pos += 1u64
+    }
+
+    // Smooth decay / attack on per-track meters so LEDs dance responsively.
+    let flen = if frames > 0 { frames.to_f64() } else { 1.0 }
+    let peak_track_idx: u64 = 0u64
+    let best_peak: f32 = 0.0
+    for ti in 0..8u64 {
+        let prev_pk = seq.last_meter.track_peaks[ti] * 0.72
+        let pk = audio.clamp_f32(if track_peaks[ti] > prev_pk { track_peaks[ti] } else { prev_pk }, 0.0, 1.0)
+        let rm = audio.clamp_f32(approx_sqrt((track_sq[ti] / flen).to_f32()), 0.0, 1.0)
+        seq.last_meter.track_peaks[ti] = pk
+        seq.last_meter.track_rms[ti] = rm
+        if pk > best_peak {
+            best_peak = pk
+            peak_track_idx = ti
+        }
+    }
+
+    let prev_l = seq.last_meter.peak_l * 0.72
+    let prev_r = seq.last_meter.peak_r * 0.72
+    seq.last_meter.peak_l = audio.clamp_f32(if peak_l > prev_l { peak_l } else { prev_l }, 0.0, 1.0)
+    seq.last_meter.peak_r = audio.clamp_f32(if peak_r > prev_r { peak_r } else { prev_r }, 0.0, 1.0)
+    let rms_l = audio.clamp_f32(approx_sqrt((sq_l / flen).to_f32()), 0.0, 1.0)
+    let rms_r = audio.clamp_f32(approx_sqrt((sq_r / flen).to_f32()), 0.0, 1.0)
+    seq.last_meter.rms_l = rms_l
+    seq.last_meter.rms_r = rms_r
+    let rms_avg = ((rms_l + rms_r) * 0.5).to_f64()
+    let lufs = if rms_avg > 0.0001 { audio.lin_to_db(rms_avg) - 0.69 } else { -60.0 }
+    seq.last_meter.lufs_db = audio.clamp_f32(lufs, -60.0, 0.0)
+    seq.last_meter.peak_track_idx = peak_track_idx
+    seq.last_meter.playing = true
+    seq.last_meter.audio_active = audio_active
+
+    seq.chunks_since_fft += 1u64
+    if seq.chunks_since_fft >= 2u64 {
+        seq.chunks_since_fft = 0u64
+        // Linearize the 512-sample rolling mono ring into chronological order.
+        let ordered = Vec.with_capacity<f32>(512u64)
+        let start = seq.ring_pos & 511u64
+        for i in 0..512u64 {
+            ordered.push(seq.mono_ring[(start + i) & 511u64])
+        }
+        seq.last_meter.scope = synth_daw.dsp.extract_scope_48(ordered)
+        seq.last_meter.spectrum = synth_daw.dsp.compute_spectrum_24(ordered)
+        seq.meter_seq += 1u64
+        seq.last_meter.seq = seq.meter_seq
+        return true
+    }
+    false
+}
+
+/// Core real-time CoreAudio producer loop run inside a scoped `fork`.
+/// Immediately clears audio on Pause, reacts to any UI parameter edit within ~10–30 ms,
+/// and guarantees `CoreAudioSys.close()` via `defer` on exit (zero orphan processes or threads).
+pub fn run_audio_loop(
+    params_shared: view std.sync.Shared<std.sync.Mutex<AudioParams>>,
+    meters_shared: view std.sync.Shared<std.sync.Mutex<LiveMeterFrame>>,
+    stop_flag: view std.sync.Shared<std.sync.Atomic<bool>>,
+    on_meter_ready: || -> (),
+) needs { CoreAudioSys, std.tasks.Tasks } {
+    let open_rc = CoreAudioSys.open(audio.SR)
+    let audio_ok = open_rc == 0i32
+    defer {
+        if audio_ok {
+            CoreAudioSys.close()
+        }
+    }
+
+    let init_p = std.sync.Shared.with_mutex(params_shared) { mut p => p.clone() }
+    let seq = LiveSequencer.new(init_p, audio.SR)
+    let chunk: Vec<f32> = Vec.with_capacity<f32>(1024u64)
+    let was_playing = false
+    let target_queued_floats: u32 = 4096u32 // 2048 stereo frames (~42.6 ms latency)
+    let chunk_frames: u64 = 512u64          // ~10.67 ms per DSP block
+
+    // Publish initial audio_active status immediately.
+    std.sync.Shared.with_mutex(meters_shared) { mut m =>
+        m.audio_active = audio_ok
+        m.playing = init_p.playing
+        m.ack_jump_seq = init_p.jump_seq
+        m.playhead = init_p.jump_step % 16
+        m.seq += 1u64
+    }
+
+    loop {
+        let should_stop = std.sync.Shared.with(stop_flag) { a => a.load(.Acquire) }
+        if should_stop { break }
+
+        let p = std.sync.Shared.with_mutex(params_shared) { mut cur => cur.clone() }
+
+        if !p.playing {
+            if was_playing {
+                was_playing = false
+                if audio_ok {
+                    CoreAudioSys.clear()
+                }
+                seq.was_playing = false
+                std.sync.Shared.with_mutex(meters_shared) { mut m =>
+                    m.playing = false
+                    m.audio_active = audio_ok
+                    m.seq += 1u64
+                }
+            }
+            let _ = try { std.tasks.sleep(std.time.millis(10))? } catch { std.tasks.Cancelled {} => break }
+            continue
+        }
+
+        if !was_playing {
+            was_playing = true
+            if audio_ok {
+                CoreAudioSys.clear()
+            }
+        }
+
+        if audio_ok {
+            let queued = CoreAudioSys.queued_samples()
+            if queued >= target_queued_floats {
+                let _ = try { std.tasks.sleep(std.time.millis(4))? } catch { std.tasks.Cancelled {} => break }
+                continue
+            }
+        }
+
+        let updated = seq.render_chunk(p, chunk_frames, audio_ok, mut chunk)
+        if audio_ok && chunk.len() > 0 {
+            let _ = CoreAudioSys.write(chunk)
+        } else if !audio_ok {
+            // Fallback pacing if system has no audio output device (e.g., headless CI container).
+            let _ = try { std.tasks.sleep(std.time.millis(10))? } catch { std.tasks.Cancelled {} => break }
+        }
+
+        if updated {
+            let snap = seq.last_meter.clone()
+            std.sync.Shared.with_mutex(meters_shared) { mut m =>
+                m = move snap
+            }
+            on_meter_ready()
+        }
+    }
+}
+
+/// Real-time CoreAudio worker for GUI mode (no terminal dependencies).
+pub fn run_audio_worker_gui(
+    params_shared: view std.sync.Shared<std.sync.Mutex<AudioParams>>,
+    meters_shared: view std.sync.Shared<std.sync.Mutex<LiveMeterFrame>>,
+    stop_flag: view std.sync.Shared<std.sync.Atomic<bool>>,
+) needs { CoreAudioSys, std.tasks.Tasks } {
+    run_audio_loop(params_shared, meters_shared, stop_flag) {}
+}
+
+/// Real-time CoreAudio worker for TUI mode (pushes `Msg.AudioTick` + wakes terminal loop).
+pub fn run_audio_worker_tui(
+    params_shared: view std.sync.Shared<std.sync.Mutex<AudioParams>>,
+    meters_shared: view std.sync.Shared<std.sync.Mutex<LiveMeterFrame>>,
+    stop_flag: view std.sync.Shared<std.sync.Atomic<bool>>,
+    move tui_sink: std.sync.Sink<synth_daw.model.Msg>,
+    tui_waker: terminal.Waker,
+) needs { CoreAudioSys, std.tasks.Tasks, terminal.TermWakeSys } {
+    defer std.sync.Sink.release(move tui_sink)
+    run_audio_loop(params_shared, meters_shared, stop_flag) {
+        let _ = tui_sink.try_send(.AudioTick)
+        let _ = tui_waker.wake()
+    }
+}
