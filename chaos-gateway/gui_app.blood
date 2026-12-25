@@ -1,0 +1,1524 @@
+namespace chaos_gateway.gui
+
+priv struct GuiPalette {
+    kit_theme: ui.tokens.Theme
+    is_light: bool
+    bg_top: ui.Color
+    bg_bot: ui.Color
+    glass_surface: ui.Color
+    glass_active: ui.Color
+    glass_bar: ui.Color
+    glass_pill: ui.Color
+    glass_modal: ui.Color
+    hover: ui.Color
+    tray_bg: ui.Color
+    selected_from: ui.Color
+    selected_to: ui.Color
+    border: ui.Color
+    border_glow: ui.Color
+    accent: ui.Color
+    accent_alt: ui.Color
+    emerald: ui.Color
+    emerald_bg: ui.Color
+    rose: ui.Color
+    rose_bg: ui.Color
+    amber: ui.Color
+    amber_bg: ui.Color
+    cyan: ui.Color
+    cyan_bg: ui.Color
+    violet: ui.Color
+    text: ui.Color
+    muted: ui.Color
+    on_accent: ui.Color
+    backdrop: ui.Color
+    grid_line: ui.Color
+}
+
+priv fn accent_pair(a: chaos_gateway.model.AccentPreset) -> (ui.Color, ui.Color) {
+    match a {
+        .Indigo => (ui.Color.srgb(112, 158, 255, 1.0), ui.Color.srgb(178, 128, 255, 1.0))
+        .Emerald => (ui.Color.srgb(42, 206, 146, 1.0), ui.Color.srgb(38, 198, 196, 1.0))
+        .Crimson => (ui.Color.srgb(239, 68, 68, 1.0), ui.Color.srgb(249, 115, 22, 1.0))
+        .Amber => (ui.Color.srgb(245, 158, 11, 1.0), ui.Color.srgb(251, 146, 60, 1.0))
+        .Cyan => (ui.Color.srgb(22, 168, 232, 1.0), ui.Color.srgb(96, 132, 248, 1.0))
+        .Rose => (ui.Color.srgb(248, 104, 132, 1.0), ui.Color.srgb(224, 112, 245, 1.0))
+    }
+}
+
+priv fn resolve_palette(mode: chaos_gateway.model.ThemeMode, accent: chaos_gateway.model.AccentPreset) -> GuiPalette {
+    let (acc, acc_alt) = accent_pair(accent)
+    match mode {
+        .Dark => GuiPalette {
+            kit_theme: .Dark
+            is_light: false
+            bg_top: ui.Color.srgb(9, 12, 22, 1.0)
+            bg_bot: ui.Color.srgb(16, 21, 38, 1.0)
+            glass_surface: ui.Color.srgb(22, 28, 46, 0.80)
+            glass_active: ui.Color.srgb(28, 35, 58, 0.88)
+            glass_bar: ui.Color.srgb(24, 30, 50, 0.86)
+            glass_pill: ui.Color.srgb(36, 44, 72, 0.74)
+            glass_modal: ui.Color.srgb(22, 27, 46, 0.88)
+            hover: ui.Color.srgb(44, 54, 86, 0.55)
+            tray_bg: ui.Color.srgb(13, 17, 30, 0.78)
+            selected_from: acc.with_alpha(0.32)
+            selected_to: acc_alt.with_alpha(0.22)
+            border: ui.Color.srgb(112, 134, 188, 0.22)
+            border_glow: acc.with_alpha(0.72)
+            accent: acc
+            accent_alt: acc_alt
+            emerald: ui.Color.srgb(72, 224, 156, 1.0)
+            emerald_bg: ui.Color.srgb(20, 62, 46, 0.72)
+            rose: ui.Color.srgb(255, 108, 136, 1.0)
+            rose_bg: ui.Color.srgb(74, 24, 38, 0.76)
+            amber: ui.Color.srgb(250, 190, 96, 1.0)
+            amber_bg: ui.Color.srgb(72, 48, 18, 0.74)
+            cyan: ui.Color.srgb(96, 212, 255, 1.0)
+            cyan_bg: ui.Color.srgb(18, 52, 74, 0.72)
+            violet: ui.Color.srgb(192, 152, 255, 1.0)
+            text: ui.Color.srgb(236, 241, 252, 1.0)
+            muted: ui.Color.srgb(144, 158, 192, 1.0)
+            on_accent: ui.Color.srgb(250, 252, 255, 1.0)
+            backdrop: ui.Color.srgb(5, 7, 14, 0.64)
+            grid_line: ui.Color.srgb(120, 140, 190, 0.16)
+        }
+        .Light => GuiPalette {
+            kit_theme: .Light
+            is_light: true
+            bg_top: ui.Color.srgb(234, 241, 250, 1.0)
+            bg_bot: ui.Color.srgb(218, 228, 244, 1.0)
+            glass_surface: ui.Color.srgb(250, 252, 255, 0.86)
+            glass_active: ui.Color.srgb(255, 255, 255, 0.94)
+            glass_bar: ui.Color.srgb(248, 251, 255, 0.90)
+            glass_pill: ui.Color.srgb(230, 238, 250, 0.86)
+            glass_modal: ui.Color.srgb(252, 254, 255, 0.90)
+            hover: ui.Color.srgb(216, 226, 244, 0.65)
+            tray_bg: ui.Color.srgb(220, 230, 246, 0.82)
+            selected_from: acc.with_alpha(0.22)
+            selected_to: acc_alt.with_alpha(0.16)
+            border: ui.Color.srgb(116, 138, 178, 0.30)
+            border_glow: acc.with_alpha(0.84)
+            accent: acc
+            accent_alt: acc_alt
+            emerald: ui.Color.srgb(14, 134, 84, 1.0)
+            emerald_bg: ui.Color.srgb(212, 248, 228, 0.92)
+            rose: ui.Color.srgb(202, 32, 68, 1.0)
+            rose_bg: ui.Color.srgb(254, 222, 228, 0.92)
+            amber: ui.Color.srgb(176, 94, 10, 1.0)
+            amber_bg: ui.Color.srgb(254, 240, 208, 0.92)
+            cyan: ui.Color.srgb(8, 122, 182, 1.0)
+            cyan_bg: ui.Color.srgb(214, 240, 254, 0.92)
+            violet: ui.Color.srgb(118, 56, 228, 1.0)
+            text: ui.Color.srgb(20, 28, 46, 1.0)
+            muted: ui.Color.srgb(82, 98, 132, 1.0)
+            on_accent: ui.Color.srgb(255, 255, 255, 1.0)
+            backdrop: ui.Color.srgb(18, 24, 40, 0.34)
+            grid_line: ui.Color.srgb(110, 132, 172, 0.20)
+        }
+    }
+}
+
+priv fn font_mono(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MONO) }
+priv fn font_sans(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_REGULAR) }
+priv fn font_medium(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MEDIUM) }
+priv fn font_semibold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_SEMIBOLD) }
+priv fn font_bold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_BOLD) }
+
+priv fn sf_icon(mut v: ui.View<chaos_gateway.model.Msg>, key: str, symbol: str, size: f32, color: ui.Color) {
+    v.icon(
+        key,
+        symbol,
+        ui.Size { w: size, h: size },
+        ui.IconSpec {
+            kind: .Symbol
+            weight: 1u8
+            pt_size: size
+            tint: .Color { color }
+        },
+    )
+}
+
+priv fn glass_card_style(mut v: ui.View<chaos_gateway.model.Msg>, p: GuiPalette, active: bool) -> ui.StyleId {
+    let rim = if active {
+        ui.GlassRim {
+            width: 1.25
+            glow_spread: 18.0
+            glow: if p.is_light { 0.10 } else { 0.15 }
+            prism: 0.36
+            sheen: 0.68
+            corner: 0.55
+            wash: 0.04
+        }
+    } else {
+        ui.GlassRim {
+            width: 1.0
+            glow_spread: 10.0
+            glow: 0.06
+            prism: 0.14
+            sheen: 0.44
+            corner: 0.38
+            wash: 0.02
+        }
+    }
+    v.style(ui.Style {
+        bg: .Some(if active { p.glass_active } else { p.glass_surface })
+        border_w: if active { 1.25 } else { 1.0 }
+        border: .Some(if active { p.border_glow } else { p.border })
+        radius: 14.0
+        corners: .Squircle
+        glass: .Surface
+        glass_rim: .Some(rim)
+        pad: ui.Insets.all(11.0)
+        shadow_blur: if active { 20.0 } else { 14.0 }
+        shadow_dy: 5.0
+        shadow_alpha: if p.is_light { 0.11 } else if active { 0.34 } else { 0.24 }
+        clip_children: true
+        animate: true
+    })
+}
+
+priv fn glass_pill_style(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    tint: ui.Color,
+    border: ui.Color,
+    prism: f32,
+) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(tint)
+        border_w: 1.0
+        border: .Some(border)
+        corners: .Capsule
+        glass: .Pill
+        glass_rim: .Some(ui.GlassRim {
+            width: 1.0
+            glow_spread: 10.0
+            glow: 0.14
+            prism
+            sheen: 0.72
+            corner: 0.58
+            wash: 0.04
+        })
+        pad: ui.Insets.xy(10.0, 4.0)
+    })
+}
+
+priv fn glass_action_button(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    label: str,
+    from: ui.Color,
+    to: ui.Color,
+    border: ui.Color,
+    move msg: chaos_gateway.model.Msg,
+) {
+    let st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from, to, vertical: false, rim_alpha: 0.35 })
+        border_w: 1.0
+        border: .Some(border)
+        corners: .Capsule
+        glass: .Pill
+        glass_rim: .Some(ui.GlassRim {
+            width: 1.0
+            glow_spread: 12.0
+            glow: 0.18
+            prism: 0.28
+            sheen: 0.72
+            corner: 0.55
+            wash: 0.05
+        })
+        pad: ui.Insets.xy(12.0, 5.0)
+        shadow_blur: 10.0
+        shadow_dy: 2.0
+        shadow_alpha: if p.is_light { 0.14 } else { 0.28 }
+        animate: true
+    })
+    let lbl_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.on_accent) })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.text("lbl", label, lbl_st)
+    }
+}
+
+priv fn sidebar_width_pt(v: ui.View<chaos_gateway.model.Msg>, pct: u64) -> f32 {
+    let vp_w = v.vp().w
+    let usable = if vp_w > 520.0 { vp_w - 38.0 } else { 1342.0 }
+    let raw = usable * (pct.to_f64() / 100.0).to_f32()
+    if raw < 320.0 { 320.0 } else if raw > usable - 520.0 { usable - 520.0 } else { raw }
+}
+
+priv fn draw_v_splitter(mut v: ui.View<chaos_gateway.model.Msg>, p: GuiPalette, key: str, s: chaos_gateway.model.AppState) {
+    let vp_w = v.vp().w
+    let usable = if vp_w > 520.0 { vp_w - 38.0 } else { 1342.0 }
+    let anchor = s.drag_sidebar_anchor
+    let track_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.accent.with_alpha(0.14))
+        pressed_bg: .Some(p.accent.with_alpha(0.24))
+        corners: .Capsule
+        animate: true
+    })
+    let grip_st = v.style(ui.Style {
+        bg: .Some(p.muted.with_alpha(0.45))
+        hover_bg: .Some(p.accent)
+        pressed_bg: .Some(p.accent_alt)
+        corners: .Capsule
+        inherit_hover: true
+        animate: true
+    })
+    v.col(key, ui.Box { w: .Fixed { pt: 10.0 }, h: .Fill, align: .Center, justify: .Center, style: track_st }) { mut v =>
+        v.on_drag { ev =>
+            match ev.kind {
+                .Start => .Some(.StartSidebarDrag)
+                .Move => {
+                    let dp = ((ev.dx / usable) * 100.0).to_i64()
+                    let raw = anchor.to_i64() + dp
+                    let next = if raw < 0i64 { 0u64 } else { raw.to_u64() }
+                    .Some(.DragSidebarTo { pct: next })
+                }
+                .End | .Cancel => .None
+            }
+        }
+        v.rect("grip", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: 54.0 }, style: grip_st })
+    }
+}
+
+/// Animated GPU telemetry radar emblem tinted by active accent + scenario severity.
+priv fn draw_brand_emblem(mut v: ui.View<chaos_gateway.model.Msg>, p: GuiPalette, stormy: bool) {
+    let outer_c = p.accent
+    let inner_c = p.accent_alt
+    let core_c = if stormy { p.rose } else { p.emerald }
+    let speed: f32 = if stormy { 3.8 } else { 1.6 }
+    v.canvas("gw_orb", ui.Size { w: 28.0, h: 28.0 }) { mut c, _ =>
+        let center = ui.canvas.Pt.new(14.0, 14.0)
+        c.arc(center, 11.2, 0.0, 6.283185, ui.canvas.StrokeStyle {
+            width: 2.2
+            ink: outer_c
+            s0: 0.0
+            s1: 0.65
+            tail_feather_px: 8.0
+            drift: .Spin { rad_per_s: speed }
+        })
+        c.arc(center, 7.6, 1.5, 7.783185, ui.canvas.StrokeStyle {
+            width: 1.8
+            ink: inner_c
+            s0: 0.0
+            s1: 0.48
+            tail_feather_px: 6.0
+            drift: .Spin { rad_per_s: -speed * 0.72 }
+        })
+        c.ring(center, 2.8, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle {
+            width: 3.0
+            ink: core_c
+            drift: .Breathe { period_ns: 2_200_000_000u64, low: 0.40 }
+        })
+    }
+}
+
+priv fn draw_nav_tab(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    symbol: str,
+    label: str,
+    active: bool,
+    tab: chaos_gateway.model.Tab,
+) {
+    let tab_st = if active {
+        v.style(ui.Style {
+            gradient: .Some(ui.Gradient {
+                from: p.accent.with_alpha(0.92)
+                to: p.accent_alt.with_alpha(0.88)
+                vertical: false
+                rim_alpha: 0.42
+            })
+            border_w: 1.0
+            border: .Some(p.border_glow)
+            corners: .Capsule
+            glass: .Pill
+            glass_rim: .Some(ui.GlassRim {
+                width: 1.1
+                glow_spread: 14.0
+                glow: 0.22
+                prism: 0.44
+                sheen: 0.80
+                corner: 0.60
+                wash: 0.06
+            })
+            pad: ui.Insets.xy(11.0, 5.5)
+            shadow_blur: 10.0
+            shadow_dy: 2.0
+            shadow_alpha: if p.is_light { 0.16 } else { 0.30 }
+            animate: true
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(p.hover)
+            pressed_bg: .Some(p.selected_from)
+            corners: .Capsule
+            pad: ui.Insets.xy(11.0, 5.5)
+            animate: true
+        })
+    }
+    let ink = if active { p.on_accent } else { p.muted }
+    let lbl_st = v.style(ui.Style {
+        font: if active { font_semibold(12.0) } else { font_medium(12.0) }
+        color: .Some(ink)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: tab_st }) { mut v =>
+        v.on_click(.SelectTab { tab })
+        sf_icon(mut v, "ic", symbol, 13.0, ink)
+        v.text("lbl", label, lbl_st)
+    }
+}
+
+priv fn breaker_colors(p: GuiPalette, st: chaos_gateway.model.BreakerState) -> (ui.Color, ui.Color) {
+    match st {
+        .Closed => (p.emerald, p.emerald_bg)
+        .HalfOpen => (p.amber, p.amber_bg)
+        .Open => (p.rose, p.rose_bg)
+    }
+}
+
+priv fn draw_scenario_pill(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    sc: chaos_gateway.model.ScenarioId,
+    symbol: str,
+    active: bool,
+) {
+    let st = if active {
+        v.style(ui.Style {
+            gradient: .Some(ui.Gradient {
+                from: p.accent.with_alpha(0.88)
+                to: p.accent_alt.with_alpha(0.84)
+                vertical: false
+                rim_alpha: 0.38
+            })
+            border_w: 1.1
+            border: .Some(p.border_glow)
+            radius: 10.0
+            corners: .Squircle
+            glass: .Pill
+            pad: ui.Insets.xy(9.0, 7.0)
+            shadow_blur: 10.0
+            shadow_dy: 2.0
+            shadow_alpha: if p.is_light { 0.14 } else { 0.28 }
+            animate: true
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.glass_pill)
+            hover_bg: .Some(p.hover)
+            border_w: 1.0
+            border: .Some(p.border)
+            radius: 10.0
+            corners: .Squircle
+            pad: ui.Insets.xy(9.0, 7.0)
+            animate: true
+        })
+    }
+    let fg = if active { p.on_accent } else { p.text }
+    let lbl_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(fg) })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.SelectScenario { scenario: sc })
+        sf_icon(mut v, "ic", symbol, 13.0, fg)
+        v.text("lbl", sc.short_label(), lbl_st)
+    }
+}
+
+priv struct KpiCardSpec {
+    key: str
+    symbol: str
+    label: str
+    value: str
+    sub: str
+    tint: ui.Color
+}
+
+priv fn draw_kpi_card(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: GuiPalette,
+    spec: KpiCardSpec,
+) {
+    let st = glass_card_style(mut v, p, false)
+    let lbl_st = v.style(ui.Style { font: font_medium(11.0), color: .Some(p.muted) })
+    let val_st = v.style(ui.Style { font: font_bold(20.0), color: .Some(spec.tint) })
+    let sub_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+    v.col(spec.key, ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: st }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("lbl", spec.label, lbl_st)
+            sf_icon(mut v, "ic", spec.symbol, 13.5, spec.tint)
+        }
+        v.text("val", spec.value, val_st)
+        v.text("sub", spec.sub, sub_st)
+    }
+}
+
+/// Vector GPU sparkline plotting RPS throughput, 5xx errors, and 429 rate-limit drops.
+priv fn draw_rps_sparkline(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: GuiPalette,
+    timeline: [chaos_gateway.model.TickPoint],
+    chart_w: f32,
+    chart_h: f32,
+) {
+    let pts: Vec<chaos_gateway.model.TickPoint> = []
+    let max_rps: u64 = 120u64
+    for tp in timeline {
+        if tp.rps > max_rps {
+            max_rps = tp.rps
+        }
+        pts.push(tp.clone())
+    }
+    let max_f = (max_rps + 20u64).to_f64().to_f32()
+    let ok_col = p.accent
+    let err_col = p.rose
+    let lim_col = p.amber
+    let grid_col = p.grid_line
+    let fill_top = p.accent.with_alpha(if p.is_light { 0.24 } else { 0.30 })
+    let fill_bot = p.accent.with_alpha(0.01)
+
+    v.canvas("rps_spark_cv", ui.Size { w: chart_w, h: chart_h }) { mut c, _ =>
+        let pad_x: f32 = 8.0
+        let pad_y: f32 = 10.0
+        let w = chart_w - pad_x * 2.0
+        let h = chart_h - pad_y * 2.0
+        let base_y = pad_y + h
+
+        // Subtle horizontal gridlines.
+        for g in 0u64..4u64 {
+            let gy = pad_y + (h * g.to_f64().to_f32()) / 3.0
+            c.line(ui.canvas.Pt.new(pad_x, gy), ui.canvas.Pt.new(pad_x + w, gy), ui.canvas.StrokeStyle { width: 1.0, ink: grid_col })
+        }
+
+        let n = pts.len()
+        if n >= 2u64 {
+            let denom = (n - 1u64).to_f64().to_f32()
+            let ok_st = ui.canvas.StrokeStyle { width: 2.3, ink: ok_col }
+            let ok_glow = ui.canvas.StrokeStyle { width: 5.5, ink: ok_col.with_alpha(0.18) }
+            let err_st = ui.canvas.StrokeStyle { width: 2.0, ink: err_col }
+            let lim_st = ui.canvas.StrokeStyle { width: 1.8, ink: lim_col }
+
+            for i in 0u64..(n - 1u64) {
+                let x0 = pad_x + (w * i.to_f64().to_f32()) / denom
+                let x1 = pad_x + (w * (i + 1u64).to_f64().to_f32()) / denom
+
+                let y0_ok = base_y - (pts[i].ok_rps.to_f64().to_f32() / max_f) * h
+                let y1_ok = base_y - (pts[i + 1u64].ok_rps.to_f64().to_f32() / max_f) * h
+
+                // Gradient translucent area fill under OK RPS curve.
+                let p0 = ui.canvas.Pt.new(x0, y0_ok)
+                let p1 = ui.canvas.Pt.new(x1, y1_ok)
+                let b0 = ui.canvas.Pt.new(x0, base_y)
+                let b1 = ui.canvas.Pt.new(x1, base_y)
+                c.tri(p0, p1, b1, fill_top, fill_top, fill_bot, 0u32)
+                c.tri(p0, b1, b0, fill_top, fill_bot, fill_bot, 0u32)
+
+                c.line(p0, p1, ok_glow)
+                c.line(p0, p1, ok_st)
+
+                // 5xx + breaker error curve.
+                let e0 = pts[i].err_rps + pts[i].breaker_rps
+                let e1 = pts[i + 1u64].err_rps + pts[i + 1u64].breaker_rps
+                if e0 > 0u64 || e1 > 0u64 {
+                    let ye0 = base_y - (e0.to_f64().to_f32() / max_f) * h
+                    let ye1 = base_y - (e1.to_f64().to_f32() / max_f) * h
+                    c.line(ui.canvas.Pt.new(x0, ye0), ui.canvas.Pt.new(x1, ye1), err_st)
+                }
+
+                // 429 rate-limited curve.
+                let l0 = pts[i].limited_rps
+                let l1 = pts[i + 1u64].limited_rps
+                if l0 > 0u64 || l1 > 0u64 {
+                    let yl0 = base_y - (l0.to_f64().to_f32() / max_f) * h
+                    let yl1 = base_y - (l1.to_f64().to_f32() / max_f) * h
+                    c.line(ui.canvas.Pt.new(x0, yl0), ui.canvas.Pt.new(x1, yl1), lim_st)
+                }
+            }
+
+            // Breathing live indicator dot on the final OK RPS sample.
+            let last_x = pad_x + w
+            let last_y = base_y - (pts[n - 1u64].ok_rps.to_f64().to_f32() / max_f) * h
+            let last_pt = ui.canvas.Pt.new(last_x, last_y)
+            c.ring(last_pt, 5.5, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle {
+                width: 2.0
+                ink: ok_col.with_alpha(0.75)
+                drift: .Breathe { period_ns: 1_800_000_000u64, low: 0.25 }
+            })
+            c.ring(last_pt, 2.5, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle { width: 3.0, ink: ok_col })
+        }
+    }
+}
+
+/// Vector GPU latency distribution histogram backed by `pkg/metrics` `HistogramSnapshot`.
+priv fn draw_latency_histogram(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: GuiPalette,
+    buckets: [chaos_gateway.model.HistBucket],
+    chart_w: f32,
+    chart_h: f32,
+) {
+    let counts: Vec<u64> = []
+    let max_cnt: u64 = 1u64
+    for b in buckets {
+        if b.count > max_cnt {
+            max_cnt = b.count
+        }
+        counts.push(b.count)
+    }
+    let max_f = max_cnt.to_f64().to_f32()
+    let em = p.emerald
+    let cy = p.cyan
+    let am = p.amber
+    let ro = p.rose
+    let grid_col = p.grid_line
+    let is_light = p.is_light
+
+    v.canvas("lat_hist_cv", ui.Size { w: chart_w, h: chart_h }) { mut c, _ =>
+        let pad_x: f32 = 8.0
+        let pad_y: f32 = 10.0
+        let w = chart_w - pad_x * 2.0
+        let h = chart_h - pad_y * 2.0
+        let base_y = pad_y + h
+
+        for g in 0u64..4u64 {
+            let gy = pad_y + (h * g.to_f64().to_f32()) / 3.0
+            c.line(ui.canvas.Pt.new(pad_x, gy), ui.canvas.Pt.new(pad_x + w, gy), ui.canvas.StrokeStyle { width: 1.0, ink: grid_col })
+        }
+
+        let n = counts.len()
+        if n > 0u64 {
+            let slot_w = w / n.to_f64().to_f32()
+            let bar_w = slot_w * 0.66
+            let gap = (slot_w - bar_w) * 0.5
+
+            for i in 0u64..n {
+                let col = if i <= 2u64 {
+                    em
+                } else if i <= 4u64 {
+                    cy
+                } else if i <= 6u64 {
+                    am
+                } else {
+                    ro
+                }
+                let x0 = pad_x + i.to_f64().to_f32() * slot_w + gap
+                let x1 = x0 + bar_w
+                let frac = counts[i].to_f64().to_f32() / max_f
+                let bh = if counts[i] == 0u64 { 2.0 } else {
+                    let raw = frac * h
+                    if raw < 5.0 { 5.0 } else { raw }
+                }
+                let y0 = base_y - bh
+                let top_c = col.with_alpha(if counts[i] == 0u64 { 0.18 } else { 0.92 })
+                let bot_c = col.with_alpha(if counts[i] == 0u64 { 0.12 } else if is_light { 0.52 } else { 0.36 })
+
+                let tl = ui.canvas.Pt.new(x0, y0)
+                let tr = ui.canvas.Pt.new(x1, y0)
+                let bl = ui.canvas.Pt.new(x0, base_y)
+                let br = ui.canvas.Pt.new(x1, base_y)
+                c.tri(tl, tr, br, top_c, top_c, bot_c, 0u32)
+                c.tri(tl, br, bl, top_c, bot_c, bot_c, 0u32)
+                if counts[i] > 0u64 {
+                    c.line(tl, tr, ui.canvas.StrokeStyle { width: 2.0, ink: col })
+                }
+            }
+        }
+    }
+}
+
+/// Inline vector waterfall timeline bar for one OTel trace span.
+priv fn draw_span_waterfall_bar(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    span: chaos_gateway.model.SpanView,
+    max_dur_ms: u64,
+    bar_w: f32,
+) {
+    let subs = span.subspans.clone()
+    let denom = if max_dur_ms == 0u64 { 1.0 } else { max_dur_ms.to_f64().to_f32() }
+    let track_c = p.grid_line
+    let acc = p.accent
+    let em = p.emerald
+    let am = p.amber
+    let ro = p.rose
+    let cy = p.cyan
+
+    v.canvas(key, ui.Size { w: bar_w, h: 16.0 }) { mut c, _ =>
+        // Track baseline.
+        c.line(ui.canvas.Pt.new(0.0, 8.0), ui.canvas.Pt.new(bar_w, 8.0), ui.canvas.StrokeStyle { width: 2.0, ink: track_c })
+        for sub in subs {
+            let x0 = (sub.offset_ms.to_f64().to_f32() / denom) * bar_w
+            let raw_w = (sub.duration_ms.to_f64().to_f32() / denom) * bar_w
+            let seg_w = if raw_w < 6.0 { 6.0 } else { raw_w }
+            let x1 = if x0 + seg_w > bar_w { bar_w } else { x0 + seg_w }
+            let sx0 = if x0 >= x1 { if x1 > 4.0 { x1 - 4.0 } else { 0.0 } } else { x0 }
+            let col = if sub.is_error {
+                ro
+            } else if sub.is_cache {
+                em
+            } else if sub.is_retry {
+                am
+            } else if sub.offset_ms == 0u64 {
+                cy
+            } else {
+                acc
+            }
+            let tl = ui.canvas.Pt.new(sx0, 3.0)
+            let tr = ui.canvas.Pt.new(x1, 3.0)
+            let bl = ui.canvas.Pt.new(sx0, 13.0)
+            let br = ui.canvas.Pt.new(x1, 13.0)
+            c.tri_solid(tl, tr, br, col, 0u32)
+            c.tri_solid(tl, br, bl, col, 0u32)
+        }
+    }
+}
+
+priv fn draw_cockpit_tab(mut v: ui.View<chaos_gateway.model.Msg>, p: GuiPalette, s: chaos_gateway.model.AppState) {
+    let snap = s.snapshot.clone()
+    let side_w = sidebar_width_pt(v, s.sidebar_pct)
+    let vp_w = v.vp().w
+    let usable_w = if vp_w > 520.0 { vp_w - 38.0 } else { 1342.0 }
+    let right_w = usable_w - side_w - 16.0
+    let chart_half = (right_w - 64.0) * 0.5
+    let chart_w = if chart_half < 240.0 { 240.0 } else { chart_half }
+
+    let hdr_st = v.style(ui.Style { font: font_semibold(12.5), color: .Some(p.text) })
+    let muted_st = v.style(ui.Style { font: font_sans(11.0), color: .Some(p.muted) })
+    let mono_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.text) })
+    let mono_muted = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+    let small_lbl = v.style(ui.Style { font: font_mono(9.5), color: .Some(p.muted) })
+
+    v.row("cockpit_split", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+        // Left Column: Scenario Fault Pills + Backend Fleet + Breaker Events.
+        v.col("left_col", ui.Box { w: .Fixed { pt: side_w }, h: .Fill, gap: 10.0 }) { mut v =>
+            // 1. Fault-Injection Scenarios Card.
+            let sc_card = glass_card_style(mut v, p, true)
+            v.col("sc_card", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: sc_card }) { mut v =>
+                v.row("sc_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("sc_t", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "sc_ic", "bolt.shield.fill", 13.5, p.accent)
+                        v.text("sc_lbl", "Chaos Fault Injection", hdr_st)
+                    }
+                    let seed_pill = glass_pill_style(mut v, p.glass_pill, p.border, 0.22)
+                    v.row("seed_btn", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: seed_pill }) { mut v =>
+                        v.on_click(.Reseed)
+                        sf_icon(mut v, "sd_ic", "dice.fill", 11.0, p.accent)
+                        v.text("sd_tx", "seed ${s.seed}", mono_st)
+                    }
+                }
+                v.row("sc_r1", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                    draw_scenario_pill(mut v, p, "sc_h", .HealthySteady, "checkmark.seal.fill", s.scenario is .HealthySteady)
+                    draw_scenario_pill(mut v, p, "sc_l", .LatencyStorm, "waveform.path.ecg", s.scenario is .LatencyStorm)
+                }
+                v.row("sc_r2", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                    draw_scenario_pill(mut v, p, "sc_c", .CascadingOutage, "flame.fill", s.scenario is .CascadingOutage)
+                    draw_scenario_pill(mut v, p, "sc_t", .ThunderingHerd, "tornado", s.scenario is .ThunderingHerd)
+                }
+                v.text_box("sc_desc", s.scenario.description(), .Fill, .Hug, muted_st)
+            }
+
+            // 2. Backend Fleet & Circuit Breakers Card.
+            let bk_card = glass_card_style(mut v, p, false)
+            v.col("bk_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: bk_card }) { mut v =>
+                v.row("bk_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("bk_tl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "bk_ic", "server.rack", 13.5, p.cyan)
+                        v.text("bk_t", "Backend Fleet & Circuit Breakers", hdr_st)
+                    }
+                    v.text("bk_w", "Weighted", mono_muted)
+                }
+                ui.kit.divider_h(mut v, "bk_div", p.kit_theme)
+                for i in 0u64..snap.backends.len() {
+                    let bk = snap.backends[i].clone()
+                    let is_sel = i == s.selected_backend
+                    let (bc, bbg) = breaker_colors(p, bk.breaker.state)
+                    let row_st = if is_sel {
+                        v.style(ui.Style {
+                            gradient: .Some(ui.Gradient { from: p.selected_from, to: p.selected_to, vertical: false })
+                            border_w: 1.0
+                            border: .Some(p.border_glow)
+                            radius: 9.0
+                            corners: .Squircle
+                            pad: ui.Insets.xy(8.0, 6.0)
+                        })
+                    } else {
+                        v.style(ui.Style {
+                            bg: .Some(p.tray_bg.with_alpha(0.45))
+                            hover_bg: .Some(p.hover)
+                            border_w: 1.0
+                            border: .Some(p.border)
+                            radius: 9.0
+                            corners: .Squircle
+                            pad: ui.Insets.xy(8.0, 6.0)
+                        })
+                    }
+                    let badge_st = v.style(ui.Style {
+                        bg: .Some(bbg)
+                        border_w: 1.0
+                        border: .Some(bc.with_alpha(0.75))
+                        corners: .Capsule
+                        pad: ui.Insets.xy(7.0, 2.0)
+                    })
+                    let badge_tx = v.style(ui.Style { font: font_bold(9.5), color: .Some(bc) })
+                    let name_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.text) })
+                    let ok_pct = chaos_gateway.gateway.fmt_pct_tenths(bk.ok_reqs, bk.total_reqs)
+                    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: row_st }) { mut v =>
+                        v.on_click(.SelectBackend { idx: i })
+                        v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.row("nm", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                v.text("n", bk.name, name_st)
+                                v.text("z", "${bk.zone} · w${bk.weight}%", mono_muted)
+                            }
+                            v.row("bdg", ui.Box { w: .Hug, h: .Hug, style: badge_st }) { mut v =>
+                                v.text("bt", bk.breaker.state.label(), badge_tx)
+                            }
+                        }
+                        v.row("bot", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("st", "ok $ok_pct · p95 ${bk.p95_latency_ms}ms · trips ${bk.breaker.trips}", mono_muted)
+                            v.text("fn", bk.fault_note, small_lbl)
+                        }
+                    }
+                }
+            }
+
+            // 3. Circuit Breaker Transition Timeline Card.
+            let ev_card = glass_card_style(mut v, p, false)
+            v.col("ev_card", ui.Box { w: .Fill, h: .Fill, gap: 5.0, style: ev_card }) { mut v =>
+                v.row("ev_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("ev_tl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "ev_ic", "arrow.triangle.2.circlepath", 13.0, p.amber)
+                        v.text("ev_t", "Circuit Transitions (${snap.events.len()})", hdr_st)
+                    }
+                    v.text("ev_wf", "Open ~> Closed", mono_muted)
+                }
+                ui.kit.divider_h(mut v, "ev_div", p.kit_theme)
+                v.scroll("ev_scroll", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
+                    if snap.events.len() == 0u64 {
+                        v.row("ev_ok", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets.xy(4.0, 4.0) }) { mut v =>
+                            sf_icon(mut v, "ok_ic", "checkmark.circle.fill", 13.0, p.emerald)
+                            v.text("ok_tx", "All circuits stayed CLOSED across ${snap.ticks_run}s.", muted_st)
+                        }
+                    } else {
+                        let lim = if snap.events.len() > 14u64 { 14u64 } else { snap.events.len() }
+                        for i in 0u64..lim {
+                            let ev = snap.events[i].clone()
+                            let (tc, _) = breaker_colors(p, ev.to)
+                            let to_st = v.style(ui.Style { font: font_bold(10.5), color: .Some(tc) })
+                            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                v.text("tm", "t=${ev.tick}s", mono_muted)
+                                v.text("bn", ev.backend, mono_st)
+                                v.text("tr", "${ev.from.label()} -> ${ev.to.label()}", to_st)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        draw_v_splitter(mut v, p, "cockpit_v_split", s)
+
+        // Right Column: 4 KPI Cards + 2 Vector Charts + OTel Trace Waterfall.
+        v.col("right_col", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            let ok_pct = chaos_gateway.gateway.fmt_pct_tenths(snap.ok_2xx, snap.total_requests)
+            let cache_pct = chaos_gateway.gateway.fmt_pct_tenths(snap.cache_hits, snap.cache_hits + snap.cache_misses)
+            let prot_total = snap.rate_limited_429 + snap.breaker_open_503
+
+            // 1. KPI Row.
+            v.row("kpi_row", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                draw_kpi_card(mut v, p, KpiCardSpec {
+                    key: "k_rps"
+                    symbol: "gauge.with.needle.fill"
+                    label: "Throughput"
+                    value: "${snap.current_rps} rps"
+                    sub: "peak ${snap.peak_rps} · ok $ok_pct"
+                    tint: p.accent
+                })
+                draw_kpi_card(mut v, p, KpiCardSpec {
+                    key: "k_lat"
+                    symbol: "timer"
+                    label: "Tail Latency"
+                    value: "p99 ${snap.p99_ms}ms"
+                    sub: "p50 ${snap.p50_ms}ms · p95 ${snap.p95_ms}ms"
+                    tint: if snap.p99_ms > 250u64 { p.rose } else if snap.p99_ms > 80u64 { p.amber } else { p.emerald }
+                })
+                draw_kpi_card(mut v, p, KpiCardSpec {
+                    key: "k_cache"
+                    symbol: "memorychip.fill"
+                    label: "TinyLFU Cache"
+                    value: cache_pct
+                    sub: "${snap.cache_hits} hits · ${snap.cache_entries}/64 live"
+                    tint: p.cyan
+                })
+                draw_kpi_card(mut v, p, KpiCardSpec {
+                    key: "k_prot"
+                    symbol: "shield.lefthalf.filled"
+                    label: "Shed & Retries"
+                    value: "$prot_total shed"
+                    sub: "429:${snap.rate_limited_429} · 503:${snap.breaker_open_503} · ret:${snap.retries_attempted}"
+                    tint: if prot_total > 0u64 { p.amber } else { p.emerald }
+                })
+            }
+
+            // 2. Vector Charts Row (Sparkline + Histogram).
+            v.row("charts_row", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                let spark_card = glass_card_style(mut v, p, false)
+                v.col("spark_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: spark_card }) { mut v =>
+                    v.row("sp_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("sp_tl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            sf_icon(mut v, "sp_ic", "chart.xyaxis.line", 13.5, p.accent)
+                            v.text("sp_t", "RPS & Fault Timeline (${snap.ticks_run}s)", hdr_st)
+                        }
+                        v.row("sp_leg", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            v.text("l_ok", "● OK", v.style(ui.Style { font: font_semibold(10.0), color: .Some(p.accent) }))
+                            v.text("l_er", "● 5xx", v.style(ui.Style { font: font_semibold(10.0), color: .Some(p.rose) }))
+                            v.text("l_lm", "● 429", v.style(ui.Style { font: font_semibold(10.0), color: .Some(p.amber) }))
+                        }
+                    }
+                    draw_rps_sparkline(mut v, p, snap.timeline, chart_w, 134.0)
+                }
+
+                let hist_card = glass_card_style(mut v, p, false)
+                v.col("hist_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: hist_card }) { mut v =>
+                    v.row("hi_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("hi_tl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            sf_icon(mut v, "hi_ic", "chart.bar.fill", 13.5, p.cyan)
+                            v.text("hi_t", "Latency Histogram (pkg/metrics)", hdr_st)
+                        }
+                        v.text("hi_p", "avg ${snap.avg_ms}ms", mono_muted)
+                    }
+                    draw_latency_histogram(mut v, p, snap.histogram, chart_w, 120.0)
+                    v.row("hi_lbls", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
+                        v.text("b0", "2ms", small_lbl)
+                        v.text("b1", "10ms", small_lbl)
+                        v.text("b2", "50ms", small_lbl)
+                        v.text("b3", "250ms", small_lbl)
+                        v.text("b4", ">1s", small_lbl)
+                    }
+                }
+            }
+
+            // 3. OTel Trace Span Waterfall Card.
+            let wf_card = glass_card_style(mut v, p, false)
+            let max_dur: u64 = 40u64
+            for sp in snap.spans {
+                if sp.duration_ms > max_dur {
+                    max_dur = sp.duration_ms
+                }
+            }
+            v.col("wf_card", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: wf_card }) { mut v =>
+                v.row("wf_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("wf_tl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "wf_ic", "point.3.connected.trianglepath.dotted", 13.5, p.violet)
+                        v.text("wf_t", "OTel Trace Span Waterfall (${snap.spans.len()} sampled · ${snap.otlp_json_bytes} B OTLP)", hdr_st)
+                    }
+                    v.row("wf_leg", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("wl1", "■ Cache", v.style(ui.Style { font: font_semibold(10.0), color: .Some(p.emerald) }))
+                        v.text("wl2", "■ Upstream", v.style(ui.Style { font: font_semibold(10.0), color: .Some(p.accent) }))
+                        v.text("wl3", "■ Backoff", v.style(ui.Style { font: font_semibold(10.0), color: .Some(p.amber) }))
+                        v.text("wl4", "■ Fault", v.style(ui.Style { font: font_semibold(10.0), color: .Some(p.rose) }))
+                    }
+                }
+                ui.kit.divider_h(mut v, "wf_div", p.kit_theme)
+                v.scroll("wf_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                    let lim = if snap.spans.len() > 16u64 { 16u64 } else { snap.spans.len() }
+                    for i in 0u64..lim {
+                        let sp = snap.spans[i].clone()
+                        let is_sel = i == s.selected_span
+                        let row_st = if is_sel {
+                            v.style(ui.Style {
+                                gradient: .Some(ui.Gradient { from: p.selected_from, to: p.selected_to, vertical: false })
+                                border_w: 1.0
+                                border: .Some(p.border_glow)
+                                radius: 8.0
+                                corners: .Squircle
+                                pad: ui.Insets.xy(8.0, 5.0)
+                            })
+                        } else {
+                            v.style(ui.Style {
+                                bg: .Some(p.tray_bg.with_alpha(0.35))
+                                hover_bg: .Some(p.hover)
+                                radius: 8.0
+                                corners: .Squircle
+                                pad: ui.Insets.xy(8.0, 5.0)
+                            })
+                        }
+                        let st_col = if sp.status_code >= 500u16 {
+                            p.rose
+                        } else if sp.status_code == 429u16 {
+                            p.amber
+                        } else if sp.cache_hit {
+                            p.emerald
+                        } else {
+                            p.accent
+                        }
+                        let st_bg = if sp.status_code >= 500u16 {
+                            p.rose_bg
+                        } else if sp.status_code == 429u16 {
+                            p.amber_bg
+                        } else if sp.cache_hit {
+                            p.emerald_bg
+                        } else {
+                            p.cyan_bg
+                        }
+                        let code_pill = v.style(ui.Style {
+                            bg: .Some(st_bg)
+                            border_w: 1.0
+                            border: .Some(st_col.with_alpha(0.65))
+                            corners: .Capsule
+                            pad: ui.Insets.xy(6.0, 1.5)
+                        })
+                        let code_tx = v.style(ui.Style { font: font_bold(10.0), color: .Some(st_col) })
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0, style: row_st }) { mut v =>
+                            v.on_click(.SelectSpan { idx: i })
+                            v.row("lgrp", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                                v.row("cp", ui.Box { w: .Hug, h: .Hug, style: code_pill }) { mut v =>
+                                    v.text("ct", "${sp.status_code}", code_tx)
+                                }
+                                v.text_box("rt", sp.route, .Fixed { pt: 215.0 }, .Hug, mono_st)
+                                v.text_box("bk", sp.backend, .Fixed { pt: 120.0 }, .Hug, mono_muted)
+                            }
+                            v.row("rgrp", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                draw_span_waterfall_bar(mut v, p, "wfb_$i", sp, max_dur, 185.0)
+                                v.text_box("dr", "${sp.duration_ms}ms", .Fixed { pt: 52.0 }, .Hug, mono_st)
+                            }
+                        }
+                    }
+                }
+                if s.selected_span < snap.spans.len() {
+                    let sel = snap.spans[s.selected_span].clone()
+                    let tp_bar = v.style(ui.Style {
+                        bg: .Some(p.tray_bg)
+                        border_w: 1.0
+                        border: .Some(p.border)
+                        radius: 8.0
+                        pad: ui.Insets.xy(10.0, 4.5)
+                    })
+                    v.row("tp_foot", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: tp_bar }) { mut v =>
+                        v.text("tp_l", "traceparent: ${sel.traceparent}", mono_muted)
+                        v.text("tp_r", "HTTP ${sel.status_code} · ret=${sel.retries} · t=${sel.tick}s", mono_st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_backends_tab(mut v: ui.View<chaos_gateway.model.Msg>, p: GuiPalette, s: chaos_gateway.model.AppState) {
+    let snap = s.snapshot.clone()
+    let hdr_st = v.style(ui.Style { font: font_semibold(14.0), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
+    let muted_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
+
+    v.col("bk_tab", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        for i in 0u64..snap.backends.len() {
+            let bk = snap.backends[i].clone()
+            let (bc, bbg) = breaker_colors(p, bk.breaker.state)
+            let card_st = glass_card_style(mut v, p, i == s.selected_backend)
+            let ok_pct = chaos_gateway.gateway.fmt_pct_tenths(bk.ok_reqs, bk.total_reqs)
+            let pill_st = glass_pill_style(mut v, bbg, bc.with_alpha(0.75), 0.28)
+            v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }) { mut v =>
+                v.on_click(.SelectBackend { idx: i })
+                v.row("h", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("hl", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "ic", "server.rack", 15.0, bc)
+                        v.text("nm", "${bk.name} (${bk.zone})", hdr_st)
+                        v.text("wt", "weight ${bk.weight}% · base ${bk.base_latency_ms}ms", muted_st)
+                    }
+                    v.row("pl", ui.Box { w: .Hug, h: .Hug, style: pill_st }) { mut v =>
+                        v.text("pt", bk.breaker.state.label(), v.style(ui.Style { font: font_bold(11.0), color: .Some(bc) }))
+                    }
+                }
+                v.text("m1", "Requests: ${bk.total_reqs}  |  2xx OK: ${bk.ok_reqs} ($ok_pct)  |  5xx Err: ${bk.err_reqs}  |  Retries: ${bk.retries}", mono_st)
+                v.text("m2", "Avg: ${bk.avg_latency_ms}ms  |  p95: ${bk.p95_latency_ms}ms  |  Breaker Trips: ${bk.breaker.trips}  |  Fast-Fail Open: ${bk.breaker.rejected_open}  |  Fault: ${bk.fault_note}", muted_st)
+            }
+        }
+    }
+}
+
+priv fn draw_traces_tab(mut v: ui.View<chaos_gateway.model.Msg>, p: GuiPalette, s: chaos_gateway.model.AppState) {
+    let snap = s.snapshot.clone()
+    let card_st = glass_card_style(mut v, p, true)
+    let hdr_st = v.style(ui.Style { font: font_semibold(13.5), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) })
+    let muted_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.muted) })
+    let max_dur: u64 = 40u64
+    for sp in snap.spans {
+        if sp.duration_ms > max_dur {
+            max_dur = sp.duration_ms
+        }
+    }
+
+    v.col("tr_tab", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: card_st }) { mut v =>
+        v.row("tr_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("t", "Distributed OTel Traces (${snap.spans.len()} captured, ${snap.otlp_json_bytes} B OTLP JSON)", hdr_st)
+            v.text("s", "W3C Trace Context via pkg/otel + pkg/http", muted_st)
+        }
+        ui.kit.divider_h(mut v, "tr_div", p.kit_theme)
+        v.scroll("tr_list", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
+            for i in 0u64..snap.spans.len() {
+                let sp = snap.spans[i].clone()
+                let is_sel = i == s.selected_span
+                let row_st = v.style(ui.Style {
+                    bg: .Some(if is_sel { p.selected_from } else { p.tray_bg.with_alpha(0.42) })
+                    border_w: 1.0
+                    border: .Some(if is_sel { p.border_glow } else { p.border })
+                    radius: 8.0
+                    pad: ui.Insets.xy(10.0, 6.0)
+                })
+                v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: row_st }) { mut v =>
+                    v.on_click(.SelectSpan { idx: i })
+                    v.row("r1", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("a", "[${sp.status_code}] ${sp.route}  ->  ${sp.backend}  (${sp.duration_ms}ms, retries=${sp.retries})", mono_st)
+                        draw_span_waterfall_bar(mut v, p, "trb_$i", sp, max_dur, 260.0)
+                    }
+                    v.text("r2", "traceparent: ${sp.traceparent}", muted_st)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_chaos_tab(mut v: ui.View<chaos_gateway.model.Msg>, p: GuiPalette, s: chaos_gateway.model.AppState) {
+    let snap = s.snapshot.clone()
+    let left_st = glass_card_style(mut v, p, true)
+    let right_st = glass_card_style(mut v, p, false)
+    let hdr_st = v.style(ui.Style { font: font_semibold(13.5), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.text) })
+    let muted_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+
+    v.row("ch_tab", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.col("prom_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: left_st }) { mut v =>
+            v.text("pt", "Live Prometheus Exposition (pkg/metrics Registry)", hdr_st)
+            ui.kit.divider_h(mut v, "p_div", p.kit_theme)
+            v.scroll("p_scroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                let lines = snap.prometheus_text.lines()
+                for i in 0u64..lines.len() {
+                    let ln = lines[i].clone()
+                    let is_help = ln.starts_with("#")
+                    v.text("pl_$i", ln, if is_help { muted_st } else { mono_st })
+                }
+            }
+        }
+        v.col("cap_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: right_st }) { mut v =>
+            v.text("ct", "Blood Static Capability Sandbox (package.blood)", hdr_st)
+            ui.kit.divider_h(mut v, "c_div", p.kit_theme)
+            let rows = chaos_gateway.gateway.capability_audit_rows()
+            for i in 0u64..rows.len() {
+                let r = rows[i].clone()
+                let is_pure = r.caps_label.starts_with("NONE")
+                let c_col = if is_pure { p.emerald } else { p.amber }
+                let row_st = v.style(ui.Style {
+                    bg: .Some(p.tray_bg.with_alpha(0.45))
+                    border_w: 1.0
+                    border: .Some(p.border)
+                    radius: 8.0
+                    pad: ui.Insets.xy(10.0, 6.0)
+                })
+                v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: row_st }) { mut v =>
+                    v.row("rh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
+                        v.text("pn", r.pkg_name, v.style(ui.Style { font: font_semibold(12.0), color: .Some(p.text) }))
+                        v.text("pc", "${r.caps_label} · ${r.ffi_label}", v.style(ui.Style { font: font_mono(10.5), color: .Some(c_col) }))
+                    }
+                    v.text("pr", r.role, muted_st)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_swatch_card(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    preset: chaos_gateway.model.AccentPreset,
+    selected: bool,
+) {
+    let (c1, c2) = accent_pair(preset)
+    let card_st = v.style(ui.Style {
+        bg: .Some(if selected { p.selected_from } else { p.glass_pill })
+        hover_bg: .Some(p.hover)
+        border_w: if selected { 1.5 } else { 1.0 }
+        border: .Some(if selected { c1 } else { p.border })
+        radius: 12.0
+        corners: .Squircle
+        pad: ui.Insets.xy(12.0, 9.0)
+        animate: true
+    })
+    let dot_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: c1, to: c2, vertical: false })
+        corners: .Circle
+    })
+    let lbl_st = v.style(ui.Style { font: font_semibold(12.5), color: .Some(p.text) })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: card_st }) { mut v =>
+        v.on_click(.SetAccent { accent: preset })
+        v.rect("dot", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: dot_st })
+        v.text("lbl", preset.label(), lbl_st)
+    }
+}
+
+priv fn draw_modal_overlay(mut v: ui.View<chaos_gateway.model.Msg>, p: GuiPalette, s: chaos_gateway.model.AppState) {
+    if s.modal is .None { return }
+    let backdrop_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(p.backdrop)
+        pad: ui.Insets.all(40.0)
+        fade_enter: true
+        animate: true
+    })
+    let dialog_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        frost: 0.82
+        bg: .Some(p.glass_modal)
+        border_w: 1.4
+        border: .Some(p.border_glow)
+        radius: 18.0
+        corners: .Squircle
+        glass: .Surface
+        glass_rim: .Some(ui.GlassRim {
+            width: 1.4
+            glow_spread: 24.0
+            glow: 0.22
+            prism: 0.55
+            sheen: 0.85
+            corner: 0.75
+            wash: 0.06
+        })
+        pad: ui.Insets.all(20.0)
+        shadow_blur: 36.0
+        shadow_dy: 14.0
+        shadow_alpha: if p.is_light { 0.24 } else { 0.55 }
+        fade_enter: true
+        enter_dy: 14.0
+        animate: true
+    })
+    let title_st = v.style(ui.Style { font: font_bold(15.5), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
+    let mono_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) })
+
+    v.col("modal_backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop_st }) { mut v =>
+        match s.modal {
+            .ThemePicker => {
+                let mode_idx: u64 = match s.theme_mode {
+                    .Dark => 0u64
+                    .Light => 1u64
+                }
+                v.col("theme_dlg", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: 14.0, style: dialog_st }) { mut v =>
+                    v.row("th_row", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("th_l", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                            sf_icon(mut v, "th_ic", "paintbrush.fill", 18.0, p.accent)
+                            v.text("tht", "Theme & Accent Studio", title_st)
+                        }
+                        let m_labels: [str; 2] = ["Dark", "Light"]
+                        ui.kit.segments(mut v, "mode_seg", m_labels, mode_idx, 160.0, p.kit_theme, { idx =>
+                            .SetThemeMode { mode: if idx == 0u64 { .Dark } else { .Light } }
+                        })
+                    }
+                    v.text("ths", "Choose a Liquid-Glass accent preset (press t / T / p anytime):", sub_st)
+                    v.row("sw_r1", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        draw_swatch_card(mut v, p, "sw_indigo", .Indigo, s.accent is .Indigo)
+                        draw_swatch_card(mut v, p, "sw_emerald", .Emerald, s.accent is .Emerald)
+                    }
+                    v.row("sw_r2", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        draw_swatch_card(mut v, p, "sw_crimson", .Crimson, s.accent is .Crimson)
+                        draw_swatch_card(mut v, p, "sw_amber", .Amber, s.accent is .Amber)
+                    }
+                    v.row("sw_r3", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        draw_swatch_card(mut v, p, "sw_cyan", .Cyan, s.accent is .Cyan)
+                        draw_swatch_card(mut v, p, "sw_rose", .Rose, s.accent is .Rose)
+                    }
+                    v.row("th_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                        glass_action_button(mut v, p, "th_done", "Done (Esc)", p.accent, p.accent_alt, p.border_glow, .CloseModal)
+                    }
+                }
+            }
+            .Capabilities => {
+                v.col("caps_dlg", ui.Box { w: .Fixed { pt: 640.0 }, h: .Hug, gap: 10.0, style: dialog_st }) { mut v =>
+                    v.row("cp_row", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "cp_ic", "lock.shield.fill", 18.0, p.emerald)
+                        v.text("cpt", "Capability Sandbox Audit (package.blood)", title_st)
+                    }
+                    v.text("cps", "Blood enforces compile-time least-privilege authority per dependency:", sub_st)
+                    let rows = chaos_gateway.gateway.capability_audit_rows()
+                    for i in 0u64..rows.len() {
+                        let r = rows[i].clone()
+                        v.text("cr_$i", "${r.pkg_name}  ->  ${r.caps_label} (${r.ffi_label})", mono_st)
+                    }
+                    v.row("cp_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                        glass_action_button(mut v, p, "cp_done", "Close (Esc)", p.accent, p.accent_alt, p.border_glow, .CloseModal)
+                    }
+                }
+            }
+            .Help => {
+                v.col("help_dlg", ui.Box { w: .Fixed { pt: 540.0 }, h: .Hug, gap: 8.0, style: dialog_st }) { mut v =>
+                    v.row("ht_row", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "ht_ic", "keyboard", 18.0, p.accent)
+                        v.text("ht", "chaos-gateway Shortcuts", title_st)
+                    }
+                    v.text("h1", "1-4            Switch tabs (Cockpit / Backends / Traces / Chaos Lab)", mono_st)
+                    v.text("h2", "s / f          Cycle chaos scenario (Healthy / Storm / 5xx / Herd)", mono_st)
+                    v.text("h3", "r / w          Re-roll deterministic seed / Expand tick window", mono_st)
+                    v.text("h4", "j / k / ↑ / ↓  Move selection through traces or backends", mono_st)
+                    v.text("h5", "< / >          Resize sidebar splitter (or drag glass handle)", mono_st)
+                    v.text("h6", "t / T / p      Cycle accent / Dark-Light / Theme Studio", mono_st)
+                    v.text("h7", "c / ? / Esc    Capability Audit / Help / Close modal", mono_st)
+                    v.row("h_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                        glass_action_button(mut v, p, "h_done", "Done", p.accent, p.accent_alt, p.border_glow, .CloseModal)
+                    }
+                }
+            }
+            .None => {}
+        }
+    }
+}
+
+/// Top-level native Metal GPU Liquid-Glass declarative view.
+pub fn draw(s: chaos_gateway.model.AppState, mut v: ui.View<chaos_gateway.model.Msg>) {
+    let p = resolve_palette(s.theme_mode, s.accent)
+    let stormy = !(s.scenario is .HealthySteady)
+    let root_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: p.bg_top, to: p.bg_bot, vertical: true })
+        pad: ui.Insets { left: 12.0, top: 6.0, right: 12.0, bottom: 12.0 }
+    })
+    let bar_st = v.style(ui.Style {
+        bg: .Some(p.glass_bar)
+        border_w: 1.2
+        border: .Some(p.border_glow.with_alpha(0.42))
+        radius: 16.0
+        corners: .Squircle
+        glass: .Surface
+        glass_rim: .Some(ui.GlassRim {
+            width: 1.2
+            glow_spread: 18.0
+            glow: if p.is_light { 0.10 } else { 0.14 }
+            prism: 0.42
+            sheen: 0.72
+            corner: 0.65
+            wash: 0.05
+        })
+        pad: ui.Insets { left: 78.0, top: 8.0, right: 14.0, bottom: 8.0 }
+        shadow_blur: 22.0
+        shadow_dy: 6.0
+        shadow_alpha: if p.is_light { 0.13 } else { 0.34 }
+    })
+    let brand_st = v.style(ui.Style { font: font_bold(14.5), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_medium(11.5), color: .Some(p.muted) })
+
+    v.stack("window_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: root_st }) { mut v =>
+            // Hero Liquid-Glass Command Deck.
+            v.row("toolbar", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0, style: bar_st }) { mut v =>
+                v.row("brand_grp", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    draw_brand_emblem(mut v, p, stormy)
+                    v.col("tcol", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
+                        v.text("ttl", "chaos-gateway", brand_st)
+                        v.text("sub", "Blood Metal GPU · ${s.accent.label()}", sub_st)
+                    }
+                    let sc_col = if stormy { p.rose } else { p.emerald }
+                    let sc_bg = if stormy { p.rose_bg } else { p.emerald_bg }
+                    let sc_pill = glass_pill_style(mut v, sc_bg, sc_col.with_alpha(0.65), 0.30)
+                    v.row("sc_badge", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: sc_pill }) { mut v =>
+                        v.on_click(.CycleScenario)
+                        sf_icon(mut v, "sc_ic", if stormy { "bolt.fill" } else { "checkmark.shield.fill" }, 11.5, sc_col)
+                        v.text("sc_tx", s.scenario.short_label(), v.style(ui.Style { font: font_semibold(11.5), color: .Some(sc_col) }))
+                    }
+                }
+
+                // Navigation Capsule Tray.
+                let tabs_tray = v.style(ui.Style {
+                    bg: .Some(p.tray_bg)
+                    border_w: 1.0
+                    border: .Some(p.border)
+                    corners: .Capsule
+                    pad: ui.Insets.all(3.0)
+                })
+                v.row("nav_tabs", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: tabs_tray }) { mut v =>
+                    draw_nav_tab(mut v, p, "t_cockpit", "gauge.with.dots.needle.67percent", "Cockpit", s.active_tab is .Cockpit, .Cockpit)
+                    draw_nav_tab(mut v, p, "t_backends", "server.rack", "Backends", s.active_tab is .Backends, .Backends)
+                    draw_nav_tab(mut v, p, "t_traces", "waveform.path.ecg", "Traces", s.active_tab is .Traces, .Traces)
+                    draw_nav_tab(mut v, p, "t_chaos", "lock.shield.fill", "Chaos Lab", s.active_tab is .Chaos, .Chaos)
+                }
+
+                // Right Action Cluster.
+                v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    let caps_st = glass_pill_style(mut v, p.emerald_bg, p.emerald.with_alpha(0.55), 0.25)
+                    v.row("caps_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: caps_st }) { mut v =>
+                        v.on_click(.OpenCapsModal)
+                        sf_icon(mut v, "cp_ic", "lock.shield.fill", 11.5, p.emerald)
+                        v.text("cp_tx", "Caps", v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.emerald) }))
+                    }
+                    let theme_st = glass_pill_style(mut v, p.accent.with_alpha(0.18), p.border_glow, 0.38)
+                    let dot_st = v.style(ui.Style {
+                        gradient: .Some(ui.Gradient { from: p.accent, to: p.accent_alt, vertical: false })
+                        corners: .Circle
+                    })
+                    v.row("theme_pill", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: theme_st }) { mut v =>
+                        v.on_click(.OpenThemeModal)
+                        v.rect("acc_dot", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: dot_st })
+                        sf_icon(mut v, "th_sym", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 12.0, p.accent)
+                    }
+                    ui.kit.button(mut v, "help_btn", "?", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenHelpModal)
+                }
+            }
+
+            // Main Tab Body.
+            match s.active_tab {
+                .Cockpit => draw_cockpit_tab(mut v, p, s)
+                .Backends => draw_backends_tab(mut v, p, s)
+                .Traces => draw_traces_tab(mut v, p, s)
+                .Chaos => draw_chaos_tab(mut v, p, s)
+            }
+        }
+
+        // Toast Banner.
+        if s.toast_text != "" {
+            v.col("toast_wrap", ui.Box {
+                w: .Fill
+                h: .Fill
+                align: .End
+                justify: .End
+                style: v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.all(20.0) })
+            }) { mut v =>
+                ui.kit.toast(mut v, "toast_b", if s.toast_ok { .Ok } else { .Danger }, s.toast_text, "Dismiss", p.kit_theme, .Some(.DismissToast))
+            }
+        }
+
+        draw_modal_overlay(mut v, p, s)
+    }
+
+    // Keyboard bindings matching TUI.
+    let no_mod = ui.Mods {}
+    v.key(ui.KeyIn.Escape, no_mod, if !(s.modal is .None) { .CloseModal } else { .DismissToast })
+    if s.modal is .None {
+        v.key(ui.KeyIn.Char { ch: '1' }, no_mod, .SelectTab { tab: .Cockpit })
+        v.key(ui.KeyIn.Char { ch: '2' }, no_mod, .SelectTab { tab: .Backends })
+        v.key(ui.KeyIn.Char { ch: '3' }, no_mod, .SelectTab { tab: .Traces })
+        v.key(ui.KeyIn.Char { ch: '4' }, no_mod, .SelectTab { tab: .Chaos })
+        v.key(ui.KeyIn.Char { ch: 's' }, no_mod, .CycleScenario)
+        v.key(ui.KeyIn.Char { ch: 'f' }, no_mod, .CycleScenario)
+        v.key(ui.KeyIn.Char { ch: 'r' }, no_mod, .Reseed)
+        v.key(ui.KeyIn.Char { ch: 'w' }, no_mod, .AdvanceTicks)
+        v.key(ui.KeyIn.Char { ch: 'j' }, no_mod, .MoveDown)
+        v.key(ui.KeyIn.Char { ch: 'k' }, no_mod, .MoveUp)
+        v.key(ui.KeyIn.Down, no_mod, .MoveDown)
+        v.key(ui.KeyIn.Up, no_mod, .MoveUp)
+        v.key(ui.KeyIn.Char { ch: '<' }, no_mod, .NudgeSidebar { delta: -4i64 })
+        v.key(ui.KeyIn.Char { ch: '>' }, no_mod, .NudgeSidebar { delta: 4i64 })
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+        v.key(ui.KeyIn.Char { ch: 'p' }, no_mod, .OpenThemeModal)
+        v.key(ui.KeyIn.Char { ch: 'c' }, no_mod, .OpenCapsModal)
+        v.key(ui.KeyIn.Char { ch: '?' }, no_mod, .OpenHelpModal)
+        v.key(ui.KeyIn.Char { ch: 'q' }, no_mod, .Quit)
+    } else if s.modal is .ThemePicker {
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+    }
+}
+
+priv fn apply_gui_msg(
+    mut s: chaos_gateway.model.AppState,
+    move msg: chaos_gateway.model.Msg,
+    move cmds: ui.Cmds<chaos_gateway.model.Msg>,
+) -> ui.Cmds<chaos_gateway.model.Msg> {
+    chaos_gateway.state.reduce(mut s, move msg)
+    if s.should_quit {
+        cmds.quit()
+    }
+    move cmds
+}
+
+/// Runs the native Metal GPU cockpit window.
+pub fn run_gui(scenario: chaos_gateway.model.ScenarioId, seed: u64, ticks: u64) -> u8 needs { ui.WindowHost } {
+    let state = chaos_gateway.state.initial_state(scenario, seed, ticks)
+    let mode = ui.SurfaceMode.Standard {
+        unified_toolbar: true
+        min_w_pt: 980.0
+        min_h_pt: 620.0
+    }
+    let sh = ui.Window.open(1380.0, 860.0, "chaos-gateway — Blood Telemetry Cockpit", ui.tokens.Theme.Dark, mode)
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    if sh.has_cap(ui.CAP_GLASS) {
+        let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
+    }
+    let scene = ui.Scene.new<chaos_gateway.model.Msg>(1380.0, 860.0)
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
+    let done = false
+    defer { if !done { drv.abort(mut scene) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                draw(state, mut scene.draft)
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
+                drv = move next_d
+                pump = move next_p
+            }
+            .On { msg } => {
+                let sink = ui.dispatch_prepare(mut scene)
+                let sink2 = apply_gui_msg(mut state, move msg, move sink)
+                ui.dispatch_commit(mut scene, move sink2)
+                pump = .Draw
+            }
+        }
+    }
+    done = true
+    0u8
+}
+
+priv fn capture_view_png(
+    mut sh: ui.Window,
+    state: chaos_gateway.model.AppState,
+    out_path: str,
+) -> bool needs { ui.WindowHost } {
+    let scene = ui.Scene.new<chaos_gateway.model.Msg>(1380.0, 860.0)
+    let k1 = scene.step_host_with(state, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k1, true)
+    let st_copy = state.clone()
+    scene.input_with(mut st_copy, .Tick { now_ns: 650_000_000u64 }, draw, apply_gui_msg)
+    let k2 = scene.step_host_with(st_copy, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k2, true)
+    sh.screenshot(out_path)
+}
+
+/// Renders 4 headless Retina 2x Metal GPU PNGs into `out_dir`.
+pub fn render_screenshots(out_dir: str, seed: u64) -> u8 needs { ui.WindowHost } {
+    let sh = ui.Window.open(1380.0, 860.0, "chaos-gateway", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Retina2x })
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    if sh.has_cap(ui.CAP_GLASS) {
+        let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
+    }
+
+    // 1. Dark Obsidian + Electric Indigo: Thundering Herd + Recovery (rich RPS surge, 429s, TinyLFU cache).
+    let s1 = chaos_gateway.state.initial_state(.ThunderingHerd, seed, 48u64)
+    let ok1 = capture_view_png(mut sh, s1, std.path.join(out_dir, "gui-cockpit-dark.png"))
+
+    // 2. Dark Obsidian + Blood Crimson: Cascading 5xx Outage mid-storm (OPEN + HALF-OPEN + CLOSED live!).
+    let s2 = chaos_gateway.state.initial_state(.CascadingOutage, seed, 21u64)
+    chaos_gateway.state.reduce(mut s2, .SetAccent { accent: .Crimson })
+    chaos_gateway.state.reduce(mut s2, .DismissToast)
+    let ok2 = capture_view_png(mut sh, s2, std.path.join(out_dir, "gui-chaos-storm.png"))
+
+    // 3. Light Porcelain Glass + Arctic Cyan: Latency Spike Storm (light-mode Liquid Glass + tail spikes).
+    let s3 = chaos_gateway.state.initial_state(.LatencyStorm, seed, 48u64)
+    chaos_gateway.state.reduce(mut s3, .SetThemeMode { mode: .Light })
+    chaos_gateway.state.reduce(mut s3, .SetAccent { accent: .Cyan })
+    chaos_gateway.state.reduce(mut s3, .DismissToast)
+    let ok3 = capture_view_png(mut sh, s3, std.path.join(out_dir, "gui-light-cyan.png"))
+
+    // 4. Frosted Liquid-Glass Theme & Accent Studio modal over live cockpit.
+    let s4 = chaos_gateway.state.initial_state(.CascadingOutage, seed, 48u64)
+    chaos_gateway.state.reduce(mut s4, .SetAccent { accent: .Emerald })
+    chaos_gateway.state.reduce(mut s4, .DismissToast)
+    chaos_gateway.state.reduce(mut s4, .OpenThemeModal)
+    let ok4 = capture_view_png(mut sh, s4, std.path.join(out_dir, "gui-theme-studio.png"))
+
+    if ok1 && ok2 && ok3 && ok4 { 0u8 } else { 3u8 }
+}

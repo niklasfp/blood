@@ -1,0 +1,205 @@
+namespace chaos_gateway.gateway
+
+/// Constructs a validated circuit breaker with non-zero thresholds and cooldown.
+pub fn breaker_new(failure_threshold: u32, recovery_threshold: u32, cooldown_ms: u64) -> chaos_gateway.model.CircuitBreaker
+    requires failure_threshold > 0u32 && recovery_threshold > 0u32 && cooldown_ms > 0u64
+    ensures { cb => cb.state is .Closed && cb.consecutive_failures == 0u32 && cb.consecutive_successes == 0u32 }
+{
+    chaos_gateway.model.CircuitBreaker {
+        state: .Closed
+        consecutive_failures: 0u32
+        consecutive_successes: 0u32
+        failure_threshold
+        recovery_threshold
+        cooldown_ms
+        opened_at_ms: 0u64
+        trips: 0u64
+        rejected_open: 0u64
+    }
+}
+
+/// Checks whether a request may pass through the circuit breaker right now.
+/// Pure, zero-allocation decision (`Open` rejects immediately; `Closed` and `HalfOpen` allow).
+pub fn breaker_allows(cb: chaos_gateway.model.CircuitBreaker) -> bool {
+    !(cb.state is .Open)
+}
+
+/// Advances the circuit breaker timer; transitions `Open -> HalfOpen` once cooldown has elapsed.
+/// Returns `true` if a state transition occurred.
+pub fn breaker_on_tick(mut cb: chaos_gateway.model.CircuitBreaker, now_ms: u64) -> bool {
+    if cb.state is .Open && now_ms >= cb.opened_at_ms + cb.cooldown_ms {
+        cb.state = .HalfOpen
+        cb.consecutive_successes = 0u32
+        cb.consecutive_failures = 0u32
+        return true
+    }
+    false
+}
+
+/// Records an upstream success. In `HalfOpen`, closes the circuit after `recovery_threshold` successes.
+/// Returns `true` if the breaker transitioned from `HalfOpen -> Closed`.
+pub fn breaker_on_success(mut cb: chaos_gateway.model.CircuitBreaker) -> bool {
+    match cb.state {
+        .Closed => {
+            cb.consecutive_failures = 0u32
+            false
+        }
+        .HalfOpen => {
+            cb.consecutive_failures = 0u32
+            cb.consecutive_successes += 1u32
+            if cb.consecutive_successes >= cb.recovery_threshold {
+                cb.state = .Closed
+                cb.consecutive_successes = 0u32
+                return true
+            }
+            false
+        }
+        .Open => false
+    }
+}
+
+/// Records an upstream failure. Trips `Closed -> Open` at `failure_threshold` or immediately re-opens `HalfOpen -> Open`.
+/// Returns `true` if a state transition to `Open` occurred.
+pub fn breaker_on_failure(mut cb: chaos_gateway.model.CircuitBreaker, now_ms: u64) -> bool {
+    match cb.state {
+        .Closed => {
+            cb.consecutive_successes = 0u32
+            cb.consecutive_failures += 1u32
+            if cb.consecutive_failures >= cb.failure_threshold {
+                cb.state = .Open
+                cb.opened_at_ms = now_ms
+                cb.consecutive_failures = 0u32
+                cb.trips += 1u64
+                return true
+            }
+            false
+        }
+        .HalfOpen => {
+            cb.state = .Open
+            cb.opened_at_ms = now_ms
+            cb.consecutive_successes = 0u32
+            cb.consecutive_failures = 0u32
+            cb.trips += 1u64
+            true
+        }
+        .Open => {
+            cb.rejected_open += 1u64
+            false
+        }
+    }
+}
+
+/// Records a fast-fail rejection while the breaker is `Open`.
+pub fn breaker_note_rejected(mut cb: chaos_gateway.model.CircuitBreaker) {
+    if cb.state is .Open {
+        cb.rejected_open += 1u64
+    }
+}
+
+/// Weighted route entry used by the zero-allocation weighted router.
+@derive(Copy, Eq, Show)
+pub struct RouteWeight {
+    pub weight: u64
+    pub healthy: bool
+}
+
+/// Selects an eligible backend index using deterministic weighted routing over non-Open backends.
+/// Returns `Option.None` only if every backend's circuit breaker is `Open`.
+pub fn select_backend_weighted(routes: [RouteWeight], draw: u64) -> Option<u64>
+    ensures { res =>
+        match res {
+            .None => true
+            .Some(idx) => idx < routes.len() && routes[idx].healthy && routes[idx].weight > 0u64
+        }
+    }
+{
+    let total_w: u64 = 0u64
+    for r in routes {
+        if r.healthy && r.weight > 0u64 {
+            total_w += r.weight
+        }
+    }
+    if total_w == 0u64 {
+        return .None
+    }
+    let target = draw % total_w
+    let acc: u64 = 0u64
+    for i in 0u64..routes.len() {
+        let r = routes[i]
+        if r.healthy && r.weight > 0u64 {
+            acc += r.weight
+            if target < acc {
+                return .Some(i)
+            }
+        }
+    }
+    .None
+}
+
+/// Builds the gateway's bounded jittered exponential backoff retry schedule via `pkg/schedule`.
+pub fn retry_schedule(base_ms: u64, cap_ms: u64, max_retries: u64) -> schedule.Schedule fails { schedule.Error } {
+    let base = schedule.exponential(schedule.ms(base_ms))
+    let capped = base.capped(schedule.ms(cap_ms))?
+    let jit = capped.jittered(.Full)?
+    jit.with_recurs(max_retries)?
+}
+
+/// Builds the gateway's TinyLFU bounded response cache via `pkg/cache`.
+pub fn response_cache(max_entries: u64, ttl_ms: u64) -> cache.Cache<str, u16> fails { cache.Error } {
+    cache.Cache.new<str, u16>(cache.Config {
+        max_entries
+        max_weight: 0u64
+        ttl_ns: ttl_ms * 1_000_000u64
+        tti_ns: 0u64
+        policy: .TinyLfu
+    })?
+}
+
+/// Builds the gateway's token-bucket rate limiter via `pkg/ratelimit`.
+pub fn rate_limiter(tokens_per_sec: u64, burst: u64) -> ratelimit.Limiter {
+    ratelimit.Limiter.new(ratelimit.Config.per_second(tokens_per_sec, burst))
+}
+
+/// Formats an HTTP status line via `pkg/http` and injects W3C `traceparent` via `pkg/otel`.
+pub fn build_traceparent_header(ctx: otel.SpanContext) -> str {
+    let hdrs = http.ClientHeaders.new()
+    match try otel.inject_trace_context(ctx, mut hdrs) {
+        .Ok(_) => hdrs.get(otel.HEADER_TRACEPARENT) ?? otel.format_traceparent(ctx)
+        .Err(_) => otel.format_traceparent(ctx)
+    }
+}
+
+/// Formats an integer percentage with one decimal place (e.g. `984` permille -> `"98.4%"`).
+pub fn fmt_pct_tenths(num: u64, den: u64) -> str {
+    if den == 0u64 {
+        return "0.0%"
+    }
+    let tenths = (num * 1000u64) / den
+    let whole = tenths / 10u64
+    let frac = tenths % 10u64
+    "$whole.$frac%"
+}
+
+/// Static capability manifest audit record for UI inspection.
+@derive(Eq, Show)
+pub struct CapAuditRow {
+    pub pkg_name: str
+    pub caps_label: str
+    pub ffi_label: str
+    pub role: str
+}
+
+/// Returns the audited least-privilege capability table matching `package.blood`.
+pub fn capability_audit_rows() -> Vec<CapAuditRow> {
+    [
+        CapAuditRow { pkg_name: "ratelimit", caps_label: "NONE (pure)", ffi_label: "no FFI", role: "Token-bucket ingress throttling" }
+        CapAuditRow { pkg_name: "cache", caps_label: "NONE (pure)", ffi_label: "no FFI", role: "Bounded Window-TinyLFU response cache" }
+        CapAuditRow { pkg_name: "metrics", caps_label: "NONE (pure)", ffi_label: "no FFI", role: "Lock-free counters, histograms, Prometheus text" }
+        CapAuditRow { pkg_name: "verify", caps_label: "NONE (test-only)", ffi_label: "no FFI", role: "BFS model check, Tarjan liveness, conform, PBT" }
+        CapAuditRow { pkg_name: "schedule", caps_label: "[.Clock]", ffi_label: "no FFI", role: "Jittered exponential backoff retry drivers" }
+        CapAuditRow { pkg_name: "http", caps_label: "[.Clock,.Fs,.Net,.Proc,.Rand,.Sched]", ffi_label: "no FFI", role: "HTTP status lines & W3C ClientHeaders" }
+        CapAuditRow { pkg_name: "otel", caps_label: "[.Clock,.Env,.Fs,.Net,.Proc,.Rand,.Sched]", ffi_label: "no FFI", role: "Seeded trace/span IDs, traceparent, OTLP JSON" }
+        CapAuditRow { pkg_name: "terminal + tui", caps_label: "[.Env]", ffi_label: "FFI", role: "24-bit truecolor terminal cockpit" }
+        CapAuditRow { pkg_name: "ui", caps_label: "NONE", ffi_label: "FFI + 1 cb", role: "Metal GPU Liquid-Glass cockpit" }
+    ]
+}

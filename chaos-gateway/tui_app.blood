@@ -1,0 +1,644 @@
+namespace chaos_gateway.tui
+
+@derive(Copy)
+priv struct TuiPalette {
+    bg: tui.Color
+    surface: tui.Color
+    raised: tui.Color
+    selected: tui.Color
+    border: tui.Color
+    accent: tui.Color
+    text: tui.Color
+    muted: tui.Color
+    emerald: tui.Color
+    emerald_bg: tui.Color
+    rose: tui.Color
+    rose_bg: tui.Color
+    amber: tui.Color
+    amber_bg: tui.Color
+    cyan: tui.Color
+    violet: tui.Color
+}
+
+priv fn resolve_palette(mode: chaos_gateway.model.ThemeMode, accent: chaos_gateway.model.AccentPreset) -> TuiPalette {
+    let acc = tui.Color.hex(accent.hex())
+    match mode {
+        .Dark => TuiPalette {
+            bg: tui.Color.hex(0x0E121Cu32)
+            surface: tui.Color.hex(0x161B29u32)
+            raised: tui.Color.hex(0x20273Au32)
+            selected: tui.Color.tint(tui.Color.hex(0x161B29u32), acc, 60u8)
+            border: tui.Color.hex(0x323B54u32)
+            accent: acc
+            text: tui.Color.hex(0xE8EDF7u32)
+            muted: tui.Color.hex(0x8490B0u32)
+            emerald: tui.Color.hex(0x4ADE80u32)
+            emerald_bg: tui.Color.hex(0x163126u32)
+            rose: tui.Color.hex(0xFB7185u32)
+            rose_bg: tui.Color.hex(0x3A1A25u32)
+            amber: tui.Color.hex(0xFBBF24u32)
+            amber_bg: tui.Color.hex(0x382814u32)
+            cyan: tui.Color.hex(0x38BDF8u32)
+            violet: tui.Color.hex(0xC084FCu32)
+        }
+        .Light => TuiPalette {
+            bg: tui.Color.hex(0xEEF2F9u32)
+            surface: tui.Color.hex(0xF9FBFFu32)
+            raised: tui.Color.hex(0xE1E8F5u32)
+            selected: tui.Color.tint(tui.Color.hex(0xF9FBFFu32), acc, 44u8)
+            border: tui.Color.hex(0xBCC8DFu32)
+            accent: tui.Color.tint(acc, tui.Color.hex(0x0F172Au32), 45u8)
+            text: tui.Color.hex(0x172034u32)
+            muted: tui.Color.hex(0x5A6889u32)
+            emerald: tui.Color.hex(0x15803Du32)
+            emerald_bg: tui.Color.hex(0xDCFCE7u32)
+            rose: tui.Color.hex(0xBE123Cu32)
+            rose_bg: tui.Color.hex(0xFFE4E6u32)
+            amber: tui.Color.hex(0xB45309u32)
+            amber_bg: tui.Color.hex(0xFEF3C7u32)
+            cyan: tui.Color.hex(0x0369A1u32)
+            violet: tui.Color.hex(0x7C3AEDu32)
+        }
+    }
+}
+
+priv fn spark_char(val: u64, max_v: u64) -> str {
+    if max_v == 0u64 || val == 0u64 {
+        return "▁"
+    }
+    let idx = (val * 7u64) / max_v
+    match idx {
+        0u64 => "▁"
+        1u64 => "▂"
+        2u64 => "▃"
+        3u64 => "▄"
+        4u64 => "▅"
+        5u64 => "▆"
+        6u64 => "▇"
+        _ => "█"
+    }
+}
+
+priv fn build_rps_sparkline(timeline: [chaos_gateway.model.TickPoint]) -> str {
+    let max_v: u64 = 1u64
+    for tp in timeline {
+        if tp.rps > max_v {
+            max_v = tp.rps
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    for tp in timeline {
+        b.push_str(spark_char(tp.ok_rps, max_v))
+    }
+    b.to_str() ?? ""
+}
+
+priv fn build_lat_sparkline(timeline: [chaos_gateway.model.TickPoint]) -> str {
+    let max_v: u64 = 1u64
+    for tp in timeline {
+        if tp.p95_ms > max_v {
+            max_v = tp.p95_ms
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    for tp in timeline {
+        b.push_str(spark_char(tp.p95_ms, max_v))
+    }
+    b.to_str() ?? ""
+}
+
+priv fn repeat_block(n: u64, glyph: str) -> str {
+    let b = std.bytes.Bytes.new()
+    for _ in 0u64..n {
+        b.push_str(glyph)
+    }
+    b.to_str() ?? ""
+}
+
+priv fn pad_right(s: str, width: u64) -> str {
+    if s.len() >= width {
+        return s.clone()
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    for _ in 0u64..(width - s.len()) {
+        b.push_byte(32u8)
+    }
+    b.to_str() ?? s.clone()
+}
+
+priv fn breaker_fg(p: TuiPalette, st: chaos_gateway.model.BreakerState) -> (tui.Color, tui.Color) {
+    match st {
+        .Closed => (p.emerald, p.emerald_bg)
+        .HalfOpen => (p.amber, p.amber_bg)
+        .Open => (p.rose, p.rose_bg)
+    }
+}
+
+priv fn panel_hdr(mut v: tui.View<chaos_gateway.model.Msg>, title: str, col: tui.Color, bg: tui.Color) {
+    v.text(title, tui.TextOptions { width: .Fill, foreground: col, background: bg, bold: true })
+}
+
+priv fn draw_modals(s: chaos_gateway.model.AppState, p: TuiPalette, mut v: tui.View<chaos_gateway.model.Msg>) {
+    match s.modal {
+        .None => {}
+        .ThemePicker => {
+            tui.kit.modal(mut v, "theme_modal", "Theme & Accent Studio", tui.Overlay {
+                width: .Fixed { cells: 64 }
+                height: .Hug
+                gap: 0
+                padding: tui.Insets { top: 1, right: 2, bottom: 1, left: 2 }
+                background: p.raised
+                border_color: p.accent
+                border: .Rounded
+            }) { mut v =>
+                v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+                    v.span("Mode: ", tui.Style { foreground: p.muted, background: p.raised })
+                    v.span(s.theme_mode.label(), tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                    v.span("   (T: Dark/Light · t: cycle accent)", tui.Style { foreground: p.muted, background: p.raised })
+                }
+                let presets: [chaos_gateway.model.AccentPreset; 6] = [.Indigo, .Emerald, .Crimson, .Amber, .Cyan, .Rose]
+                for pr in presets {
+                    let is_cur = pr == s.accent
+                    let bg = if is_cur { p.selected } else { p.raised }
+                    let c = tui.Color.hex(pr.hex())
+                    v.rich(tui.TextOptions { width: .Fill, background: bg }) { mut v =>
+                        v.span(if is_cur { "▸ ● " } else { "  ○ " }, tui.Style { foreground: c, background: bg, bold: true })
+                        v.span(pr.label(), tui.Style { foreground: p.text, background: bg, bold: is_cur })
+                    }
+                }
+            }
+        }
+        .Capabilities => {
+            tui.kit.modal(mut v, "caps_modal", "Capability Sandbox Audit", tui.Overlay {
+                width: .Fixed { cells: 74 }
+                height: .Hug
+                gap: 0
+                padding: tui.Insets { top: 1, right: 2, bottom: 1, left: 2 }
+                background: p.raised
+                border_color: p.emerald
+                border: .Rounded
+            }) { mut v =>
+                panel_hdr(mut v, "Blood Static Capability Sandbox (package.blood)", p.emerald, p.raised)
+                let rows = chaos_gateway.gateway.capability_audit_rows()
+                for r in rows {
+                    let pure = r.caps_label.starts_with("NONE")
+                    v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+                        v.span(pad_right(r.pkg_name, 15u64), tui.Style { foreground: p.text, background: p.raised, bold: true })
+                        v.span(pad_right(r.caps_label, 40u64), tui.Style { foreground: if pure { p.emerald } else { p.amber }, background: p.raised })
+                        v.span(r.ffi_label, tui.Style { foreground: p.muted, background: p.raised })
+                    }
+                }
+            }
+        }
+        .Help => {
+            tui.kit.modal(mut v, "help_modal", "chaos-gateway Shortcuts", tui.Overlay {
+                width: .Fixed { cells: 68 }
+                height: .Hug
+                gap: 0
+                padding: tui.Insets { top: 1, right: 2, bottom: 1, left: 2 }
+                background: p.raised
+                border_color: p.accent
+                border: .Rounded
+            }) { mut v =>
+                v.text("1-4            Switch tabs (Cockpit / Backends / Traces / Chaos Lab)", tui.TextOptions { foreground: p.text, background: p.raised })
+                v.text("s / f          Cycle chaos fault-injection scenario", tui.TextOptions { foreground: p.text, background: p.raised })
+                v.text("r / w          Re-roll deterministic seed / Toggle tick window", tui.TextOptions { foreground: p.text, background: p.raised })
+                v.text("j / k / ↑ / ↓  Move selection", tui.TextOptions { foreground: p.text, background: p.raised })
+                v.text("< / >          Resize left/right split panes", tui.TextOptions { foreground: p.text, background: p.raised })
+                v.text("t / T / p      Cycle accent / Dark-Light / Theme Studio", tui.TextOptions { foreground: p.text, background: p.raised })
+                v.text("c / ? / q      Capability Sandbox Audit / Help / Quit", tui.TextOptions { foreground: p.text, background: p.raised })
+            }
+        }
+    }
+}
+
+/// Top-level 24-bit truecolor TUI declarative view.
+pub fn draw(s: chaos_gateway.model.AppState, mut v: tui.View<chaos_gateway.model.Msg>) {
+    let p = resolve_palette(s.theme_mode, s.accent)
+    let snap = s.snapshot.clone()
+    let stormy = !(s.scenario is .HealthySteady)
+    let ok_pct = chaos_gateway.gateway.fmt_pct_tenths(snap.ok_2xx, snap.total_requests)
+    let cache_pct = chaos_gateway.gateway.fmt_pct_tenths(snap.cache_hits, snap.cache_hits + snap.cache_misses)
+
+    v.col_keyed("root", tui.Box {
+        width: .Fill
+        height: .Fill
+        background: p.bg
+    }) { mut v =>
+        // 1. Header Command Bar.
+        v.row_keyed("header", tui.Box {
+            width: .Fill
+            height: .Fixed { cells: 1 }
+            background: p.raised
+            padding: tui.Insets { left: 1, right: 1 }
+        }) { mut v =>
+            v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+                v.span(" ◆ chaos-gateway ", tui.Style { foreground: p.bg, background: p.accent, bold: true })
+                v.span(" ", tui.Style { background: p.raised })
+                v.span(
+                    " ${s.scenario.short_label()} ",
+                    tui.Style {
+                        foreground: if stormy { p.rose } else { p.emerald }
+                        background: if stormy { p.rose_bg } else { p.emerald_bg }
+                        bold: true
+                    },
+                )
+                v.span(" s=${s.seed} ${snap.ticks_run}s ", tui.Style { foreground: p.muted, background: p.raised })
+                let tabs: [chaos_gateway.model.Tab; 4] = [.Cockpit, .Backends, .Traces, .Chaos]
+                for i in 0u64..4u64 {
+                    let t = tabs[i]
+                    let active = t == s.active_tab
+                    let num = i + 1u64
+                    v.span(
+                        " [$num] ${t.label()} ",
+                        tui.Style {
+                            foreground: if active { p.bg } else { p.muted }
+                            background: if active { p.accent } else { p.surface }
+                            bold: active
+                        },
+                    )
+                    v.span(" ", tui.Style { background: p.raised })
+                }
+                v.span(" ● ${s.accent.label()}", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+            }
+        }
+
+        // 2. KPI Telemetry Ribbon.
+        v.row_keyed("kpi_bar", tui.Box {
+            width: .Fill
+            height: .Fixed { cells: 1 }
+            background: p.surface
+            padding: tui.Insets { left: 1, right: 1 }
+        }) { mut v =>
+            v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                v.span("RPS ", tui.Style { foreground: p.muted, background: p.surface })
+                v.span("${snap.current_rps}/s ", tui.Style { foreground: p.accent, background: p.surface, bold: true })
+                v.span("(pk ${snap.peak_rps})  ", tui.Style { foreground: p.muted, background: p.surface })
+                v.span("OK ", tui.Style { foreground: p.muted, background: p.surface })
+                v.span("$ok_pct  ", tui.Style { foreground: p.emerald, background: p.surface, bold: true })
+                v.span("LAT ", tui.Style { foreground: p.muted, background: p.surface })
+                v.span("p50:${snap.p50_ms}ms p95:${snap.p95_ms}ms p99:${snap.p99_ms}ms  ", tui.Style { foreground: if snap.p99_ms > 200u64 { p.rose } else { p.cyan }, background: p.surface, bold: true })
+                v.span("CACHE ", tui.Style { foreground: p.muted, background: p.surface })
+                v.span("$cache_pct  ", tui.Style { foreground: p.cyan, background: p.surface, bold: true })
+                v.span("429:", tui.Style { foreground: p.muted, background: p.surface })
+                v.span("${snap.rate_limited_429} ", tui.Style { foreground: p.amber, background: p.surface, bold: true })
+                v.span("503:", tui.Style { foreground: p.muted, background: p.surface })
+                v.span("${snap.breaker_open_503} ", tui.Style { foreground: p.rose, background: p.surface, bold: true })
+                v.span("RET:", tui.Style { foreground: p.muted, background: p.surface })
+                v.span("${snap.retries_attempted}", tui.Style { foreground: p.violet, background: p.surface, bold: true })
+            }
+        }
+
+        // 3. Main Split Body.
+        let left_cells = ((126u64 * s.sidebar_pct) / 100u64).to_u16()
+        v.row_keyed("body", tui.Box {
+            width: .Fill
+            height: .Fill
+            gap: 1
+            padding: tui.Insets { top: 0, bottom: 0, left: 1, right: 1 }
+            background: p.bg
+        }) { mut v =>
+            // Left Pane: Fault Switcher + Backend Fleet + Breaker Transitions.
+            v.col_keyed("left_pane", tui.Box {
+                width: .Fixed { cells: left_cells }
+                height: .Fill
+                gap: 0
+                background: p.bg
+            }) { mut v =>
+                // Scenario Switcher Panel.
+                v.col_keyed("sc_box", tui.Box {
+                    width: .Fill
+                    height: .Fixed { cells: 7 }
+                    background: p.surface
+                    border: .Rounded
+                    border_color: p.accent
+                    padding: tui.Insets { left: 1, right: 1 }
+                }) { mut v =>
+                    panel_hdr(mut v, "Chaos Fault Profiles [s]", p.accent, p.surface)
+                    let scenarios: [chaos_gateway.model.ScenarioId; 4] = [
+                        .HealthySteady
+                        .LatencyStorm
+                        .CascadingOutage
+                        .ThunderingHerd
+                    ]
+                    for sc in scenarios {
+                        let active = sc == s.scenario
+                        let bg = if active { p.selected } else { p.surface }
+                        v.rich(tui.TextOptions { width: .Fill, background: bg }) { mut v =>
+                            v.span(if active { "▶ " } else { "  " }, tui.Style { foreground: p.accent, background: bg, bold: true })
+                            v.span(sc.label(), tui.Style { foreground: if active { p.text } else { p.muted }, background: bg, bold: active })
+                        }
+                    }
+                }
+
+                // Backend Fleet & Circuit Breakers Panel.
+                v.col_keyed("bk_box", tui.Box {
+                    width: .Fill
+                    height: .Fixed { cells: 11 }
+                    background: p.surface
+                    border: .Rounded
+                    border_color: p.border
+                    padding: tui.Insets { left: 1, right: 1 }
+                }) { mut v =>
+                    panel_hdr(mut v, "Backend Fleet & Circuit Breakers", p.cyan, p.surface)
+                    for i in 0u64..snap.backends.len() {
+                        let bk = snap.backends[i].clone()
+                        let (bc, bbg) = breaker_fg(p, bk.breaker.state)
+                        let is_sel = i == s.selected_backend
+                        let rbg = if is_sel { p.selected } else { p.surface }
+                        let b_ok = chaos_gateway.gateway.fmt_pct_tenths(bk.ok_reqs, bk.total_reqs)
+                        v.rich(tui.TextOptions { width: .Fill, background: rbg }) { mut v =>
+                            v.span(pad_right(bk.name, 15u64), tui.Style { foreground: p.text, background: rbg, bold: true })
+                            v.span(" ${bk.breaker.state.label()} ", tui.Style { foreground: bc, background: bbg, bold: true })
+                            v.span(" w${bk.weight}%", tui.Style { foreground: p.muted, background: rbg })
+                        }
+                        v.rich(tui.TextOptions { width: .Fill, background: rbg }) { mut v =>
+                            v.span("  ok:$b_ok p95:${bk.p95_latency_ms}ms tr:${bk.breaker.trips} ", tui.Style { foreground: p.muted, background: rbg })
+                            v.span(bk.fault_note, tui.Style { foreground: bc, background: rbg })
+                        }
+                    }
+                }
+
+                // Circuit Breaker Transition Log.
+                v.col_keyed("ev_box", tui.Box {
+                    width: .Fill
+                    height: .Fill
+                    background: p.surface
+                    border: .Rounded
+                    border_color: p.border
+                    padding: tui.Insets { left: 1, right: 1 }
+                }) { mut v =>
+                    panel_hdr(mut v, "Breaker Transitions (${snap.events.len()})", p.amber, p.surface)
+                    if snap.events.len() == 0u64 {
+                        v.text("All 4 circuits steady in CLOSED state.", tui.TextOptions { width: .Fill, foreground: p.emerald, background: p.surface })
+                    } else {
+                        let lim = if snap.events.len() > 11u64 { 11u64 } else { snap.events.len() }
+                        for i in 0u64..lim {
+                            let ev = snap.events[i].clone()
+                            let (tc, _) = breaker_fg(p, ev.to)
+                            v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                                v.span("t=${ev.tick}s ", tui.Style { foreground: p.muted, background: p.surface })
+                                v.span(pad_right(ev.backend, 15u64), tui.Style { foreground: p.text, background: p.surface })
+                                v.span("${ev.from.label()}→${ev.to.label()}", tui.Style { foreground: tc, background: p.surface, bold: true })
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Right Pane: Sparklines + Histogram + OTel Trace Waterfall (or Chaos/Prom tab).
+            v.col_keyed("right_pane", tui.Box {
+                width: .Fill
+                height: .Fill
+                gap: 0
+                background: p.bg
+            }) { mut v =>
+                if s.active_tab is .Chaos {
+                    v.col_keyed("prom_box", tui.Box {
+                        width: .Fill
+                        height: .Fill
+                        background: p.surface
+                        border: .Rounded
+                        border_color: p.accent
+                        padding: tui.Insets { left: 1, right: 1 }
+                    }) { mut v =>
+                        panel_hdr(mut v, "Prometheus Metrics & Capability Sandbox", p.accent, p.surface)
+                        let lines = snap.prometheus_text.lines()
+                        let lim = if lines.len() > 28u64 { 28u64 } else { lines.len() }
+                        for i in 0u64..lim {
+                            let ln = lines[i].clone()
+                            v.text(ln, tui.TextOptions { width: .Fill, foreground: if ln.starts_with("#") { p.muted } else { p.text }, background: p.surface })
+                        }
+                    }
+                } else {
+                    // 1. Live Sparklines + Histogram Panel.
+                    v.col_keyed("charts_box", tui.Box {
+                        width: .Fill
+                        height: .Fixed { cells: 14 }
+                        background: p.surface
+                        border: .Rounded
+                        border_color: p.border
+                        padding: tui.Insets { left: 1, right: 1 }
+                    }) { mut v =>
+                        panel_hdr(mut v, "Live Telemetry Sparklines & Latency Histogram (pkg/metrics)", p.accent, p.surface)
+                        let rps_sp = build_rps_sparkline(snap.timeline)
+                        let lat_sp = build_lat_sparkline(snap.timeline)
+                        v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                            v.span("OK RPS   ", tui.Style { foreground: p.muted, background: p.surface, bold: true })
+                            v.span(rps_sp, tui.Style { foreground: p.accent, background: p.surface })
+                            v.span("  pk ${snap.peak_rps}/s", tui.Style { foreground: p.text, background: p.surface })
+                        }
+                        v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                            v.span("p95 LAT  ", tui.Style { foreground: p.muted, background: p.surface, bold: true })
+                            v.span(lat_sp, tui.Style { foreground: if snap.p99_ms > 200u64 { p.rose } else { p.cyan }, background: p.surface })
+                            v.span("  p99 ${snap.p99_ms}ms", tui.Style { foreground: p.text, background: p.surface })
+                        }
+                        v.text("", tui.TextOptions { width: .Fill, background: p.surface })
+
+                        // Compact horizontal bar histogram for key buckets.
+                        let max_b: u64 = 1u64
+                        for hb in snap.histogram {
+                            if hb.count > max_b {
+                                max_b = hb.count
+                            }
+                        }
+                        let show_b: [u64; 8] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64]
+                        for bi in show_b {
+                            if bi < snap.histogram.len() {
+                                let hb = snap.histogram[bi].clone()
+                                let bar_len = (hb.count * 38u64) / max_b
+                                let bar_col = if bi <= 2u64 {
+                                    p.emerald
+                                } else if bi <= 4u64 {
+                                    p.cyan
+                                } else if bi <= 6u64 {
+                                    p.amber
+                                } else {
+                                    p.rose
+                                }
+                                v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                                    v.span(pad_right(hb.label, 7u64), tui.Style { foreground: p.muted, background: p.surface })
+                                    v.span("│", tui.Style { foreground: p.border, background: p.surface })
+                                    v.span(repeat_block(if bar_len == 0u64 && hb.count > 0u64 { 1u64 } else { bar_len }, "█"), tui.Style { foreground: bar_col, background: p.surface })
+                                    v.span(" ${hb.count}", tui.Style { foreground: p.text, background: p.surface })
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. OTel Trace Span Waterfall Panel.
+                    v.col_keyed("trace_box", tui.Box {
+                        width: .Fill
+                        height: .Fill
+                        background: p.surface
+                        border: .Rounded
+                        border_color: p.border
+                        padding: tui.Insets { left: 1, right: 1 }
+                    }) { mut v =>
+                        panel_hdr(mut v, "OTel Trace Span Waterfall (${snap.spans.len()} traces · ${snap.otlp_json_bytes} B OTLP)", p.violet, p.surface)
+                        let max_dur: u64 = 40u64
+                        for sp in snap.spans {
+                            if sp.duration_ms > max_dur {
+                                max_dur = sp.duration_ms
+                            }
+                        }
+                        let lim = if snap.spans.len() > 13u64 { 13u64 } else { snap.spans.len() }
+                        for i in 0u64..lim {
+                            let sp = snap.spans[i].clone()
+                            let is_sel = i == s.selected_span
+                            let rbg = if is_sel { p.selected } else { p.surface }
+                            let st_col = if sp.status_code >= 500u16 {
+                                p.rose
+                            } else if sp.status_code == 429u16 {
+                                p.amber
+                            } else if sp.cache_hit {
+                                p.emerald
+                            } else {
+                                p.accent
+                            }
+                            let bar_n = (sp.duration_ms * 16u64) / max_dur
+                            let eff_bar = if bar_n == 0u64 { 1u64 } else { bar_n }
+                            v.rich(tui.TextOptions { width: .Fill, background: rbg }) { mut v =>
+                                v.span("${sp.status_code} ", tui.Style { foreground: st_col, background: rbg, bold: true })
+                                v.span(pad_right(sp.route, 25u64), tui.Style { foreground: p.text, background: rbg })
+                                v.span(pad_right(sp.backend, 17u64), tui.Style { foreground: p.muted, background: rbg })
+                                v.span(repeat_block(eff_bar, "■"), tui.Style { foreground: st_col, background: rbg, bold: true })
+                                v.span(" ${sp.duration_ms}ms", tui.Style { foreground: p.text, background: rbg })
+                            }
+                        }
+                        if s.selected_span < snap.spans.len() {
+                            let sel = snap.spans[s.selected_span].clone()
+                            v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+                                v.span(" traceparent: ", tui.Style { foreground: p.muted, background: p.raised, bold: true })
+                                v.span(sel.traceparent, tui.Style { foreground: p.cyan, background: p.raised })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Footer Key Hints Bar.
+        v.row_keyed("hints_row", tui.Box {
+            width: .Fill
+            height: .Fixed { cells: 1 }
+            background: p.raised
+            padding: tui.Insets { left: 1, right: 1 }
+        }) { mut v =>
+            let hints: [tui.kit.KeyHint; 8] = [
+                tui.kit.KeyHint { key: "1-4", label: "tabs" }
+                tui.kit.KeyHint { key: "s", label: "scenario" }
+                tui.kit.KeyHint { key: "r", label: "reseed" }
+                tui.kit.KeyHint { key: "j/k", label: "select" }
+                tui.kit.KeyHint { key: "</>", label: "split" }
+                tui.kit.KeyHint { key: "t/T/p", label: "theme" }
+                tui.kit.KeyHint { key: "c", label: "caps" }
+                tui.kit.KeyHint { key: "q", label: "quit" }
+            ]
+            v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+                for h in hints {
+                    v.span(h.key, tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                    v.span(" ${h.label}  ", tui.Style { foreground: p.muted, background: p.raised })
+                }
+            }
+        }
+    }
+
+    draw_modals(s, p, mut v)
+}
+
+/// Translates terminal input events into application `Msg`.
+pub fn handle_event(s: chaos_gateway.model.AppState, ev: terminal.Event) -> Option<chaos_gateway.model.Msg> {
+    let terminal.Event.Key { code, kind, .. } = ev else { return .None }
+    if kind == terminal.KEY_RELEASE { return .None }
+
+    if !(s.modal is .None) {
+        if code == terminal.KEY_ESCAPE || code == 'q' { return .Some(.CloseModal) }
+        if s.modal is .ThemePicker {
+            if code == 't' { return .Some(.CycleAccent) }
+            if code == 'T' { return .Some(.ToggleThemeMode) }
+            if code == 'p' { return .Some(.CloseModal) }
+        }
+        return .None
+    }
+
+    if code == 'q' { return .Some(.Quit) }
+    if code == '1' { return .Some(.SelectTab { tab: .Cockpit }) }
+    if code == '2' { return .Some(.SelectTab { tab: .Backends }) }
+    if code == '3' { return .Some(.SelectTab { tab: .Traces }) }
+    if code == '4' { return .Some(.SelectTab { tab: .Chaos }) }
+    if code == 's' || code == 'f' { return .Some(.CycleScenario) }
+    if code == 'r' { return .Some(.Reseed) }
+    if code == 'w' { return .Some(.AdvanceTicks) }
+    if code == 'j' || code == terminal.KEY_DOWN { return .Some(.MoveDown) }
+    if code == 'k' || code == terminal.KEY_UP { return .Some(.MoveUp) }
+    if code == '<' { return .Some(.NudgeSidebar { delta: -4i64 }) }
+    if code == '>' { return .Some(.NudgeSidebar { delta: 4i64 }) }
+    if code == 't' { return .Some(.CycleAccent) }
+    if code == 'T' { return .Some(.ToggleThemeMode) }
+    if code == 'p' { return .Some(.OpenThemeModal) }
+    if code == 'c' { return .Some(.OpenCapsModal) }
+    if code == '?' { return .Some(.OpenHelpModal) }
+    if code == terminal.KEY_TAB { return .Some(.NextTab) }
+    .None
+}
+
+/// Renders 24-bit truecolor ANSI TUI frames into `out_dir` for Pillow PNG capture.
+pub fn render_tui_snapshots(out_dir: str, seed: u64) -> u8 needs { std.sys.Fs } fails { std.sys.IoError } {
+    // 1. Dark + Electric Indigo: Thundering Herd + Recovery.
+    let s1 = chaos_gateway.state.initial_state(.ThunderingHerd, seed, 48u64)
+    let app1 = tui.TestApp.new<chaos_gateway.model.Msg>(128, 36)
+    let _ = app1.draw { mut v => draw(s1, mut v) }
+    std.sys.write_text(std.path.join(out_dir, "tui-cockpit.ansi"), app1.ansi_str())?
+
+    // 2. Dark + Blood Crimson: Cascading 5xx Outage mid-storm (OPEN + HALF-OPEN + CLOSED).
+    let s2 = chaos_gateway.state.initial_state(.CascadingOutage, seed, 21u64)
+    chaos_gateway.state.reduce(mut s2, .SetAccent { accent: .Crimson })
+    chaos_gateway.state.reduce(mut s2, .DismissToast)
+    let app2 = tui.TestApp.new<chaos_gateway.model.Msg>(128, 36)
+    let _ = app2.draw { mut v => draw(s2, mut v) }
+    std.sys.write_text(std.path.join(out_dir, "tui-storm.ansi"), app2.ansi_str())?
+
+    0u8
+}
+
+/// Runs the interactive 24-bit truecolor TUI cockpit.
+pub fn run_tui(scenario: chaos_gateway.model.ScenarioId, seed: u64, ticks: u64) -> u8 needs {
+    std.sys.Host,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    terminal.TermWakeSys,
+} {
+    let config = tui.RunConfig { title: "chaos-gateway", mouse: true }
+    let rt = tui.Runtime.new<chaos_gateway.model.Msg>(128, 36, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+    let wake = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let ch = std.sync.Channel.new<chaos_gateway.model.Msg>(32)
+    defer std.sync.Channel.release(move ch)
+
+    let state = chaos_gateway.state.initial_state(scenario, seed, ticks)
+    let code = tui.run(
+        mut rt,
+        mut state,
+        config,
+        wake,
+        ch,
+        { mut s, mut v => draw(s, mut v) },
+        { mut s, move msg =>
+            chaos_gateway.state.reduce(mut s, move msg)
+            if s.should_quit { tui.Action.Quit } else { tui.Action.Redraw }
+        },
+        { mut s, ev, _ =>
+            if handle_event(s, ev) is .Some(msg) {
+                chaos_gateway.state.reduce(mut s, move msg)
+                if s.should_quit { tui.Action.Quit } else { tui.Action.Redraw }
+            } else {
+                tui.Action.None
+            }
+        },
+    )
+    if code == 0i32 { 0u8 } else { 1u8 }
+}

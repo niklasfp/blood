@@ -1,0 +1,571 @@
+namespace chaos_gateway.verify_suite
+
+/// Finite abstract state of the Circuit Breaker state machine (`failure_threshold = 3`, `recovery_threshold = 2`).
+@derive(Copy, Eq, Hash, Show)
+pub struct CbState {
+    pub phase: chaos_gateway.model.BreakerState
+    pub fails: u8
+    pub succs: u8
+    pub upstream_faulty: bool
+    pub allows_traffic: bool
+}
+
+/// Abstract transitions exercised over every reachable circuit-breaker state.
+@derive(Copy, Eq, Hash, Show)
+pub enum CbAct {
+    InjectFault
+    HealUpstream
+    ReqSuccess
+    ReqFailure
+    CooldownElapse
+    ProbeTraffic
+}
+
+/// Formal specification of the API Gateway circuit breaker.
+/// When `plant_open_leak_bug` is true, permits traffic while `Open` (caught by `verify.breaks`).
+@derive(Copy)
+pub struct CbModel {
+    pub plant_open_leak_bug: bool = false
+}
+
+impl verify.Named<CbAct> for CbModel {
+    fn action_name(_m: CbModel, a: CbAct) -> str {
+        match a {
+            .InjectFault => "inject_fault"
+            .HealUpstream => "heal_upstream"
+            .ReqSuccess => "req_success"
+            .ReqFailure => "req_failure"
+            .CooldownElapse => "cooldown_elapse"
+            .ProbeTraffic => "probe_traffic"
+        }
+    }
+}
+
+impl verify.Model<CbState, CbAct> for CbModel {
+    fn init(_m: CbModel, mut out: Vec<CbState>) {
+        out.push(CbState {
+            phase: .Closed
+            fails: 0u8
+            succs: 0u8
+            upstream_faulty: false
+            allows_traffic: true
+        })
+    }
+
+    fn actions(_m: CbModel, s: CbState, mut out: Vec<CbAct>) {
+        if !s.upstream_faulty && (s.phase is .Closed) {
+            out.push(.InjectFault)
+        }
+        if s.upstream_faulty {
+            out.push(.HealUpstream)
+        }
+        match s.phase {
+            .Closed => {
+                out.push(.ReqSuccess)
+                if s.upstream_faulty {
+                    out.push(.ReqFailure)
+                }
+            }
+            .Open => {
+                out.push(.ProbeTraffic)
+                out.push(.CooldownElapse)
+            }
+            .HalfOpen => {
+                out.push(.ReqSuccess)
+                if s.upstream_faulty {
+                    out.push(.ReqFailure)
+                }
+            }
+        }
+    }
+
+    fn step(m: CbModel, s: CbState, a: CbAct) -> Option<CbState> {
+        match a {
+            .InjectFault => {
+                if !s.upstream_faulty && (s.phase is .Closed) {
+                    return .Some(CbState { upstream_faulty: true, ..s })
+                }
+                return .None
+            }
+            .HealUpstream => {
+                if s.upstream_faulty {
+                    return .Some(CbState { upstream_faulty: false, ..s })
+                }
+                return .None
+            }
+            _ => {}
+        }
+        match s.phase {
+            .Closed => match a {
+                .ReqSuccess => .Some(CbState {
+                    phase: .Closed
+                    fails: 0u8
+                    succs: 0u8
+                    upstream_faulty: s.upstream_faulty
+                    allows_traffic: true
+                })
+                .ReqFailure => {
+                    if !s.upstream_faulty { return .None }
+                    let nf = s.fails + 1u8
+                    if nf >= 3u8 {
+                        .Some(CbState {
+                            phase: .Open
+                            fails: 0u8
+                            succs: 0u8
+                            upstream_faulty: s.upstream_faulty
+                            allows_traffic: m.plant_open_leak_bug
+                        })
+                    } else {
+                        .Some(CbState {
+                            phase: .Closed
+                            fails: nf
+                            succs: 0u8
+                            upstream_faulty: s.upstream_faulty
+                            allows_traffic: true
+                        })
+                    }
+                }
+                _ => .None
+            }
+            .Open => match a {
+                .ProbeTraffic => .Some(s)
+                .CooldownElapse => .Some(CbState {
+                    phase: .HalfOpen
+                    fails: 0u8
+                    succs: 0u8
+                    upstream_faulty: s.upstream_faulty
+                    allows_traffic: true
+                })
+                _ => .None
+            }
+            .HalfOpen => match a {
+                .ReqSuccess => {
+                    let ns = s.succs + 1u8
+                    if ns >= 2u8 {
+                        .Some(CbState {
+                            phase: .Closed
+                            fails: 0u8
+                            succs: 0u8
+                            upstream_faulty: s.upstream_faulty
+                            allows_traffic: true
+                        })
+                    } else {
+                        .Some(CbState {
+                            phase: .HalfOpen
+                            fails: 0u8
+                            succs: ns
+                            upstream_faulty: s.upstream_faulty
+                            allows_traffic: true
+                        })
+                    }
+                }
+                .ReqFailure => {
+                    if !s.upstream_faulty { return .None }
+                    .Some(CbState {
+                        phase: .Open
+                        fails: 0u8
+                        succs: 0u8
+                        upstream_faulty: s.upstream_faulty
+                        allows_traffic: m.plant_open_leak_bug
+                    })
+                }
+                _ => .None
+            }
+        }
+    }
+
+    fn check(_m: CbModel, s: CbState, mut broken: Vec<verify.FailureId>) {
+        // Safety 1: An Open circuit must NEVER admit upstream requests.
+        if s.phase is .Open && s.allows_traffic {
+            broken.push(verify.FailureId.invariant("breaker", .Custom("open_allows_traffic")))
+        }
+        // Safety 2: Closed circuit always has consecutive_failures < failure_threshold (3).
+        if s.phase is .Closed && s.fails >= 3u8 {
+            broken.push(verify.FailureId.invariant("breaker", .Custom("closed_exceeds_threshold")))
+        }
+        // Safety 3: HalfOpen circuit always has consecutive_successes < recovery_threshold (2).
+        if s.phase is .HalfOpen && s.succs >= 2u8 {
+            broken.push(verify.FailureId.invariant("breaker", .Custom("half_open_exceeds_recovery")))
+        }
+        // Safety 4: Closed and HalfOpen always allow requests.
+        if !(s.phase is .Open) && !s.allows_traffic {
+            broken.push(verify.FailureId.invariant("breaker", .Custom("closed_or_half_blocks")))
+        }
+    }
+}
+
+/// Temporal predicates for Tarjan SCC liveness proof (`Open ~> Closed`).
+@derive(Copy, Eq, Hash, Show)
+pub enum CbPred {
+    IsOpen
+    IsClosed
+}
+
+/// Weak fairness laws: upstream eventually heals, cooldown elapses, and healthy probes succeed.
+@derive(Copy, Eq, Hash, Show)
+pub enum CbLaw {
+    Heal
+    Cooldown
+    ProbeRecovery
+}
+
+impl verify.Temporal<CbState, CbAct, CbPred, CbLaw> for CbModel {
+    fn holds(_m: CbModel, p: CbPred, s: CbState) -> bool {
+        match p {
+            .IsOpen => s.phase is .Open
+            .IsClosed => s.phase is .Closed
+        }
+    }
+
+    fn law(_m: CbModel, a: CbAct) -> Option<CbLaw> {
+        match a {
+            .HealUpstream => .Some(.Heal)
+            .CooldownElapse => .Some(.Cooldown)
+            .ReqSuccess => .Some(.ProbeRecovery)
+            .InjectFault | .ReqFailure | .ProbeTraffic => .None
+        }
+    }
+
+    fn law_bit(_m: CbModel, law: CbLaw) -> u8 {
+        match law {
+            .Heal => 0u8
+            .Cooldown => 1u8
+            .ProbeRecovery => 2u8
+        }
+    }
+
+    fn properties(_m: CbModel, mut props: Vec<verify.Property<CbPred>>, mut fair: Vec<verify.Fairness<CbLaw>>) {
+        // Every Open circuit eventually recovers back to Closed under Weak Fairness.
+        props.push(.LeadsTo { trigger: .IsOpen, response: .IsClosed })
+        fair.push(.Weak { law: .Heal })
+        fair.push(.Weak { law: .Cooldown })
+        fair.push(.Weak { law: .ProbeRecovery })
+    }
+}
+
+/// Real SUT binding `chaos_gateway.gateway.CircuitBreaker` to `CbModel`.
+pub struct RealBreakerSut {
+    pub cb: chaos_gateway.model.CircuitBreaker
+    pub now_ms: u64
+    pub upstream_faulty: bool
+}
+
+impl verify.Sut<CbState, CbAct> for RealBreakerSut {
+    fn reset(mut sut: RealBreakerSut) {
+        sut.cb = chaos_gateway.gateway.breaker_new(3u32, 2u32, 4_000u64)
+        sut.now_ms = 1_000u64
+        sut.upstream_faulty = false
+    }
+
+    fn apply(mut sut: RealBreakerSut, a: CbAct) fails { verify.Refused } {
+        match a {
+            .InjectFault => {
+                if !sut.upstream_faulty && (sut.cb.state is .Closed) {
+                    sut.upstream_faulty = true
+                    return
+                }
+                fail verify.Refused {}
+            }
+            .HealUpstream => {
+                if sut.upstream_faulty {
+                    sut.upstream_faulty = false
+                    return
+                }
+                fail verify.Refused {}
+            }
+            _ => {}
+        }
+        match sut.cb.state {
+            .Closed => match a {
+                .ReqSuccess => {
+                    let _ = chaos_gateway.gateway.breaker_on_success(mut sut.cb)
+                }
+                .ReqFailure => {
+                    if !sut.upstream_faulty { fail verify.Refused {} }
+                    sut.now_ms += 100u64
+                    let _ = chaos_gateway.gateway.breaker_on_failure(mut sut.cb, sut.now_ms)
+                }
+                _ => fail verify.Refused {}
+            }
+            .Open => match a {
+                .ProbeTraffic => {
+                    chaos_gateway.gateway.breaker_note_rejected(mut sut.cb)
+                }
+                .CooldownElapse => {
+                    sut.now_ms = sut.cb.opened_at_ms + sut.cb.cooldown_ms
+                    let transitioned = chaos_gateway.gateway.breaker_on_tick(mut sut.cb, sut.now_ms)
+                    if !transitioned { fail verify.Refused {} }
+                }
+                _ => fail verify.Refused {}
+            }
+            .HalfOpen => match a {
+                .ReqSuccess => {
+                    let _ = chaos_gateway.gateway.breaker_on_success(mut sut.cb)
+                }
+                .ReqFailure => {
+                    if !sut.upstream_faulty { fail verify.Refused {} }
+                    sut.now_ms += 100u64
+                    let _ = chaos_gateway.gateway.breaker_on_failure(mut sut.cb, sut.now_ms)
+                }
+                _ => fail verify.Refused {}
+            }
+        }
+    }
+
+    fn observe(sut: RealBreakerSut) -> CbState {
+        CbState {
+            phase: sut.cb.state
+            fails: sut.cb.consecutive_failures.to_u8()
+            succs: sut.cb.consecutive_successes.to_u8()
+            upstream_faulty: sut.upstream_faulty
+            allows_traffic: chaos_gateway.gateway.breaker_allows(sut.cb)
+        }
+    }
+}
+
+test "formal verification: BFS explore, Tarjan Open ~> Closed liveness, and real breaker conformance" {
+    let sp = verify.spec<CbModel, CbState, CbAct>(CbModel {})
+
+    // 1. Exhaustive BFS state-space exploration & deadlock check.
+    let space = sp.explore(verify.ExploreOptions { name: "circuit_breaker_fsm", deadlock: true })
+    assert space.states_len() == 12u64
+
+    // 2. Tarjan SCC liveness proof: Open ~> Closed under Weak Fairness.
+    sp.liveness(space, verify.LivenessOptions { name: "circuit_breaker_open_to_closed_liveness" })
+
+    // 3. Conformance replay of EVERY reachable edge against real `gateway.CircuitBreaker`.
+    let sut = RealBreakerSut {
+        cb: chaos_gateway.gateway.breaker_new(3u32, 2u32, 4_000u64)
+        now_ms: 1_000u64
+        upstream_faulty: false
+    }
+    sp.conform(space, mut sut, verify.ConformOptions { name: "circuit_breaker_real_conform" })
+}
+
+test "mutation gate: verify.breaks catches Open circuit traffic leak bug" {
+    let mutant = verify.spec<CbModel, CbState, CbAct>(CbModel { plant_open_leak_bug: true })
+    let explored = mutant.try_explore(verify.ExploreOptions { name: "circuit_breaker_mutant", deadlock: true })
+    verify.assert_all_break([
+        verify.breaks(
+            "open_circuit_must_not_admit_traffic",
+            explored.verdict,
+            verify.BreakOptions {
+                op: .Some("breaker")
+                kind: .Some(.Custom("open_allows_traffic"))
+            },
+        )
+    ])
+}
+
+test "property: ratelimit token bucket obeys strict burst and retry_after invariants" {
+    verify.property(verify.TrialOptions { seed: 101u64, trials: 120u64, name: "ratelimit_burst" }) { mut t =>
+        let rps = t.uint_span(1u64, 200u64)
+        let burst = t.uint_span(1u64, 24u64)
+        let lim = chaos_gateway.gateway.rate_limiter(rps, burst)
+
+        let ok = true
+        // All `burst` immediate calls at t=0 must be Allowed.
+        for _ in 0u64..burst {
+            if !lim.check(0u64).is_allowed() {
+                ok = false
+            }
+        }
+        // The (burst + 1)-th immediate call at t=0 must be Denied with positive retry_after_ns.
+        let denied = lim.check(0u64)
+        match denied {
+            .Denied { retry_after_ns } => {
+                if retry_after_ns == 0u64 {
+                    ok = false
+                }
+                // Waiting exactly `retry_after_ns` must allow the next request.
+                if !lim.check(retry_after_ns).is_allowed() {
+                    ok = false
+                }
+            }
+            .Allowed | .ExceedsBurst => {
+                ok = false
+            }
+        }
+        ok
+    }
+}
+
+test "property: TinyLFU response cache never exceeds bounded max_entries capacity" {
+    verify.property(verify.TrialOptions { seed: 202u64, trials: 100u64, name: "cache_bounded_capacity" }) { mut t =>
+        let cap = t.uint_span(1u64, 28u64)
+        let c_res = try chaos_gateway.gateway.response_cache(cap, 5_000u64)
+        let .Ok(c) = c_res else { return false }
+
+        let ok = true
+        let now_ns: u64 = 0u64
+        for step in 0u64..80u64 {
+            now_ns += t.uint_span(0u64, 400u64) * 1_000_000u64
+            let k_idx = t.uint_span(0u64, cap * 3u64 + 2u64)
+            let key = "route_$k_idx"
+            if t.bool() {
+                let _ = c.put_at(move key, 200u16, now_ns)
+            } else {
+                let _ = c.get_at(key, now_ns)
+            }
+            if c.len() > cap {
+                ok = false
+            }
+        }
+        ok
+    }
+}
+
+test "property: deterministic multi-seed chaos simulation is bit-for-bit reproducible" {
+    verify.property(verify.TrialOptions { seed: 303u64, trials: 24u64, name: "deterministic_chaos_sim" }) { mut t =>
+        let sc_idx = t.pick(4u64)
+        let sc: chaos_gateway.model.ScenarioId = match sc_idx {
+            0u64 => .HealthySteady
+            1u64 => .LatencyStorm
+            2u64 => .CascadingOutage
+            _ => .ThunderingHerd
+        }
+        let sim_seed = t.uint_span(1u64, 100_000u64)
+        let ticks = t.uint_span(12u64, 32u64)
+
+        let a = chaos_gateway.sim.run_simulation(sc, sim_seed, ticks)
+        let b = chaos_gateway.sim.run_simulation(sc, sim_seed, ticks)
+
+        a.total_requests == b.total_requests
+            && a.ok_2xx == b.ok_2xx
+            && a.err_5xx == b.err_5xx
+            && a.rate_limited_429 == b.rate_limited_429
+            && a.breaker_open_503 == b.breaker_open_503
+            && a.cache_hits == b.cache_hits
+            && a.p50_ms == b.p50_ms
+            && a.p95_ms == b.p95_ms
+            && a.p99_ms == b.p99_ms
+            && a.timeline == b.timeline
+            && a.histogram == b.histogram
+            && a.events == b.events
+            && a.spans == b.spans
+            && a.otlp_json_bytes == b.otlp_json_bytes
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_breaker_and_router_loop() -> u64 {
+    let cb = chaos_gateway.gateway.breaker_new(4u32, 2u32, 4_000u64)
+    let routes: [chaos_gateway.gateway.RouteWeight; 4] = [
+        chaos_gateway.gateway.RouteWeight { weight: 40u64, healthy: true }
+        chaos_gateway.gateway.RouteWeight { weight: 30u64, healthy: true }
+        chaos_gateway.gateway.RouteWeight { weight: 20u64, healthy: true }
+        chaos_gateway.gateway.RouteWeight { weight: 10u64, healthy: false }
+    ]
+    let transitions: u64 = 0u64
+    let now_ms: u64 = 1_000u64
+
+    for i in 0u64..250u64 {
+        // Trip Closed -> Open (4 failures).
+        for _ in 0u64..4u64 {
+            now_ms += 50u64
+            if chaos_gateway.gateway.breaker_on_failure(mut cb, now_ms) {
+                transitions += 1u64
+            }
+        }
+        // Cooldown -> HalfOpen.
+        now_ms += 4_000u64
+        if chaos_gateway.gateway.breaker_on_tick(mut cb, now_ms) {
+            transitions += 1u64
+        }
+        // Recover HalfOpen -> Closed (2 successes).
+        for _ in 0u64..2u64 {
+            if chaos_gateway.gateway.breaker_on_success(mut cb) {
+                transitions += 1u64
+            }
+        }
+        if chaos_gateway.gateway.select_backend_weighted(routes, i * 17u64) is .Some(idx) {
+            transitions += idx
+        }
+    }
+    transitions
+}
+
+test "zero-alloc budget: 1000+ circuit breaker transitions and weighted routing allocate 0 heap bytes" {
+    let total = zero_alloc_breaker_and_router_loop()
+    assert total >= 750u64
+}
+
+test "CLI parse_args parses gui, tui, sim, seed, ticks, screenshot, tui-dump, and help" {
+    let c1 = chaos_gateway.parse_args([])
+    assert c1.mode is .Gui && c1.seed == 42u64 && c1.ticks == 48u64
+
+    let c2 = chaos_gateway.parse_args(["--sim", "cascading-5xx", "--seed", "77", "--ticks", "24"])
+    assert c2.mode is .Sim && c2.scenario is .CascadingOutage && c2.seed == 77u64 && c2.ticks == 24u64
+
+    let c3 = chaos_gateway.parse_args(["--tui", "latency-storm"])
+    assert c3.mode is .Tui && c3.scenario is .LatencyStorm
+
+    let c4 = chaos_gateway.parse_args(["--screenshot", "/tmp/out"])
+    assert c4.mode is .Screenshot && c4.out_dir == "/tmp/out"
+
+    let c5 = chaos_gateway.parse_args(["--tui-dump", "/tmp/tui"])
+    assert c5.mode is .TuiDump && c5.out_dir == "/tmp/tui"
+
+    let c6 = chaos_gateway.parse_args(["--help"])
+    assert c6.mode is .Help
+}
+
+test "headless TUI renders all scenarios, Prometheus tab, Theme Studio, and Capability Audit" {
+    let s = chaos_gateway.state.initial_state(.CascadingOutage, 42u64, 36u64)
+    let app = tui.TestApp.new<chaos_gateway.model.Msg>(128, 36)
+
+    let _ = app.draw { mut v => chaos_gateway.tui.draw(s, mut v) }
+    assert app.contains("chaos-gateway")
+    assert app.contains("Cascading 5xx")
+    assert app.contains("us-east-edge")
+    assert app.contains("OTel Trace Span Waterfall")
+
+    chaos_gateway.state.reduce(mut s, .SelectTab { tab: .Chaos })
+    let _ = app.draw { mut v => chaos_gateway.tui.draw(s, mut v) }
+    assert app.contains("gateway_cache_hits")
+    assert app.contains("gateway_latency_ms")
+
+    chaos_gateway.state.reduce(mut s, .OpenThemeModal)
+    let _ = app.draw { mut v => chaos_gateway.tui.draw(s, mut v) }
+    assert app.contains("Theme & Accent Studio")
+
+    chaos_gateway.state.reduce(mut s, .OpenCapsModal)
+    let _ = app.draw { mut v => chaos_gateway.tui.draw(s, mut v) }
+    assert app.contains("Capability Sandbox")
+    assert app.contains("NONE (pure)")
+}
+
+priv fn pure_gui_on_test(
+    mut s: chaos_gateway.model.AppState,
+    move msg: chaos_gateway.model.Msg,
+    move cmds: ui.Cmds<chaos_gateway.model.Msg>,
+) -> ui.Cmds<chaos_gateway.model.Msg> {
+    chaos_gateway.state.reduce(mut s, move msg)
+    move cmds
+}
+
+test "headless GUI FakeShell renders Liquid-Glass cockpit, tabs, Light Cyan, and Theme Studio" {
+    let s = chaos_gateway.state.initial_state(.ThunderingHerd, 42u64, 48u64)
+    let w = ui.Scene.open<chaos_gateway.model.Msg>(2048, 1380.0, 860.0)
+    let sh = ui.FakeShell {}
+
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, chaos_gateway.gui.draw)
+
+    // Cycle scenario via 's' and switch tabs via '2', '3', '4', '1'.
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 's' }, mods: ui.Mods {} }, chaos_gateway.gui.draw, pure_gui_on_test)
+    assert s.scenario is .HealthySteady
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: '2' }, mods: ui.Mods {} }, chaos_gateway.gui.draw, pure_gui_on_test)
+    assert s.active_tab is .Backends
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, chaos_gateway.gui.draw)
+
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: '4' }, mods: ui.Mods {} }, chaos_gateway.gui.draw, pure_gui_on_test)
+    assert s.active_tab is .Chaos
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, chaos_gateway.gui.draw)
+
+    // Toggle Light mode + open Theme Studio.
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 'T' }, mods: ui.Mods {} }, chaos_gateway.gui.draw, pure_gui_on_test)
+    assert s.theme_mode is .Light
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 'p' }, mods: ui.Mods {} }, chaos_gateway.gui.draw, pure_gui_on_test)
+    assert s.modal is .ThemePicker
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, chaos_gateway.gui.draw)
+}

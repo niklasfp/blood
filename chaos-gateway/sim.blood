@@ -1,0 +1,959 @@
+namespace chaos_gateway.sim
+
+/// Pure deterministic XorShift64* PRNG so identical seeds yield identical chaos runs.
+@derive(Copy, Eq, Show)
+pub struct Rng {
+    pub state: u64
+}
+
+pub fn Rng.new(seed: u64) -> Rng {
+    let s = if seed == 0u64 { 0x9E3779B97F4A7C15u64 } else { seed }
+    Rng { state: s }
+}
+
+@overflow(wrap)
+pub fn Rng.next_u64(mut r: Rng) -> u64 {
+    let x = r.state
+    x = x ^ (x >> 12u64)
+    x = x ^ (x << 25u64)
+    x = x ^ (x >> 27u64)
+    r.state = x
+    x * 0x2545F4914F6CDD1Du64
+}
+
+pub fn Rng.range(mut r: Rng, lo: u64, hi_excl: u64) -> u64 {
+    if hi_excl <= lo {
+        return lo
+    }
+    lo + (r.next_u64() % (hi_excl - lo))
+}
+
+priv struct SimBackend {
+    name: str
+    zone: str
+    weight: u64
+    base_latency_ms: u64
+    breaker: chaos_gateway.model.CircuitBreaker
+    total_reqs: u64 = 0u64
+    ok_reqs: u64 = 0u64
+    err_reqs: u64 = 0u64
+    retries: u64 = 0u64
+    latency_sum_ms: u64 = 0u64
+    latencies: Vec<u64> = []
+    last_status: u16 = 200u16
+    fault_note: str = "nominal"
+}
+
+priv struct FaultProfile {
+    rps_target: u64
+    extra_latency_ms: u64
+    err_bps: u64
+    cache_flush: bool
+    note: str
+}
+
+priv fn backend_fault_profile(
+    scenario: chaos_gateway.model.ScenarioId,
+    tick: u64,
+    backend_idx: u64,
+) -> FaultProfile {
+    match scenario {
+        .HealthySteady => FaultProfile {
+            rps_target: 145u64
+            extra_latency_ms: 0u64
+            err_bps: 35u64
+            cache_flush: false
+            note: "nominal"
+        }
+        .LatencyStorm => {
+            if tick >= 10u64 && tick <= 34u64 {
+                if backend_idx == 1u64 {
+                    return FaultProfile {
+                        rps_target: 185u64
+                        extra_latency_ms: 520u64
+                        err_bps: 1_200u64
+                        cache_flush: false
+                        note: "GC pause +520ms"
+                    }
+                }
+                if backend_idx == 2u64 {
+                    return FaultProfile {
+                        rps_target: 185u64
+                        extra_latency_ms: 340u64
+                        err_bps: 800u64
+                        cache_flush: false
+                        note: "DB lock +340ms"
+                    }
+                }
+                return FaultProfile {
+                    rps_target: 185u64
+                    extra_latency_ms: 45u64
+                    err_bps: 180u64
+                    cache_flush: false
+                    note: "elevated tail"
+                }
+            }
+            FaultProfile {
+                rps_target: 150u64
+                extra_latency_ms: 10u64
+                err_bps: 60u64
+                cache_flush: false
+                note: if tick > 34u64 { "stabilized" } else { "warm-up" }
+            }
+        }
+        .CascadingOutage => {
+            if tick >= 8u64 && tick <= 24u64 && backend_idx == 0u64 {
+                return FaultProfile {
+                    rps_target: 195u64
+                    extra_latency_ms: 240u64
+                    err_bps: 8_400u64
+                    cache_flush: false
+                    note: "503 upstream crash"
+                }
+            }
+            if tick >= 13u64 && tick <= 25u64 && backend_idx == 1u64 {
+                return FaultProfile {
+                    rps_target: 195u64
+                    extra_latency_ms: 310u64
+                    err_bps: 7_400u64
+                    cache_flush: false
+                    note: "cascade overload"
+                }
+            }
+            if tick >= 16u64 && tick <= 23u64 && backend_idx == 2u64 {
+                return FaultProfile {
+                    rps_target: 195u64
+                    extra_latency_ms: 260u64
+                    err_bps: 6_200u64
+                    cache_flush: false
+                    note: "spillover 5xx"
+                }
+            }
+            if tick >= 18u64 && tick <= 22u64 && backend_idx == 3u64 {
+                return FaultProfile {
+                    rps_target: 195u64
+                    extra_latency_ms: 190u64
+                    err_bps: 5_400u64
+                    cache_flush: false
+                    note: "mesh saturation"
+                }
+            }
+            if tick >= 25u64 && tick <= 34u64 && (backend_idx == 0u64 || backend_idx == 1u64) {
+                return FaultProfile {
+                    rps_target: 165u64
+                    extra_latency_ms: 65u64
+                    err_bps: 250u64
+                    cache_flush: false
+                    note: "HalfOpen recovery"
+                }
+            }
+            FaultProfile {
+                rps_target: 150u64
+                extra_latency_ms: 10u64
+                err_bps: 50u64
+                cache_flush: false
+                note: if tick > 34u64 { "recovered" } else { "nominal" }
+            }
+        }
+        .ThunderingHerd => {
+            if tick == 12u64 {
+                return FaultProfile {
+                    rps_target: 310u64
+                    extra_latency_ms: 140u64
+                    err_bps: 900u64
+                    cache_flush: true
+                    note: "cache flush + 3x surge"
+                }
+            }
+            if tick > 12u64 && tick <= 28u64 {
+                return FaultProfile {
+                    rps_target: 285u64
+                    extra_latency_ms: if backend_idx <= 1u64 { 165u64 } else { 95u64 }
+                    err_bps: if backend_idx == 0u64 { 1_800u64 } else { 550u64 }
+                    cache_flush: false
+                    note: "stampede load"
+                }
+            }
+            FaultProfile {
+                rps_target: 155u64
+                extra_latency_ms: 8u64
+                err_bps: 45u64
+                cache_flush: false
+                note: if tick > 28u64 { "cache re-warmed" } else { "nominal" }
+            }
+        }
+    }
+}
+
+priv fn percentile_sorted(sorted: [u64], pct: u64) -> u64 {
+    let n = sorted.len()
+    if n == 0u64 {
+        return 0u64
+    }
+    let idx = ((n - 1u64) * pct) / 100u64
+    sorted[idx]
+}
+
+priv fn init_backends() -> Vec<SimBackend> {
+    [
+        SimBackend {
+            name: "us-east-edge"
+            zone: "iad-1a"
+            weight: 40u64
+            base_latency_ms: 5u64
+            breaker: chaos_gateway.gateway.breaker_new(4u32, 2u32, 4_000u64)
+        }
+        SimBackend {
+            name: "us-west-core"
+            zone: "sjc-2b"
+            weight: 30u64
+            base_latency_ms: 14u64
+            breaker: chaos_gateway.gateway.breaker_new(4u32, 2u32, 4_000u64)
+        }
+        SimBackend {
+            name: "eu-central-api"
+            zone: "fra-1c"
+            weight: 20u64
+            base_latency_ms: 22u64
+            breaker: chaos_gateway.gateway.breaker_new(5u32, 2u32, 4_000u64)
+        }
+        SimBackend {
+            name: "ap-south-mesh"
+            zone: "sin-3a"
+            weight: 10u64
+            base_latency_ms: 34u64
+            breaker: chaos_gateway.gateway.breaker_new(5u32, 2u32, 4_000u64)
+        }
+    ]
+}
+
+priv fn route_name(idx: u64) -> str {
+    match idx {
+        0u64 => "GET /v1/catalog/featured"
+        1u64 => "GET /v1/pricing/tiers"
+        2u64 => "GET /v1/users/me/profile"
+        3u64 => "GET /v1/orders/recent"
+        4u64 => "POST /v1/checkout/quote"
+        5u64 => "GET /v1/inventory/sku-42"
+        6u64 => "POST /v1/payments/auth"
+        _ => "GET /v1/search?q=glass"
+    }
+}
+
+priv fn bucket_label(idx: u64) -> str {
+    match idx {
+        0u64 => "<=2m"
+        1u64 => "<=5m"
+        2u64 => "<=10"
+        3u64 => "<=25"
+        4u64 => "<=50"
+        5u64 => "<=100"
+        6u64 => "<=250"
+        7u64 => "<=500"
+        8u64 => "<=1s"
+        _ => ">1s"
+    }
+}
+
+priv fn is_cacheable_route(route_idx: u64) -> bool {
+    route_idx != 4u64 && route_idx != 6u64
+}
+
+priv fn empty_snapshot(scenario: chaos_gateway.model.ScenarioId, seed: u64) -> chaos_gateway.model.SimSnapshot {
+    chaos_gateway.model.SimSnapshot {
+        scenario
+        seed
+        ticks_run: 0u64
+        total_requests: 0u64
+        ok_2xx: 0u64
+        err_5xx: 0u64
+        rate_limited_429: 0u64
+        breaker_open_503: 0u64
+        cache_hits: 0u64
+        cache_misses: 0u64
+        cache_entries: 0u64
+        cache_evictions: 0u64
+        retries_attempted: 0u64
+        p50_ms: 0u64
+        p95_ms: 0u64
+        p99_ms: 0u64
+        avg_ms: 0u64
+        peak_rps: 0u64
+        current_rps: 0u64
+    }
+}
+
+/// Runs a 100% deterministic multi-tick chaos simulation exercising `pkg/ratelimit`,
+/// `pkg/cache` (TinyLFU), `pkg/schedule` (jittered exponential backoff), `pkg/metrics`
+/// (counters + histograms + Prometheus export), `pkg/otel` (seeded spans + W3C traceparent
+/// + OTLP JSON), and `pkg/http` (`status_line` + `ClientHeaders`).
+pub fn run_simulation(
+    scenario: chaos_gateway.model.ScenarioId,
+    seed: u64,
+    ticks: u64,
+) -> chaos_gateway.model.SimSnapshot {
+    try {
+        run_simulation_checked(scenario, seed, ticks)?
+    } catch {
+        cache.Error.InvalidConfig => empty_snapshot(scenario, seed)
+        schedule.Error { .. } => empty_snapshot(scenario, seed)
+        metrics.Error.InvalidMetricName
+        | metrics.Error.InvalidLabelName
+        | metrics.Error.ReservedLabelName
+        | metrics.Error.DuplicateLabelName
+        | metrics.Error.LabelCountMismatch
+        | metrics.Error.DuplicateMetric
+        | metrics.Error.MetricNotFound
+        | metrics.Error.InvalidBuckets
+        | metrics.Error.NegativeCounterDelta
+        | metrics.Error.InvalidCounterDelta => empty_snapshot(scenario, seed)
+    }
+}
+
+priv fn run_simulation_checked(
+    scenario: chaos_gateway.model.ScenarioId,
+    seed: u64,
+    ticks: u64,
+) -> chaos_gateway.model.SimSnapshot fails { cache.Error, schedule.Error, metrics.Error } {
+    let eff_ticks = if ticks == 0u64 { 1u64 } else if ticks > 240u64 { 240u64 } else { ticks }
+    let rng = Rng.new(seed ^ (scenario.index() + 1u64).wrapping_mul(0x517CC1B727220A95u64))
+    let backends = init_backends()
+
+    // Real Blood packages: ratelimit, cache (TinyLFU), schedule, metrics, otel.
+    let limiter = chaos_gateway.gateway.rate_limiter(210u64, 42u64)
+    let resp_cache = chaos_gateway.gateway.response_cache(64u64, 15_000u64)?
+    let retry_sched = chaos_gateway.gateway.retry_schedule(12u64, 180u64, 2u64)?
+
+    let reg = metrics.Registry.new()
+    defer reg.close()
+    let c_total = reg.counter("gateway_requests", "Total gateway requests")?
+    defer c_total.close()
+    let c_ok = reg.counter("gateway_ok_2xx", "Total 2xx responses")?
+    defer c_ok.close()
+    let c_err = reg.counter("gateway_err_5xx", "Total 5xx upstream errors")?
+    defer c_err.close()
+    let c_limited = reg.counter("gateway_rate_limited_429", "Total 429 rate-limited drops")?
+    defer c_limited.close()
+    let c_breaker = reg.counter("gateway_breaker_open_503", "Total 503 circuit-breaker rejections")?
+    defer c_breaker.close()
+    let c_cache_hits = reg.counter("gateway_cache_hits", "Total TinyLFU cache hits")?
+    defer c_cache_hits.close()
+    let c_retries = reg.counter("gateway_retries", "Total jittered backoff retries")?
+    defer c_retries.close()
+
+    let hist_bounds: [f64; 9] = [2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0]
+    let lat_hist = reg.histogram("gateway_latency_ms", "Request latency distribution (ms)", hist_bounds)?
+    defer lat_hist.close()
+
+    let tracer = otel.Tracer.seeded(
+        otel.TracerConfig {
+            scope: otel.Scope.new("chaos-gateway", "0.1.0")
+        },
+        seed ^ 0xA5A5_5A5Au64,
+    )
+    let mem_exp = otel.MemoryExporter.new()
+
+    let timeline: Vec<chaos_gateway.model.TickPoint> = []
+    let all_latencies: Vec<u64> = []
+    let spans: Vec<chaos_gateway.model.SpanView> = []
+    let events: Vec<chaos_gateway.model.BreakerEvent> = []
+    let peak_rps: u64 = 0u64
+    let current_rps: u64 = 0u64
+    let total_latency_sum: u64 = 0u64
+
+    // Simulated wall-clock origin (deterministic epoch).
+    let base_epoch_ns: u64 = 1_735_000_000_000_000_000u64
+
+    for tick in 0u64..eff_ticks {
+        let tick_ms = tick * 1_000u64
+        let tick_ns = tick_ms * 1_000_000u64
+
+        // Advance circuit breakers on tick (`Open -> HalfOpen` once cooldown passes).
+        for bi in 0u64..backends.len() {
+            let prev_st = backends[bi].breaker.state
+            let prof = backend_fault_profile(scenario, tick, bi)
+            backends[bi].fault_note = prof.note
+            if chaos_gateway.gateway.breaker_on_tick(mut backends[bi].breaker, tick_ms) {
+                events.push(chaos_gateway.model.BreakerEvent {
+                    tick
+                    backend: backends[bi].name.clone()
+                    from: prev_st
+                    to: backends[bi].breaker.state
+                    reason: "cooldown elapsed -> HalfOpen probe"
+                })
+            }
+        }
+
+        let p0 = backend_fault_profile(scenario, tick, 0u64)
+        if p0.cache_flush {
+            resp_cache.clear()
+        }
+
+        // Compute deterministic request count for this 1-second tick.
+        let jitter_rps = rng.range(0u64, 24u64)
+        let req_count = p0.rps_target + jitter_rps - 12u64
+        // Scale per-tick simulated requests cleanly while preserving realistic RPS display.
+        let sim_batch = req_count / 5u64
+        let tick_ok: u64 = 0u64
+        let tick_err: u64 = 0u64
+        let tick_lim: u64 = 0u64
+        let tick_brk: u64 = 0u64
+        let tick_hits: u64 = 0u64
+        let tick_lats: Vec<u64> = []
+        let tick_captured_fault = false
+        let tick_captured_upstream = false
+
+        for r_idx in 0u64..sim_batch {
+            let sub_ns = tick_ns + (r_idx * 1_000_000_000u64) / (if sim_batch > 0u64 { sim_batch } else { 1u64 })
+            let abs_start_ns = base_epoch_ns + sub_ns
+            c_total.inc()
+
+            // Skewed Zipf-like route selection for realistic TinyLFU hit rates.
+            let route_draw = rng.range(0u64, 100u64)
+            let route_idx: u64 = if route_draw < 28u64 {
+                0u64
+            } else if route_draw < 50u64 {
+                1u64
+            } else if route_draw < 66u64 {
+                2u64
+            } else if route_draw < 78u64 {
+                3u64
+            } else if route_draw < 86u64 {
+                4u64
+            } else if route_draw < 92u64 {
+                5u64
+            } else if route_draw < 96u64 {
+                6u64
+            } else {
+                7u64
+            }
+            let route = route_name(route_idx)
+            let key_slot = rng.range(0u64, if route_idx < 2u64 { 6u64 } else { 14u64 })
+            let cache_key = "$route#$key_slot"
+
+            // Record detailed OTel spans: prioritize upstream, retries, and fault spans alongside cache hits.
+            let capture_span = (r_idx == 0u64) || (!tick_captured_fault && r_idx < 14u64) || (!tick_captured_upstream && !is_cacheable_route(route_idx))
+
+            // 1. Token-bucket rate-limit check (weight 5 represents the 5x RPS batch scaling).
+            let rl_dec = limiter.check_n(sub_ns, 5u64)
+            if !rl_dec.is_allowed() {
+                c_limited.inc()
+                tick_lim += 1u64
+                let dur_ms = 1u64 + rng.range(0u64, 3u64)
+                lat_hist.observe(dur_ms.to_f64())
+                tick_lats.push(dur_ms)
+                all_latencies.push(dur_ms)
+                total_latency_sum += dur_ms
+
+                if capture_span && !tick_captured_fault {
+                    tick_captured_fault = true
+                    let sp = tracer.start_root("gateway.ingress", abs_start_ns)
+                    sp.set_str("http.route", route)
+                    sp.set_int("http.status_code", 429i64)
+                    sp.set_bool("gateway.rate_limited", true)
+                    sp.set_status(.Error, "429 Too Many Requests")
+                    let tp = chaos_gateway.gateway.build_traceparent_header(sp.context)
+                    let tid = sp.context.trace_id.to_hex()
+                    let sid = sp.context.span_id.to_hex()
+                    if sp.finish(abs_start_ns + dur_ms * 1_000_000u64) is .Some(sd) {
+                        mem_exp.export([move sd])
+                    }
+                    spans.push(chaos_gateway.model.SpanView {
+                        trace_id: move tid
+                        span_id: move sid
+                        traceparent: move tp
+                        route
+                        backend: "ratelimit.bucket"
+                        tick
+                        status_code: 429u16
+                        status_line: http.status_line(429u16)
+                        duration_ms: dur_ms
+                        retries: 0u64
+                        cache_hit: false
+                        rate_limited: true
+                        breaker_rejected: false
+                        is_error: true
+                        subspans: [
+                            chaos_gateway.model.SubSpanView {
+                                name: "ratelimit.check_n"
+                                offset_ms: 0u64
+                                duration_ms: dur_ms
+                                is_error: true
+                                is_cache: false
+                                is_retry: false
+                            }
+                        ]
+                    })
+                }
+                continue
+            }
+
+            // 2. Bounded TinyLFU response cache lookup for cacheable GET routes.
+            if is_cacheable_route(route_idx) {
+                if resp_cache.get_at(cache_key, sub_ns) is .Some(cached_code) {
+                    c_cache_hits.inc()
+                    c_ok.inc()
+                    tick_hits += 1u64
+                    tick_ok += 1u64
+                    let dur_ms = 1u64 + rng.range(0u64, 8u64)
+                    lat_hist.observe(dur_ms.to_f64())
+                    tick_lats.push(dur_ms)
+                    all_latencies.push(dur_ms)
+                    total_latency_sum += dur_ms
+
+                    if r_idx == 0u64 && (tick % 3u64 == 0u64) {
+                        let sp = tracer.start_root("gateway.ingress", abs_start_ns)
+                        sp.set_str("http.route", route)
+                        sp.set_int("http.status_code", cached_code.to_i64())
+                        sp.set_bool("gateway.cache_hit", true)
+                        sp.set_status(.Ok, "")
+                        let tp = chaos_gateway.gateway.build_traceparent_header(sp.context)
+                        let tid = sp.context.trace_id.to_hex()
+                        let sid = sp.context.span_id.to_hex()
+                        if sp.finish(abs_start_ns + dur_ms * 1_000_000u64) is .Some(sd) {
+                            mem_exp.export([move sd])
+                        }
+                        spans.push(chaos_gateway.model.SpanView {
+                            trace_id: move tid
+                            span_id: move sid
+                            traceparent: move tp
+                            route
+                            backend: "cache.tinylfu"
+                            tick
+                            status_code: cached_code
+                            status_line: http.status_line(cached_code)
+                            duration_ms: dur_ms
+                            retries: 0u64
+                            cache_hit: true
+                            rate_limited: false
+                            breaker_rejected: false
+                            is_error: false
+                            subspans: [
+                                chaos_gateway.model.SubSpanView {
+                                    name: "ratelimit.allow"
+                                    offset_ms: 0u64
+                                    duration_ms: 1u64
+                                    is_error: false
+                                    is_cache: false
+                                    is_retry: false
+                                }
+                                chaos_gateway.model.SubSpanView {
+                                    name: "cache.tinylfu.hit"
+                                    offset_ms: 1u64
+                                    duration_ms: if dur_ms > 1u64 { dur_ms - 1u64 } else { 1u64 }
+                                    is_error: false
+                                    is_cache: true
+                                    is_retry: false
+                                }
+                            ]
+                        })
+                    }
+                    continue
+                }
+            }
+
+            // 3. Weighted routing + circuit-breaker check + jittered backoff retry loop.
+            let drv = retry_sched.start_at(sub_ns)
+            let attempts: u64 = 0u64
+            let retries_used: u64 = 0u64
+            let total_dur_ms: u64 = 2u64
+            let final_status: u16 = 503u16
+            let final_backend = "none (all open)"
+            let breaker_rej = false
+            let subspans: Vec<chaos_gateway.model.SubSpanView> = [
+                chaos_gateway.model.SubSpanView {
+                    name: "ratelimit+cache.miss"
+                    offset_ms: 0u64
+                    duration_ms: 2u64
+                    is_error: false
+                    is_cache: false
+                    is_retry: false
+                }
+            ]
+
+            loop {
+                attempts += 1u64
+                let route_weights: Vec<chaos_gateway.gateway.RouteWeight> = []
+                for b in backends {
+                    route_weights.push(chaos_gateway.gateway.RouteWeight {
+                        weight: b.weight
+                        healthy: chaos_gateway.gateway.breaker_allows(b.breaker)
+                    })
+                }
+                let picked_opt = chaos_gateway.gateway.select_backend_weighted(route_weights, rng.next_u64())
+                let .Some(b_idx) = picked_opt else {
+                    breaker_rej = true
+                    for b in mut backends {
+                        chaos_gateway.gateway.breaker_note_rejected(mut b.breaker)
+                    }
+                    final_status = 503u16
+                    final_backend = "circuit.open"
+                    subspans.push(chaos_gateway.model.SubSpanView {
+                        name: "breaker.fast_fail"
+                        offset_ms: total_dur_ms
+                        duration_ms: 1u64
+                        is_error: true
+                        is_cache: false
+                        is_retry: false
+                    })
+                    total_dur_ms += 1u64
+                    break
+                }
+
+                let b_prof = backend_fault_profile(scenario, tick, b_idx)
+                let jitter_lat = rng.range(0u64, 16u64)
+                let spike_lat = if b_prof.extra_latency_ms > 0u64 {
+                    (b_prof.extra_latency_ms / 2u64) + rng.range(0u64, b_prof.extra_latency_ms)
+                } else {
+                    0u64
+                }
+                let call_ms = backends[b_idx].base_latency_ms + jitter_lat + spike_lat
+                let failed = rng.range(0u64, 10_000u64) < b_prof.err_bps
+
+                backends[b_idx].total_reqs += 1u64
+                backends[b_idx].latency_sum_ms += call_ms
+                backends[b_idx].latencies.push(call_ms)
+                final_backend = backends[b_idx].name.clone()
+
+                let span_off = total_dur_ms
+                total_dur_ms += call_ms
+
+                if !failed {
+                    let prev_st = backends[b_idx].breaker.state
+                    if chaos_gateway.gateway.breaker_on_success(mut backends[b_idx].breaker) {
+                        events.push(chaos_gateway.model.BreakerEvent {
+                            tick
+                            backend: backends[b_idx].name.clone()
+                            from: prev_st
+                            to: backends[b_idx].breaker.state
+                            reason: "probe succeeded -> Closed"
+                        })
+                    }
+                    backends[b_idx].ok_reqs += 1u64
+                    backends[b_idx].last_status = 200u16
+                    final_status = 200u16
+                    subspans.push(chaos_gateway.model.SubSpanView {
+                        name: "upstream.${backends[b_idx].name}"
+                        offset_ms: span_off
+                        duration_ms: call_ms
+                        is_error: false
+                        is_cache: false
+                        is_retry: retries_used > 0u64
+                    })
+                    if is_cacheable_route(route_idx) {
+                        let _ = resp_cache.put_at(cache_key.clone(), 200u16, sub_ns)
+                    }
+                    break
+                } else {
+                    let prev_st = backends[b_idx].breaker.state
+                    let err_code: u16 = if scenario is .LatencyStorm { 504u16 } else { 503u16 }
+                    backends[b_idx].err_reqs += 1u64
+                    backends[b_idx].last_status = err_code
+                    final_status = err_code
+                    if chaos_gateway.gateway.breaker_on_failure(mut backends[b_idx].breaker, tick_ms) {
+                        events.push(chaos_gateway.model.BreakerEvent {
+                            tick
+                            backend: backends[b_idx].name.clone()
+                            from: prev_st
+                            to: backends[b_idx].breaker.state
+                            reason: if prev_st is .HalfOpen { "probe failed -> re-Open" } else { "failure threshold tripped" }
+                        })
+                    }
+                    subspans.push(chaos_gateway.model.SubSpanView {
+                        name: "err.${backends[b_idx].name}"
+                        offset_ms: span_off
+                        duration_ms: call_ms
+                        is_error: true
+                        is_cache: false
+                        is_retry: retries_used > 0u64
+                    })
+
+                    // Consult `pkg/schedule` jittered backoff driver for retry decision.
+                    let step = drv.step(sub_ns + total_dur_ms * 1_000_000u64, rng.next_u64(), .None)
+                    match step {
+                        .Continue { delay_ns, .. } => {
+                            let backoff_ms = delay_ns / 1_000_000u64
+                            let eff_backoff = if backoff_ms == 0u64 { 1u64 } else { backoff_ms }
+                            subspans.push(chaos_gateway.model.SubSpanView {
+                                name: "schedule.backoff(${eff_backoff}ms)"
+                                offset_ms: total_dur_ms
+                                duration_ms: eff_backoff
+                                is_error: false
+                                is_cache: false
+                                is_retry: true
+                            })
+                            total_dur_ms += eff_backoff
+                            retries_used += 1u64
+                            c_retries.inc()
+                            backends[b_idx].retries += 1u64
+                        }
+                        .Done => break
+                    }
+                }
+            }
+
+            if final_status < 400u16 {
+                c_ok.inc()
+                tick_ok += 1u64
+            } else if breaker_rej {
+                c_breaker.inc()
+                tick_brk += 1u64
+            } else {
+                c_err.inc()
+                tick_err += 1u64
+            }
+
+            lat_hist.observe(total_dur_ms.to_f64())
+            tick_lats.push(total_dur_ms)
+            all_latencies.push(total_dur_ms)
+            total_latency_sum += total_dur_ms
+
+            let is_notable = (final_status >= 400u16 || retries_used > 0u64) && !tick_captured_fault
+            let record_upstream = is_notable || (!tick_captured_upstream && capture_span)
+            if record_upstream {
+                if is_notable {
+                    tick_captured_fault = true
+                }
+                tick_captured_upstream = true
+                let sp = tracer.start_root("gateway.ingress", abs_start_ns)
+                sp.set_str("http.route", route)
+                sp.set_str("net.peer.name", final_backend)
+                sp.set_int("http.status_code", final_status.to_i64())
+                sp.set_int("gateway.retries", retries_used.to_i64())
+                if final_status >= 500u16 {
+                    sp.set_status(.Error, http.status_line(final_status))
+                } else {
+                    sp.set_status(.Ok, "")
+                }
+                let tp = chaos_gateway.gateway.build_traceparent_header(sp.context)
+                let tid = sp.context.trace_id.to_hex()
+                let sid = sp.context.span_id.to_hex()
+                if sp.finish(abs_start_ns + total_dur_ms * 1_000_000u64) is .Some(sd) {
+                    mem_exp.export([move sd])
+                }
+                spans.push(chaos_gateway.model.SpanView {
+                    trace_id: move tid
+                    span_id: move sid
+                    traceparent: move tp
+                    route
+                    backend: move final_backend
+                    tick
+                    status_code: final_status
+                    status_line: http.status_line(final_status)
+                    duration_ms: total_dur_ms
+                    retries: retries_used
+                    cache_hit: false
+                    rate_limited: false
+                    breaker_rejected: breaker_rej
+                    is_error: final_status >= 400u16
+                    subspans: move subspans
+                })
+            }
+        }
+
+        tick_lats.sort()
+        let open_cnt: u64 = 0u64
+        let half_cnt: u64 = 0u64
+        for b in backends {
+            match b.breaker.state {
+                .Open => open_cnt += 1u64
+                .HalfOpen => half_cnt += 1u64
+                .Closed => {}
+            }
+        }
+
+        let scaled_rps = sim_batch * 5u64
+        if scaled_rps > peak_rps {
+            peak_rps = scaled_rps
+        }
+        current_rps = scaled_rps
+
+        timeline.push(chaos_gateway.model.TickPoint {
+            tick
+            rps: scaled_rps
+            ok_rps: tick_ok * 5u64
+            err_rps: tick_err * 5u64
+            limited_rps: tick_lim * 5u64
+            breaker_rps: tick_brk * 5u64
+            cache_hits: tick_hits * 5u64
+            p50_ms: percentile_sorted(tick_lats, 50u64)
+            p95_ms: percentile_sorted(tick_lats, 95u64)
+            p99_ms: percentile_sorted(tick_lats, 99u64)
+            open_breakers: open_cnt
+            half_open_breakers: half_cnt
+        })
+    }
+
+    // Build per-backend immutable snapshots.
+    let backend_snaps: Vec<chaos_gateway.model.BackendSnapshot> = []
+    for i in 0u64..backends.len() {
+        backends[i].latencies.sort()
+        let avg_b = if backends[i].total_reqs > 0u64 {
+            backends[i].latency_sum_ms / backends[i].total_reqs
+        } else {
+            backends[i].base_latency_ms
+        }
+        let p95_b = if backends[i].latencies.len() > 0u64 {
+            percentile_sorted(backends[i].latencies, 95u64)
+        } else {
+            backends[i].base_latency_ms
+        }
+        backend_snaps.push(chaos_gateway.model.BackendSnapshot {
+            id: i
+            name: backends[i].name.clone()
+            zone: backends[i].zone.clone()
+            weight: backends[i].weight
+            base_latency_ms: backends[i].base_latency_ms
+            breaker: backends[i].breaker
+            total_reqs: backends[i].total_reqs * 5u64
+            ok_reqs: backends[i].ok_reqs * 5u64
+            err_reqs: backends[i].err_reqs * 5u64
+            retries: backends[i].retries * 5u64
+            avg_latency_ms: avg_b
+            p95_latency_ms: p95_b
+            last_status: backends[i].last_status
+            fault_note: backends[i].fault_note.clone()
+        })
+    }
+
+    // Compute per-bucket non-cumulative counts from `pkg/metrics` HistogramSnapshot.
+    let hsnap = lat_hist.snapshot()
+    let bucket_uppers: [u64; 10] = [2u64, 5u64, 10u64, 25u64, 50u64, 100u64, 250u64, 500u64, 1000u64, 2000u64]
+    let histogram: Vec<chaos_gateway.model.HistBucket> = []
+    let prev_cum: u64 = 0u64
+    for i in 0u64..hsnap.cumulative_counts.len() {
+        let cum = hsnap.cumulative_counts[i]
+        let cnt = if cum >= prev_cum { cum - prev_cum } else { 0u64 }
+        prev_cum = cum
+        histogram.push(chaos_gateway.model.HistBucket {
+            label: bucket_label(i)
+            upper_ms: bucket_uppers[i]
+            count: cnt
+        })
+    }
+    let overflow_cnt = if hsnap.count >= prev_cum { hsnap.count - prev_cum } else { 0u64 }
+    histogram.push(chaos_gateway.model.HistBucket {
+        label: bucket_label(9u64)
+        upper_ms: bucket_uppers[9]
+        count: overflow_cnt
+    })
+
+    // Curate a balanced, diverse newest-first window of 28 spans (faults, retries, upstream, cache).
+    spans.reverse()
+    let faults: Vec<chaos_gateway.model.SpanView> = []
+    let retried: Vec<chaos_gateway.model.SpanView> = []
+    let normal_up: Vec<chaos_gateway.model.SpanView> = []
+    let cached: Vec<chaos_gateway.model.SpanView> = []
+    for sp in spans {
+        if sp.is_error {
+            if faults.len() < 8u64 { faults.push(sp.clone()) }
+        } else if sp.retries > 0u64 {
+            if retried.len() < 8u64 { retried.push(sp.clone()) }
+        } else if sp.cache_hit {
+            if cached.len() < 6u64 { cached.push(sp.clone()) }
+        } else {
+            if normal_up.len() < 8u64 { normal_up.push(sp.clone()) }
+        }
+    }
+    let curated: Vec<chaos_gateway.model.SpanView> = []
+    for i in 0u64..8u64 {
+        if i < faults.len() && curated.len() < 28u64 { curated.push(faults[i].clone()) }
+        if i < retried.len() && curated.len() < 28u64 { curated.push(retried[i].clone()) }
+        if i < normal_up.len() && curated.len() < 28u64 { curated.push(normal_up[i].clone()) }
+        if i < cached.len() && curated.len() < 28u64 { curated.push(cached[i].clone()) }
+    }
+    spans = move curated
+
+    all_latencies.sort()
+    let total_raw = c_total.get()
+    let avg_ms = if total_raw > 0u64 { total_latency_sum / total_raw } else { 0u64 }
+    let cstats = resp_cache.stats()
+
+    // Encode OTel spans to OTLP JSON and Prometheus exposition text.
+    let res = otel.Resource.with_service_name("chaos-gateway")
+    let otlp_json = otel.encode_spans_json(res, mem_exp.spans())
+    let prom_text = reg.export_prometheus()
+
+    chaos_gateway.model.SimSnapshot {
+        scenario
+        seed
+        ticks_run: eff_ticks
+        total_requests: total_raw * 5u64
+        ok_2xx: c_ok.get() * 5u64
+        err_5xx: c_err.get() * 5u64
+        rate_limited_429: c_limited.get() * 5u64
+        breaker_open_503: c_breaker.get() * 5u64
+        cache_hits: c_cache_hits.get() * 5u64
+        cache_misses: cstats.misses * 5u64
+        cache_entries: cstats.entries
+        cache_evictions: cstats.evicted_capacity + cstats.evicted_expired
+        retries_attempted: c_retries.get() * 5u64
+        p50_ms: percentile_sorted(all_latencies, 50u64)
+        p95_ms: percentile_sorted(all_latencies, 95u64)
+        p99_ms: percentile_sorted(all_latencies, 99u64)
+        avg_ms
+        peak_rps
+        current_rps
+        backends: move backend_snaps
+        timeline: move timeline
+        histogram: move histogram
+        spans: move spans
+        events: move events
+        prometheus_text: move prom_text
+        otlp_json_bytes: otlp_json.len()
+    }
+}
+
+/// Formats a rich CLI metrics report for `--sim [SCENARIO]`.
+pub fn format_cli_report(snap: chaos_gateway.model.SimSnapshot) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("=== chaos-gateway :: Deterministic Chaos Simulation Report ===\n")
+    b.push_str("Scenario      : ${snap.scenario.label()} (${snap.scenario.id_str()})\n")
+    b.push_str("Seed / Ticks  : seed=${snap.seed}  ticks=${snap.ticks_run}s\n")
+    b.push_str("Description   : ${snap.scenario.description()}\n\n")
+
+    let ok_pct = chaos_gateway.gateway.fmt_pct_tenths(snap.ok_2xx, snap.total_requests)
+    let cache_total = snap.cache_hits + snap.cache_misses
+    let cache_pct = chaos_gateway.gateway.fmt_pct_tenths(snap.cache_hits, cache_total)
+    b.push_str("--- Traffic & Resilience KPIs ---\n")
+    b.push_str("Total Reqs    : ${snap.total_requests}  (peak ${snap.peak_rps} rps, current ${snap.current_rps} rps)\n")
+    b.push_str("2xx OK        : ${snap.ok_2xx} ($ok_pct)\n")
+    b.push_str("5xx Upstream  : ${snap.err_5xx}\n")
+    b.push_str("429 Limited   : ${snap.rate_limited_429}  (pkg/ratelimit token bucket)\n")
+    b.push_str("503 Breaker   : ${snap.breaker_open_503}  (circuit-breaker fast-fail)\n")
+    b.push_str("Retries       : ${snap.retries_attempted}  (pkg/schedule jittered exponential backoff)\n")
+    b.push_str("TinyLFU Cache : ${snap.cache_hits} hits / ${snap.cache_misses} misses ($cache_pct hit ratio, ${snap.cache_entries} live, ${snap.cache_evictions} evicted)\n")
+    b.push_str("Latency (ms)  : avg=${snap.avg_ms}  p50=${snap.p50_ms}  p95=${snap.p95_ms}  p99=${snap.p99_ms}\n")
+    b.push_str("OTel Export   : ${snap.spans.len()} sampled traces, ${snap.otlp_json_bytes} B OTLP JSON\n\n")
+
+    b.push_str("--- Backend Fleet & Circuit Breakers ---\n")
+    for bk in snap.backends {
+        let b_ok = chaos_gateway.gateway.fmt_pct_tenths(bk.ok_reqs, bk.total_reqs)
+        b.push_str("  ${bk.name} [${bk.zone}] w=${bk.weight}%  state=${bk.breaker.state.label()}  trips=${bk.breaker.trips}  reqs=${bk.total_reqs}  ok=$b_ok  p95=${bk.p95_latency_ms}ms  (${bk.fault_note})\n")
+    }
+
+    b.push_str("\n--- Circuit Breaker Transitions (${snap.events.len()}) ---\n")
+    if snap.events.len() == 0u64 {
+        b.push_str("  (none — all circuits remained CLOSED)\n")
+    } else {
+        let lim = if snap.events.len() > 10u64 { 10u64 } else { snap.events.len() }
+        for i in 0u64..lim {
+            let ev = snap.events[i].clone()
+            b.push_str("  t=${ev.tick}s  ${ev.backend}  ${ev.from.label()} -> ${ev.to.label()}  (${ev.reason})\n")
+        }
+    }
+
+    b.push_str("\n--- Latency Histogram (pkg/metrics) ---\n")
+    for hb in snap.histogram {
+        b.push_str("  ${hb.label}: ${hb.count}\n")
+    }
+
+    b.push_str("\n--- Recent OTel Trace Spans (W3C traceparent) ---\n")
+    let slim = if snap.spans.len() > 5u64 { 5u64 } else { snap.spans.len() }
+    for i in 0u64..slim {
+        let sp = snap.spans[i].clone()
+        b.push_str("  [${sp.status_code}] ${sp.route} -> ${sp.backend}  ${sp.duration_ms}ms  retries=${sp.retries}  tp=${sp.traceparent}\n")
+    }
+
+    b.to_str() ?? ""
+}

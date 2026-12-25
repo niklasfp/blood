@@ -1,0 +1,145 @@
+namespace chaos_gateway
+
+@derive(Copy, Eq, Show)
+pub enum LaunchMode {
+    Gui
+    Tui
+    Sim
+    Screenshot
+    TuiDump
+    Help
+}
+
+@derive(Eq, Show)
+pub struct LaunchConfig {
+    pub mode: LaunchMode = .Gui
+    pub scenario: chaos_gateway.model.ScenarioId = .ThunderingHerd
+    pub seed: u64 = 42u64
+    pub ticks: u64 = 48u64
+    pub out_dir: str = "."
+}
+
+/// Parses CLI flags:
+/// `--gui` (default), `--tui`, `--sim [SCENARIO]`, `--seed N`, `--ticks N`,
+/// `--screenshot DIR`, `--tui-dump DIR`, `--help`.
+pub fn parse_args(args: [str]) -> LaunchConfig {
+    let mode: LaunchMode = .Gui
+    let scenario: chaos_gateway.model.ScenarioId = .ThunderingHerd
+    let seed: u64 = 42u64
+    let ticks: u64 = 48u64
+    let out_dir = "."
+    let expect_dir = false
+    let expect_seed = false
+    let expect_ticks = false
+    let expect_sim_scenario = false
+
+    for a in args {
+        if expect_dir {
+            out_dir = a.clone()
+            expect_dir = false
+            continue
+        }
+        if expect_seed {
+            seed = (try std.num.parse_u64(a)).ok() ?? 42u64
+            expect_seed = false
+            continue
+        }
+        if expect_ticks {
+            ticks = (try std.num.parse_u64(a)).ok() ?? 48u64
+            expect_ticks = false
+            continue
+        }
+        if expect_sim_scenario {
+            expect_sim_scenario = false
+            if chaos_gateway.model.ScenarioId.from_str(a) is .Some(sc) {
+                scenario = sc
+                continue
+            }
+        }
+        if a == "-h" || a == "--help" {
+            return LaunchConfig { mode: .Help }
+        } else if a == "--gui" || a == "-g" {
+            mode = .Gui
+        } else if a == "--tui" || a == "-t" {
+            mode = .Tui
+        } else if a == "--sim" {
+            mode = .Sim
+            expect_sim_scenario = true
+        } else if a == "--seed" {
+            expect_seed = true
+        } else if a == "--ticks" {
+            expect_ticks = true
+        } else if a == "--screenshot" {
+            mode = .Screenshot
+            expect_dir = true
+        } else if a == "--tui-dump" {
+            mode = .TuiDump
+            expect_dir = true
+        } else if chaos_gateway.model.ScenarioId.from_str(a) is .Some(sc) {
+            scenario = sc
+        }
+    }
+    LaunchConfig { mode, scenario, seed, ticks, out_dir: move out_dir }
+}
+
+priv fn usage_text() -> str {
+    """
+    chaos-gateway — Capability-Sandboxed API Gateway, Deterministic Chaos Simulator & Telemetry Cockpit
+
+    Usage:
+      blood run -- [--gui | --tui | --sim [SCENARIO]] [--seed N] [--ticks N]
+      blood run -- --screenshot DIR [--seed N]
+      blood run -- --tui-dump DIR [--seed N]
+
+    Options:
+      --gui, -g          Launch native Metal GPU Liquid-Glass cockpit (default)
+      --tui, -t          Launch full-screen 24-bit truecolor terminal cockpit
+      --sim [SCENARIO]   Run deterministic chaos simulation and print metrics report
+                         Scenarios: healthy | latency-storm | cascading-5xx | thundering-herd
+      --seed N           Deterministic PRNG & OTel tracer seed (default: 42)
+      --ticks N          Number of 1-second simulation ticks (default: 48)
+      --screenshot DIR   Render 4 Retina 2x Metal GPU PNGs into DIR
+      --tui-dump DIR     Render 2 24-bit truecolor ANSI TUI frames into DIR
+      --help, -h         Show this help message
+
+    Keybindings (shared across GUI & TUI):
+      1-4                Switch tabs (Cockpit, Backends, Traces, Chaos Lab)
+      s / f              Cycle chaos fault-injection scenario
+      r / w              Re-roll seed / Expand tick window
+      j / k / ↑ / ↓      Move selection
+      < / >              Resize split pane (or drag glass splitter in GUI)
+      t / T / p          Cycle accent / Dark-Light mode / Theme & Accent Studio
+      c / ? / Esc / q    Capability Audit / Help / Close modal / Quit
+    """
+}
+
+/// Unified entrypoint dispatching to GUI, TUI, CLI simulation, or headless captures.
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        terminal.TermWakeSys,
+        ui.WindowHost,
+    } {
+        let cfg = parse_args(std.os.args())
+        match cfg.mode {
+            .Help => {
+                std.sys.Stdio.write_out(usage_text())?
+                0u8
+            }
+            .Sim => {
+                let snap = chaos_gateway.sim.run_simulation(cfg.scenario, cfg.seed, cfg.ticks)
+                let report = chaos_gateway.sim.format_cli_report(snap)
+                std.sys.Stdio.write_out(report)?
+                0u8
+            }
+            .Gui => chaos_gateway.gui.run_gui(cfg.scenario, cfg.seed, cfg.ticks)
+            .Tui => chaos_gateway.tui.run_tui(cfg.scenario, cfg.seed, cfg.ticks)
+            .Screenshot => chaos_gateway.gui.render_screenshots(cfg.out_dir, cfg.seed)
+            .TuiDump => chaos_gateway.tui.render_tui_snapshots(cfg.out_dir, cfg.seed)?
+        }
+    }
+}
