@@ -1,0 +1,627 @@
+namespace bin_inspector.verify_suite
+
+/// Compact abstract modal state for exhaustive BFS model checking.
+@derive(Copy, Eq, Hash, Show)
+pub enum ModalPhase {
+    None
+    FuzzyJump
+    ThemePicker
+    Help
+}
+
+/// Finite abstract state of `bin-inspector`'s interactive navigation & drill-down machine.
+@derive(Copy, Eq, Hash, Show)
+pub struct UiState {
+    pub tab: u8
+    pub modal: ModalPhase
+    pub has_sec_filter: bool
+    pub sec_filter: u8
+    pub sym_len: u8
+    pub sym_sel: u8
+    pub sort_mode: u8
+}
+
+/// Abstract user actions checked across every reachable state.
+@derive(Copy, Eq, Hash, Show)
+pub enum UiAct {
+    NextTab
+    DrillSec0
+    DrillSec1
+    ClearFilter
+    MoveDown
+    MoveUp
+    CycleSort
+    OpenFuzzy
+    OpenTheme
+    OpenHelp
+    CloseModal
+}
+
+/// Formal specification of `bin-inspector`'s state machine.
+/// When `plant_oob_sym_bug` is true, omits clamping `sym_sel` when drilling into a smaller section (mutation gate).
+@derive(Copy)
+pub struct UiModel {
+    pub plant_oob_sym_bug: bool = false
+}
+
+priv fn sym_count_for_filter(has_filter: bool, sec: u8) -> u8 {
+    if !has_filter {
+        4u8
+    } else if sec == 0u8 {
+        3u8
+    } else {
+        1u8
+    }
+}
+
+priv fn clamp_u8(idx: u8, len: u8) -> u8 {
+    if len == 0 { 0 } else if idx >= len { len - 1 } else { idx }
+}
+
+impl verify.Named<UiAct> for UiModel {
+    fn action_name(_m: UiModel, a: UiAct) -> str {
+        match a {
+            .NextTab => "next_tab"
+            .DrillSec0 => "drill_sec_0"
+            .DrillSec1 => "drill_sec_1"
+            .ClearFilter => "clear_filter"
+            .MoveDown => "move_down"
+            .MoveUp => "move_up"
+            .CycleSort => "cycle_sort"
+            .OpenFuzzy => "open_fuzzy"
+            .OpenTheme => "open_theme"
+            .OpenHelp => "open_help"
+            .CloseModal => "close_modal"
+        }
+    }
+}
+
+impl verify.Model<UiState, UiAct> for UiModel {
+    fn init(_m: UiModel, mut out: Vec<UiState>) {
+        out.push(UiState {
+            tab: 0
+            modal: .None
+            has_sec_filter: false
+            sec_filter: 0
+            sym_len: 4
+            sym_sel: 0
+            sort_mode: 0
+        })
+    }
+
+    fn actions(_m: UiModel, s: UiState, mut out: Vec<UiAct>) {
+        if !(s.modal is .None) {
+            out.push(.CloseModal)
+            return
+        }
+        out.push(.NextTab)
+        out.push(.DrillSec0)
+        out.push(.DrillSec1)
+        out.push(.ClearFilter)
+        out.push(.MoveDown)
+        out.push(.MoveUp)
+        out.push(.CycleSort)
+        out.push(.OpenFuzzy)
+        out.push(.OpenTheme)
+        out.push(.OpenHelp)
+    }
+
+    fn step(m: UiModel, s: UiState, a: UiAct) -> Option<UiState> {
+        if !(s.modal is .None) {
+            if a is .CloseModal {
+                return .Some(UiState { modal: .None, ..s })
+            }
+            return .None
+        }
+        match a {
+            .NextTab => .Some(UiState { tab: (s.tab + 1) % 3, ..s })
+            .DrillSec0 => {
+                let toggling_off = s.has_sec_filter && s.sec_filter == 0u8
+                let next_has = !toggling_off
+                let next_len = sym_count_for_filter(next_has, 0u8)
+                let next_sel = if m.plant_oob_sym_bug { s.sym_sel } else { 0u8 }
+                .Some(UiState {
+                    has_sec_filter: next_has
+                    sec_filter: 0u8
+                    sym_len: next_len
+                    sym_sel: next_sel
+                    ..s
+                })
+            }
+            .DrillSec1 => {
+                let toggling_off = s.has_sec_filter && s.sec_filter == 1u8
+                let next_has = !toggling_off
+                let next_sec = if next_has { 1u8 } else { 0u8 }
+                let next_len = sym_count_for_filter(next_has, next_sec)
+                let next_sel = if m.plant_oob_sym_bug { s.sym_sel } else { 0u8 }
+                .Some(UiState {
+                    has_sec_filter: next_has
+                    sec_filter: next_sec
+                    sym_len: next_len
+                    sym_sel: next_sel
+                    ..s
+                })
+            }
+            .ClearFilter => {
+                let next_len = sym_count_for_filter(false, 0u8)
+                .Some(UiState {
+                    has_sec_filter: false
+                    sec_filter: 0u8
+                    sym_len: next_len
+                    sym_sel: 0u8
+                    ..s
+                })
+            }
+            .MoveDown => {
+                if s.tab == 0 {
+                    let next = if s.sym_len > 0 && s.sym_sel + 1 < s.sym_len { s.sym_sel + 1 } else { s.sym_sel }
+                    .Some(UiState { sym_sel: next, ..s })
+                } else {
+                    .Some(s)
+                }
+            }
+            .MoveUp => {
+                if s.tab == 0 {
+                    let next = if s.sym_sel > 0 { s.sym_sel - 1 } else { 0 }
+                    .Some(UiState { sym_sel: next, ..s })
+                } else {
+                    .Some(s)
+                }
+            }
+            .CycleSort => .Some(UiState { sort_mode: (s.sort_mode + 1) % 3, sym_sel: 0u8, ..s })
+            .OpenFuzzy => .Some(UiState { modal: .FuzzyJump, ..s })
+            .OpenTheme => .Some(UiState { modal: .ThemePicker, ..s })
+            .OpenHelp => .Some(UiState { modal: .Help, ..s })
+            .CloseModal => .Some(UiState { modal: .None, ..s })
+        }
+    }
+
+    fn check(_m: UiModel, s: UiState, mut broken: Vec<verify.FailureId>) {
+        // Safety invariant 1: symbol selection index is always strictly in bounds.
+        if (s.sym_len == 0 && s.sym_sel != 0) || (s.sym_len > 0 && s.sym_sel >= s.sym_len) {
+            broken.push(verify.FailureId.invariant("state", .Custom("sym_sel_oob")))
+        }
+        // Safety invariant 2: tab and sort indices stay strictly within domain.
+        if s.tab >= 3 || s.sort_mode >= 3 {
+            broken.push(verify.FailureId.invariant("state", .Custom("tab_or_sort_oob")))
+        }
+        // Safety invariant 3: filtered symbol count matches exact section cardinality.
+        let expected_len = sym_count_for_filter(s.has_sec_filter, s.sec_filter)
+        if s.sym_len != expected_len {
+            broken.push(verify.FailureId.invariant("state", .Custom("sym_len_mismatch")))
+        }
+        // Safety invariant 4: cleared filter always resets sec_filter to 0.
+        if !s.has_sec_filter && s.sec_filter != 0 {
+            broken.push(verify.FailureId.invariant("state", .Custom("stale_sec_filter")))
+        }
+        let _ = clamp_u8(s.sym_sel, s.sym_len)
+    }
+}
+
+/// Temporal predicates and weak-fairness liveness law.
+@derive(Copy, Eq, Hash, Show)
+pub enum UiPred {
+    ModalOpen
+    ModalClosed
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum UiLaw {
+    Dismiss
+}
+
+impl verify.Temporal<UiState, UiAct, UiPred, UiLaw> for UiModel {
+    fn holds(_m: UiModel, p: UiPred, s: UiState) -> bool {
+        match p {
+            .ModalOpen => !(s.modal is .None)
+            .ModalClosed => s.modal is .None
+        }
+    }
+
+    fn law(_m: UiModel, a: UiAct) -> Option<UiLaw> {
+        match a {
+            .CloseModal => .Some(.Dismiss)
+            _ => .None
+        }
+    }
+
+    fn law_bit(_m: UiModel, _law: UiLaw) -> u8 { 0u8 }
+
+    fn properties(_m: UiModel, mut props: Vec<verify.Property<UiPred>>, mut fair: Vec<verify.Fairness<UiLaw>>) {
+        props.push(.LeadsTo { trigger: .ModalOpen, response: .ModalClosed })
+        fair.push(.Weak { law: .Dismiss })
+    }
+}
+
+/// Concrete SUT adapter replaying every edge against the REAL `bin_inspector.state.reduce`.
+pub struct RealReducerSut {
+    pub app: bin_inspector.model.AppState
+}
+
+priv fn make_verify_report() -> bin_inspector.model.BinaryReport {
+    let raw: Vec<u8> = Vec.filled(512, 0x90u8)
+    bin_inspector.model.BinaryReport {
+        path: "verify://fixture"
+        display_name: "fixture"
+        format: .MachO64
+        arch: "arm64"
+        file_type: "MH_EXECUTE"
+        file_size: 512
+        entry_point: 0x100004000u64
+        total_mapped_size: 400
+        sections: [
+            bin_inspector.model.SectionInfo { id: 0, seg_name: "__TEXT", sec_name: "__text", full_name: "__TEXT,__text", addr: 0x100004000u64, size: 300, file_offset: 0, align: 4, flags: 0, is_exec: true, kind: .Code, symbol_count: 3 }
+            bin_inspector.model.SectionInfo { id: 1, seg_name: "__DATA", sec_name: "__data", full_name: "__DATA,__data", addr: 0x100008000u64, size: 100, file_offset: 300, align: 3, flags: 0, is_exec: false, kind: .Data, symbol_count: 1 }
+        ]
+        symbols: [
+            bin_inspector.model.SymbolInfo { id: 0, name: "_alpha", short_name: "alpha", addr: 0x100004000u64, size: 120, file_offset: 0, sec_idx: .Some(0), sec_name: "__TEXT,__text", kind: .Func, binding: "ext", is_defined: true }
+            bin_inspector.model.SymbolInfo { id: 1, name: "_beta", short_name: "beta", addr: 0x100004078u64, size: 100, file_offset: 120, sec_idx: .Some(0), sec_name: "__TEXT,__text", kind: .Func, binding: "ext", is_defined: true }
+            bin_inspector.model.SymbolInfo { id: 2, name: "_gamma", short_name: "gamma", addr: 0x1000040DCu64, size: 80, file_offset: 220, sec_idx: .Some(0), sec_name: "__TEXT,__text", kind: .Func, binding: "ext", is_defined: true }
+            bin_inspector.model.SymbolInfo { id: 3, name: "_global_cfg", short_name: "global_cfg", addr: 0x100008000u64, size: 100, file_offset: 300, sec_idx: .Some(1), sec_name: "__DATA,__data", kind: .Data, binding: "local", is_defined: true }
+        ]
+        raw_bytes: move raw
+    }
+}
+
+priv fn project_modal(m: bin_inspector.model.Modal) -> ModalPhase {
+    match m {
+        .None => .None
+        .FuzzyJump => .FuzzyJump
+        .ThemePicker => .ThemePicker
+        .Help => .Help
+    }
+}
+
+priv fn project_sort(m: bin_inspector.model.SortMode) -> u8 {
+    match m {
+        .SizeDesc => 0u8
+        .AddrAsc => 1u8
+        .NameAsc => 2u8
+    }
+}
+
+impl verify.Sut<UiState, UiAct> for RealReducerSut {
+    fn reset(mut sut: RealReducerSut) {
+        let app = bin_inspector.state.initial_state("verify://fixture")
+        let _ = bin_inspector.state.reduce(mut app, .ReportLoaded { report: make_verify_report() })
+        sut.app = move app
+    }
+
+    fn apply(mut sut: RealReducerSut, a: UiAct) fails { verify.Refused } {
+        if !(sut.app.modal is .None) {
+            if a is .CloseModal {
+                let _ = bin_inspector.state.reduce(mut sut.app, .CloseModal)
+                return
+            }
+            fail verify.Refused {}
+        }
+        match a {
+            .NextTab => { let _ = bin_inspector.state.reduce(mut sut.app, .NextTab) }
+            .DrillSec0 => { let _ = bin_inspector.state.reduce(mut sut.app, .SelectTreemapSection { sec_idx: 0 }) }
+            .DrillSec1 => { let _ = bin_inspector.state.reduce(mut sut.app, .SelectTreemapSection { sec_idx: 1 }) }
+            .ClearFilter => { let _ = bin_inspector.state.reduce(mut sut.app, .ClearSectionFilter) }
+            .MoveDown => { let _ = bin_inspector.state.reduce(mut sut.app, .MoveDown) }
+            .MoveUp => { let _ = bin_inspector.state.reduce(mut sut.app, .MoveUp) }
+            .CycleSort => { let _ = bin_inspector.state.reduce(mut sut.app, .CycleSort) }
+            .OpenFuzzy => { let _ = bin_inspector.state.reduce(mut sut.app, .OpenFuzzyModal) }
+            .OpenTheme => { let _ = bin_inspector.state.reduce(mut sut.app, .OpenThemeModal) }
+            .OpenHelp => { let _ = bin_inspector.state.reduce(mut sut.app, .OpenHelpModal) }
+            .CloseModal => { let _ = bin_inspector.state.reduce(mut sut.app, .CloseModal) }
+        }
+    }
+
+    fn observe(sut: RealReducerSut) -> UiState {
+        let (has_f, sf) = match sut.app.selected_sec {
+            .Some(idx) => (true, idx.to_u8())
+            .None => (false, 0u8)
+        }
+        UiState {
+            tab: sut.app.active_tab.index().to_u8()
+            modal: project_modal(sut.app.modal)
+            has_sec_filter: has_f
+            sec_filter: sf
+            sym_len: sut.app.visible_sym_ids.len().to_u8()
+            sym_sel: sut.app.sym_sel.to_u8()
+            sort_mode: project_sort(sut.app.sort_mode)
+        }
+    }
+}
+
+test "formal model check proves safety, deadlock freedom, Tarjan liveness, and reducer conformance" {
+    let sp = verify.spec<UiModel, UiState, UiAct>(UiModel {})
+
+    // 1. Exhaustive BFS exploration over 100% of reachable states.
+    let space = sp.explore(verify.ExploreOptions { name: "bin_inspector_ui", deadlock: true })
+    assert space.states_len() >= 100
+
+    // 2. Tarjan SCC temporal liveness proof: every open modal eventually closes.
+    sp.liveness(space, verify.LivenessOptions { name: "bin_inspector_modal_liveness" })
+
+    // 3. Conformance replay of every reachable transition against the REAL `state.reduce`.
+    let sut = RealReducerSut { app: bin_inspector.state.initial_state("verify://fixture") }
+    sp.conform(space, mut sut, verify.ConformOptions { name: "bin_inspector_reducer_conform" })
+}
+
+test "mutation gate confirms formal spec catches planted out-of-bounds drill-down bug" {
+    let mutant = verify.spec<UiModel, UiState, UiAct>(UiModel { plant_oob_sym_bug: true })
+    let explored = mutant.try_explore(verify.ExploreOptions { name: "bin_inspector_mutant", deadlock: true })
+    verify.assert_all_break([
+        verify.breaks(
+            "unclamped_sym_sel_on_section_drill",
+            explored.verdict,
+            verify.BreakOptions {
+                op: .Some("state")
+                kind: .Some(.Custom("sym_sel_oob"))
+            },
+        )
+    ])
+}
+
+test "property: Squarified Treemap satisfies positive dims, strict bounds, exact area coverage, and zero overlaps" {
+    verify.property(verify.TrialOptions { seed: 2026, trials: 200, name: "squarified_treemap_geometry" }) { mut t =>
+        let n = t.uint_span(1, 24)
+        let w = t.uint_span(120, 1600).to_f64()
+        let h = t.uint_span(80, 900).to_f64()
+        let x0 = t.uint_span(0, 50).to_f64()
+        let y0 = t.uint_span(0, 50).to_f64()
+
+        let inputs: Vec<bin_inspector.treemap.TreemapInput> = Vec.with_capacity(n)
+        for i in 0..n {
+            let sz = t.uint_span(1, 5_000_000)
+            inputs.push(bin_inspector.treemap.TreemapInput {
+                sec_idx: i
+                label: "sec_$i"
+                seg_name: "__TEXT"
+                size: sz
+                kind: .Code
+            })
+        }
+
+        let rects = bin_inspector.treemap.compute_squarified(inputs, x0, y0, w, h)
+        if rects.len() != n { return false }
+
+        let eps = 1.0e-5
+        let area_sum: f64 = 0.0
+        for i in 0..rects.len() {
+            let r = rects[i].clone()
+            // 1. Strictly positive dimensions.
+            if r.w <= 0.0 || r.h <= 0.0 { return false }
+            // 2. Strictly inside container bounds.
+            if r.x < x0 - eps || r.y < y0 - eps { return false }
+            if r.x + r.w > x0 + w + eps || r.y + r.h > y0 + h + eps { return false }
+            area_sum = area_sum + (r.w * r.h)
+            // 3. Zero pairwise interior overlap.
+            for j in (i + 1)..rects.len() {
+                let o = rects[j].clone()
+                if bin_inspector.treemap.rects_overlap(r.x, r.y, r.w, r.h, o.x, o.y, o.w, o.h, 1.0e-4) {
+                    return false
+                }
+            }
+        }
+
+        // 4. Exact total area coverage.
+        let expected = w * h
+        let diff = if area_sum >= expected { area_sum - expected } else { expected - area_sum }
+        diff <= expected * 1.0e-4
+    }
+}
+
+test "property: corrupt and malformed binary fuzzing never panics across Mach-O, ELF, PE, AR, and random bytes" {
+    verify.property(verify.TrialOptions { seed: 9001, trials: 200, name: "corrupt_binary_fuzz" }) { mut t =>
+        let mode = t.pick(6)
+        let len = t.uint_span(0, 256)
+        let buf: Vec<u8> = Vec.with_capacity(len + 16)
+
+        // Optionally stamp real container magic prefixes to stress parser error paths deeply.
+        if mode == 0 {
+            // Mach-O 64 magic (0xFEEDFACF LE).
+            buf.push(0xCFu8)
+            buf.push(0xFAu8)
+            buf.push(0xEDu8)
+            buf.push(0xFEu8)
+        } else if mode == 1 {
+            // Fat universal magic (0xCAFEBABE BE).
+            buf.push(0xCAu8)
+            buf.push(0xFEu8)
+            buf.push(0xBAu8)
+            buf.push(0xBEu8)
+        } else if mode == 2 {
+            // ELF magic.
+            buf.push(0x7Fu8)
+            buf.push(69u8)
+            buf.push(76u8)
+            buf.push(70u8)
+        } else if mode == 3 {
+            // PE DOS magic "MZ".
+            buf.push(77u8)
+            buf.push(90u8)
+        } else if mode == 4 {
+            // AR archive magic "!<arch>\n".
+            let magic = std.bytes.of_str("!<arch>\n")
+            for b in magic { buf.push(b) }
+        }
+
+        for _ in 0..len {
+            buf.push(t.uint_span(0, 255).to_u8())
+        }
+
+        let rep = bin_inspector.analyzer.analyze_bytes("/fuzz/corrupt.bin", buf)
+        let hex = bin_inspector.analyzer.build_hex_rows(rep.raw_bytes, t.uint_span(0, 512), 0, 128)
+        let inputs = bin_inspector.treemap.inputs_from_report(rep)
+        let rects = bin_inspector.treemap.compute_squarified(inputs, 0.0, 0.0, 800.0, 300.0)
+        rep.display_name != "" && hex.len() <= 8 && rects.len() <= rep.sections.len()
+    }
+}
+
+test "property: splitter drags and nudges remain strictly clamped" {
+    verify.property(verify.TrialOptions { seed: 31415, trials: 150, name: "splitter_clamping" }) { mut t =>
+        let s = bin_inspector.state.initial_state("")
+        let steps = t.uint_span(1, 20)
+        for _ in 0..steps {
+            let p = t.pick(4)
+            if p == 0 {
+                let _ = bin_inspector.state.reduce(mut s, .DragTreemapTo { pct: t.uint_span(0, 150) })
+            } else if p == 1 {
+                let _ = bin_inspector.state.reduce(mut s, .NudgeTreemap { delta: t.int_span(-100, 100) })
+            } else if p == 2 {
+                let _ = bin_inspector.state.reduce(mut s, .DragSplitTo { pct: t.uint_span(0, 150) })
+            } else {
+                let _ = bin_inspector.state.reduce(mut s, .NudgeSplit { delta: t.int_span(-100, 100) })
+            }
+            if s.treemap_pct < 24 || s.treemap_pct > 72 { return false }
+            if s.split_pct < 30 || s.split_pct > 75 { return false }
+        }
+        true
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn verify_zero_alloc_hot_paths() -> bool {
+    let ok = true
+    let w = bin_inspector.treemap.worst_aspect_ratio(100.0, 20.0, 80.0, 10.0)
+    if w < 1.0 { ok = false }
+    if !bin_inspector.treemap.rect_contains(10.0, 20.0, 50.0, 40.0, 35.0, 45.0) { ok = false }
+    if bin_inspector.treemap.rects_overlap(0.0, 0.0, 10.0, 10.0, 10.0, 0.0, 10.0, 10.0, 1.0e-5) { ok = false }
+    if !bin_inspector.treemap.rects_overlap(0.0, 0.0, 10.0, 10.0, 5.0, 5.0, 10.0, 10.0, 1.0e-5) { ok = false }
+
+    let acc: bin_inspector.model.AccentPreset = .Indigo
+    for _ in 0..6u64 {
+        acc = acc.next()
+    }
+    let tab: bin_inspector.model.InspectorTab = .Symbols
+    for _ in 0..3u64 {
+        tab = tab.next()
+    }
+    let sort: bin_inspector.model.SortMode = .SizeDesc
+    for _ in 0..3u64 {
+        sort = sort.next()
+    }
+    let tm: bin_inspector.model.ThemeMode = .Dark
+    let nb = bin_inspector.analyzer.hex_nibble(0x0Au8)
+
+    ok
+        && bin_inspector.state.clamp_index(99, 5) == 4
+        && bin_inspector.state.clamp_index(99, 0) == 0
+        && bin_inspector.state.clamp_treemap_pct(5) == 24
+        && bin_inspector.state.clamp_treemap_pct(95) == 72
+        && bin_inspector.state.clamp_split_pct(10) == 30
+        && bin_inspector.state.clamp_split_pct(95) == 75
+        && acc == .Indigo
+        && tab == .Symbols
+        && sort == .SizeDesc
+        && tm.toggle().toggle() == .Dark
+        && nb == 97u8
+}
+
+test "zero-allocation budget holds on Treemap geometry, hex nibble, and clamp helpers" {
+    assert verify_zero_alloc_hot_paths()
+}
+
+test "real macOS Mach-O binary inspection parses segments, sections, symbols, graph, and raw hex bytes" {
+    provide { std.sys.Host } {
+        let res = bin_inspector.analyzer.load_binary("/usr/bin/true")
+        assert res.is_ok()
+        let .Ok(rep) = move res else { assert false; return }
+        assert rep.format is .MachO64
+        assert rep.file_size > 0
+        assert rep.segments.len() >= 2
+        assert rep.sections.len() >= 2
+        assert rep.raw_bytes.len() > 0
+        assert rep.graph_nodes >= 3
+        assert rep.graph_acyclic
+
+        // Verify Treemap partitions the real Mach-O binary cleanly.
+        let inputs = bin_inspector.treemap.inputs_from_report(rep)
+        let rects = bin_inspector.treemap.compute_squarified(inputs, 0.0, 0.0, 1200.0, 300.0)
+        assert rects.len() > 0
+
+        // Verify real hex dump rows from __TEXT section.
+        let hex = bin_inspector.analyzer.build_hex_rows(rep.raw_bytes, 0, 0x100000000u64, 64)
+        assert hex.len() == 4
+        assert hex[0].hex_left.starts_with("cf fa ed fe")
+    }
+}
+
+priv fn pure_on_gui_test(
+    mut s: bin_inspector.model.AppState,
+    move msg: bin_inspector.model.Msg,
+    move cmds: ui.Cmds<bin_inspector.model.Msg>,
+) -> ui.Cmds<bin_inspector.model.Msg> {
+    let _ = bin_inspector.state.reduce(mut s, move msg)
+    move cmds
+}
+
+test "headless GUI renders Memory Map, Treemap drill-down, Fuzzy Jump, and Theme Studio via ui.FakeShell" {
+    let s = bin_inspector.state.initial_state("")
+    let _ = bin_inspector.state.reduce(mut s, .ReportLoaded { report: bin_inspector.analyzer.demo_report() })
+
+    let w = ui.Scene.open<bin_inspector.model.Msg>(4096, 1380.0, 860.0)
+    let sh = ui.FakeShell {}
+
+    // Initial render.
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, bin_inspector.gui.draw)
+
+    // Drill into section 0 (`__TEXT,__text`) and verify symbol filtering + hex sync.
+    let _ = bin_inspector.state.reduce(mut s, .SelectTreemapSection { sec_idx: 0 })
+    assert s.selected_sec is .Some(0)
+    assert s.visible_sym_ids.len() == 7
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, bin_inspector.gui.draw)
+
+    // Open Fuzzy Jump modal via '/', filter for "treemap", and accept via Enter key!
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: '/' }, mods: ui.Mods {} }, bin_inspector.gui.draw, pure_on_gui_test)
+    assert s.modal is .FuzzyJump
+    let _ = bin_inspector.state.reduce(mut s, .FuzzyQueryChanged { query: "treemap" })
+    assert s.fuzzy_hits.len() > 0
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, bin_inspector.gui.draw)
+    w.input_with(mut s, .Key { key: ui.KeyIn.Enter, mods: ui.Mods {} }, bin_inspector.gui.draw, pure_on_gui_test)
+    assert s.modal is .None
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, bin_inspector.gui.draw)
+
+    // Open Theme Studio via 'p', cycle accent via 't', and toggle Light mode via 'T'.
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 'p' }, mods: ui.Mods {} }, bin_inspector.gui.draw, pure_on_gui_test)
+    assert s.modal is .ThemePicker
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, bin_inspector.gui.draw)
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 't' }, mods: ui.Mods {} }, bin_inspector.gui.draw, pure_on_gui_test)
+    assert s.accent is .Emerald
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 'T' }, mods: ui.Mods {} }, bin_inspector.gui.draw, pure_on_gui_test)
+    assert s.theme_mode is .Light
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, bin_inspector.gui.draw)
+}
+
+test "headless TUI renders Memory Map, Symbols, Sections, DWARF & Deps, Fuzzy Jump, and Theme Studio" {
+    let ts = bin_inspector.tui.TuiState.new("")
+    let _ = bin_inspector.state.reduce(mut ts.app, .ReportLoaded { report: bin_inspector.analyzer.demo_report() })
+    let app = tui.TestApp.new<bin_inspector.model.Msg>(128, 34)
+
+    // Symbols view.
+    let _ = app.draw { mut v => bin_inspector.tui.draw(mut ts, mut v) }
+    assert app.contains("MEMORY MAP")
+    assert app.contains("bin-inspector")
+    assert app.contains("HEX")
+    assert app.contains("blood_ui_metal")
+
+    // Sections view.
+    let _ = bin_inspector.state.reduce(mut ts.app, .SelectTab { tab: .Sections })
+    let _ = app.draw { mut v => bin_inspector.tui.draw(mut ts, mut v) }
+    assert app.contains("__TEXT,__text")
+    assert app.contains("__LINKEDIT")
+
+    // DWARF & Deps view.
+    let _ = bin_inspector.state.reduce(mut ts.app, .SelectTab { tab: .DwarfDeps })
+    let _ = app.draw { mut v => bin_inspector.tui.draw(mut ts, mut v) }
+    assert app.contains("treemap.blood")
+    assert app.contains("Ad-Hoc Verified")
+
+    // Fuzzy Jump modal.
+    let _ = bin_inspector.state.reduce(mut ts.app, .OpenFuzzyModal)
+    let _ = bin_inspector.state.reduce(mut ts.app, .FuzzyQueryChanged { query: "macho" })
+    let _ = app.draw { mut v => bin_inspector.tui.draw(mut ts, mut v) }
+    assert app.contains("Fuzzy Symbol & Section Jump")
+    assert app.contains("binfmt_parse_macho64_at")
+
+    // Theme Studio modal.
+    let _ = bin_inspector.state.reduce(mut ts.app, .CloseModal)
+    let _ = bin_inspector.state.reduce(mut ts.app, .OpenThemeModal)
+    let _ = app.draw { mut v => bin_inspector.tui.draw(mut ts, mut v) }
+    assert app.contains("Theme & Accent Studio")
+}

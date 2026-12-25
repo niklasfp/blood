@@ -1,0 +1,1686 @@
+namespace bin_inspector.gui
+
+/// Dynamic GPU palette resolved from `(ThemeMode, AccentPreset)`.
+priv struct GuiPalette {
+    kit_theme: ui.tokens.Theme
+    is_light: bool
+    bg_top: ui.Color
+    bg_bot: ui.Color
+    glass_surface: ui.Color
+    glass_active: ui.Color
+    glass_bar: ui.Color
+    glass_pill: ui.Color
+    glass_modal: ui.Color
+    hover: ui.Color
+    tray_bg: ui.Color
+    input_bg: ui.Color
+    selected_from: ui.Color
+    selected_to: ui.Color
+    border: ui.Color
+    border_glow: ui.Color
+    accent: ui.Color
+    accent_alt: ui.Color
+    violet: ui.Color
+    pink: ui.Color
+    emerald: ui.Color
+    emerald_bg: ui.Color
+    rose: ui.Color
+    rose_bg: ui.Color
+    amber: ui.Color
+    cyan: ui.Color
+    orange: ui.Color
+    text: ui.Color
+    muted: ui.Color
+    on_accent: ui.Color
+    backdrop: ui.Color
+    gutter_bg: ui.Color
+}
+
+priv fn accent_pair(a: bin_inspector.model.AccentPreset) -> (ui.Color, ui.Color) {
+    match a {
+        .Indigo => (ui.Color.srgb(122, 168, 255, 1.0), ui.Color.srgb(186, 138, 255, 1.0))
+        .Emerald => (ui.Color.srgb(52, 211, 153, 1.0), ui.Color.srgb(45, 212, 191, 1.0))
+        .Crimson => (ui.Color.srgb(239, 68, 68, 1.0), ui.Color.srgb(249, 115, 22, 1.0))
+        .Amber => (ui.Color.srgb(245, 158, 11, 1.0), ui.Color.srgb(251, 146, 60, 1.0))
+        .Cyan => (ui.Color.srgb(56, 189, 248, 1.0), ui.Color.srgb(129, 140, 248, 1.0))
+        .Rose => (ui.Color.srgb(251, 113, 133, 1.0), ui.Color.srgb(232, 121, 249, 1.0))
+    }
+}
+
+priv fn resolve_palette(mode: bin_inspector.model.ThemeMode, accent: bin_inspector.model.AccentPreset) -> GuiPalette {
+    let (acc, acc_alt) = accent_pair(accent)
+    match mode {
+        .Dark => GuiPalette {
+            kit_theme: .Dark
+            is_light: false
+            bg_top: ui.Color.srgb(9, 11, 19, 1.0)
+            bg_bot: ui.Color.srgb(15, 19, 32, 1.0)
+            glass_surface: ui.Color.srgb(20, 25, 40, 0.84)
+            glass_active: ui.Color.srgb(24, 30, 48, 0.92)
+            glass_bar: ui.Color.srgb(22, 27, 44, 0.88)
+            glass_pill: ui.Color.srgb(34, 42, 68, 0.78)
+            glass_modal: ui.Color.srgb(20, 25, 42, 0.90)
+            hover: ui.Color.srgb(44, 54, 84, 0.56)
+            tray_bg: ui.Color.srgb(12, 15, 25, 0.86)
+            input_bg: ui.Color.srgb(10, 13, 22, 0.94)
+            selected_from: acc.with_alpha(0.30)
+            selected_to: acc_alt.with_alpha(0.22)
+            border: ui.Color.srgb(110, 130, 180, 0.22)
+            border_glow: acc.with_alpha(0.72)
+            accent: acc
+            accent_alt: acc_alt
+            violet: ui.Color.srgb(186, 146, 255, 1.0)
+            pink: ui.Color.srgb(255, 118, 168, 1.0)
+            emerald: ui.Color.srgb(88, 224, 162, 1.0)
+            emerald_bg: ui.Color.srgb(20, 56, 42, 0.74)
+            rose: ui.Color.srgb(255, 114, 142, 1.0)
+            rose_bg: ui.Color.srgb(66, 24, 38, 0.74)
+            amber: ui.Color.srgb(248, 192, 92, 1.0)
+            cyan: ui.Color.srgb(108, 214, 255, 1.0)
+            orange: ui.Color.srgb(255, 154, 92, 1.0)
+            text: ui.Color.srgb(238, 242, 252, 1.0)
+            muted: ui.Color.srgb(142, 154, 186, 1.0)
+            on_accent: ui.Color.srgb(250, 252, 255, 1.0)
+            backdrop: ui.Color.srgb(4, 6, 12, 0.65)
+            gutter_bg: ui.Color.srgb(8, 10, 18, 1.0)
+        }
+        .Light => GuiPalette {
+            kit_theme: .Light
+            is_light: true
+            bg_top: ui.Color.srgb(236, 241, 250, 1.0)
+            bg_bot: ui.Color.srgb(222, 230, 244, 1.0)
+            glass_surface: ui.Color.srgb(250, 252, 255, 0.88)
+            glass_active: ui.Color.srgb(255, 255, 255, 0.95)
+            glass_bar: ui.Color.srgb(248, 250, 255, 0.92)
+            glass_pill: ui.Color.srgb(230, 237, 250, 0.88)
+            glass_modal: ui.Color.srgb(252, 253, 255, 0.92)
+            hover: ui.Color.srgb(218, 226, 244, 0.65)
+            tray_bg: ui.Color.srgb(226, 233, 246, 0.88)
+            input_bg: ui.Color.srgb(255, 255, 255, 0.98)
+            selected_from: acc.with_alpha(0.24)
+            selected_to: acc_alt.with_alpha(0.16)
+            border: ui.Color.srgb(120, 138, 178, 0.30)
+            border_glow: acc.with_alpha(0.84)
+            accent: acc
+            accent_alt: acc_alt
+            violet: ui.Color.srgb(124, 58, 237, 1.0)
+            pink: ui.Color.srgb(219, 39, 119, 1.0)
+            emerald: ui.Color.srgb(16, 138, 86, 1.0)
+            emerald_bg: ui.Color.srgb(212, 246, 226, 0.90)
+            rose: ui.Color.srgb(204, 34, 72, 1.0)
+            rose_bg: ui.Color.srgb(254, 222, 228, 0.90)
+            amber: ui.Color.srgb(184, 98, 10, 1.0)
+            cyan: ui.Color.srgb(8, 126, 184, 1.0)
+            orange: ui.Color.srgb(196, 72, 16, 1.0)
+            text: ui.Color.srgb(20, 26, 44, 1.0)
+            muted: ui.Color.srgb(82, 96, 130, 1.0)
+            on_accent: ui.Color.srgb(255, 255, 255, 1.0)
+            backdrop: ui.Color.srgb(18, 24, 40, 0.36)
+            gutter_bg: ui.Color.srgb(232, 238, 248, 1.0)
+        }
+    }
+}
+
+priv fn section_kind_color(p: GuiPalette, kind: bin_inspector.model.SectionKind) -> ui.Color {
+    match kind {
+        .Code => p.accent
+        .ConstData => p.cyan
+        .Data => p.emerald
+        .Unwind => p.violet
+        .Linkedit => p.amber
+        .Debug => p.pink
+        .Zero => p.muted
+        .Other => p.orange
+    }
+}
+
+priv fn symbol_kind_color(p: GuiPalette, kind: bin_inspector.model.SymbolKind) -> ui.Color {
+    match kind {
+        .Func => p.accent
+        .Data => p.emerald
+        .Export => p.cyan
+        .Import => p.amber
+        .Debug => p.pink
+        .Other => p.muted
+    }
+}
+
+priv fn font_mono(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MONO) }
+priv fn font_sans(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_REGULAR) }
+priv fn font_medium(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MEDIUM) }
+priv fn font_semibold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_SEMIBOLD) }
+priv fn font_bold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_BOLD) }
+
+priv fn sf_icon(mut v: ui.View<bin_inspector.model.Msg>, key: str, symbol: str, size: f32, color: ui.Color) {
+    v.icon(
+        key,
+        symbol,
+        ui.Size { w: size, h: size },
+        ui.IconSpec {
+            kind: .Symbol
+            weight: 1u8
+            pt_size: size
+            tint: .Color { color }
+        },
+    )
+}
+
+priv fn glass_card_style(mut v: ui.View<bin_inspector.model.Msg>, p: GuiPalette, active: bool) -> ui.StyleId {
+    let rim = if active {
+        ui.GlassRim {
+            width: 1.2
+            glow_spread: 16.0
+            glow: if p.is_light { 0.08 } else { 0.14 }
+            prism: 0.30
+            sheen: 0.62
+            corner: 0.50
+            wash: 0.03
+        }
+    } else {
+        ui.GlassRim {
+            width: 1.0
+            glow_spread: 10.0
+            glow: 0.05
+            prism: 0.10
+            sheen: 0.40
+            corner: 0.35
+            wash: 0.02
+        }
+    }
+    v.style(ui.Style {
+        bg: .Some(if active { p.glass_active } else { p.glass_surface })
+        border_w: if active { 1.2 } else { 1.0 }
+        border: .Some(if active { p.border_glow } else { p.border })
+        radius: 13.0
+        corners: .Squircle
+        glass: .Surface
+        glass_rim: .Some(rim)
+        pad: ui.Insets.all(10.0)
+        shadow_blur: if active { 18.0 } else { 12.0 }
+        shadow_dy: 5.0
+        shadow_alpha: if p.is_light { 0.10 } else if active { 0.34 } else { 0.22 }
+        clip_children: true
+        animate: true
+    })
+}
+
+priv fn glass_pill_style(
+    mut v: ui.View<bin_inspector.model.Msg>,
+    tint: ui.Color,
+    border: ui.Color,
+    prism: f32,
+) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(tint)
+        border_w: 1.0
+        border: .Some(border)
+        corners: .Capsule
+        glass: .Pill
+        glass_rim: .Some(ui.GlassRim {
+            width: 1.0
+            glow_spread: 10.0
+            glow: 0.12
+            prism
+            sheen: 0.68
+            corner: 0.55
+            wash: 0.04
+        })
+        pad: ui.Insets.xy(9.0, 3.5)
+    })
+}
+
+priv fn list_row_style(mut v: ui.View<bin_inspector.model.Msg>, p: GuiPalette, selected: bool) -> ui.StyleId {
+    if selected {
+        v.style(ui.Style {
+            gradient: .Some(ui.Gradient {
+                from: p.selected_from
+                to: p.selected_to
+                vertical: false
+                rim_alpha: 0.26
+            })
+            border_w: 1.0
+            border: .Some(p.border_glow)
+            radius: 7.0
+            corners: .Squircle
+            pad: ui.Insets.xy(8.0, 4.0)
+            clip_children: true
+            animate: true
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(p.hover)
+            pressed_bg: .Some(p.selected_from)
+            border_w: 1.0
+            border: .Some(ui.Color.clear())
+            hover_border: .Some(p.border)
+            radius: 7.0
+            corners: .Squircle
+            pad: ui.Insets.xy(8.0, 4.0)
+            clip_children: true
+            animate: true
+        })
+    }
+}
+
+priv fn window_bounds(total: u64, selected: u64, visible: u64) -> (u64, u64) {
+    if total == 0 || visible == 0 { return (0, 0) }
+    let half = visible / 2
+    let start = if selected > half { selected - half } else { 0 }
+    let end = if start + visible < total { start + visible } else { total }
+    let adj_start = if end - start < visible && end > visible { end - visible } else { start }
+    (adj_start, end)
+}
+
+priv fn treemap_deck_height_pt(v: ui.View<bin_inspector.model.Msg>, pct: u64) -> f32 {
+    let vp_h = v.vp().h
+    let usable = if vp_h > 420.0 { vp_h - 86.0 } else { 774.0 }
+    let raw = usable * (pct.to_f64() / 100.0).to_f32()
+    if raw < 210.0 { 210.0 } else if raw > usable - 220.0 { usable - 220.0 } else { raw }
+}
+
+priv fn left_pane_width_pt(v: ui.View<bin_inspector.model.Msg>, pct: u64) -> f32 {
+    let vp_w = v.vp().w
+    let usable = if vp_w > 600.0 { vp_w - 36.0 } else { 1344.0 }
+    let raw = usable * (pct.to_f64() / 100.0).to_f32()
+    if raw < 380.0 { 380.0 } else if raw > usable - 380.0 { usable - 380.0 } else { raw }
+}
+
+/// Renders a crisp proportional vertical scrollbar for virtualized lists and hex viewports.
+priv fn draw_v_scrollbar(
+    mut v: ui.View<bin_inspector.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    total: u64,
+    offset: u64,
+    visible: u64,
+    track_h: f32,
+    move msg_up: bin_inspector.model.Msg,
+    move msg_down: bin_inspector.model.Msg,
+) {
+    let h = if track_h > 40.0 { track_h } else { 180.0 }
+    let track_st = v.style(ui.Style {
+        bg: .Some(p.tray_bg)
+        border_w: 1.0
+        border: .Some(p.border.with_alpha(0.50))
+        corners: .Capsule
+        pad: ui.Insets.all(1.5)
+    })
+    let inner_h = h - 3.0
+    let thumb_h: f32 = if total <= visible || total == 0 {
+        inner_h
+    } else {
+        let ratio = visible.to_f64() / total.to_f64()
+        let raw = (ratio * inner_h.to_f64()).to_f32()
+        if raw < 22.0 { 22.0 } else if raw > inner_h { inner_h } else { raw }
+    }
+    let max_off = if total > visible { total - visible } else { 1 }
+    let clamped_off = if offset > max_off { max_off } else { offset }
+    let free_h = if inner_h > thumb_h { inner_h - thumb_h } else { 0.0 }
+    let top_h: f32 = if total <= visible || total == 0 {
+        0.0
+    } else {
+        ((clamped_off.to_f64() / max_off.to_f64()) * free_h.to_f64()).to_f32()
+    }
+    let thumb_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: p.accent, to: p.accent_alt, vertical: true })
+        corners: .Capsule
+        animate: true
+    })
+
+    v.col(key, ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: h }, gap: 0.0, style: track_st }) { mut v =>
+        if top_h > 1.0 {
+            v.col("top_sp", ui.Box { w: .Fill, h: .Fixed { pt: top_h } }) { mut v =>
+                v.on_click(move msg_up)
+            }
+        }
+        v.rect("thumb", ui.Box { w: .Fill, h: .Fixed { pt: thumb_h }, style: thumb_st })
+        let bot_h = if free_h > top_h { free_h - top_h } else { 0.0 }
+        if bot_h > 1.0 {
+            v.col("bot_sp", ui.Box { w: .Fill, h: .Fixed { pt: bot_h } }) { mut v =>
+                v.on_click(move msg_down)
+            }
+        }
+    }
+}
+
+/// Draggable horizontal splitter resizing Top Memory-Map/Treemap vs. Bottom Drill-Down Inspector.
+priv fn draw_h_splitter(mut v: ui.View<bin_inspector.model.Msg>, p: GuiPalette, key: str, s: bin_inspector.model.AppState) {
+    let vp_h = v.vp().h
+    let usable = if vp_h > 420.0 { vp_h - 86.0 } else { 774.0 }
+    let anchor = s.drag_treemap_anchor
+    let track_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.accent.with_alpha(0.14))
+        pressed_bg: .Some(p.accent.with_alpha(0.26))
+        corners: .Capsule
+        animate: true
+    })
+    let grip_st = v.style(ui.Style {
+        bg: .Some(p.muted.with_alpha(0.45))
+        hover_bg: .Some(p.accent)
+        pressed_bg: .Some(p.accent_alt)
+        corners: .Capsule
+        inherit_hover: true
+        animate: true
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 8.0 }, align: .Center, justify: .Center, style: track_st }) { mut v =>
+        v.on_drag { ev =>
+            match ev.kind {
+                .Start => .Some(.StartTreemapDrag)
+                .Move => {
+                    let dp = ((ev.dy / usable) * 100.0).to_i64()
+                    let raw = anchor.to_i64() + dp
+                    let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+                    .Some(.DragTreemapTo { pct: next })
+                }
+                .End | .Cancel => .None
+            }
+        }
+        v.rect("grip", ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 3.5 }, style: grip_st })
+    }
+}
+
+/// Draggable vertical splitter resizing Bottom-Left Symbols/Sections vs. Bottom-Right Hex Inspector.
+priv fn draw_v_splitter(mut v: ui.View<bin_inspector.model.Msg>, p: GuiPalette, key: str, s: bin_inspector.model.AppState) {
+    let vp_w = v.vp().w
+    let usable = if vp_w > 600.0 { vp_w - 36.0 } else { 1344.0 }
+    let anchor = s.drag_split_anchor
+    let track_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.accent.with_alpha(0.14))
+        pressed_bg: .Some(p.accent.with_alpha(0.26))
+        corners: .Capsule
+        animate: true
+    })
+    let grip_st = v.style(ui.Style {
+        bg: .Some(p.muted.with_alpha(0.45))
+        hover_bg: .Some(p.accent)
+        pressed_bg: .Some(p.accent_alt)
+        corners: .Capsule
+        inherit_hover: true
+        animate: true
+    })
+    v.col(key, ui.Box { w: .Fixed { pt: 8.0 }, h: .Fill, align: .Center, justify: .Center, style: track_st }) { mut v =>
+        v.on_drag { ev =>
+            match ev.kind {
+                .Start => .Some(.StartSplitDrag)
+                .Move => {
+                    let dp = ((ev.dx / usable) * 100.0).to_i64()
+                    let raw = anchor.to_i64() + dp
+                    let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+                    .Some(.DragSplitTo { pct: next })
+                }
+                .End | .Cancel => .None
+            }
+        }
+        v.rect("grip", ui.Box { w: .Fixed { pt: 3.5 }, h: .Fixed { pt: 52.0 }, style: grip_st })
+    }
+}
+
+/// Animated GPU instrument emblem tinted by the active accent.
+priv fn draw_instrument_emblem(mut v: ui.View<bin_inspector.model.Msg>, p: GuiPalette) {
+    let c1 = p.accent
+    let c2 = p.accent_alt
+    let c3 = p.cyan
+    v.canvas("inst_orb", ui.Size { w: 24.0, h: 24.0 }) { mut c, _ =>
+        let ctr = ui.canvas.Pt.new(12.0, 12.0)
+        c.arc(ctr, 9.5, 0.0, 6.283185, ui.canvas.StrokeStyle {
+            width: 2.0
+            ink: c1
+            s0: 0.0
+            s1: 0.65
+            tail_feather_px: 6.0
+            drift: .Spin { rad_per_s: 1.6 }
+        })
+        c.ring(ctr, 5.2, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle {
+            width: 1.6
+            ink: c2.with_alpha(0.85)
+            drift: .Breathe { period_ns: 2_400_000_000, low: 0.40 }
+        })
+        c.line(ui.canvas.Pt.new(7.5, 12.0), ui.canvas.Pt.new(16.5, 12.0), ui.canvas.StrokeStyle { width: 1.5, ink: c3 })
+        c.line(ui.canvas.Pt.new(12.0, 7.5), ui.canvas.Pt.new(12.0, 16.5), ui.canvas.StrokeStyle { width: 1.5, ink: c3 })
+    }
+}
+
+/// Draws the Virtual-Memory Address-Space Ruler across the top of the instrument deck.
+priv fn draw_vm_ruler(
+    mut v: ui.View<bin_inspector.model.Msg>,
+    p: GuiPalette,
+    s: bin_inspector.model.AppState,
+    ruler_w: f32,
+) {
+    let total_file: u64 = 0
+    for seg in s.report.segments {
+        if seg.filesize > 0 {
+            total_file += seg.filesize
+        }
+    }
+    let bar_tray = v.style(ui.Style {
+        bg: .Some(p.tray_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 8.0
+        corners: .Squircle
+        pad: ui.Insets.all(3.0)
+        clip_children: true
+    })
+    let tick_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) })
+
+    v.col("vm_ruler", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        // Proportional segment strip + interactive segment filter chips (guarantees every segment fits without clipping).
+        v.row("vm_bar", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, gap: 2.0, align: .Center, style: bar_tray }) { mut v =>
+            let avail_w = if ruler_w > 60.0 { ruler_w - 14.0 } else { 1280.0 }
+            let active_segs: u64 = 0
+            for seg in s.report.segments {
+                if seg.filesize > 0 { active_segs += 1 }
+            }
+            let min_w: f32 = 58.0
+            let gap_total: f32 = if active_segs > 1 { (active_segs - 1).to_f64().to_f32() * 2.0 } else { 0.0 }
+            let reserved: f32 = active_segs.to_f64().to_f32() * min_w + gap_total
+            let extra_w: f32 = if avail_w > reserved { avail_w - reserved } else { 0.0 }
+
+            let idx: u64 = 0
+            for seg in s.report.segments {
+                if seg.filesize == 0 {
+                    idx += 1
+                    continue
+                }
+                let frac = if total_file > 0 { seg.filesize.to_f64() / total_file.to_f64() } else { 0.2 }
+                let seg_w = min_w + (frac * extra_w.to_f64()).to_f32()
+                let base_c = section_kind_color(p, seg.kind)
+                let is_sel = s.selected_seg == seg.name
+                let seg_st = v.style(ui.Style {
+                    bg: .Some(if is_sel { base_c.with_alpha(0.92) } else { base_c.with_alpha(if p.is_light { 0.72 } else { 0.42 }) })
+                    hover_bg: .Some(base_c.with_alpha(0.82))
+                    border_w: if is_sel { 1.5 } else { 1.0 }
+                    border: .Some(if is_sel { p.text } else { base_c.with_alpha(0.85) })
+                    radius: 5.0
+                    pad: ui.Insets.xy(5.0, 1.0)
+                    clip_children: true
+                    animate: true
+                })
+                let lbl_st = v.style(ui.Style {
+                    font: font_mono(9.5)
+                    color: .Some(if p.is_light && !is_sel { p.on_accent } else { p.text })
+                })
+                let sname = seg.name.clone()
+                v.row_ix(idx, ui.Box { w: .Fixed { pt: seg_w }, h: .Fill, align: .Center, justify: .SpaceBetween, gap: 4.0, style: seg_st }) { mut v =>
+                    v.on_click(.SelectSegmentFilter { seg_name: sname })
+                    let txt = if seg_w >= 150.0 {
+                        "${seg.name} ${seg.prot} · ${bin_inspector.analyzer.format_bytes(seg.filesize)}"
+                    } else if seg_w >= 92.0 {
+                        "${seg.name} ${seg.prot}"
+                    } else {
+                        ui.tokens.fit(seg.name, 7, .Right)
+                    }
+                    v.text("st", txt, lbl_st)
+                }
+                idx += 1
+            }
+        }
+
+        // Hex VM address-space ticks underneath the segment ruler.
+        v.row("vm_ticks", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let seg_lim = if s.report.segments.len() > 6 { 6 } else { s.report.segments.len() }
+            for i in 0..seg_lim {
+                let seg = s.report.segments[i].clone()
+                let is_sel = s.selected_seg == seg.name
+                let c = if is_sel { p.accent } else { p.muted }
+                let st = v.style(ui.Style { font: font_mono(10.0), color: .Some(c) })
+                let lbl = "${seg.name} ${bin_inspector.analyzer.format_hex(seg.vmaddr, 9)} [${seg.prot}]"
+                v.row_ix(i, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    v.on_click(.SelectSegmentFilter { seg_name: seg.name })
+                    v.rect("d", ui.Box {
+                        w: .Fixed { pt: 6.0 }
+                        h: .Fixed { pt: 6.0 }
+                        style: v.style(ui.Style { bg: .Some(section_kind_color(p, seg.kind)), corners: .Circle })
+                    })
+                    v.text("t", lbl, st)
+                }
+            }
+            if seg_lim == 0 {
+                v.text("no_vm", "No virtual-memory segments mapped", tick_st)
+            }
+        }
+    }
+}
+
+/// Renders the Full-Width Interactive Squarified Treemap on `v.canvas` + `v.paint_text` + `v.on_input`.
+priv fn draw_treemap_deck(
+    mut v: ui.View<bin_inspector.model.Msg>,
+    p: GuiPalette,
+    s: bin_inspector.model.AppState,
+    deck_h: f32,
+) {
+    let card_st = glass_card_style(mut v, p, true)
+    let hdr_st = v.style(ui.Style { font: font_bold(11.5), color: .Some(p.muted) })
+    let val_st = v.style(ui.Style { font: font_semibold(12.0), color: .Some(p.text) })
+    let mono_acc = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.accent) })
+
+    let vp_w = v.vp().w
+    let map_w: f32 = if vp_w > 500.0 { vp_w - 48.0 } else { 1332.0 }
+    let map_h: f32 = if deck_h > 140.0 { deck_h - 102.0 } else { 140.0 }
+
+    let inputs = bin_inspector.treemap.inputs_from_report(s.report)
+    let rects = bin_inspector.treemap.compute_squarified(inputs, 0.0, 0.0, map_w.to_f64(), map_h.to_f64())
+
+    v.col("treemap_deck", ui.Box { w: .Fill, h: .Fixed { pt: deck_h }, gap: 7.0, style: card_st }) { mut v =>
+        // Instrument Deck Header + Active Section Drill-Down Breadcrumb + Legend.
+        v.row("tm_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.row("tm_left", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                sf_icon(mut v, "tm_ic", "square.grid.3x3.topleft.filled", 13.5, p.accent)
+                v.text("tm_ttl", "MEMORY MAP & SQUARIFIED TREEMAP", hdr_st)
+                if s.selected_sec is .Some(si) && si < s.report.sections.len() {
+                    let sec = s.report.sections[si].clone()
+                    let pill_st = glass_pill_style(mut v, p.accent.with_alpha(0.22), p.border_glow, 0.30)
+                    v.row("drill_pill", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: pill_st }) { mut v =>
+                        v.on_click(.ClearSectionFilter)
+                        v.text("dp_n", "Drilled: ${sec.full_name}", val_st)
+                        v.text("dp_sz", "${bin_inspector.analyzer.format_bytes(sec.size)} · ${sec.symbol_count} syms", mono_acc)
+                        v.text("dp_x", "× All", v.style(ui.Style { font: font_semibold(10.5), color: .Some(p.rose) }))
+                    }
+                } else if s.selected_seg != "" {
+                    let pill_st = glass_pill_style(mut v, p.cyan.with_alpha(0.18), p.cyan.with_alpha(0.60), 0.24)
+                    v.row("seg_pill", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: pill_st }) { mut v =>
+                        v.on_click(.ClearSectionFilter)
+                        v.text("sp_n", "Segment: ${s.selected_seg}", val_st)
+                        v.text("sp_x", "× All", v.style(ui.Style { font: font_semibold(10.5), color: .Some(p.rose) }))
+                    }
+                } else {
+                    v.text("all_hint", "Click any Treemap block to drill into its symbols & raw bytes", v.style(ui.Style { font: font_sans(11.0), color: .Some(p.muted) }))
+                }
+            }
+
+            // Semantic section-kind legend.
+            v.row("tm_legend", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                let kinds: [bin_inspector.model.SectionKind; 6] = [.Code, .ConstData, .Data, .Unwind, .Linkedit, .Debug]
+                for ki in 0..6u64 {
+                    let k = kinds[ki]
+                    let col = section_kind_color(p, k)
+                    v.row_ix(ki, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                        v.rect("sw", ui.Box {
+                            w: .Fixed { pt: 8.0 }
+                            h: .Fixed { pt: 8.0 }
+                            style: v.style(ui.Style { bg: .Some(col), radius: 2.5 })
+                        })
+                        v.text("kl", k.label(), v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) }))
+                    }
+                }
+            }
+        }
+
+        // Virtual-Memory Address-Space Ruler.
+        draw_vm_ruler(mut v, p, s, map_w)
+
+        // Interactive Full-Width Squarified Treemap Canvas + Crisp Tile Overlays.
+        let stage_st = v.style(ui.Style {
+            bg: .Some(p.gutter_bg)
+            border_w: 1.0
+            border: .Some(p.border)
+            radius: 10.0
+            corners: .Squircle
+            clip_children: true
+        })
+
+        let hit_rects = rects.clone()
+        let canvas_rects = rects.clone()
+        let selected_sec = s.selected_sec
+        let selected_seg = s.selected_seg.clone()
+        let is_light = p.is_light
+        let glow_ink = p.text
+        let pulse_ink = p.accent_alt
+
+        v.stack("treemap_stage", ui.Box { w: .Fixed { pt: map_w }, h: .Fixed { pt: map_h }, style: stage_st }) { mut v =>
+            // Direct pointer click hit-testing into the Squarified Treemap!
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Down { button: .Left, .. } => {
+                        if bin_inspector.treemap.hit_test(hit_rects, ev.x.to_f64(), ev.y.to_f64()) is .Some(sec_idx) {
+                            .Send(.SelectTreemapSection { sec_idx })
+                        } else {
+                            .Pass
+                        }
+                    }
+                    _ => .Pass
+                }
+            }
+
+            // GPU Triangle-Shaded Squarified Treemap Canvas.
+            v.canvas("treemap_canvas", ui.Size { w: map_w, h: map_h }) { mut c, _ =>
+                for r in canvas_rects {
+                    if !bin_inspector.treemap.rects_overlap(r.x, r.y, r.w, r.h, 0.0, 0.0, map_w.to_f64(), map_h.to_f64(), 0.0) {
+                        continue
+                    }
+                    let gap: f32 = 2.0
+                    let x0 = r.x.to_f32() + gap
+                    let y0 = r.y.to_f32() + gap
+                    let x1 = (r.x + r.w).to_f32() - gap
+                    let y1 = (r.y + r.h).to_f32() - gap
+                    if x1 <= x0 + 1.0 || y1 <= y0 + 1.0 {
+                        continue
+                    }
+
+                    let is_sel = if selected_sec is .Some(si) { si == r.sec_idx } else { false }
+                    let seg_match = selected_seg != "" && selected_seg == r.seg_name
+                    let dimmed = if selected_sec is .Some(_) {
+                        !is_sel
+                    } else if selected_seg != "" {
+                        !seg_match
+                    } else {
+                        false
+                    }
+
+                    let base_c = section_kind_color(p, r.kind)
+                    let top_alpha: f32 = if is_sel {
+                        0.92
+                    } else if dimmed {
+                        if is_light { 0.28 } else { 0.20 }
+                    } else {
+                        if is_light { 0.78 } else { 0.56 }
+                    }
+                    let bot_alpha: f32 = if is_sel {
+                        0.72
+                    } else if dimmed {
+                        if is_light { 0.18 } else { 0.12 }
+                    } else {
+                        if is_light { 0.58 } else { 0.34 }
+                    }
+
+                    let c_tl = base_c.with_alpha(top_alpha)
+                    let c_tr = base_c.with_alpha((top_alpha + bot_alpha) * 0.5)
+                    let c_bl = base_c.with_alpha((top_alpha + bot_alpha) * 0.5)
+                    let c_br = base_c.with_alpha(bot_alpha)
+
+                    let tl = ui.canvas.Pt.new(x0, y0)
+                    let tr = ui.canvas.Pt.new(x1, y0)
+                    let br = ui.canvas.Pt.new(x1, y1)
+                    let bl = ui.canvas.Pt.new(x0, y1)
+
+                    c.tri(tl, tr, br, c_tl, c_tr, c_br, 0u32)
+                    c.tri(tl, br, bl, c_tl, c_br, c_bl, 0u32)
+
+                    // Crisp tile border.
+                    let rim_c = if is_sel {
+                        glow_ink
+                    } else if dimmed {
+                        base_c.with_alpha(0.30)
+                    } else {
+                        base_c.with_alpha(0.88)
+                    }
+                    let rim_w: f32 = if is_sel { 2.2 } else { 1.0 }
+                    let rim_st = ui.canvas.StrokeStyle { width: rim_w, ink: rim_c }
+                    c.line(tl, tr, rim_st)
+                    c.line(tr, br, rim_st)
+                    c.line(br, bl, rim_st)
+                    c.line(bl, tl, rim_st)
+
+                    // Animated GPU shimmer on the drilled-down section!
+                    if is_sel {
+                        let pulse_st = ui.canvas.StrokeStyle {
+                            width: 3.0
+                            ink: pulse_ink
+                            s0: 0.0
+                            s1: 0.45
+                            tail_feather_px: 14.0
+                            drift: .Slide { period_ns: 1_800_000_000 }
+                        }
+                        c.line(tl, tr, pulse_st)
+                        c.line(bl, br, pulse_st)
+                    }
+                }
+            }
+
+            // Crisp vector typography labels painted in a foreground overlay AFTER `treemap_canvas` so text sits cleanly ON TOP of shaded tiles!
+            v.col("treemap_labels", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                for r in rects {
+                    let tw = r.w.to_f32()
+                    let th = r.h.to_f32()
+                    if tw < 52.0 || th < 24.0 {
+                        continue
+                    }
+                    let is_sel = if selected_sec is .Some(si) { si == r.sec_idx } else { false }
+                    let dimmed = if selected_sec is .Some(_) {
+                        !is_sel
+                    } else if selected_seg != "" {
+                        selected_seg != r.seg_name
+                    } else {
+                        false
+                    }
+
+                    let title_col = if is_light {
+                        if dimmed { p.text.with_alpha(0.65) } else { p.on_accent }
+                    } else {
+                        if dimmed { p.text.with_alpha(0.55) } else { p.text }
+                    }
+                    let sub_col = if is_light {
+                        if dimmed { p.text.with_alpha(0.52) } else { p.on_accent.with_alpha(0.92) }
+                    } else {
+                        if dimmed { p.muted.with_alpha(0.52) } else { p.text.with_alpha(0.86) }
+                    }
+
+                    let max_chars_f = (tw - 16.0) / 7.2
+                    let max_chars: u64 = if max_chars_f < 5.0 { 5 } else { max_chars_f.to_i64().to_u64() }
+                    let short_lbl = ui.tokens.fit(r.label, max_chars, .Right)
+                    let tx = r.x.to_f32() + 10.0
+                    let ty = r.y.to_f32() + 8.0
+
+                    let _ = v.paint_text(short_lbl, ui.PaintText {
+                        at: ui.Rect { x: tx, y: ty, w: tw - 18.0, h: 18.0 }
+                        color: title_col
+                        font: font_semibold(if tw >= 160.0 && th >= 64.0 { 13.5 } else { 11.0 })
+                    })
+
+                    if th >= 42.0 && tw >= 72.0 {
+                        let pct_w = r.pct_x10 / 10
+                        let pct_d = r.pct_x10 % 10
+                        let stat = "${bin_inspector.analyzer.format_bytes(r.size)} · ${pct_w}.${pct_d}%"
+                        let stat_fit = ui.tokens.fit(stat, max_chars, .Right)
+                        let _ = v.paint_text(stat_fit, ui.PaintText {
+                            at: ui.Rect { x: tx, y: ty + 20.0, w: tw - 18.0, h: 15.0 }
+                            color: sub_col
+                            font: font_mono(11.0)
+                        })
+                    }
+
+                    if th >= 68.0 && tw >= 130.0 && r.sec_idx < s.report.sections.len() {
+                        let sec = s.report.sections[r.sec_idx].clone()
+                        let meta = "${bin_inspector.analyzer.format_hex(sec.addr, 9)} · ${sec.symbol_count} syms · ${sec.kind.label()}"
+                        let meta_fit = ui.tokens.fit(meta, max_chars, .Right)
+                        let _ = v.paint_text(meta_fit, ui.PaintText {
+                            at: ui.Rect { x: tx, y: ty + 38.0, w: tw - 18.0, h: 14.0 }
+                            color: sub_col.with_alpha(0.80)
+                            font: font_mono(10.0)
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Renders the Bottom-Left Drill-Down Inspector (Symbols / Sections / DWARF & Deps) with a proportional scrollbar.
+priv fn draw_drilldown_pane(
+    mut v: ui.View<bin_inspector.model.Msg>,
+    p: GuiPalette,
+    s: bin_inspector.model.AppState,
+    pane_w: f32,
+    list_h: f32,
+) {
+    let card_st = glass_card_style(mut v, p, false)
+    let col_hdr_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) })
+    let mono_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.text) })
+    let mono_dim = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+    let addr_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.amber) })
+    let name_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) })
+    let size_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.cyan) })
+
+    let tab_idx = s.active_tab.index()
+    let visible_rows: u64 = 16
+
+    v.col("drilldown_pane", ui.Box { w: .Fixed { pt: pane_w }, h: .Fill, gap: 6.0, style: card_st }) { mut v =>
+        // Compact Precision Mode Switcher + Sort + Position.
+        v.row("dd_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let segs: [str; 3] = [
+                "Symbols (${s.visible_sym_ids.len()})"
+                "Sections (${s.report.sections.len()})"
+                "DWARF & Deps"
+            ]
+            ui.kit.segments(mut v, "dd_seg", segs, tab_idx, 336.0, p.kit_theme, { idx =>
+                if idx == 0 {
+                    .SelectTab { tab: .Symbols }
+                } else if idx == 1 {
+                    .SelectTab { tab: .Sections }
+                } else {
+                    .SelectTab { tab: .DwarfDeps }
+                }
+            })
+
+            v.row("dd_tools", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                if s.active_tab is .Symbols {
+                    let sort_st = glass_pill_style(mut v, p.glass_pill, p.border, 0.16)
+                    v.row("sort_pill", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: sort_st }) { mut v =>
+                        v.on_click(.CycleSort)
+                        sf_icon(mut v, "so_ic", "arrow.up.arrow.down", 10.5, p.accent)
+                        v.text("so_t", s.sort_mode.label(), v.style(ui.Style { font: font_mono(10.5), color: .Some(p.text) }))
+                    }
+                }
+                let total_cnt = match s.active_tab {
+                    .Symbols => s.visible_sym_ids.len()
+                    .Sections => s.report.sections.len()
+                    .DwarfDeps => if s.report.dwarf_lines.len() > 0 { s.report.dwarf_lines.len() } else { s.report.dylibs.len() }
+                }
+                let cur_pos = match s.active_tab {
+                    .Symbols => s.sym_sel
+                    .Sections => s.sec_sel
+                    .DwarfDeps => s.dwarf_sel
+                }
+                if total_cnt > 0 {
+                    v.text("pos_lbl", "#${cur_pos + 1}/$total_cnt", mono_dim)
+                }
+            }
+        }
+
+        // Column header strip.
+        let hdr_tray = v.style(ui.Style {
+            bg: .Some(p.tray_bg)
+            border_w: 1.0
+            border: .Some(p.border.with_alpha(0.6))
+            radius: 6.0
+            pad: ui.Insets.xy(8.0, 4.0)
+            clip_children: true
+        })
+
+        match s.active_tab {
+            .Symbols => {
+                v.row("sym_cols", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: hdr_tray }) { mut v =>
+                    v.text_box("ch_va", "VM ADDR", .Fixed { pt: 86.0 }, .Hug, col_hdr_st)
+                    v.text_box("ch_kd", "KIND", .Fixed { pt: 34.0 }, .Hug, col_hdr_st)
+                    v.text_box("ch_nm", "SYMBOL", .Fill, .Hug, col_hdr_st)
+                    v.text_box("ch_sc", "SECTION", .Fixed { pt: 112.0 }, .Hug, col_hdr_st)
+                    v.text_box("ch_sz", "SIZE / SHARE", .Fixed { pt: 126.0 }, .Hug, col_hdr_st)
+                }
+
+                let total = s.visible_sym_ids.len()
+                let max_sym_sz: u64 = 1
+                for sid in s.visible_sym_ids {
+                    if s.report.symbols[sid].size > max_sym_sz {
+                        max_sym_sz = s.report.symbols[sid].size
+                    }
+                }
+                let (start, end) = window_bounds(total, s.sym_sel, visible_rows)
+
+                v.row("sym_body", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                    v.col("sym_rows", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        if total == 0 {
+                            v.text("sym_empty", "No symbols in this section filter. Press [× All] or 0 to show all symbols.", mono_dim)
+                        } else {
+                            let name_chars: u64 = if pane_w > 700.0 { 38 } else { 24 }
+                            for i in start..end {
+                                let sym_id = s.visible_sym_ids[i]
+                                let sym = s.report.symbols[sym_id].clone()
+                                let is_sel = i == s.sym_sel
+                                let r_st = list_row_style(mut v, p, is_sel)
+                                let kc = symbol_kind_color(p, sym.kind)
+                                let kind_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(kc) })
+                                let bar_frac = sym.size.to_f64() / max_sym_sz.to_f64()
+                                let bar_w: f32 = if sym.size == 0 {
+                                    2.0
+                                } else {
+                                    let raw = (bar_frac * 54.0).to_f32()
+                                    if raw < 3.0 { 3.0 } else if raw > 54.0 { 54.0 } else { raw }
+                                }
+                                let bar_st = v.style(ui.Style {
+                                    gradient: .Some(ui.Gradient { from: kc, to: p.accent_alt, vertical: false })
+                                    corners: .Capsule
+                                })
+                                let track_st = v.style(ui.Style {
+                                    bg: .Some(p.tray_bg)
+                                    corners: .Capsule
+                                    pad: ui.Insets.all(1.0)
+                                })
+                                v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: r_st }) { mut v =>
+                                    v.on_click(.SelectSymbolRow { idx: i })
+                                    v.text_box("va", bin_inspector.analyzer.format_hex(sym.addr, 9), .Fixed { pt: 86.0 }, .Hug, addr_st)
+                                    v.text_box("kd", sym.kind.badge(), .Fixed { pt: 34.0 }, .Hug, kind_st)
+                                    v.text_box("nm", ui.tokens.fit(sym.short_name, name_chars, .Right), .Fill, .Hug, name_st)
+                                    v.text_box("sc", ui.tokens.fit(sym.sec_name, 16, .Middle), .Fixed { pt: 112.0 }, .Hug, mono_dim)
+                                    v.row("sz_grp", ui.Box { w: .Fixed { pt: 126.0 }, h: .Hug, gap: 6.0, align: .Center, justify: .End }) { mut v =>
+                                        v.row("btr", ui.Box { w: .Fixed { pt: 56.0 }, h: .Fixed { pt: 7.0 }, align: .Center, style: track_st }) { mut v =>
+                                            v.rect("bf", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: 5.0 }, style: bar_st })
+                                        }
+                                        v.text_box("sz", bin_inspector.analyzer.format_bytes(sym.size), .Fixed { pt: 62.0 }, .Hug, size_st)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    draw_v_scrollbar(mut v, p, "sym_sb", total, start, visible_rows, list_h, .PageUp, .PageDown)
+                }
+            }
+            .Sections => {
+                v.row("sec_cols", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: hdr_tray }) { mut v =>
+                    v.text_box("sh_nm", "SECTION", .Fill, .Hug, col_hdr_st)
+                    v.text_box("sh_va", "VM ADDR", .Fixed { pt: 86.0 }, .Hug, col_hdr_st)
+                    v.text_box("sh_off", "FILE OFF", .Fixed { pt: 72.0 }, .Hug, col_hdr_st)
+                    v.text_box("sh_sy", "SYMS", .Fixed { pt: 46.0 }, .Hug, col_hdr_st)
+                    v.text_box("sh_sz", "SIZE / SHARE", .Fixed { pt: 132.0 }, .Hug, col_hdr_st)
+                }
+
+                let total = s.report.sections.len()
+                let total_sz: u64 = if s.report.total_mapped_size > 0 { s.report.total_mapped_size } else { 1 }
+                let (start, end) = window_bounds(total, s.sec_sel, visible_rows)
+
+                v.row("sec_body", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                    v.col("sec_rows", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        for i in start..end {
+                            let sec = s.report.sections[i].clone()
+                            let is_sel = i == s.sec_sel
+                            let r_st = list_row_style(mut v, p, is_sel)
+                            let kc = section_kind_color(p, sec.kind)
+                            let frac = sec.size.to_f64() / total_sz.to_f64()
+                            let bar_w: f32 = if sec.size == 0 {
+                                2.0
+                            } else {
+                                let raw = (frac * 56.0).to_f32()
+                                if raw < 3.0 { 3.0 } else if raw > 56.0 { 56.0 } else { raw }
+                            }
+                            let bar_st = v.style(ui.Style { bg: .Some(kc), corners: .Capsule })
+                            let track_st = v.style(ui.Style { bg: .Some(p.tray_bg), corners: .Capsule, pad: ui.Insets.all(1.0) })
+                            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: r_st }) { mut v =>
+                                v.on_click(.SelectSectionRow { idx: i })
+                                v.row("sn_g", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                                    v.rect("kd", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(kc), corners: .Circle }) })
+                                    v.text("sn", ui.tokens.fit(sec.full_name, 28, .Right), name_st)
+                                }
+                                v.text_box("va", bin_inspector.analyzer.format_hex(sec.addr, 9), .Fixed { pt: 86.0 }, .Hug, addr_st)
+                                v.text_box("of", bin_inspector.analyzer.format_hex(sec.file_offset, 6), .Fixed { pt: 72.0 }, .Hug, mono_dim)
+                                v.text_box("sy", "${sec.symbol_count}", .Fixed { pt: 46.0 }, .Hug, mono_st)
+                                v.row("sz_g", ui.Box { w: .Fixed { pt: 132.0 }, h: .Hug, gap: 6.0, align: .Center, justify: .End }) { mut v =>
+                                    v.row("btr", ui.Box { w: .Fixed { pt: 58.0 }, h: .Fixed { pt: 7.0 }, align: .Center, style: track_st }) { mut v =>
+                                        v.rect("bf", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: 5.0 }, style: bar_st })
+                                    }
+                                    v.text_box("sz", bin_inspector.analyzer.format_bytes(sec.size), .Fixed { pt: 66.0 }, .Hug, size_st)
+                                }
+                            }
+                        }
+                    }
+                    draw_v_scrollbar(mut v, p, "sec_sb", total, start, visible_rows, list_h, .PageUp, .PageDown)
+                }
+            }
+            .DwarfDeps => {
+                // Binary Security, Graph Topology & DWARF + Linked Dylibs Summary.
+                let info_tray = v.style(ui.Style {
+                    bg: .Some(p.tray_bg)
+                    border_w: 1.0
+                    border: .Some(p.border)
+                    radius: 8.0
+                    pad: ui.Insets.xy(10.0, 7.0)
+                    clip_children: true
+                })
+                v.col("meta_card", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: info_tray }) { mut v =>
+                    v.row("m1", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("cs", "Signature: ${ui.tokens.fit(s.report.code_sign_info, 52, .Right)}", v.style(ui.Style {
+                            font: font_mono(11.0)
+                            color: .Some(if s.report.code_signed { p.emerald } else { p.amber })
+                        }))
+                        v.text("gr", "Graph: ${s.report.graph_nodes}V / ${s.report.graph_edges}E · DAG=${s.report.graph_acyclic}", mono_dim)
+                    }
+                    v.row("m2", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("pl", "Platform: ${s.report.build_platform}", mono_dim)
+                        v.text("dw", "DWARF: ${s.report.dwarf_units} CUs · ${s.report.dwarf_files} files · ${s.report.dwarf_lines.len()} rows", v.style(ui.Style { font: font_mono(10.5), color: .Some(p.pink) }))
+                    }
+                }
+
+                let has_dwarf = s.report.dwarf_lines.len() > 0
+                let total = if has_dwarf { s.report.dwarf_lines.len() } else { s.report.dylibs.len() }
+                let (start, end) = window_bounds(total, s.dwarf_sel, 12)
+
+                v.row("dw_cols", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: hdr_tray }) { mut v =>
+                    if has_dwarf {
+                        v.text_box("dh_va", "PC ADDR", .Fixed { pt: 88.0 }, .Hug, col_hdr_st)
+                        v.text_box("dh_fl", "DWARF SOURCE FILE", .Fill, .Hug, col_hdr_st)
+                        v.text_box("dh_ln", "LINE:COL", .Fixed { pt: 76.0 }, .Hug, col_hdr_st)
+                    } else {
+                        v.text_box("dl_k", "LINK", .Fixed { pt: 64.0 }, .Hug, col_hdr_st)
+                        v.text_box("dl_n", "LINKED DYLIB / SHARED LIBRARY", .Fill, .Hug, col_hdr_st)
+                        v.text_box("dl_v", "VERSION", .Fixed { pt: 80.0 }, .Hug, col_hdr_st)
+                    }
+                }
+
+                v.row("dw_body", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                    v.col("dw_rows", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        if total == 0 {
+                            v.text("dw_empty", "No embedded DWARF __debug_line section or dynamic libraries in this image.", mono_dim)
+                        } else if has_dwarf {
+                            for i in start..end {
+                                let row = s.report.dwarf_lines[i].clone()
+                                let is_sel = i == s.dwarf_sel
+                                let r_st = list_row_style(mut v, p, is_sel)
+                                v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: r_st }) { mut v =>
+                                    v.on_click(.SelectDwarfRow { idx: i })
+                                    v.text_box("va", bin_inspector.analyzer.format_hex(row.address, 9), .Fixed { pt: 88.0 }, .Hug, addr_st)
+                                    v.text_box("fp", ui.tokens.fit(row.file_path, 48, .Left), .Fill, .Hug, name_st)
+                                    v.text_box("lc", "${row.line}:${row.column}", .Fixed { pt: 76.0 }, .Hug, size_st)
+                                }
+                            }
+                        } else {
+                            for i in start..end {
+                                let dep = s.report.dylibs[i].clone()
+                                let is_sel = i == s.dwarf_sel
+                                let r_st = list_row_style(mut v, p, is_sel)
+                                v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: r_st }) { mut v =>
+                                    v.on_click(.SelectDwarfRow { idx: i })
+                                    v.text_box("dk", dep.kind, .Fixed { pt: 64.0 }, .Hug, v.style(ui.Style { font: font_mono(10.5), color: .Some(p.emerald) }))
+                                    v.text_box("dn", ui.tokens.fit(dep.name, 52, .Left), .Fill, .Hug, name_st)
+                                    v.text_box("dv", dep.version, .Fixed { pt: 80.0 }, .Hug, mono_dim)
+                                }
+                            }
+                        }
+                    }
+                    draw_v_scrollbar(mut v, p, "dw_sb", total, start, 12, list_h - 56.0, .PageUp, .PageDown)
+                }
+            }
+        }
+    }
+}
+
+/// Renders the Bottom-Right Real Hex + ASCII Byte Inspector synced to the selected symbol or section.
+priv fn draw_hex_pane(
+    mut v: ui.View<bin_inspector.model.Msg>,
+    p: GuiPalette,
+    s: bin_inspector.model.AppState,
+    list_h: f32,
+) {
+    let card_st = glass_card_style(mut v, p, false)
+    let title_st = v.style(ui.Style { font: font_semibold(12.5), color: .Some(p.text) })
+    let col_hdr_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) })
+    let off_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.amber) })
+    let hex_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.text) })
+    let hex_alt = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.accent) })
+    let asc_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.cyan) })
+    let mono_dim = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+
+    let hdr_tray = v.style(ui.Style {
+        bg: .Some(p.tray_bg)
+        border_w: 1.0
+        border: .Some(p.border.with_alpha(0.6))
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 4.0)
+        clip_children: true
+    })
+
+    v.col("hex_pane", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: card_st }) { mut v =>
+        // Hex Inspector Header + Byte Stepper Controls.
+        v.row("hx_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.row("hx_l", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                sf_icon(mut v, "hx_ic", "memorychip", 13.5, p.cyan)
+                v.text("hx_t", ui.tokens.fit(s.hex_title, 28, .Right), title_st)
+                v.text("hx_off", "off ${bin_inspector.analyzer.format_hex(s.hex_file_offset, 6)}", mono_dim)
+            }
+            v.row("hx_btns", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                let pill = glass_pill_style(mut v, p.glass_pill, p.border, 0.14)
+                let btn_t = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.text) })
+                v.row("hx_up", ui.Box { w: .Hug, h: .Hug, style: pill }) { mut v =>
+                    v.on_click(.HexPageUp)
+                    v.text("u", "−256B", btn_t)
+                }
+                v.row("hx_dn", ui.Box { w: .Hug, h: .Hug, style: pill }) { mut v =>
+                    v.on_click(.HexPageDown)
+                    v.text("d", "+256B", btn_t)
+                }
+                if s.hex_scroll_delta > 0 {
+                    v.row("hx_rs", ui.Box { w: .Hug, h: .Hug, style: pill }) { mut v =>
+                        v.on_click(.HexResetOffset)
+                        v.text("r", "↺", btn_t)
+                    }
+                }
+            }
+        }
+
+        // Column header.
+        v.row("hx_cols", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: hdr_tray }) { mut v =>
+            v.text_box("hc_o", "OFFSET", .Fixed { pt: 74.0 }, .Hug, col_hdr_st)
+            v.text_box("hc_l", "00 01 02 03 04 05 06 07", .Fixed { pt: 162.0 }, .Hug, col_hdr_st)
+            v.text_box("hc_r", "08 09 0A 0B 0C 0D 0E 0F", .Fixed { pt: 162.0 }, .Hug, col_hdr_st)
+            v.text_box("hc_a", "ASCII", .Fill, .Hug, col_hdr_st)
+        }
+
+        // Live 16-Byte Hex + ASCII Dump Rows + Proportional Scrollbar.
+        let total_pages = if s.report.raw_bytes.len() > 0 { (s.report.raw_bytes.len() / 16) + 1 } else { 1 }
+        let cur_row_off = s.hex_file_offset / 16
+        let vis_rows: u64 = 16
+
+        v.row("hx_body", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+            v.col("hx_rows", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                if s.hex_rows.len() == 0 {
+                    v.text("hx_empty", "No raw bytes available at this offset.", mono_dim)
+                } else {
+                    let lim = if s.hex_rows.len() > vis_rows { vis_rows } else { s.hex_rows.len() }
+                    for i in 0..lim {
+                        let r = s.hex_rows[i].clone()
+                        let stripe = if i % 2 == 0 { ui.Color.clear() } else { p.tray_bg.with_alpha(0.45) }
+                        let row_st = v.style(ui.Style {
+                            bg: .Some(stripe)
+                            radius: 4.0
+                            pad: ui.Insets.xy(8.0, 2.5)
+                            clip_children: true
+                        })
+                        let is_first = i == 0
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: row_st }) { mut v =>
+                            v.text_box("o", bin_inspector.analyzer.format_hex(r.file_offset, 6), .Fixed { pt: 74.0 }, .Hug, off_st)
+                            v.text_box("l", r.hex_left, .Fixed { pt: 162.0 }, .Hug, if is_first { hex_alt } else { hex_st })
+                            v.text_box("r", r.hex_right, .Fixed { pt: 162.0 }, .Hug, hex_st)
+                            v.text_box("a", r.ascii, .Fill, .Hug, asc_st)
+                        }
+                    }
+                }
+            }
+            draw_v_scrollbar(mut v, p, "hx_sb", total_pages, cur_row_off, vis_rows, list_h, .HexPageUp, .HexPageDown)
+        }
+
+        // Precision Footer Telemetry Bar.
+        let foot_st = v.style(ui.Style {
+            bg: .Some(p.tray_bg)
+            border_w: 1.0
+            border: .Some(p.border.with_alpha(0.5))
+            radius: 6.0
+            pad: ui.Insets.xy(8.0, 4.0)
+            clip_children: true
+        })
+        v.row("hx_foot", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: foot_st }) { mut v =>
+            v.text("f1", "VA ${bin_inspector.analyzer.format_hex(s.hex_vaddr, 9)} · Target ${bin_inspector.analyzer.format_bytes(s.hex_target_size)}", mono_dim)
+            v.text("f2", "LoadCmds ${s.report.load_cmd_count} · Dylibs ${s.report.dylibs.len()} · Graph ${s.report.graph_nodes}V/${s.report.graph_edges}E", mono_dim)
+        }
+    }
+}
+
+/// Renders Frosted Liquid-Glass Modal Overlays (Fuzzy Jump, Theme & Accent Studio, Help).
+priv fn draw_modal_overlay(mut v: ui.View<bin_inspector.model.Msg>, p: GuiPalette, s: bin_inspector.model.AppState) {
+    if s.modal is .None { return }
+
+    let backdrop_st = v.style(ui.Style {
+        bg: .Some(p.backdrop)
+        overlay: true
+        blocks_input: true
+    })
+    let modal_st = v.style(ui.Style {
+        bg: .Some(p.glass_modal)
+        border_w: 1.25
+        border: .Some(p.border_glow)
+        radius: 18.0
+        corners: .Squircle
+        glass: .Surface
+        glass_rim: .Some(ui.GlassRim {
+            width: 1.3
+            glow_spread: 24.0
+            glow: if p.is_light { 0.10 } else { 0.20 }
+            prism: 0.42
+            sheen: 0.72
+            corner: 0.60
+            wash: 0.05
+        })
+        frost: 0.82
+        pad: ui.Insets.all(18.0)
+        shadow_blur: 32.0
+        shadow_dy: 12.0
+        shadow_alpha: if p.is_light { 0.20 } else { 0.52 }
+        clip_children: true
+        fade_enter: true
+    })
+    let title_st = v.style(ui.Style { font: font_bold(15.5), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
+    let mono_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) })
+    let mono_dim = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+
+    v.col("modal_backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop_st }) { mut v =>
+        let no_mod = ui.Mods {}
+        v.key(ui.KeyIn.Escape, no_mod, .CloseModal)
+        match s.modal {
+            .FuzzyJump => {
+                v.key(ui.KeyIn.Down, no_mod, .FuzzyMove { delta: 1 })
+                v.key(ui.KeyIn.Up, no_mod, .FuzzyMove { delta: -1 })
+                v.key(ui.KeyIn.Enter, no_mod, .FuzzyAccept)
+                v.col("fuzzy_card", ui.Box { w: .Fixed { pt: 640.0 }, h: .Fixed { pt: 460.0 }, gap: 10.0, style: modal_st }) { mut v =>
+                    v.row("fz_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("fz_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            sf_icon(mut v, "fz_ic", "magnifyingglass", 16.0, p.accent)
+                            v.text("fz_ttl", "Fuzzy Symbol & Section Jump", title_st)
+                        }
+                        ui.kit.button(mut v, "fz_cls", "Esc", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .CloseModal)
+                    }
+                    let field_st = v.style(ui.Style {
+                        bg: .Some(p.input_bg)
+                        border_w: 1.0
+                        border: .Some(p.border_glow)
+                        radius: 8.0
+                        pad: ui.Insets.xy(10.0, 6.0)
+                        font: font_mono(12.5)
+                        color: .Some(p.text)
+                    })
+                    v.field(
+                        "fuzzy_input",
+                        "Filter symbols & sections...",
+                        s.fuzzy_query,
+                        ui.FieldSpec { style: field_st },
+                        { move q => .FuzzyQueryChanged { query: move q } },
+                    )
+                    v.col("fz_list", ui.Box { w: .Fill, h: .Fill, gap: 3.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        let lim = if s.fuzzy_hits.len() > 11 { 11 } else { s.fuzzy_hits.len() }
+                        if lim == 0 {
+                            v.text("fz_none", "No matching symbols or sections.", sub_st)
+                        } else {
+                            for i in 0..lim {
+                                let it = s.fuzzy_hits[i].clone()
+                                let is_sel = i == s.fuzzy_sel
+                                let r_st = list_row_style(mut v, p, is_sel)
+                                let tag_col = if it.is_section { p.cyan } else { p.accent }
+                                v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0, style: r_st }) { mut v =>
+                                    v.on_click(.FuzzySelectRow { idx: i })
+                                    v.row("fi_l", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                                        v.text_box("ft", if it.is_section { "SEC" } else { "SYM" }, .Fixed { pt: 34.0 }, .Hug, v.style(ui.Style { font: font_mono(10.0), color: .Some(tag_col) }))
+                                        v.text("fl", ui.tokens.fit(it.label, 38, .Right), mono_st)
+                                    }
+                                    v.text("fd", ui.tokens.fit(it.detail, 32, .Right), mono_dim)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .ThemePicker => {
+                v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+                v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+                v.col("theme_card", ui.Box { w: .Fixed { pt: 560.0 }, h: .Hug, gap: 14.0, style: modal_st }) { mut v =>
+                    v.row("th_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("th_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            sf_icon(mut v, "th_ic", "paintpalette.fill", 17.0, p.accent)
+                            v.col("th_tc", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
+                                v.text("th_ttl", "Theme & Accent Studio", title_st)
+                                v.text("th_sub", "Live synchronized across Metal GPU GUI & 24-bit TUI (t / T)", sub_st)
+                            }
+                        }
+                        ui.kit.button(mut v, "th_cls", "Done", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .CloseModal)
+                    }
+
+                    // Surface Mode Switcher (Dark Obsidian vs Light Porcelain).
+                    let mode_idx: u64 = if s.theme_mode is .Dark { 0 } else { 1 }
+                    let mode_labels: [str; 2] = ["Dark Obsidian", "Light Porcelain"]
+                    ui.kit.segments(mut v, "mode_seg", mode_labels, mode_idx, 520.0, p.kit_theme, { idx =>
+                        .SetThemeMode { mode: if idx == 0 { .Dark } else { .Light } }
+                    })
+
+                    // 6 Live Accent Swatch Cards (2 rows x 3 columns).
+                    let row1: [bin_inspector.model.AccentPreset; 3] = [.Indigo, .Emerald, .Crimson]
+                    let row2: [bin_inspector.model.AccentPreset; 3] = [.Amber, .Cyan, .Rose]
+                    draw_accent_row(mut v, p, "ar1", row1, s.accent)
+                    draw_accent_row(mut v, p, "ar2", row2, s.accent)
+                }
+            }
+            .Help => {
+                v.col("help_card", ui.Box { w: .Fixed { pt: 560.0 }, h: .Hug, gap: 10.0, style: modal_st }) { mut v =>
+                    v.row("hp_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("hp_ttl", "bin-inspector — Keyboard & Instrument Guide", title_st)
+                        ui.kit.button(mut v, "hp_cls", "Close", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .CloseModal)
+                    }
+                    let keys: [(str, str); 10] = [
+                        ("Click Treemap", "Drill into section (filters symbols & seeks hex inspector)")
+                        ("0 / Esc", "Clear section filter / Close modal or toast")
+                        ("1 / 2 / 3", "Switch drill-down pane: Symbols / Sections / DWARF & Deps")
+                        ("j / k / ↑ / ↓", "Navigate rows (PgUp/PgDn/g/G supported)")
+                        ("s", "Cycle symbol sort: Size ↓ / Addr ↑ / Name A-Z")
+                        ("[ / ] / ↺", "Scroll raw Hex + ASCII byte window −256B / +256B")
+                        ("/ or ⌘P", "Fuzzy Symbol & Section Jump (pkg/fuzzy)")
+                        ("< / > / { / }", "Resize vertical / horizontal splitters (or drag handles)")
+                        ("t / T / p", "Cycle accent / Toggle Dark ↔ Light / Theme Studio")
+                        ("r / ?", "Reload binary from disk / Toggle Help")
+                    ]
+                    for i in 0..10u64 {
+                        let (k, desc) = keys[i]
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                            v.text_box("k", k, .Fixed { pt: 120.0 }, .Hug, v.style(ui.Style { font: font_mono(11.5), color: .Some(p.accent) }))
+                            v.text("d", desc, sub_st)
+                        }
+                    }
+                }
+            }
+            .None => {}
+        }
+    }
+}
+
+priv fn draw_accent_row(
+    mut v: ui.View<bin_inspector.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    presets: [bin_inspector.model.AccentPreset; 3],
+    active: bin_inspector.model.AccentPreset,
+) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+        for i in 0..3u64 {
+            let pr = presets[i]
+            let (c1, c2) = accent_pair(pr)
+            let is_sel = pr == active
+            let card_st = v.style(ui.Style {
+                bg: .Some(if is_sel { c1.with_alpha(0.22) } else { p.tray_bg })
+                hover_bg: .Some(c1.with_alpha(0.16))
+                border_w: if is_sel { 1.6 } else { 1.0 }
+                border: .Some(if is_sel { c1 } else { p.border })
+                radius: 11.0
+                corners: .Squircle
+                pad: ui.Insets.xy(12.0, 10.0)
+                animate: true
+            })
+            let sw_st = v.style(ui.Style {
+                gradient: .Some(ui.Gradient { from: c1, to: c2, vertical: false })
+                corners: .Circle
+            })
+            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 9.0, align: .Center, style: card_st }) { mut v =>
+                v.on_click(.SetAccent { accent: pr })
+                v.rect("sw", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: sw_st })
+                v.text("lb", pr.label(), v.style(ui.Style {
+                    font: if is_sel { font_semibold(12.0) } else { font_medium(12.0) }
+                    color: .Some(if is_sel { p.text } else { p.muted })
+                }))
+            }
+        }
+    }
+}
+
+/// Top-level Precision Instruments declarative GPU GUI view builder.
+pub fn draw(s: bin_inspector.model.AppState, mut v: ui.View<bin_inspector.model.Msg>) {
+    let p = resolve_palette(s.theme_mode, s.accent)
+    let root_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: p.bg_top, to: p.bg_bot, vertical: true })
+        pad: ui.Insets.zero()
+    })
+    // Full-bleed macOS unified titlebar with mandatory 84pt left traffic-light safe inset.
+    let bar_st = v.style(ui.Style {
+        bg: .Some(p.glass_bar)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 0.0
+        glass: .Surface
+        pad: ui.Insets { left: 84.0, top: 8.0, right: 16.0, bottom: 8.0 }
+        shadow_blur: 12.0
+        shadow_dy: 3.0
+        shadow_alpha: if p.is_light { 0.08 } else { 0.24 }
+    })
+    let body_pad_st = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+    let brand_st = v.style(ui.Style { font: font_bold(13.5), color: .Some(p.text) })
+    let mono_acc = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.accent) })
+    let mono_dim = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.muted) })
+    let mono_ok = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.emerald) })
+
+    let deck_h = treemap_deck_height_pt(v, s.treemap_pct)
+    let left_w = left_pane_width_pt(v, s.split_pct)
+    let vp_h = v.vp().h
+    let bot_h = if vp_h > deck_h + 150.0 { vp_h - deck_h - 148.0 } else { 280.0 }
+
+    v.stack("window_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_st }) { mut v =>
+            // Compact Precision Instrument Titlebar (zero generic nav-tab chrome!).
+            v.row("toolbar", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0, style: bar_st }) { mut v =>
+                v.row("brand_grp", ui.Box { w: .Hug, h: .Hug, gap: 9.0, align: .Center }) { mut v =>
+                    draw_instrument_emblem(mut v, p)
+                    v.text("bin_name", ui.tokens.fit(s.report.display_name, 26, .Right), brand_st)
+                    let fmt_pill = glass_pill_style(mut v, p.accent.with_alpha(0.18), p.border_glow, 0.24)
+                    v.row("fmt_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: fmt_pill }) { mut v =>
+                        v.text("ft", "${s.report.format.label()} · ${s.report.arch}", mono_acc)
+                    }
+                    v.text("sz_txt", bin_inspector.analyzer.format_bytes(s.report.file_size), mono_dim)
+                    v.text("ep_txt", "entry ${bin_inspector.analyzer.format_hex(s.report.entry_point, 9)}", mono_dim)
+                    if s.report.code_signed {
+                        let sig_pill = glass_pill_style(mut v, p.emerald_bg, p.emerald.with_alpha(0.55), 0.22)
+                        v.row("sig_pill", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: sig_pill }) { mut v =>
+                            sf_icon(mut v, "sg_ic", "checkmark.seal.fill", 11.0, p.emerald)
+                            v.text("sg_t", "Signed", mono_ok)
+                        }
+                    }
+                }
+
+                // Right compact precision controls.
+                v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    let jump_st = glass_pill_style(mut v, p.glass_pill, p.border_glow.with_alpha(0.55), 0.28)
+                    v.row("jump_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: jump_st }) { mut v =>
+                        v.on_click(.OpenFuzzyModal)
+                        sf_icon(mut v, "jp_ic", "magnifyingglass", 12.0, p.accent)
+                        v.text("jp_t", "⌘P Symbol Jump", v.style(ui.Style { font: font_medium(11.5), color: .Some(p.text) }))
+                    }
+                    let theme_st = glass_pill_style(mut v, p.accent.with_alpha(0.18), p.border_glow, 0.34)
+                    let dot_st = v.style(ui.Style {
+                        gradient: .Some(ui.Gradient { from: p.accent, to: p.accent_alt, vertical: false })
+                        corners: .Circle
+                    })
+                    v.row("theme_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: theme_st }) { mut v =>
+                        v.on_click(.OpenThemeModal)
+                        v.rect("adot", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: dot_st })
+                        sf_icon(mut v, "th_ic", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 11.5, p.accent)
+                    }
+                    ui.kit.button(mut v, "help_btn", "?", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenHelpModal)
+                }
+            }
+
+            // Main Precision Instrument Workspace.
+            v.col("workspace", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: body_pad_st }) { mut v =>
+                if s.error_text != "" {
+                    let err_card = glass_card_style(mut v, p, false)
+                    v.col("err_box", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: err_card }) { mut v =>
+                        v.text("em", s.error_text, v.style(ui.Style { font: font_bold(14.0), color: .Some(p.rose) }))
+                        v.text("eh", "Pass a Mach-O, ELF, PE, or AR binary: blood run -- /path/to/binary", mono_dim)
+                    }
+                } else {
+                    // TOP HALF: Full-Width Virtual Memory Map & Interactive Squarified Treemap.
+                    draw_treemap_deck(mut v, p, s, deck_h)
+
+                    // Draggable Horizontal Splitter.
+                    draw_h_splitter(mut v, p, "tm_h_split", s)
+
+                    // BOTTOM HALF: Synchronized Drill-Down Table + Live Hex/ASCII Inspector.
+                    v.row("bottom_deck", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                        draw_drilldown_pane(mut v, p, s, left_w, bot_h)
+                        draw_v_splitter(mut v, p, "bot_v_split", s)
+                        draw_hex_pane(mut v, p, s, bot_h)
+                    }
+                }
+            }
+        }
+
+        // Floating toast banner.
+        if !(s.toast_level is .None) && s.toast_text != "" {
+            let tone: ui.kit.FeedbackTone = match s.toast_level {
+                .Success => .Ok
+                .Error => .Danger
+                .Info | .None => .Info
+            }
+            v.col("toast_wrap", ui.Box {
+                w: .Fill
+                h: .Fill
+                align: .End
+                justify: .End
+                style: v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.all(20.0) })
+            }) { mut v =>
+                ui.kit.toast(mut v, "toast", tone, s.toast_text, "Dismiss", p.kit_theme, .Some(.DismissToast))
+            }
+        }
+
+        draw_modal_overlay(mut v, p, s)
+    }
+
+    // Keyboard shortcuts matching TUI.
+    let no_mod = ui.Mods {}
+    let cmd_mod = ui.Mods { cmd: true }
+    v.key(ui.KeyIn.Escape, no_mod, if !(s.modal is .None) { .CloseModal } else if s.selected_sec is .Some(_) || s.selected_seg != "" { .ClearSectionFilter } else { .DismissToast })
+    v.key(ui.KeyIn.Char { ch: 'p' }, cmd_mod, .OpenFuzzyModal)
+    v.key(ui.KeyIn.Char { ch: 'r' }, cmd_mod, .ReloadBinary)
+    if s.modal is .None {
+        v.key(ui.KeyIn.Char { ch: '1' }, no_mod, .SelectTab { tab: .Symbols })
+        v.key(ui.KeyIn.Char { ch: '2' }, no_mod, .SelectTab { tab: .Sections })
+        v.key(ui.KeyIn.Char { ch: '3' }, no_mod, .SelectTab { tab: .DwarfDeps })
+        v.key(ui.KeyIn.Char { ch: '0' }, no_mod, .ClearSectionFilter)
+        v.key(ui.KeyIn.Tab, no_mod, .NextTab)
+        v.key(ui.KeyIn.Char { ch: 'j' }, no_mod, .MoveDown)
+        v.key(ui.KeyIn.Char { ch: 'k' }, no_mod, .MoveUp)
+        v.key(ui.KeyIn.Down, no_mod, .MoveDown)
+        v.key(ui.KeyIn.Up, no_mod, .MoveUp)
+        v.key(ui.KeyIn.PageDown, no_mod, .PageDown)
+        v.key(ui.KeyIn.PageUp, no_mod, .PageUp)
+        v.key(ui.KeyIn.Char { ch: 'g' }, no_mod, .JumpTop)
+        v.key(ui.KeyIn.Char { ch: 'G' }, no_mod, .JumpBottom)
+        v.key(ui.KeyIn.Char { ch: 's' }, no_mod, .CycleSort)
+        v.key(ui.KeyIn.Char { ch: '[' }, no_mod, .HexPageUp)
+        v.key(ui.KeyIn.Char { ch: ']' }, no_mod, .HexPageDown)
+        v.key(ui.KeyIn.Char { ch: '<' }, no_mod, .NudgeSplit { delta: -4 })
+        v.key(ui.KeyIn.Char { ch: '>' }, no_mod, .NudgeSplit { delta: 4 })
+        v.key(ui.KeyIn.Char { ch: '{' }, no_mod, .NudgeTreemap { delta: -4 })
+        v.key(ui.KeyIn.Char { ch: '}' }, no_mod, .NudgeTreemap { delta: 4 })
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+        v.key(ui.KeyIn.Char { ch: 'p' }, no_mod, .OpenThemeModal)
+        v.key(ui.KeyIn.Char { ch: '/' }, no_mod, .OpenFuzzyModal)
+        v.key(ui.KeyIn.Char { ch: '?' }, no_mod, .OpenHelpModal)
+        v.key(ui.KeyIn.Char { ch: 'r' }, no_mod, .ReloadBinary)
+    }
+}
+
+priv fn apply_gui_msg(
+    mut s: bin_inspector.model.AppState,
+    move msg: bin_inspector.model.Msg,
+    move cmds: ui.Cmds<bin_inspector.model.Msg>,
+) -> ui.Cmds<bin_inspector.model.Msg> needs { std.sys.Fs } {
+    let effs = bin_inspector.state.reduce(mut s, move msg)
+    for eff in move effs {
+        match move eff {
+            .Quit => cmds.quit()
+            .LoadBinary { path } => {
+                match bin_inspector.analyzer.load_binary(path) {
+                    .Ok(report) => {
+                        let _ = bin_inspector.state.reduce(mut s, .ReportLoaded { report: move report })
+                    }
+                    .Err(message) => {
+                        let _ = bin_inspector.state.reduce(mut s, .LoadFailed { message: move message })
+                    }
+                }
+            }
+        }
+    }
+    move cmds
+}
+
+priv fn load_initial_state(path: str) -> bin_inspector.model.AppState needs { std.sys.Fs } {
+    let s = bin_inspector.state.initial_state(path)
+    match bin_inspector.analyzer.load_binary(path) {
+        .Ok(report) => {
+            let _ = bin_inspector.state.reduce(mut s, .ReportLoaded { report: move report })
+        }
+        .Err(message) => {
+            let _ = bin_inspector.state.reduce(mut s, .LoadFailed { message: move message })
+        }
+    }
+    move s
+}
+
+/// Runs the native Metal GPU desktop GUI window against `path` (or built-in demo profile if empty).
+pub fn run_gui(path: str) -> u8 needs { ui.WindowHost, std.sys.Fs } {
+    let state = load_initial_state(path)
+    let title = "bin-inspector — ${state.report.display_name}"
+    let mode = ui.SurfaceMode.Standard {
+        unified_toolbar: true
+        min_w_pt: 1020.0
+        min_h_pt: 660.0
+    }
+    let sh = ui.Window.open(1380.0, 860.0, title, ui.tokens.Theme.Dark, mode)
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    if sh.has_cap(ui.CAP_GLASS) {
+        let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
+    }
+    let scene = ui.Scene.new<bin_inspector.model.Msg>(1380.0, 860.0)
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
+    let done = false
+    defer { if !done { drv.abort(mut scene) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                draw(state, mut scene.draft)
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
+                drv = move next_d
+                pump = move next_p
+            }
+            .On { msg } => {
+                let sink = ui.dispatch_prepare(mut scene)
+                let sink2 = apply_gui_msg(mut state, move msg, move sink)
+                ui.dispatch_commit(mut scene, move sink2)
+                pump = .Draw
+            }
+        }
+    }
+    done = true
+    0u8
+}
+
+priv fn pure_on_test(
+    mut s: bin_inspector.model.AppState,
+    move msg: bin_inspector.model.Msg,
+    move cmds: ui.Cmds<bin_inspector.model.Msg>,
+) -> ui.Cmds<bin_inspector.model.Msg> {
+    let _ = bin_inspector.state.reduce(mut s, move msg)
+    move cmds
+}
+
+priv fn capture_view_png(
+    mut sh: ui.Window,
+    state: bin_inspector.model.AppState,
+    out_path: str,
+) -> bool needs { ui.WindowHost } {
+    let scene = ui.Scene.new<bin_inspector.model.Msg>(1380.0, 860.0)
+    let k1 = scene.step_host_with(state, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k1, true)
+    let st_copy = state.clone()
+    scene.input_with(mut st_copy, .Tick { now_ns: 650_000_000u64 }, draw, pure_on_test)
+    let k2 = scene.step_host_with(st_copy, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k2, true)
+    sh.screenshot(out_path)
+}
+
+/// Captures 4 Retina 2x Metal GPU screenshots into `out_dir`:
+/// 1. `gui-treemap-dark.png` (Dark Obsidian + Electric Indigo: full-width Treemap + VM Ruler + All Symbols + Hex)
+/// 2. `gui-symbols-amber.png` (Dark Obsidian + Solar Amber: drilled into `__TEXT,__text` symbols + live ARM64 Hex)
+/// 3. `gui-light-emerald.png` (Light Porcelain + Mint Emerald: Sections & DWARF/Deps + Hex Inspector)
+/// 4. `gui-theme-studio.png` (Dark Obsidian + Blood Crimson: Frosted Theme & Accent Studio modal)
+pub fn render_screenshots(path: str, out_dir: str) -> u8 needs { ui.WindowHost, std.sys.Fs } {
+    let state = load_initial_state(path)
+    let sh = ui.Window.open(1380.0, 860.0, "bin-inspector", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Retina2x })
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    if sh.has_cap(ui.CAP_GLASS) {
+        let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
+    }
+
+    // 1. Dark Obsidian + Electric Indigo: Full Treemap Overview + Symbols + Hex.
+    let ok1 = capture_view_png(mut sh, state, std.path.join(out_dir, "gui-treemap-dark.png"))
+
+    // 2. Dark Obsidian + Solar Amber: Drilled into `__text` section -> filtered symbols + live Hex dump.
+    let _ = bin_inspector.state.reduce(mut state, .SetAccent { accent: .Amber })
+    let _ = bin_inspector.state.reduce(mut state, .DismissToast)
+    let text_sec_idx: u64 = 0
+    for i in 0..state.report.sections.len() {
+        if state.report.sections[i].sec_name == "__text" || state.report.sections[i].sec_name == ".text" {
+            text_sec_idx = i
+            break
+        }
+    }
+    let _ = bin_inspector.state.reduce(mut state, .SelectTreemapSection { sec_idx: text_sec_idx })
+    if state.visible_sym_ids.len() > 2 {
+        let _ = bin_inspector.state.reduce(mut state, .SelectSymbolRow { idx: 1 })
+    }
+    let ok2 = capture_view_png(mut sh, state, std.path.join(out_dir, "gui-symbols-amber.png"))
+
+    // 3. Light Porcelain Glass + Mint Emerald: Sections breakdown + Hex Inspector.
+    let _ = bin_inspector.state.reduce(mut state, .ClearSectionFilter)
+    let _ = bin_inspector.state.reduce(mut state, .SetThemeMode { mode: .Light })
+    let _ = bin_inspector.state.reduce(mut state, .SetAccent { accent: .Emerald })
+    let _ = bin_inspector.state.reduce(mut state, .SelectTab { tab: .Sections })
+    let _ = bin_inspector.state.reduce(mut state, .DismissToast)
+    let ok3 = capture_view_png(mut sh, state, std.path.join(out_dir, "gui-light-emerald.png"))
+
+    // 4. Dark Obsidian + Blood Crimson: Frosted Liquid-Glass Theme & Accent Studio Modal.
+    let _ = bin_inspector.state.reduce(mut state, .SetThemeMode { mode: .Dark })
+    let _ = bin_inspector.state.reduce(mut state, .SetAccent { accent: .Crimson })
+    let _ = bin_inspector.state.reduce(mut state, .SelectTab { tab: .Symbols })
+    let _ = bin_inspector.state.reduce(mut state, .DismissToast)
+    let _ = bin_inspector.state.reduce(mut state, .OpenThemeModal)
+    let ok4 = capture_view_png(mut sh, state, std.path.join(out_dir, "gui-theme-studio.png"))
+
+    if ok1 && ok2 && ok3 && ok4 { 0u8 } else { 3u8 }
+}
+
+/// Standalone GUI entrypoint (`blood run bin_inspector.gui.main -- [BIN]`).
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        let path = if args.len() > 0 { args[0].clone() } else { "" }
+        run_gui(path)
+    }
+}

@@ -1,0 +1,458 @@
+namespace bin_inspector.model
+
+/// Supported native binary container formats.
+@derive(Copy, Eq, Hash, Show)
+pub enum BinaryFormat {
+    MachO64
+    Elf64
+    Pe64
+    Archive
+    Demo
+    Unknown
+}
+
+pub fn BinaryFormat.label(f: BinaryFormat) -> str {
+    match f {
+        .MachO64 => "Mach-O 64"
+        .Elf64 => "ELF 64"
+        .Pe64 => "PE32+"
+        .Archive => "Unix AR"
+        .Demo => "Mach-O 64 (Demo)"
+        .Unknown => "Raw Binary"
+    }
+}
+
+/// Semantic category for color-coding Treemap cells, VM ruler segments, and tables.
+@derive(Copy, Eq, Hash, Show)
+pub enum SectionKind {
+    Code
+    ConstData
+    Data
+    Unwind
+    Linkedit
+    Debug
+    Zero
+    Other
+}
+
+pub fn SectionKind.label(k: SectionKind) -> str {
+    match k {
+        .Code => "CODE"
+        .ConstData => "RODATA"
+        .Data => "DATA"
+        .Unwind => "UNWIND"
+        .Linkedit => "LINKEDIT"
+        .Debug => "DWARF"
+        .Zero => "ZERO"
+        .Other => "OTHER"
+    }
+}
+
+/// Symbol category badge.
+@derive(Copy, Eq, Hash, Show)
+pub enum SymbolKind {
+    Func
+    Data
+    Export
+    Import
+    Debug
+    Other
+}
+
+pub fn SymbolKind.badge(k: SymbolKind) -> str {
+    match k {
+        .Func => "fn"
+        .Data => "dat"
+        .Export => "exp"
+        .Import => "imp"
+        .Debug => "dbg"
+        .Other => "sym"
+    }
+}
+
+/// Bottom drill-down inspector tab.
+@derive(Copy, Eq, Hash, Show)
+pub enum InspectorTab {
+    Symbols
+    Sections
+    DwarfDeps
+}
+
+pub fn InspectorTab.index(t: InspectorTab) -> u64 {
+    match t {
+        .Symbols => 0
+        .Sections => 1
+        .DwarfDeps => 2
+    }
+}
+
+pub fn InspectorTab.next(t: InspectorTab) -> InspectorTab {
+    match t {
+        .Symbols => .Sections
+        .Sections => .DwarfDeps
+        .DwarfDeps => .Symbols
+    }
+}
+
+pub fn InspectorTab.prev(t: InspectorTab) -> InspectorTab {
+    match t {
+        .Symbols => .DwarfDeps
+        .Sections => .Symbols
+        .DwarfDeps => .Sections
+    }
+}
+
+pub fn InspectorTab.label(t: InspectorTab) -> str {
+    match t {
+        .Symbols => "Symbols"
+        .Sections => "Sections"
+        .DwarfDeps => "DWARF & Deps"
+    }
+}
+
+/// Symbol sort ordering in the Symbols drill-down table.
+@derive(Copy, Eq, Hash, Show)
+pub enum SortMode {
+    SizeDesc
+    AddrAsc
+    NameAsc
+}
+
+pub fn SortMode.next(m: SortMode) -> SortMode {
+    match m {
+        .SizeDesc => .AddrAsc
+        .AddrAsc => .NameAsc
+        .NameAsc => .SizeDesc
+    }
+}
+
+pub fn SortMode.label(m: SortMode) -> str {
+    match m {
+        .SizeDesc => "Size ↓"
+        .AddrAsc => "Addr ↑"
+        .NameAsc => "Name A-Z"
+    }
+}
+
+/// Synchronized Dark / Light appearance mode.
+@derive(Copy, Eq, Hash, Show)
+pub enum ThemeMode {
+    Dark
+    Light
+}
+
+pub fn ThemeMode.toggle(m: ThemeMode) -> ThemeMode {
+    match m {
+        .Dark => .Light
+        .Light => .Dark
+    }
+}
+
+pub fn ThemeMode.label(m: ThemeMode) -> str {
+    match m {
+        .Dark => "Dark Obsidian"
+        .Light => "Light Porcelain"
+    }
+}
+
+/// Six curated live accent presets shared across GUI and TUI.
+@derive(Copy, Eq, Hash, Show)
+pub enum AccentPreset {
+    Indigo
+    Emerald
+    Crimson
+    Amber
+    Cyan
+    Rose
+}
+
+pub fn AccentPreset.next(a: AccentPreset) -> AccentPreset {
+    match a {
+        .Indigo => .Emerald
+        .Emerald => .Crimson
+        .Crimson => .Amber
+        .Amber => .Cyan
+        .Cyan => .Rose
+        .Rose => .Indigo
+    }
+}
+
+pub fn AccentPreset.label(a: AccentPreset) -> str {
+    match a {
+        .Indigo => "Electric Indigo"
+        .Emerald => "Mint Emerald"
+        .Crimson => "Blood Crimson"
+        .Amber => "Solar Amber"
+        .Cyan => "Arctic Cyan"
+        .Rose => "Neon Rose"
+    }
+}
+
+pub fn AccentPreset.hex(a: AccentPreset) -> u32 {
+    match a {
+        .Indigo => 0x7AA8FFu32
+        .Emerald => 0x34D399u32
+        .Crimson => 0xEF4444u32
+        .Amber => 0xF59E0Bu32
+        .Cyan => 0x38BDF8u32
+        .Rose => 0xFB7185u32
+    }
+}
+
+/// Active modal dialog.
+@derive(Copy, Eq, Hash, Show)
+pub enum Modal {
+    None
+    FuzzyJump
+    ThemePicker
+    Help
+}
+
+/// Toast notification severity.
+@derive(Copy, Eq, Hash, Show)
+pub enum ToastLevel {
+    None
+    Info
+    Success
+    Error
+}
+
+/// Parsed top-level virtual-memory segment (`LC_SEGMENT_64`, `PT_LOAD`, etc.).
+@derive(Eq, Show)
+pub struct SegmentInfo {
+    pub name: str
+    pub vmaddr: u64
+    pub vmsize: u64
+    pub fileoff: u64
+    pub filesize: u64
+    pub prot: str
+    pub section_count: u64
+    pub kind: SectionKind
+}
+
+/// Parsed binary section shown in the Squarified Treemap and Sections table.
+@derive(Eq, Show)
+pub struct SectionInfo {
+    pub id: u64
+    pub seg_name: str
+    pub sec_name: str
+    pub full_name: str
+    pub addr: u64
+    pub size: u64
+    pub file_offset: u64
+    pub align: u64
+    pub flags: u64
+    pub is_exec: bool
+    pub kind: SectionKind
+    pub symbol_count: u64
+}
+
+/// Parsed symbol entry with address, computed byte size, owning section, and file offset.
+@derive(Eq, Show)
+pub struct SymbolInfo {
+    pub id: u64
+    pub name: str
+    pub short_name: str
+    pub addr: u64
+    pub size: u64
+    pub file_offset: u64
+    pub sec_idx: Option<u64>
+    pub sec_name: str
+    pub kind: SymbolKind
+    pub binding: str
+    pub is_defined: bool
+}
+
+/// Decoded DWARF `.debug_line` source mapping entry.
+@derive(Eq, Show)
+pub struct DwarfLineEntry {
+    pub unit_idx: u64
+    pub address: u64
+    pub file_path: str
+    pub line: u64
+    pub column: u64
+    pub is_stmt: bool
+}
+
+/// Dynamic library / shared object / DLL dependency entry.
+@derive(Eq, Show)
+pub struct DylibDep {
+    pub name: str
+    pub kind: str
+    pub version: str
+}
+
+/// One 16-byte formatted row in the live Hex + ASCII byte inspector.
+@derive(Eq, Show)
+pub struct HexRow {
+    pub file_offset: u64
+    pub vaddr: u64
+    pub byte_len: u64
+    pub bytes: Vec<u8>
+    pub hex_left: str
+    pub hex_right: str
+    pub ascii: str
+}
+
+/// One computed tile in the Squarified Treemap layout.
+@derive(Show)
+pub struct TreemapRect {
+    pub sec_idx: u64
+    pub label: str
+    pub seg_name: str
+    pub size: u64
+    pub pct_x10: u64
+    pub kind: SectionKind
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+}
+
+/// Fuzzy jump candidate matching symbols or sections.
+@derive(Eq, Show)
+pub struct FuzzyItem {
+    pub is_section: bool
+    pub target_idx: u64
+    pub label: str
+    pub detail: str
+    pub size: u64
+    pub score: i64
+}
+
+/// Complete analyzed binary snapshot produced by `analyzer.blood`.
+pub struct BinaryReport {
+    pub path: str = ""
+    pub display_name: str = ""
+    pub format: BinaryFormat = .Demo
+    pub arch: str = "arm64"
+    pub file_type: str = "MH_EXECUTE"
+    pub file_size: u64 = 0
+    pub entry_point: u64 = 0
+    pub uuid: str = ""
+    pub build_platform: str = ""
+    pub code_signed: bool = false
+    pub code_sign_info: str = "unsigned"
+    pub load_cmd_count: u64 = 0
+    pub total_mapped_size: u64 = 0
+    pub graph_nodes: u64 = 0
+    pub graph_edges: u64 = 0
+    pub graph_acyclic: bool = true
+    pub dwarf_units: u64 = 0
+    pub dwarf_files: u64 = 0
+    pub is_demo: bool = false
+    pub segments: Vec<SegmentInfo> = []
+    pub sections: Vec<SectionInfo> = []
+    pub symbols: Vec<SymbolInfo> = []
+    pub dwarf_lines: Vec<DwarfLineEntry> = []
+    pub dylibs: Vec<DylibDep> = []
+    pub raw_bytes: Vec<u8> = []
+}
+
+/// Shared Elm/TEA application state driving both GUI and TUI frontends.
+pub struct AppState {
+    pub start_path: str = ""
+    pub report: BinaryReport = BinaryReport {}
+    pub error_text: str = ""
+    pub loading: bool = false
+
+    // Active navigation & drill-down state.
+    pub active_tab: InspectorTab = .Symbols
+    pub selected_sec: Option<u64> = .None
+    pub selected_seg: str = ""
+    pub sort_mode: SortMode = .SizeDesc
+
+    // Filtered & sorted symbol indices into `report.symbols`.
+    pub visible_sym_ids: Vec<u64> = []
+    pub sym_sel: u64 = 0
+    pub sec_sel: u64 = 0
+    pub dwarf_sel: u64 = 0
+
+    // Live Hex + ASCII inspector viewport anchored to selected symbol or section.
+    pub hex_title: str = ""
+    pub hex_file_offset: u64 = 0
+    pub hex_vaddr: u64 = 0
+    pub hex_target_size: u64 = 0
+    pub hex_scroll_delta: u64 = 0
+    pub hex_rows: Vec<HexRow> = []
+
+    // Layout splitters (percentages).
+    pub treemap_pct: u64 = 44
+    pub drag_treemap_anchor: u64 = 44
+    pub split_pct: u64 = 56
+    pub drag_split_anchor: u64 = 56
+
+    // Synchronized theme & accent state.
+    pub theme_mode: ThemeMode = .Dark
+    pub accent: AccentPreset = .Indigo
+
+    // Modal & Fuzzy Jump state.
+    pub modal: Modal = .None
+    pub fuzzy_query: str = ""
+    pub fuzzy_hits: Vec<FuzzyItem> = []
+    pub fuzzy_sel: u64 = 0
+
+    // Toast feedback.
+    pub toast_level: ToastLevel = .None
+    pub toast_text: str = ""
+}
+
+/// Application messages dispatched from GUI, TUI, keyboard shortcuts, and loader effects.
+pub enum Msg {
+    SelectTab { tab: InspectorTab }
+    NextTab
+    PrevTab
+    SelectTreemapSection { sec_idx: u64 }
+    ClearSectionFilter
+    SelectSegmentFilter { seg_name: str }
+    SelectSymbolRow { idx: u64 }
+    SelectSectionRow { idx: u64 }
+    SelectDwarfRow { idx: u64 }
+    MoveUp
+    MoveDown
+    PageUp
+    PageDown
+    JumpTop
+    JumpBottom
+    CycleSort
+    HexPageDown
+    HexPageUp
+    HexResetOffset
+
+    // Draggable splitters.
+    StartTreemapDrag
+    DragTreemapTo { pct: u64 }
+    NudgeTreemap { delta: i64 }
+    StartSplitDrag
+    DragSplitTo { pct: u64 }
+    NudgeSplit { delta: i64 }
+
+    // Theme & Accent Studio.
+    CycleAccent
+    ToggleThemeMode
+    SetThemeMode { mode: ThemeMode }
+    SetAccent { accent: AccentPreset }
+    OpenThemeModal
+
+    // Fuzzy symbol & section jump.
+    OpenFuzzyModal
+    FuzzyQueryChanged { query: str }
+    FuzzyMove { delta: i64 }
+    FuzzySelectRow { idx: u64 }
+    FuzzyAccept
+
+    // Modals, reload, and lifecycle.
+    OpenHelpModal
+    CloseModal
+    DismissToast
+    ReloadBinary
+    ReportLoaded { report: BinaryReport }
+    LoadFailed { message: str }
+    Quit
+}
+
+/// Side effects emitted by the pure reducer.
+pub enum AppEffect {
+    LoadBinary { path: str }
+    Quit
+}

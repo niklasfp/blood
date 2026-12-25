@@ -1,0 +1,156 @@
+namespace bin_inspector
+
+@derive(Copy, Eq, Show)
+pub enum LaunchMode {
+    Gui
+    Tui
+    Inspect
+    Screenshot
+    TuiDump
+    Help
+}
+
+@derive(Eq, Show)
+pub struct LaunchConfig {
+    pub mode: LaunchMode = .Gui
+    pub path: str = ""
+    pub out_dir: str = ""
+}
+
+/// Parses CLI flags:
+/// `[--gui | --tui | --inspect BIN | --screenshot DIR [BIN] | --tui-dump DIR [BIN] | --help] [BIN]`
+pub fn parse_args(args: [str]) -> LaunchConfig {
+    let mode: LaunchMode = .Gui
+    let path = ""
+    let out_dir = ""
+    let saw_path = false
+    let expect_dir = false
+    let expect_inspect = false
+    for a in args {
+        if expect_dir {
+            out_dir = a.clone()
+            expect_dir = false
+            continue
+        }
+        if expect_inspect {
+            path = a.clone()
+            saw_path = true
+            expect_inspect = false
+            continue
+        }
+        if a == "-h" || a == "--help" {
+            return LaunchConfig { mode: .Help }
+        } else if a == "--tui" || a == "-t" {
+            mode = .Tui
+        } else if a == "--gui" || a == "-g" {
+            mode = .Gui
+        } else if a == "--inspect" {
+            mode = .Inspect
+            expect_inspect = true
+        } else if a == "--screenshot" {
+            mode = .Screenshot
+            expect_dir = true
+        } else if a == "--tui-dump" {
+            mode = .TuiDump
+            expect_dir = true
+        } else if !saw_path {
+            path = a.clone()
+            saw_path = true
+        }
+    }
+    LaunchConfig { mode, path: move path, out_dir: move out_dir }
+}
+
+priv fn usage_text() -> str {
+    """
+    bin-inspector — Dual Metal GPU GUI & 24-bit TUI Native Mach-O / ELF / PE / DWARF Inspector in Blood
+
+    Usage:
+      blood run -- [--gui | --tui | --inspect BIN | --screenshot DIR [BIN] | --tui-dump DIR [BIN]] [BIN]
+      blood run bin_inspector.gui.main -- [BIN]
+      blood run bin_inspector.tui.main -- [BIN]
+
+    Options:
+      --gui, -g                 Launch native Metal GPU desktop window (default)
+      --tui, -t                 Launch full-screen 24-bit truecolor terminal UI
+      --inspect BIN             Print structured CLI binary analysis (Mach-O/ELF/PE/AR/DWARF)
+      --screenshot DIR [BIN]    Render 4 headless Retina 2x Metal GPU PNGs into DIR
+      --tui-dump DIR [BIN]      Render 2 headless 24-bit ANSI TUI frames into DIR
+      --help, -h                Show this help message
+
+    Keybindings (shared across GUI and TUI):
+      Click Treemap / 0         Drill into a section (filters symbols & seeks hex) / Clear filter
+      1 / 2 / 3                 Switch drill-down view: Symbols, Sections, DWARF & Deps
+      j / k / ↑ / ↓             Navigate symbols, sections, or DWARF lines (g/G/PgUp/PgDn)
+      s                         Cycle symbol sort: Size ↓ / Addr ↑ / Name A-Z
+      [ / ]                     Page Hex + ASCII inspector offset −256B / +256B
+      / or ⌘P                   Fuzzy Symbol & Section Jump (pkg/fuzzy)
+      t / T / p                 Cycle accent / Toggle Dark ↔ Light / Theme & Accent Studio
+      < / > / { / }             Resize splitters (or drag Liquid-Glass handles in GUI)
+      r / ? / Esc / q           Reload / Help / Clear or close modal / Quit
+    """
+}
+
+/// Unified dual-frontend entrypoint.
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        std.tasks.PoolTasks,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        terminal.TermWakeSys,
+        ui.WindowHost,
+    } {
+        let cfg = parse_args(std.os.args())
+        match cfg.mode {
+            .Help => {
+                std.sys.Stdio.write_out(usage_text())?
+                0u8
+            }
+            .Inspect => {
+                match bin_inspector.analyzer.load_binary(cfg.path) {
+                    .Ok(report) => {
+                        std.sys.Stdio.write_out(bin_inspector.analyzer.format_cli_report(report))?
+                        0u8
+                    }
+                    .Err(msg) => {
+                        std.sys.Stdio.eprintln("error: $msg")
+                        1u8
+                    }
+                }
+            }
+            .Gui => bin_inspector.gui.run_gui(cfg.path)
+            .Tui => bin_inspector.tui.run_tui(cfg.path)
+            .Screenshot => {
+                let dir = if cfg.out_dir != "" { cfg.out_dir } else { "." }
+                bin_inspector.gui.render_screenshots(cfg.path, dir)
+            }
+            .TuiDump => {
+                let dir = if cfg.out_dir != "" { cfg.out_dir } else { "." }
+                bin_inspector.tui.render_tui_snapshots(cfg.path, dir)?
+            }
+        }
+    }
+}
+
+test "parse_args handles gui, tui, inspect, screenshot, tui-dump, help, and binary path" {
+    let c1 = parse_args([])
+    assert c1.mode is .Gui && c1.path == ""
+
+    let c2 = parse_args(["--tui", "/tmp/app"])
+    assert c2.mode is .Tui && c2.path == "/tmp/app"
+
+    let c3 = parse_args(["--inspect", "/bin/ls"])
+    assert c3.mode is .Inspect && c3.path == "/bin/ls"
+
+    let c4 = parse_args(["--screenshot", "/tmp/out", "/tmp/bin"])
+    assert c4.mode is .Screenshot && c4.out_dir == "/tmp/out" && c4.path == "/tmp/bin"
+
+    let c5 = parse_args(["--tui-dump", "/tmp/ansi", "/tmp/bin"])
+    assert c5.mode is .TuiDump && c5.out_dir == "/tmp/ansi" && c5.path == "/tmp/bin"
+
+    let c6 = parse_args(["--help"])
+    assert c6.mode is .Help
+}

@@ -1,0 +1,518 @@
+namespace bin_inspector.state
+
+/// Zero-allocation list index clamping (`0` when `len == 0`, else `< len`).
+@budget(max_heap_allocs: 0)
+pub fn clamp_index(idx: u64, len: u64) -> u64 {
+    if len == 0 {
+        0
+    } else if idx >= len {
+        len - 1
+    } else {
+        idx
+    }
+}
+
+/// Zero-allocation Treemap horizontal splitter clamping (`24..=72`).
+@budget(max_heap_allocs: 0)
+pub fn clamp_treemap_pct(pct: u64) -> u64 {
+    if pct < 24 { 24 } else if pct > 72 { 72 } else { pct }
+}
+
+/// Zero-allocation bottom-pane vertical splitter clamping (`30..=75`).
+@budget(max_heap_allocs: 0)
+pub fn clamp_split_pct(pct: u64) -> u64 {
+    if pct < 30 { 30 } else if pct > 75 { 75 } else { pct }
+}
+
+/// Constructs initial empty `AppState`.
+pub fn initial_state(start_path: str) -> bin_inspector.model.AppState {
+    bin_inspector.model.AppState {
+        start_path: start_path.clone()
+        loading: true
+    }
+}
+
+/// Rebuilds `s.visible_sym_ids` according to `s.selected_sec`, `s.selected_seg`, and `s.sort_mode`.
+pub fn rebuild_visible_symbols(mut s: bin_inspector.model.AppState) {
+    let ids: Vec<u64> = []
+    for i in 0..s.report.symbols.len() {
+        let sym = s.report.symbols[i].clone()
+        let keep = if s.selected_sec is .Some(sec_id) {
+            if sym.sec_idx is .Some(si) { si == sec_id } else { false }
+        } else if s.selected_seg != "" {
+            if sym.sec_idx is .Some(si) && si < s.report.sections.len() {
+                s.report.sections[si].seg_name == s.selected_seg
+            } else {
+                false
+            }
+        } else {
+            true
+        }
+        if keep {
+            ids.push(i)
+        }
+    }
+
+    match s.sort_mode {
+        .SizeDesc => {
+            ids.sort_by { a, b =>
+                let sa = s.report.symbols[a].size
+                let sb = s.report.symbols[b].size
+                if sa > sb {
+                    Ordering.Less
+                } else if sa < sb {
+                    Ordering.Greater
+                } else if a < b {
+                    Ordering.Less
+                } else if a > b {
+                    Ordering.Greater
+                } else {
+                    Ordering.Equal
+                }
+            }
+        }
+        .AddrAsc => {
+            ids.sort_by { a, b =>
+                let aa = s.report.symbols[a].addr
+                let ab = s.report.symbols[b].addr
+                if aa < ab {
+                    Ordering.Less
+                } else if aa > ab {
+                    Ordering.Greater
+                } else if a < b {
+                    Ordering.Less
+                } else if a > b {
+                    Ordering.Greater
+                } else {
+                    Ordering.Equal
+                }
+            }
+        }
+        .NameAsc => {
+            ids.sort_by { a, b =>
+                let na = s.report.symbols[a].short_name
+                let nb = s.report.symbols[b].short_name
+                if na < nb {
+                    Ordering.Less
+                } else if na > nb {
+                    Ordering.Greater
+                } else if a < b {
+                    Ordering.Less
+                } else if a > b {
+                    Ordering.Greater
+                } else {
+                    Ordering.Equal
+                }
+            }
+        }
+    }
+
+    s.visible_sym_ids = move ids
+    s.sym_sel = clamp_index(s.sym_sel, s.visible_sym_ids.len())
+}
+
+/// Rebuilds the right-hand Hex + ASCII inspector slice from the currently selected symbol or section.
+pub fn sync_hex_viewport(mut s: bin_inspector.model.AppState) {
+    let base_off: u64 = 0
+    let base_va: u64 = 0
+    let target_sz: u64 = s.report.raw_bytes.len()
+    let title = s.report.display_name.clone()
+
+    match s.active_tab {
+        .Symbols => {
+            if s.visible_sym_ids.len() > 0 {
+                let sym_id = s.visible_sym_ids[clamp_index(s.sym_sel, s.visible_sym_ids.len())]
+                let sym = s.report.symbols[sym_id].clone()
+                base_off = sym.file_offset
+                base_va = sym.addr
+                target_sz = if sym.size > 0 { sym.size } else { 256 }
+                title = "${sym.short_name} (${sym.sec_name})"
+            } else if s.selected_sec is .Some(si) && si < s.report.sections.len() {
+                let sec = s.report.sections[si].clone()
+                base_off = sec.file_offset
+                base_va = sec.addr
+                target_sz = sec.size
+                title = sec.full_name
+            }
+        }
+        .Sections => {
+            if s.report.sections.len() > 0 {
+                let si = clamp_index(s.sec_sel, s.report.sections.len())
+                let sec = s.report.sections[si].clone()
+                base_off = sec.file_offset
+                base_va = sec.addr
+                target_sz = sec.size
+                title = sec.full_name
+            }
+        }
+        .DwarfDeps => {
+            if s.selected_sec is .Some(si) && si < s.report.sections.len() {
+                let sec = s.report.sections[si].clone()
+                base_off = sec.file_offset
+                base_va = sec.addr
+                target_sz = sec.size
+                title = sec.full_name
+            } else if s.report.sections.len() > 0 {
+                let sec = s.report.sections[0].clone()
+                base_off = sec.file_offset
+                base_va = sec.addr
+                target_sz = sec.size
+                title = sec.full_name
+            }
+        }
+    }
+
+    let eff_off = base_off + s.hex_scroll_delta
+    let eff_va = if base_va > 0 { base_va + s.hex_scroll_delta } else { eff_off }
+    s.hex_title = move title
+    s.hex_file_offset = eff_off
+    s.hex_vaddr = eff_va
+    s.hex_target_size = target_sz
+    s.hex_rows = bin_inspector.analyzer.build_hex_rows(s.report.raw_bytes, eff_off, eff_va, 384)
+}
+
+/// Rebuilds ranked fuzzy matches across all symbols and sections via `pkg/fuzzy`.
+pub fn rebuild_fuzzy_hits(mut s: bin_inspector.model.AppState) {
+    let candidates: Vec<str> = []
+    let items: Vec<bin_inspector.model.FuzzyItem> = []
+
+    for sec in s.report.sections {
+        candidates.push("[SEC] ${sec.full_name}")
+        items.push(bin_inspector.model.FuzzyItem {
+            is_section: true
+            target_idx: sec.id
+            label: sec.full_name.clone()
+            detail: "${sec.kind.label()} · ${bin_inspector.analyzer.format_bytes(sec.size)}"
+            size: sec.size
+            score: 0
+        })
+    }
+
+    for sym in s.report.symbols {
+        candidates.push("${sym.short_name} ${sym.sec_name}")
+        items.push(bin_inspector.model.FuzzyItem {
+            is_section: false
+            target_idx: sym.id
+            label: sym.short_name.clone()
+            detail: "${sym.sec_name} · ${bin_inspector.analyzer.format_hex(sym.addr, 9)} · ${bin_inspector.analyzer.format_bytes(sym.size)}"
+            size: sym.size
+            score: 0
+        })
+    }
+
+    let out: Vec<bin_inspector.model.FuzzyItem> = []
+    let q = s.fuzzy_query.trim()
+    if q == "" {
+        let lim = if items.len() > 40 { 40 } else { items.len() }
+        for i in 0..lim {
+            out.push(items[i].clone())
+        }
+    } else {
+        let matcher = fuzzy.Matcher.new(.Smart)
+        let ranked = matcher.rank_lines(q, candidates, 40, .Fuzzy)
+        for r in ranked {
+            if r.index < items.len() {
+                let it = items[r.index].clone()
+                it.score = r.score
+                out.push(move it)
+            }
+        }
+    }
+
+    s.fuzzy_hits = move out
+    s.fuzzy_sel = clamp_index(s.fuzzy_sel, s.fuzzy_hits.len())
+}
+
+priv fn active_list_len(s: bin_inspector.model.AppState) -> u64 {
+    match s.active_tab {
+        .Symbols => s.visible_sym_ids.len()
+        .Sections => s.report.sections.len()
+        .DwarfDeps => if s.report.dwarf_lines.len() > 0 { s.report.dwarf_lines.len() } else { s.report.dylibs.len() }
+    }
+}
+
+priv fn move_selection(mut s: bin_inspector.model.AppState, delta: i64) {
+    let total = active_list_len(s)
+    if total == 0 { return }
+    let cur = match s.active_tab {
+        .Symbols => s.sym_sel
+        .Sections => s.sec_sel
+        .DwarfDeps => s.dwarf_sel
+    }
+    let next_i = cur.to_i64() + delta
+    let next = if next_i < 0 { 0u64 } else { clamp_index(next_i.to_u64(), total) }
+    match s.active_tab {
+        .Symbols => s.sym_sel = next
+        .Sections => s.sec_sel = next
+        .DwarfDeps => s.dwarf_sel = next
+    }
+    s.hex_scroll_delta = 0
+    sync_hex_viewport(mut s)
+}
+
+/// Pure Elm/TEA reducer handling all GUI and TUI messages.
+pub fn reduce(
+    mut s: bin_inspector.model.AppState,
+    move msg: bin_inspector.model.Msg,
+) -> Vec<bin_inspector.model.AppEffect> {
+    let effs: Vec<bin_inspector.model.AppEffect> = []
+    match move msg {
+        .SelectTab { tab } => {
+            s.active_tab = tab
+            s.hex_scroll_delta = 0
+            sync_hex_viewport(mut s)
+        }
+        .NextTab => {
+            s.active_tab = s.active_tab.next()
+            s.hex_scroll_delta = 0
+            sync_hex_viewport(mut s)
+        }
+        .PrevTab => {
+            s.active_tab = s.active_tab.prev()
+            s.hex_scroll_delta = 0
+            sync_hex_viewport(mut s)
+        }
+        .SelectTreemapSection { sec_idx } => {
+            if sec_idx < s.report.sections.len() {
+                let already = if s.selected_sec is .Some(cur) { cur == sec_idx } else { false }
+                if already {
+                    s.selected_sec = .None
+                    s.selected_seg = ""
+                } else {
+                    s.selected_sec = .Some(sec_idx)
+                    s.selected_seg = ""
+                    s.sec_sel = sec_idx
+                }
+                s.sym_sel = 0
+                s.hex_scroll_delta = 0
+                rebuild_visible_symbols(mut s)
+                sync_hex_viewport(mut s)
+            }
+        }
+        .ClearSectionFilter => {
+            s.selected_sec = .None
+            s.selected_seg = ""
+            s.sym_sel = 0
+            s.hex_scroll_delta = 0
+            rebuild_visible_symbols(mut s)
+            sync_hex_viewport(mut s)
+        }
+        .SelectSegmentFilter { seg_name } => {
+            if s.selected_seg == seg_name {
+                s.selected_seg = ""
+                s.selected_sec = .None
+            } else {
+                s.selected_seg = seg_name.clone()
+                s.selected_sec = .None
+                // Highlight the first section in that segment for hex inspection.
+                for i in 0..s.report.sections.len() {
+                    if s.report.sections[i].seg_name == seg_name {
+                        s.sec_sel = i
+                        break
+                    }
+                }
+            }
+            s.sym_sel = 0
+            s.hex_scroll_delta = 0
+            rebuild_visible_symbols(mut s)
+            sync_hex_viewport(mut s)
+        }
+        .SelectSymbolRow { idx } => {
+            s.active_tab = .Symbols
+            s.sym_sel = clamp_index(idx, s.visible_sym_ids.len())
+            s.hex_scroll_delta = 0
+            sync_hex_viewport(mut s)
+        }
+        .SelectSectionRow { idx } => {
+            if idx < s.report.sections.len() {
+                s.active_tab = .Sections
+                s.sec_sel = idx
+                s.selected_sec = .Some(idx)
+                s.selected_seg = ""
+                s.sym_sel = 0
+                s.hex_scroll_delta = 0
+                rebuild_visible_symbols(mut s)
+                sync_hex_viewport(mut s)
+            }
+        }
+        .SelectDwarfRow { idx } => {
+            s.active_tab = .DwarfDeps
+            let lim = if s.report.dwarf_lines.len() > 0 { s.report.dwarf_lines.len() } else { s.report.dylibs.len() }
+            s.dwarf_sel = clamp_index(idx, lim)
+            sync_hex_viewport(mut s)
+        }
+        .MoveUp => move_selection(mut s, -1)
+        .MoveDown => move_selection(mut s, 1)
+        .PageUp => move_selection(mut s, -16)
+        .PageDown => move_selection(mut s, 16)
+        .JumpTop => move_selection(mut s, -1_000_000)
+        .JumpBottom => move_selection(mut s, 1_000_000)
+        .CycleSort => {
+            s.sort_mode = s.sort_mode.next()
+            s.sym_sel = 0
+            s.hex_scroll_delta = 0
+            rebuild_visible_symbols(mut s)
+            sync_hex_viewport(mut s)
+        }
+        .HexPageDown => {
+            let max_delta = if s.report.raw_bytes.len() > 256 { s.report.raw_bytes.len() - 256 } else { 0 }
+            let next = s.hex_scroll_delta + 256
+            s.hex_scroll_delta = if next > max_delta { max_delta } else { next }
+            sync_hex_viewport(mut s)
+        }
+        .HexPageUp => {
+            s.hex_scroll_delta = if s.hex_scroll_delta >= 256 { s.hex_scroll_delta - 256 } else { 0 }
+            sync_hex_viewport(mut s)
+        }
+        .HexResetOffset => {
+            s.hex_scroll_delta = 0
+            sync_hex_viewport(mut s)
+        }
+        .StartTreemapDrag => {
+            s.drag_treemap_anchor = s.treemap_pct
+        }
+        .DragTreemapTo { pct } => {
+            s.treemap_pct = clamp_treemap_pct(pct)
+        }
+        .NudgeTreemap { delta } => {
+            let raw = s.treemap_pct.to_i64() + delta
+            let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+            s.treemap_pct = clamp_treemap_pct(next)
+        }
+        .StartSplitDrag => {
+            s.drag_split_anchor = s.split_pct
+        }
+        .DragSplitTo { pct } => {
+            s.split_pct = clamp_split_pct(pct)
+        }
+        .NudgeSplit { delta } => {
+            let raw = s.split_pct.to_i64() + delta
+            let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+            s.split_pct = clamp_split_pct(next)
+        }
+        .CycleAccent => {
+            s.accent = s.accent.next()
+            s.toast_level = .Info
+            s.toast_text = "Accent: ${s.accent.label()}"
+        }
+        .ToggleThemeMode => {
+            s.theme_mode = s.theme_mode.toggle()
+            s.toast_level = .Info
+            s.toast_text = "Theme: ${s.theme_mode.label()}"
+        }
+        .SetThemeMode { mode } => {
+            s.theme_mode = mode
+        }
+        .SetAccent { accent } => {
+            s.accent = accent
+        }
+        .OpenThemeModal => {
+            s.modal = .ThemePicker
+        }
+        .OpenFuzzyModal => {
+            s.modal = .FuzzyJump
+            s.fuzzy_query = ""
+            s.fuzzy_sel = 0
+            rebuild_fuzzy_hits(mut s)
+        }
+        .FuzzyQueryChanged { query } => {
+            s.fuzzy_query = move query
+            s.fuzzy_sel = 0
+            rebuild_fuzzy_hits(mut s)
+        }
+        .FuzzyMove { delta } => {
+            let total = s.fuzzy_hits.len()
+            if total > 0 {
+                let raw = s.fuzzy_sel.to_i64() + delta
+                s.fuzzy_sel = if raw < 0 { 0u64 } else { clamp_index(raw.to_u64(), total) }
+            }
+        }
+        .FuzzySelectRow { idx } => {
+            s.fuzzy_sel = clamp_index(idx, s.fuzzy_hits.len())
+            apply_fuzzy_accept(mut s)
+        }
+        .FuzzyAccept => {
+            apply_fuzzy_accept(mut s)
+        }
+        .OpenHelpModal => {
+            s.modal = .Help
+        }
+        .CloseModal => {
+            s.modal = .None
+        }
+        .DismissToast => {
+            s.toast_level = .None
+            s.toast_text = ""
+        }
+        .ReloadBinary => {
+            s.loading = true
+            effs.push(.LoadBinary { path: s.start_path.clone() })
+        }
+        .ReportLoaded { report } => {
+            s.report = move report
+            s.loading = false
+            s.error_text = ""
+            s.selected_sec = .None
+            s.selected_seg = ""
+            s.sym_sel = 0
+            s.sec_sel = 0
+            s.dwarf_sel = 0
+            s.hex_scroll_delta = 0
+            rebuild_visible_symbols(mut s)
+            sync_hex_viewport(mut s)
+        }
+        .LoadFailed { message } => {
+            s.loading = false
+            s.error_text = message.clone()
+            s.toast_level = .Error
+            s.toast_text = move message
+        }
+        .Quit => {
+            effs.push(.Quit)
+        }
+    }
+    move effs
+}
+
+priv fn apply_fuzzy_accept(mut s: bin_inspector.model.AppState) {
+    if s.fuzzy_hits.len() == 0 {
+        s.modal = .None
+        return
+    }
+    let hit = s.fuzzy_hits[clamp_index(s.fuzzy_sel, s.fuzzy_hits.len())].clone()
+    s.modal = .None
+    if hit.is_section {
+        if hit.target_idx < s.report.sections.len() {
+            s.selected_sec = .Some(hit.target_idx)
+            s.selected_seg = ""
+            s.sec_sel = hit.target_idx
+            s.sym_sel = 0
+            s.active_tab = .Symbols
+            s.hex_scroll_delta = 0
+            rebuild_visible_symbols(mut s)
+            sync_hex_viewport(mut s)
+            s.toast_level = .Success
+            s.toast_text = "Drilled into ${hit.label}"
+        }
+    } else if hit.target_idx < s.report.symbols.len() {
+        let sym = s.report.symbols[hit.target_idx].clone()
+        s.selected_sec = sym.sec_idx
+        s.selected_seg = ""
+        if sym.sec_idx is .Some(si) {
+            s.sec_sel = si
+        }
+        s.active_tab = .Symbols
+        rebuild_visible_symbols(mut s)
+        // Locate the jumped symbol inside `visible_sym_ids`.
+        for i in 0..s.visible_sym_ids.len() {
+            if s.visible_sym_ids[i] == hit.target_idx {
+                s.sym_sel = i
+                break
+            }
+        }
+        s.hex_scroll_delta = 0
+        sync_hex_viewport(mut s)
+        s.toast_level = .Success
+        s.toast_text = "Jumped to ${sym.short_name}"
+    }
+}
