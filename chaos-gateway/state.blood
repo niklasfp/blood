@@ -1,0 +1,182 @@
+namespace chaos_gateway.state
+
+pub fn initial_state(scenario: chaos_gateway.model.ScenarioId, seed: u64, ticks: u64) -> chaos_gateway.model.AppState {
+    let snap = chaos_gateway.sim.run_simulation(scenario, seed, ticks)
+    chaos_gateway.model.AppState {
+        scenario
+        seed
+        ticks
+        active_tab: .Cockpit
+        modal: .None
+        theme_mode: .Dark
+        accent: .Indigo
+        selected_backend: 0u64
+        selected_span: 0u64
+        sidebar_pct: 35u64
+        drag_sidebar_anchor: 35u64
+        snapshot: move snap
+        toast_text: ""
+        toast_ok: true
+        should_quit: false
+    }
+}
+
+priv fn clamp_pct(pct: u64) -> u64 {
+    if pct < 24u64 {
+        24u64
+    } else if pct > 52u64 {
+        52u64
+    } else {
+        pct
+    }
+}
+
+priv fn clamp_idx(idx: u64, len: u64) -> u64 {
+    if len == 0u64 {
+        0u64
+    } else if idx >= len {
+        len - 1u64
+    } else {
+        idx
+    }
+}
+
+/// Pure Elm/TEA reducer shared by both the Metal GPU GUI and 24-bit truecolor TUI.
+pub fn reduce(mut s: chaos_gateway.model.AppState, move msg: chaos_gateway.model.Msg) {
+    match msg {
+        .SelectScenario { scenario } => {
+            s.scenario = scenario
+            s.snapshot = chaos_gateway.sim.run_simulation(s.scenario, s.seed, s.ticks)
+            s.selected_backend = clamp_idx(s.selected_backend, s.snapshot.backends.len())
+            s.selected_span = 0u64
+            s.toast_text = "Injected scenario: ${s.scenario.label()} (seed ${s.seed})"
+            s.toast_ok = true
+        }
+        .CycleScenario => {
+            s.scenario = s.scenario.next()
+            s.snapshot = chaos_gateway.sim.run_simulation(s.scenario, s.seed, s.ticks)
+            s.selected_backend = clamp_idx(s.selected_backend, s.snapshot.backends.len())
+            s.selected_span = 0u64
+            s.toast_text = "Scenario: ${s.scenario.label()}"
+            s.toast_ok = true
+        }
+        .Reseed => {
+            s.seed += 1u64
+            s.snapshot = chaos_gateway.sim.run_simulation(s.scenario, s.seed, s.ticks)
+            s.selected_span = 0u64
+            s.toast_text = "Re-ran deterministic sim with seed ${s.seed}"
+            s.toast_ok = true
+        }
+        .AdvanceTicks => {
+            s.ticks = if s.ticks >= 96u64 { 48u64 } else { s.ticks + 12u64 }
+            s.snapshot = chaos_gateway.sim.run_simulation(s.scenario, s.seed, s.ticks)
+            s.selected_span = clamp_idx(s.selected_span, s.snapshot.spans.len())
+            s.toast_text = "Simulation window: ${s.ticks} ticks"
+            s.toast_ok = true
+        }
+        .SelectTab { tab } => {
+            s.active_tab = tab
+        }
+        .NextTab => {
+            s.active_tab = s.active_tab.next()
+        }
+        .PrevTab => {
+            s.active_tab = s.active_tab.prev()
+        }
+        .SelectBackend { idx } => {
+            s.selected_backend = clamp_idx(idx, s.snapshot.backends.len())
+        }
+        .SelectSpan { idx } => {
+            s.selected_span = clamp_idx(idx, s.snapshot.spans.len())
+        }
+        .MoveUp => {
+            match s.active_tab {
+                .Backends => {
+                    if s.selected_backend > 0u64 {
+                        s.selected_backend -= 1u64
+                    }
+                }
+                .Cockpit | .Traces => {
+                    if s.selected_span > 0u64 {
+                        s.selected_span -= 1u64
+                    }
+                }
+                .Chaos => {
+                    let next = match s.scenario {
+                        .HealthySteady => chaos_gateway.model.ScenarioId.ThunderingHerd
+                        .LatencyStorm => chaos_gateway.model.ScenarioId.HealthySteady
+                        .CascadingOutage => chaos_gateway.model.ScenarioId.LatencyStorm
+                        .ThunderingHerd => chaos_gateway.model.ScenarioId.CascadingOutage
+                    }
+                    s.scenario = next
+                    s.snapshot = chaos_gateway.sim.run_simulation(s.scenario, s.seed, s.ticks)
+                    s.selected_span = 0u64
+                }
+            }
+        }
+        .MoveDown => {
+            match s.active_tab {
+                .Backends => {
+                    if s.selected_backend + 1u64 < s.snapshot.backends.len() {
+                        s.selected_backend += 1u64
+                    }
+                }
+                .Cockpit | .Traces => {
+                    if s.selected_span + 1u64 < s.snapshot.spans.len() {
+                        s.selected_span += 1u64
+                    }
+                }
+                .Chaos => {
+                    s.scenario = s.scenario.next()
+                    s.snapshot = chaos_gateway.sim.run_simulation(s.scenario, s.seed, s.ticks)
+                    s.selected_span = 0u64
+                }
+            }
+        }
+        .ToggleThemeMode => {
+            s.theme_mode = s.theme_mode.toggle()
+            s.toast_text = "Theme: ${s.theme_mode.label()}"
+            s.toast_ok = true
+        }
+        .CycleAccent => {
+            s.accent = s.accent.next()
+            s.toast_text = "Accent: ${s.accent.label()}"
+            s.toast_ok = true
+        }
+        .SetThemeMode { mode } => {
+            s.theme_mode = mode
+        }
+        .SetAccent { accent } => {
+            s.accent = accent
+        }
+        .OpenThemeModal => {
+            s.modal = .ThemePicker
+        }
+        .OpenCapsModal => {
+            s.modal = .Capabilities
+        }
+        .OpenHelpModal => {
+            s.modal = .Help
+        }
+        .CloseModal => {
+            s.modal = .None
+        }
+        .StartSidebarDrag => {
+            s.drag_sidebar_anchor = s.sidebar_pct
+        }
+        .DragSidebarTo { pct } => {
+            s.sidebar_pct = clamp_pct(pct)
+        }
+        .NudgeSidebar { delta } => {
+            let raw = s.sidebar_pct.to_i64() + delta
+            let next = if raw < 0i64 { 0u64 } else { raw.to_u64() }
+            s.sidebar_pct = clamp_pct(next)
+        }
+        .DismissToast => {
+            s.toast_text = ""
+        }
+        .Quit => {
+            s.should_quit = true
+        }
+    }
+}

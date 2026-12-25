@@ -1,0 +1,378 @@
+namespace chaos_gateway.model
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ThemeMode {
+    Dark
+    Light
+}
+
+pub fn ThemeMode.toggle(m: ThemeMode) -> ThemeMode {
+    match m {
+        .Dark => .Light
+        .Light => .Dark
+    }
+}
+
+pub fn ThemeMode.label(m: ThemeMode) -> str {
+    match m {
+        .Dark => "Dark Obsidian"
+        .Light => "Light Porcelain"
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum AccentPreset {
+    Indigo
+    Emerald
+    Crimson
+    Amber
+    Cyan
+    Rose
+}
+
+pub fn AccentPreset.next(a: AccentPreset) -> AccentPreset {
+    match a {
+        .Indigo => .Emerald
+        .Emerald => .Crimson
+        .Crimson => .Amber
+        .Amber => .Cyan
+        .Cyan => .Rose
+        .Rose => .Indigo
+    }
+}
+
+pub fn AccentPreset.label(a: AccentPreset) -> str {
+    match a {
+        .Indigo => "Electric Indigo"
+        .Emerald => "Mint Emerald"
+        .Crimson => "Blood Crimson"
+        .Amber => "Solar Amber"
+        .Cyan => "Arctic Cyan"
+        .Rose => "Neon Rose"
+    }
+}
+
+pub fn AccentPreset.hex(a: AccentPreset) -> u32 {
+    match a {
+        .Indigo => 0x7AA8FFu32
+        .Emerald => 0x34D399u32
+        .Crimson => 0xEF4444u32
+        .Amber => 0xF59E0Bu32
+        .Cyan => 0x38BDF8u32
+        .Rose => 0xFB7185u32
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Tab {
+    Cockpit
+    Backends
+    Traces
+    Chaos
+}
+
+pub fn Tab.index(t: Tab) -> u64 {
+    match t {
+        .Cockpit => 0u64
+        .Backends => 1u64
+        .Traces => 2u64
+        .Chaos => 3u64
+    }
+}
+
+pub fn Tab.next(t: Tab) -> Tab {
+    match t {
+        .Cockpit => .Backends
+        .Backends => .Traces
+        .Traces => .Chaos
+        .Chaos => .Cockpit
+    }
+}
+
+pub fn Tab.prev(t: Tab) -> Tab {
+    match t {
+        .Cockpit => .Chaos
+        .Backends => .Cockpit
+        .Traces => .Backends
+        .Chaos => .Traces
+    }
+}
+
+pub fn Tab.label(t: Tab) -> str {
+    match t {
+        .Cockpit => "Cockpit"
+        .Backends => "Backends"
+        .Traces => "Traces"
+        .Chaos => "Chaos Lab"
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Modal {
+    None
+    ThemePicker
+    Capabilities
+    Help
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ScenarioId {
+    HealthySteady
+    LatencyStorm
+    CascadingOutage
+    ThunderingHerd
+}
+
+pub fn ScenarioId.index(s: ScenarioId) -> u64 {
+    match s {
+        .HealthySteady => 0u64
+        .LatencyStorm => 1u64
+        .CascadingOutage => 2u64
+        .ThunderingHerd => 3u64
+    }
+}
+
+pub fn ScenarioId.next(s: ScenarioId) -> ScenarioId {
+    match s {
+        .HealthySteady => .LatencyStorm
+        .LatencyStorm => .CascadingOutage
+        .CascadingOutage => .ThunderingHerd
+        .ThunderingHerd => .HealthySteady
+    }
+}
+
+pub fn ScenarioId.id_str(s: ScenarioId) -> str {
+    match s {
+        .HealthySteady => "healthy"
+        .LatencyStorm => "latency-storm"
+        .CascadingOutage => "cascading-5xx"
+        .ThunderingHerd => "thundering-herd"
+    }
+}
+
+pub fn ScenarioId.label(s: ScenarioId) -> str {
+    match s {
+        .HealthySteady => "Healthy Steady"
+        .LatencyStorm => "Latency Spike Storm"
+        .CascadingOutage => "Cascading 5xx Outage"
+        .ThunderingHerd => "Thundering Herd + Recovery"
+    }
+}
+
+pub fn ScenarioId.short_label(s: ScenarioId) -> str {
+    match s {
+        .HealthySteady => "Healthy Steady"
+        .LatencyStorm => "Latency Storm"
+        .CascadingOutage => "Cascading 5xx"
+        .ThunderingHerd => "Thundering Herd"
+    }
+}
+
+pub fn ScenarioId.description(s: ScenarioId) -> str {
+    match s {
+        .HealthySteady => "Balanced weighted routing, high TinyLFU cache hits, zero breaker trips, sub-25ms p99."
+        .LatencyStorm => "Injects 450-850ms upstream tail spikes on west/eu nodes with jittered exponential backoff retries."
+        .CascadingOutage => "65% 503 failure burst on us-east-edge trips circuit breakers, sheds load to peers, probes HalfOpen, and recovers."
+        .ThunderingHerd => "Cache flush + 3.2x traffic surge saturates token-bucket rate limiter (429s), then warms cache and recovers."
+    }
+}
+
+pub fn ScenarioId.from_str(raw: str) -> Option<ScenarioId> {
+    if raw == "healthy" || raw == "steady" || raw == "healthy-steady" {
+        return .Some(.HealthySteady)
+    }
+    if raw == "latency" || raw == "storm" || raw == "latency-storm" {
+        return .Some(.LatencyStorm)
+    }
+    if raw == "outage" || raw == "cascading" || raw == "cascading-5xx" || raw == "5xx" {
+        return .Some(.CascadingOutage)
+    }
+    if raw == "herd" || raw == "thundering" || raw == "thundering-herd" {
+        return .Some(.ThunderingHerd)
+    }
+    .None
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum BreakerState {
+    Closed
+    Open
+    HalfOpen
+}
+
+pub fn BreakerState.label(st: BreakerState) -> str {
+    match st {
+        .Closed => "CLOSED"
+        .Open => "OPEN"
+        .HalfOpen => "HALF-OPEN"
+    }
+}
+
+/// Zero-allocation deterministic circuit breaker state machine.
+@derive(Copy, Eq, Hash, Show)
+pub struct CircuitBreaker {
+    pub state: BreakerState = .Closed
+    pub consecutive_failures: u32 = 0u32
+    pub consecutive_successes: u32 = 0u32
+    pub failure_threshold: u32 = 5u32
+    pub recovery_threshold: u32 = 2u32
+    pub cooldown_ms: u64 = 4_000u64
+    pub opened_at_ms: u64 = 0u64
+    pub trips: u64 = 0u64
+    pub rejected_open: u64 = 0u64
+}
+
+@derive(Eq, Show)
+pub struct BackendSnapshot {
+    pub id: u64
+    pub name: str
+    pub zone: str
+    pub weight: u64
+    pub base_latency_ms: u64
+    pub breaker: CircuitBreaker
+    pub total_reqs: u64
+    pub ok_reqs: u64
+    pub err_reqs: u64
+    pub retries: u64
+    pub avg_latency_ms: u64
+    pub p95_latency_ms: u64
+    pub last_status: u16
+    pub fault_note: str
+}
+
+@derive(Eq, Show)
+pub struct TickPoint {
+    pub tick: u64
+    pub rps: u64
+    pub ok_rps: u64
+    pub err_rps: u64
+    pub limited_rps: u64
+    pub breaker_rps: u64
+    pub cache_hits: u64
+    pub p50_ms: u64
+    pub p95_ms: u64
+    pub p99_ms: u64
+    pub open_breakers: u64
+    pub half_open_breakers: u64
+}
+
+@derive(Eq, Show)
+pub struct SubSpanView {
+    pub name: str
+    pub offset_ms: u64
+    pub duration_ms: u64
+    pub is_error: bool
+    pub is_cache: bool
+    pub is_retry: bool
+}
+
+@derive(Eq, Show)
+pub struct SpanView {
+    pub trace_id: str
+    pub span_id: str
+    pub traceparent: str
+    pub route: str
+    pub backend: str
+    pub tick: u64
+    pub status_code: u16
+    pub status_line: str
+    pub duration_ms: u64
+    pub retries: u64
+    pub cache_hit: bool
+    pub rate_limited: bool
+    pub breaker_rejected: bool
+    pub is_error: bool
+    pub subspans: Vec<SubSpanView> = []
+}
+
+@derive(Eq, Show)
+pub struct BreakerEvent {
+    pub tick: u64
+    pub backend: str
+    pub from: BreakerState
+    pub to: BreakerState
+    pub reason: str
+}
+
+@derive(Eq, Show)
+pub struct HistBucket {
+    pub label: str
+    pub upper_ms: u64
+    pub count: u64
+}
+
+@derive(Eq, Show)
+pub struct SimSnapshot {
+    pub scenario: ScenarioId
+    pub seed: u64
+    pub ticks_run: u64
+    pub total_requests: u64
+    pub ok_2xx: u64
+    pub err_5xx: u64
+    pub rate_limited_429: u64
+    pub breaker_open_503: u64
+    pub cache_hits: u64
+    pub cache_misses: u64
+    pub cache_entries: u64
+    pub cache_evictions: u64
+    pub retries_attempted: u64
+    pub p50_ms: u64
+    pub p95_ms: u64
+    pub p99_ms: u64
+    pub avg_ms: u64
+    pub peak_rps: u64
+    pub current_rps: u64
+    pub backends: Vec<BackendSnapshot> = []
+    pub timeline: Vec<TickPoint> = []
+    pub histogram: Vec<HistBucket> = []
+    pub spans: Vec<SpanView> = []
+    pub events: Vec<BreakerEvent> = []
+    pub prometheus_text: str = ""
+    pub otlp_json_bytes: u64 = 0u64
+}
+
+pub struct AppState {
+    pub scenario: ScenarioId = .HealthySteady
+    pub seed: u64 = 42u64
+    pub ticks: u64 = 48u64
+    pub active_tab: Tab = .Cockpit
+    pub modal: Modal = .None
+    pub theme_mode: ThemeMode = .Dark
+    pub accent: AccentPreset = .Indigo
+    pub selected_backend: u64 = 0u64
+    pub selected_span: u64 = 0u64
+    pub sidebar_pct: u64 = 35u64
+    pub drag_sidebar_anchor: u64 = 35u64
+    pub snapshot: SimSnapshot
+    pub toast_text: str = ""
+    pub toast_ok: bool = true
+    pub should_quit: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    SelectScenario { scenario: ScenarioId }
+    CycleScenario
+    Reseed
+    AdvanceTicks
+    SelectTab { tab: Tab }
+    NextTab
+    PrevTab
+    SelectBackend { idx: u64 }
+    SelectSpan { idx: u64 }
+    MoveUp
+    MoveDown
+    ToggleThemeMode
+    CycleAccent
+    SetThemeMode { mode: ThemeMode }
+    SetAccent { accent: AccentPreset }
+    OpenThemeModal
+    OpenCapsModal
+    OpenHelpModal
+    CloseModal
+    StartSidebarDrag
+    DragSidebarTo { pct: u64 }
+    NudgeSidebar { delta: i64 }
+    DismissToast
+    Quit
+}
