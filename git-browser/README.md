@@ -2,19 +2,66 @@
 
 A standalone dual-frontend **Git repository browser** (a la `gitui`) built in [Blood](https://github.com/anomalyco/blood), pairing a **native Metal/GPU desktop GUI** (`pkg/ui`) and a **full-screen Terminal UI** (`pkg/tui`) over a single shared Elm/TEA core and pure-Blood Git read engine (`pkg/git`).
 
+## Screenshots
+
+Captured headlessly with Blood's native Metal GPU renderer (`--screenshot`, Retina 2x):
+
+### Status Tab (Draggable Horizontal & Vertical Liquid-Glass Splitters)
+![Status tab with Liquid Glass cards, draggable vertical and horizontal splitters, SF Symbols, emerald Stage & indigo Commit pills, and syntax-highlighted diff](assets/gui-status.png)
+
+### Commit Graph on `gitui-org/gitui` (2,633 Real Commits, 92 Branches/Tags)
+![Log tab on real gitui repository with vector GPU commit graph, breathing HEAD halo, #1/2633 windowed virtualization, and Rust/TOML syntax-highlighted diff](assets/gui-gitui-log.png)
+
+### Side-by-Side Split Diff
+![Side-by-side Split Diff view with paired deletions and additions](assets/gui-split-diff.png)
+
+### Frosted Liquid-Glass Quick Jump (`⌘P` / `/`)
+![Frosted macOS Liquid Glass Quick Jump modal (frost: 0.82) with chromatic prism rim over pkg/fuzzy results](assets/gui-fuzzy-modal.png)
+
 ## Highlights
 
 - **100% shared core (`model.blood`, `state.blood`, `repo.blood`, `graph.blood`, `highlight.blood`)**:
-  - Pure-Blood local Git reads via `pkg/git` (SIMD `.git/index` reader, `.pack`/`.idx`, refs, `git.rev.Walk` topological history, `git.status`, `git.diff`) — zero `git` subprocesses for browsing!
-  - Mutating actions (stage, unstage, stage all, discard, commit, checkout, create branch, stash push/pop) isolated behind a mockable `GitWrite` service using explicit-argv `std.sys.Process`.
+  - Pure-Blood local Git reads via `pkg/git` (SIMD `.git/index` reader, `.pack`/`.idx`, refs, `git.rev.Walk` topological history up to 5,000 commits, `git.status`, `git.diff`) — zero `git` subprocesses for browsing.
+  - Mutating actions (`stage`, `unstage`, `stage all`, `discard`, `commit`, `checkout`, `create branch`, `stash push/pop`) isolated behind a mockable `GitWrite` service using explicit-argv `std.sys.Process`.
   - Syntax-highlighted unified & side-by-side split diffs powered by `pkg/diff` and `pkg/syntax`.
   - Global fuzzy finder across tracked files, branches, tags, and commits powered by `pkg/fuzzy`.
-  - Topological commit graph lane solver rendered as compact Unicode lanes (`●`, `◆`, `│`) in the TUI and smooth cubic Bézier curves + node rings on GPU `v.canvas` in the GUI.
+  - Topological commit graph lane solver rendered as Unicode lanes (`●`, `◆`, `│`) in the TUI and cubic Bézier curves + glowing node rings on GPU `v.canvas` in the GUI.
 - **Two frontends in one binary**:
-  - **GUI (`gui_app.blood`)**: Native Metal GPU desktop app showcasing Blood's **Liquid Glass** surfaces (`ui.Glass`, `ui.GlassRim` Fresnel glow + chromatic prism dispersion), Apple squircle corners, 2-stop GPU linear gradients, frosted blur modal overlays (`frost: 0.82` + slide-up `enter_dy`), native macOS **SF Symbols**, **draggable vertical & horizontal Liquid-Glass splitters** (`v.on_drag`), spring-animated `+add/-del` diff velocity bars (`v.spring_size()`), an animated GPU spinning/breathing brand emblem, windowed O(1)-per-frame virtualization for multi-thousand-commit histories, headless Retina 2x PNG screenshot capture (`--screenshot`), and a live **vector `v.canvas` commit graph** with cubic Bézier curves, ambient glow strokes, and GPU-drifting energy pulses (`Drift.Slide` + `Drift.Breathe`).
+  - **GUI (`gui_app.blood`)**: Native Metal GPU desktop app showcasing Blood's **Liquid Glass** surfaces (`ui.Glass`, `ui.GlassRim` Fresnel glow + chromatic prism dispersion), Apple squircle corners, 2-stop GPU linear gradients, frosted blur modal overlays (`frost: 0.82` + slide-up `enter_dy`), native macOS **SF Symbols**, **draggable vertical & horizontal Liquid-Glass splitters** (`v.on_drag`), spring-animated `+add/-del` diff velocity bars (`v.spring_size()`), an animated GPU spinning/breathing brand emblem, windowed O(1)-per-frame virtualization for multi-thousand-commit histories, headless Retina 2x PNG screenshot capture (`--screenshot`), and a live **vector `v.canvas` commit graph** with GPU-drifting energy pulses (`Drift.Slide` + `Drift.Breathe`).
   - **TUI (`tui_app.blood`)**: Retained-frame terminal app with a non-blocking background Git worker (`scope`/`fork` + `std.sync.Channel` + `terminal.WakeChannel`), resizable split panes (`<`/`>`, `{`/`}`), `tui.kit` panels/tabs/modals/toasts/hints, `+add/-del` block velocity meter, and `tui.TextInputState` inputs.
 - **Formal verification & tests (`verify_tests.blood`, `repo_tests.blood`)**:
   - Exhaustive BFS state-space model checking (`Spec.explore`), Tarjan SCC temporal liveness (`Spec.liveness`), formal conformance replay against the real `state.reduce` (`Spec.conform`), fail-first mutation gate (`verify.breaks`), 570+ property-based testing trials with ShortLex shrinking (`verify.property`), `ensures` postconditions, `@budget(max_heap_allocs: 0)` zero-alloc checks, 1,200-commit DAG stress tests, headless `tui.TestApp` and `ui.FakeShell` tests, and real temporary `.git` E2E tests.
+
+## Build Times, Memory Usage & Executable Size Report
+
+Measured on Apple Silicon (`macos-arm64`, Apple Clang 21, `blood 0.0.23`, release builds optimized by default):
+
+### Toolchain & Test Loop Times
+
+| Command | Time | Notes |
+|---|---|---|
+| `blood check` (warm) | **69.4 ms** | Full type, ownership, and effect check |
+| `blood lint` | **60.8 ms** | 0 findings across all modules |
+| `blood test` (all 16 tests, uncached `BLOOD_NO_VERDICT_CACHE=1`) | **2.78 s** | Includes BFS model check, Tarjan liveness, conformance replay, mutation gate, 570 PBT trials, 1,200-commit DAG stress test, real `.git` E2E, and headless GUI/TUI tests |
+
+### Build Times & Executable Sizes
+
+| Target Entrypoint | Profile | Build Time | Executable Size | Contents |
+|---|---|---|---|---|
+| `git_browser.tui.main` | Release (`blood build`) | **6.92 s** | **2.46 MiB** (`2,584,391 B`) | TUI + `pkg/git` + `diff` + `syntax` + `fuzzy` |
+| `git_browser.gui.main` | Release (`blood build`) | **6.27 s** | **3.05 MiB** (`3,198,631 B`) | Metal GPU GUI + `pkg/git` + `diff` + `syntax` + `fuzzy` |
+| `git_browser.main` | Release (`blood build`) | **4.85 s** *(warm LLVM)* | **3.75 MiB** (`3,928,472 B`) | **Unified Dual GUI + TUI** in one native binary |
+| `git_browser.main` | Dev (`blood build --dev`) | **2.46 s** | **8.43 MiB** (`8,842,888 B`) | Unoptimized `-O0` debug build |
+
+### Runtime Latency & Memory Usage (`/usr/bin/time -l`, Release Binary)
+
+| Workload | Wall Time | Max RSS | Peak Memory Footprint |
+|---|---|---|---|
+| CLI `--help` startup | **181.5 ms** | **4.80 MiB** | **1.72 MiB** |
+| **1,262-commit** packed repo (56 branches/tags) + 4× Retina 2x (2760×1720) Metal GPU PNG renders | **460.5 ms** | **90.69 MiB** | **87.09 MiB** |
+| **`gitui-org/gitui`** (**2,633 real commits**, 92 branches/tags, 288 files) + 4× Retina 2x Metal GPU PNG renders | **592.5 ms** | **100.69 MiB** | **96.99 MiB** |
+
+> **Note on GPU memory:** The Retina 2x headless Metal surface renders at `2760×1720` BGRA (~19 MiB per framebuffer + PNG encode buffer + Metal driver textures), so most of the ~87–97 MiB peak footprint during screenshot capture is GPU/Metal surface memory rather than Blood heap state (zero-RC 24-byte buffers keep CPU heap usage tiny).
 
 ## Running
 
@@ -52,7 +99,7 @@ blood build -o /tmp/git-browser
 | Key | Action |
 |---|---|
 | `1` – `4` | Switch tabs: Status, Log, Branches, Files |
-| `j` / `k` / `↑` / `↓` | Move selection (`g` / `G` jump top/bottom in TUI) |
+| `j` / `k` / `↑` / `↓` | Move selection (`g` / `G` jump top/bottom) |
 | `Tab` | Toggle Unstaged ↔ Staged pane (or next tab) |
 | `s` / `Space` | Stage or unstage selected file |
 | `a` | Stage all changes |

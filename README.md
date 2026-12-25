@@ -4,7 +4,7 @@ A sandbox repository for testing, evaluating, and building standalone experiment
 
 ## Repository Architecture
 
-Every experiment or app lives in its own top-level folder and is **completely standalone** (its own `package.blood`, `package.lock`, tests, and `README.md` — no root `workspace.blood` and no cross-experiment coupling).
+Every experiment or app lives in its own top-level folder and is **completely standalone** (its own `package.blood`, `package.lock`, tests, `assets/` screenshots, and `README.md` with a build/memory/size report — no root `workspace.blood` and no cross-experiment coupling).
 
 ```text
 .
@@ -12,13 +12,15 @@ Every experiment or app lives in its own top-level folder and is **completely st
 ├── AGENTS.md               # Agent instructions and standalone repo conventions
 ├── .gitignore              # Ignores Blood stores, native artifacts, and env noise
 └── git-browser/            # Dual Metal GPU GUI + Terminal UI Git repo browser
+    ├── assets/             # App-local Retina GPU screenshots
+    └── README.md           # Features, screenshots, and build/memory/size report
 ```
 
 ## Experiments
 
-| Folder | Description | Blood Features Exercised |
-|---|---|---|
-| [`git-browser/`](git-browser/README.md) | Dual-frontend Git repository browser (native Metal GPU desktop GUI + full-screen TUI) sharing one Elm/TEA core | `pkg/ui` (Liquid Glass, SF Symbols, springs, `v.canvas`, `v.on_drag` splitters, headless Retina PNG capture), `pkg/tui`, `pkg/git`, `pkg/diff`, `pkg/syntax`, `pkg/fuzzy`, `pkg/verify` (BFS model checking, Tarjan liveness, conformance, mutation gates, property-based testing), `ensures`, `@budget` |
+| Folder | Description | Release Size | Build Time | Peak RSS / Benchmark | Report & Screenshots |
+|---|---|---|---|---|---|
+| [`git-browser/`](git-browser/README.md) | Dual Metal GPU GUI + TUI Git browser (`pkg/ui`, `pkg/tui`, `pkg/git`, `pkg/diff`, `pkg/syntax`, `pkg/fuzzy`, `pkg/verify`) | **3.75 MiB** dual (**2.46 MiB** TUI / **3.05 MiB** GUI) | **4.85 s** release / **2.46 s** dev / **69 ms** `check` | **4.8 MiB** CLI; **100.7 MiB** RSS & **592 ms** loading `gitui` (2,633 commits) + 4× Retina PNGs | [README & Report](git-browser/README.md) |
 
 ## Getting Started
 

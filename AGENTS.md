@@ -7,7 +7,9 @@ This repository is a sandbox for experimenting with and building apps in the [Bl
 Every experiment, prototype, or app lives in its own top-level directory (for example, `hello/`, `cli-tool/`, `sql-demo/`) and **must be completely standalone**:
 
 - **No root workspace:** Do **not** create a root `workspace.blood` that couples experiments together.
-- **Self-contained packages:** Each directory has its own `package.blood` (created with `blood new <name>` or `blood new <name> --lib`), its own `package.lock` (if it uses dependencies), its own tests, and a brief `README.md` explaining what it tests and how to run it.
+- **Self-contained packages:** Each directory has its own `package.blood` (created with `blood new <name>` or `blood new <name> --lib`), its own `package.lock` (if it uses dependencies), its own tests, and its own `README.md`.
+- **Per-app README & performance report:** Every standalone app or experiment **must** have a `README.md` documenting what it tests, how to run and test it, embedded screenshots (for visual apps), and a measured **Build Times, Memory Usage & Executable Size Report** (`blood check`/`lint`/`test`/`build` timings, release vs. dev binary sizes, and `/usr/bin/time -l` peak RSS/memory footprint).
+- **App-local screenshot assets:** Store screenshots for visual apps inside that app's own `assets/` folder (e.g., `<app>/assets/*.png`) and embed them with relative links (`assets/...`) in `<app>/README.md`. Never put app screenshots at the repo root.
 - **No cross-experiment coupling:** Do not reference sibling experiment folders with `.Path` dependencies unless explicitly requested. Any experiment folder should remain runnable if copied elsewhere.
 - **Run commands inside the experiment folder:** Always run `blood test`, `blood check`, `blood lint`, `blood run`, `blood build`, and `blood pkg ...` from inside the target experiment directory.
 
