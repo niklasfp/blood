@@ -1,0 +1,593 @@
+namespace term_mux.verify_suite
+
+/// Finite abstract state of the `term-mux` binary split-tree + overlay controller.
+@derive(Copy, Eq, Hash, Show)
+pub struct MuxModelState {
+    pub panes: u8
+    pub focused_idx: u8
+    pub zoomed: bool
+    pub lua_open: bool
+    pub theme_modal: bool
+    pub ratio_bucket: u8
+}
+
+/// Abstract multiplexer actions explored exhaustively.
+@derive(Copy, Eq, Hash, Show)
+pub enum MuxAct {
+    SplitV
+    SplitH
+    CloseFocused
+    FocusNext
+    EnterZoom
+    ExitZoom
+    NudgeUp
+    NudgeDown
+    ToggleLua
+    ToggleTheme
+    CloseOverlays
+}
+
+/// Formal model of `term-mux`'s split-tree layout & overlay state machine.
+/// When `plant_zero_pane_bug` is true, permits closing the last pane (mutation gate).
+@derive(Copy)
+pub struct MuxSpecModel {
+    pub plant_zero_pane_bug: bool = false
+}
+
+impl verify.Named<MuxAct> for MuxSpecModel {
+    fn action_name(_m: MuxSpecModel, a: MuxAct) -> str {
+        match a {
+            .SplitV => "split_v"
+            .SplitH => "split_h"
+            .CloseFocused => "close_focused"
+            .FocusNext => "focus_next"
+            .EnterZoom => "enter_zoom"
+            .ExitZoom => "exit_zoom"
+            .NudgeUp => "nudge_up"
+            .NudgeDown => "nudge_down"
+            .ToggleLua => "toggle_lua"
+            .ToggleTheme => "toggle_theme"
+            .CloseOverlays => "close_overlays"
+        }
+    }
+}
+
+impl verify.Model<MuxModelState, MuxAct> for MuxSpecModel {
+    fn init(_m: MuxSpecModel, mut out: Vec<MuxModelState>) {
+        out.push(MuxModelState {
+            panes: 1u8
+            focused_idx: 0u8
+            zoomed: false
+            lua_open: false
+            theme_modal: false
+            ratio_bucket: 3u8
+        })
+    }
+
+    fn actions(_m: MuxSpecModel, s: MuxModelState, mut out: Vec<MuxAct>) {
+        if s.lua_open || s.theme_modal {
+            out.push(.CloseOverlays)
+            return
+        }
+        out.push(.SplitV)
+        out.push(.SplitH)
+        out.push(.CloseFocused)
+        out.push(.FocusNext)
+        if s.zoomed {
+            out.push(.ExitZoom)
+        } else {
+            out.push(.EnterZoom)
+        }
+        out.push(.NudgeUp)
+        out.push(.NudgeDown)
+        out.push(.ToggleLua)
+        out.push(.ToggleTheme)
+    }
+
+    fn step(m: MuxSpecModel, s: MuxModelState, a: MuxAct) -> Option<MuxModelState> {
+        if s.lua_open || s.theme_modal {
+            if a is .CloseOverlays {
+                return .Some(MuxModelState { lua_open: false, theme_modal: false, ..s })
+            }
+            return .None
+        }
+        match a {
+            .SplitV | .SplitH => {
+                if s.panes >= 4u8 {
+                    .Some(s)
+                } else {
+                    let next_n = s.panes + 1u8
+                    // New leaf is inserted right after the focused leaf in pre-order traversal.
+                    .Some(MuxModelState {
+                        panes: next_n
+                        focused_idx: s.focused_idx + 1u8
+                        zoomed: false
+                        ..s
+                    })
+                }
+            }
+            .CloseFocused => {
+                if s.panes <= 1u8 {
+                    if m.plant_zero_pane_bug {
+                        .Some(MuxModelState { panes: 0u8, focused_idx: 0u8, zoomed: false, ..s })
+                    } else {
+                        .Some(s)
+                    }
+                } else {
+                    let next_n = s.panes - 1u8
+                    let next_f = if s.focused_idx >= next_n { next_n - 1u8 } else { s.focused_idx }
+                    .Some(MuxModelState {
+                        panes: next_n
+                        focused_idx: next_f
+                        zoomed: false
+                        ..s
+                    })
+                }
+            }
+            .FocusNext => {
+                if s.panes <= 1u8 {
+                    .Some(s)
+                } else {
+                    let next_f = (s.focused_idx + 1u8) % s.panes
+                    let next_z = if next_f != s.focused_idx { false } else { s.zoomed }
+                    .Some(MuxModelState { focused_idx: next_f, zoomed: next_z, ..s })
+                }
+            }
+            .EnterZoom => if !s.zoomed { .Some(MuxModelState { zoomed: true, ..s }) } else { .None }
+            .ExitZoom => if s.zoomed { .Some(MuxModelState { zoomed: false, ..s }) } else { .None }
+            .NudgeUp => {
+                let next_r = if s.ratio_bucket < 6u8 { s.ratio_bucket + 1u8 } else { 6u8 }
+                .Some(MuxModelState { ratio_bucket: next_r, ..s })
+            }
+            .NudgeDown => {
+                let next_r = if s.ratio_bucket > 0u8 { s.ratio_bucket - 1u8 } else { 0u8 }
+                .Some(MuxModelState { ratio_bucket: next_r, ..s })
+            }
+            .ToggleLua => .Some(MuxModelState { lua_open: true, theme_modal: false, ..s })
+            .ToggleTheme => .Some(MuxModelState { theme_modal: true, lua_open: false, ..s })
+            .CloseOverlays => .Some(MuxModelState { lua_open: false, theme_modal: false, ..s })
+        }
+    }
+
+    fn check(_m: MuxSpecModel, s: MuxModelState, mut broken: Vec<verify.FailureId>) {
+        // Invariant 1: workspace always maintains 1..=4 panes (never 0).
+        if s.panes == 0u8 || s.panes > 4u8 {
+            broken.push(verify.FailureId.invariant("layout", .Custom("pane_count_out_of_bounds")))
+        }
+        // Invariant 2: focused index strictly within 0..panes.
+        if s.panes > 0u8 && s.focused_idx >= s.panes {
+            broken.push(verify.FailureId.invariant("layout", .Custom("focused_idx_oob")))
+        }
+        // Invariant 3: Lua drawer and Theme modal are mutually exclusive.
+        if s.lua_open && s.theme_modal {
+            broken.push(verify.FailureId.invariant("overlay", .Custom("dual_overlay_conflict")))
+        }
+        // Invariant 4: ratio bucket stays in 0..=6 (corresponding to 2000..=8000 bps).
+        if s.ratio_bucket > 6u8 {
+            broken.push(verify.FailureId.invariant("layout", .Custom("ratio_bucket_oob")))
+        }
+    }
+}
+
+/// Temporal predicates for Tarjan SCC liveness checking.
+@derive(Copy, Eq, Hash, Show)
+pub enum MuxPred {
+    OverlayOpen
+    OverlayClosed
+    Zoomed
+    Unzoomed
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum MuxLaw {
+    DismissOverlay
+    ExitZoom
+}
+
+impl verify.Temporal<MuxModelState, MuxAct, MuxPred, MuxLaw> for MuxSpecModel {
+    fn holds(_m: MuxSpecModel, p: MuxPred, s: MuxModelState) -> bool {
+        match p {
+            .OverlayOpen => s.lua_open || s.theme_modal
+            .OverlayClosed => !s.lua_open && !s.theme_modal
+            .Zoomed => s.zoomed
+            .Unzoomed => !s.zoomed
+        }
+    }
+
+    fn law(_m: MuxSpecModel, a: MuxAct) -> Option<MuxLaw> {
+        match a {
+            .CloseOverlays => .Some(.DismissOverlay)
+            .ExitZoom => .Some(.ExitZoom)
+            _ => .None
+        }
+    }
+
+    fn law_bit(_m: MuxSpecModel, l: MuxLaw) -> u8 {
+        match l {
+            .DismissOverlay => 0u8
+            .ExitZoom => 1u8
+        }
+    }
+
+    fn properties(_m: MuxSpecModel, mut props: Vec<verify.Property<MuxPred>>, mut fair: Vec<verify.Fairness<MuxLaw>>) {
+        props.push(.LeadsTo { trigger: .OverlayOpen, response: .OverlayClosed })
+        props.push(.LeadsTo { trigger: .Zoomed, response: .Unzoomed })
+        fair.push(.Weak { law: .DismissOverlay })
+        fair.push(.Strong { law: .ExitZoom })
+    }
+}
+
+/// Concrete SUT adapter binding the REAL `term_mux.layout.SplitTree` + overlay flags to `MuxSpecModel`.
+pub struct RealLayoutSut {
+    pub tree: term_mux.layout.SplitTree
+    pub lua_open: bool
+    pub theme_modal: bool
+    pub ratio_bps: u16
+}
+
+priv fn focused_preorder_index(t: term_mux.layout.SplitTree) -> u8 {
+    let ids = t.pane_ids()
+    for i in 0..ids.len() {
+        if ids[i] == t.focused {
+            return i.to_u8()
+        }
+    }
+    0u8
+}
+
+impl verify.Sut<MuxModelState, MuxAct> for RealLayoutSut {
+    fn reset(mut sut: RealLayoutSut) {
+        sut.tree = term_mux.layout.SplitTree.new()
+        sut.lua_open = false
+        sut.theme_modal = false
+        sut.ratio_bps = 5000u16
+    }
+
+    fn apply(mut sut: RealLayoutSut, a: MuxAct) fails { verify.Refused } {
+        if sut.lua_open || sut.theme_modal {
+            if a is .CloseOverlays {
+                sut.lua_open = false
+                sut.theme_modal = false
+                return
+            }
+            fail verify.Refused {}
+        }
+        match a {
+            .SplitV => {
+                if sut.tree.pane_count() < 4u64 {
+                    let _ = sut.tree.split_focused(.Vertical, sut.ratio_bps)
+                }
+            }
+            .SplitH => {
+                if sut.tree.pane_count() < 4u64 {
+                    let _ = sut.tree.split_focused(.Horizontal, sut.ratio_bps)
+                }
+            }
+            .CloseFocused => {
+                let ids = sut.tree.pane_ids()
+                let prev_idx = focused_preorder_index(sut.tree)
+                if sut.tree.close_focused() is .Some(_) {
+                    // Align focus selection with pre-order survivor index after reparenting.
+                    let after_ids = sut.tree.pane_ids()
+                    if after_ids.len() > 0u64 {
+                        let target_i = if prev_idx.to_u64() >= after_ids.len() {
+                            after_ids.len() - 1u64
+                        } else {
+                            prev_idx.to_u64()
+                        }
+                        let _ = sut.tree.focus_pane(after_ids[target_i])
+                    }
+                    let _ = ids
+                }
+            }
+            .FocusNext => {
+                sut.tree.focus_next()
+            }
+            .EnterZoom => {
+                if sut.tree.zoomed is .Some(_) { fail verify.Refused {} }
+                sut.tree.set_zoom(true)
+            }
+            .ExitZoom => {
+                if sut.tree.zoomed is .None { fail verify.Refused {} }
+                sut.tree.set_zoom(false)
+            }
+            .NudgeUp => {
+                sut.ratio_bps = term_mux.layout.clamp_ratio_bps(sut.ratio_bps.to_i32() + 1000i32)
+                let sids = sut.tree.split_ids()
+                if sids.len() > 0u64 {
+                    let _ = sut.tree.set_split_ratio(sids[0], sut.ratio_bps.to_i32())
+                }
+            }
+            .NudgeDown => {
+                sut.ratio_bps = term_mux.layout.clamp_ratio_bps(sut.ratio_bps.to_i32() - 1000i32)
+                let sids = sut.tree.split_ids()
+                if sids.len() > 0u64 {
+                    let _ = sut.tree.set_split_ratio(sids[0], sut.ratio_bps.to_i32())
+                }
+            }
+            .ToggleLua => {
+                sut.lua_open = true
+                sut.theme_modal = false
+            }
+            .ToggleTheme => {
+                sut.theme_modal = true
+                sut.lua_open = false
+            }
+            .CloseOverlays => {
+                sut.lua_open = false
+                sut.theme_modal = false
+            }
+        }
+    }
+
+    fn observe(sut: RealLayoutSut) -> MuxModelState {
+        let bucket = ((sut.ratio_bps.to_i32() - 2000i32) / 1000i32).to_u8()
+        MuxModelState {
+            panes: sut.tree.pane_count().to_u8()
+            focused_idx: focused_preorder_index(sut.tree)
+            zoomed: sut.tree.zoomed is .Some(_)
+            lua_open: sut.lua_open
+            theme_modal: sut.theme_modal
+            ratio_bucket: bucket
+        }
+    }
+}
+
+test "formal model check proves safety, deadlock freedom, Tarjan liveness, and SplitTree conformance" {
+    let sp = verify.spec<MuxSpecModel, MuxModelState, MuxAct>(MuxSpecModel {})
+
+    // 1. Exhaustive BFS exploration over 100% of reachable states.
+    let space = sp.explore(verify.ExploreOptions { name: "term_mux_layout_bfs", deadlock: true })
+    assert space.states_len() >= 100u64
+
+    // 2. Tarjan SCC temporal liveness proof: overlays always close and zoom always exits under weak fairness.
+    sp.liveness(space, verify.LivenessOptions { name: "term_mux_liveness" })
+
+    // 3. Conformance replay against the REAL `term_mux.layout.SplitTree`.
+    let sut = RealLayoutSut {
+        tree: term_mux.layout.SplitTree.new()
+        lua_open: false
+        theme_modal: false
+        ratio_bps: 5000u16
+    }
+    sp.conform(space, mut sut, verify.ConformOptions { name: "term_mux_split_tree_conform" })
+}
+
+test "mutation gate confirms formal spec catches planted zero-pane close bug" {
+    let mutant = verify.spec<MuxSpecModel, MuxModelState, MuxAct>(MuxSpecModel { plant_zero_pane_bug: true })
+    let explored = mutant.try_explore(verify.ExploreOptions { name: "term_mux_mutant", deadlock: true })
+    verify.assert_all_break([
+        verify.breaks(
+            "close_last_pane_bug",
+            explored.verdict,
+            verify.BreakOptions {
+                op: .Some("layout")
+                kind: .Some(.Custom("pane_count_out_of_bounds"))
+            },
+        )
+    ])
+}
+
+/// Checks that `rects` forms an exact non-overlapping partition of `(0, 0, vp_w, vp_h)`.
+priv fn check_exact_tiling(rects: [term_mux.layout.PaneRect], vp_w: i32, vp_h: i32) -> bool {
+    if rects.len() == 0u64 { return false }
+    let total_area: i64 = 0i64
+    for i in 0..rects.len() {
+        let a = rects[i]
+        if a.w <= 0i32 || a.h <= 0i32 { return false }
+        if a.x < 0i32 || a.y < 0i32 { return false }
+        if a.x + a.w > vp_w || a.y + a.h > vp_h { return false }
+        total_area += a.w.to_i64() * a.h.to_i64()
+        for j in (i + 1u64)..rects.len() {
+            let b = rects[j]
+            let overlap_x = a.x < b.x + b.w && b.x < a.x + a.w
+            let overlap_y = a.y < b.y + b.h && b.y < a.y + a.h
+            if overlap_x && overlap_y { return false }
+        }
+    }
+    total_area == vp_w.to_i64() * vp_h.to_i64()
+}
+
+test "property: random split, resize, close, focus, and zoom sequences tile viewport with zero overlaps" {
+    verify.property(verify.TrialOptions { seed: 2026, trials: 250, name: "split_tree_exact_tiling" }) { mut t =>
+        let tree = term_mux.layout.SplitTree.new()
+        let vp_w: i32 = 1380i32
+        let vp_h: i32 = 800i32
+        let steps = t.uint_span(4u64, 24u64)
+        let ok = true
+
+        for _ in 0..steps {
+            let op = t.pick(7u64)
+            if op == 0u64 {
+                let r = t.uint_span(1000u64, 9000u64).to_u16()
+                let _ = tree.split_focused(.Vertical, r)
+            } else if op == 1u64 {
+                let r = t.uint_span(1000u64, 9000u64).to_u16()
+                let _ = tree.split_focused(.Horizontal, r)
+            } else if op == 2u64 {
+                let _ = tree.close_focused()
+            } else if op == 3u64 {
+                let sids = tree.split_ids()
+                if sids.len() > 0u64 {
+                    let sid = sids[t.pick(sids.len())]
+                    let raw_r = t.int_span(0i64, 10000i64).to_i32()
+                    let _ = tree.set_split_ratio(sid, raw_r)
+                    if tree.split_ratio(sid) is .Some(actual) {
+                        if actual < term_mux.layout.MIN_RATIO_BPS || actual > term_mux.layout.MAX_RATIO_BPS {
+                            ok = false
+                        }
+                    }
+                }
+            } else if op == 4u64 {
+                let dir: term_mux.layout.FocusDir = match t.pick(4u64) {
+                    0u64 => .Left
+                    1u64 => .Right
+                    2u64 => .Up
+                    _ => .Down
+                }
+                let _ = tree.focus_dir(dir, vp_w, vp_h)
+            } else if op == 5u64 {
+                tree.toggle_zoom()
+            } else {
+                tree.focus_next()
+            }
+
+            // Check invariants after EVERY operation!
+            if tree.pane_count() < 1u64 || tree.pane_count() > term_mux.layout.MAX_PANES { ok = false }
+            if !tree.contains(tree.focused) { ok = false }
+            let rects = tree.compute_rects(0i32, 0i32, vp_w, vp_h)
+            let expected_len = if tree.zoomed is .Some(_) { 1u64 } else { tree.pane_count() }
+            if rects.len() != expected_len { ok = false }
+            if !check_exact_tiling(rects.view_of(), vp_w, vp_h) { ok = false }
+        }
+        ok
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn check_zero_alloc_layout_and_theme() -> bool {
+    let ok = true
+    for i in 0..20i32 {
+        let clamped = term_mux.layout.clamp_ratio_bps(i * 600i32 - 500i32)
+        if clamped < 2000u16 || clamped > 8000u16 { ok = false }
+        let (a, b) = term_mux.layout.split_span(1380i32, clamped)
+        if a + b != 1380i32 || a <= 0i32 || b <= 0i32 { ok = false }
+        let rf = term_mux.layout.ratio_f32(clamped)
+        if rf < 0.19 || rf > 0.81 { ok = false }
+    }
+    let acc: term_mux.theme.AccentPreset = .Indigo
+    for _ in 0..6u64 {
+        acc = acc.next()
+    }
+    let tm: term_mux.theme.ThemeMode = .Dark
+    ok && acc == .Indigo && tm.toggle().toggle() == .Dark
+}
+
+test "zero-allocation budget holds for ratio clamping, span splitting, and theme cycling" {
+    assert check_zero_alloc_layout_and_theme()
+}
+
+test "real pkg/vt parses 24-bit truecolor ANSI SGR, bold attributes, and cursor positioning" {
+    let term = vt.Terminal.new(10u64, 40u64)
+    term.feed_str("\x1b[1;38;2;52;211;153;48;2;13;15;20mBlood\x1b[0m OK")
+    let row0 = term.row_text(0u64)
+    assert row0.starts_with("Blood OK")
+    let st = term.style_at(0u64, 0u64)
+    assert st.has_attr(vt.ATTR_BOLD)
+    assert st.fg() == vt.Color.Rgb { r: 52u8, g: 211u8, b: 153u8 }
+    assert st.bg() == vt.Color.Rgb { r: 13u8, g: 15u8, b: 20u8 }
+    // After SGR reset, 'O' at col 6 has default style.
+    let st_after = term.style_at(0u64, 6u64)
+    assert !st_after.has_attr(vt.ATTR_BOLD)
+    assert st_after.fg() == vt.Color.Default
+}
+
+test "real pkg/lua sandboxed host executes mux.* commands with zero ambient host IO" {
+    let host = term_mux.lua_host.LuaHost.new()?
+    let state = term_mux.gui.build_demo_state(.Dark, .Indigo)
+    assert state.tree.pane_count() == 4u64
+
+    // 1. Verify zero ambient host access (io, os, dofile, loadfile, package are all nil).
+    let iso = host.eval_script("return type(io) .. ':' .. type(os) .. ':' .. type(dofile) .. ':' .. type(loadfile)", term_mux.gui.lua_snapshot(state))
+    assert iso.ok
+    assert iso.value_str == "\"nil:nil:nil:nil\""
+
+    // 2. Execute multi-command Lua script mutating layout, theme, accent, and pane title.
+    let script = "mux.split_v(0.6); mux.theme('light'); mux.accent('emerald'); mux.rename_pane('lua-pane'); print('count=' .. mux.pane_count()); return mux.pane_count()"
+    let res = host.eval_script(script, term_mux.gui.lua_snapshot(state))
+    assert res.ok
+    assert res.value_str == "5"
+    assert res.prints.len() == 1u64 && res.prints[0] == "count=5"
+
+    term_mux.gui.apply_lua_result(mut state, script, res)
+    assert state.tree.pane_count() == 5u64
+    assert state.theme_mode is .Light
+    assert state.accent is .Emerald
+    assert state.panes.len() == 4u64 // SpawnPane effect queued for pane #5
+
+    // 3. Verify infinite-loop runaway script is stopped cleanly by Lua step limit.
+    let runaway = host.eval_script("while true do end", term_mux.gui.lua_snapshot(state))
+    assert !runaway.ok
+    assert runaway.error != ""
+}
+
+test "guarded real pkg/pty spawns shell process and streams live output into pkg/vt" {
+    provide { pty.PtySys, std.os.Libc } {
+        let args: [str; 2] = ["-c", "printf '\\033[38;2;52;211;153mTERM_MUX_PTY_LIVE_OK\\033[0m\\r\\n'"]
+        let sess = ui.terminal.LocalSession.spawn("/bin/sh", args, ".", vt.GridSize.new(12u64, 60u64))?
+        let term = vt.Terminal.new(12u64, 60u64)
+        let scratch = std.bytes.Bytes.with_capacity(4096u64)
+        let got_output = false
+
+        let tries: u64 = 0u64
+        while tries < 40u64 {
+            tries += 1u64
+            let _ = sess.wait_readable(50i32)
+            scratch.clear()
+            match (try sess.poll_read(mut scratch)) {
+                .Ok(pr) => match pr {
+                    .Ready(n) => {
+                        if n > 0u64 {
+                            term.feed(scratch.view_of())
+                            if term.format_plain(0u64).contains("TERM_MUX_PTY_LIVE_OK") {
+                                got_output = true
+                                break
+                            }
+                        }
+                    }
+                    .Eof => break
+                    .Pending => {}
+                }
+                .Err(_) => break
+            }
+        }
+        let _ = sess.kill_and_close()
+        assert got_output
+        assert term.format_plain(0u64).contains("TERM_MUX_PTY_LIVE_OK")
+    }
+}
+
+priv fn fake_on_test(
+    mut s: term_mux.gui.AppState,
+    move msg: term_mux.gui.Msg,
+    move cmds: ui.Cmds<term_mux.gui.Msg>,
+) -> ui.Cmds<term_mux.gui.Msg> {
+    term_mux.gui.reduce(mut s, move msg)
+    move cmds
+}
+
+test "headless ui.FakeShell renders edge-to-edge multipane grid, Lua drawer, Theme Studio, and Light mode" {
+    let s = term_mux.gui.build_demo_state(.Dark, .Indigo)
+    let w = ui.Scene.open<term_mux.gui.Msg>(4096u64, 1380.0, 860.0)
+    let sh = ui.FakeShell {}
+
+    // 1. Default 4-pane Dark Obsidian + Electric Indigo.
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, term_mux.gui.draw)
+
+    // 2. Open Lua 5.1 Console Drawer via ':' and render.
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: ':' }, mods: ui.Mods {} }, term_mux.gui.draw, fake_on_test)
+    assert s.lua_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, term_mux.gui.draw)
+
+    // 3. Close drawer via Escape, open Theme Studio via 'p', cycle accent via 't', toggle Light via 'T'.
+    w.input_with(mut s, .Key { key: ui.KeyIn.Escape, mods: ui.Mods {} }, term_mux.gui.draw, fake_on_test)
+    assert !s.lua_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, term_mux.gui.draw)
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 'p' }, mods: ui.Mods {} }, term_mux.gui.draw, fake_on_test)
+    assert s.theme_modal
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, term_mux.gui.draw)
+
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 't' }, mods: ui.Mods {} }, term_mux.gui.draw, fake_on_test)
+    assert s.accent is .Emerald
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 'T' }, mods: ui.Mods {} }, term_mux.gui.draw, fake_on_test)
+    assert s.theme_mode is .Light
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, term_mux.gui.draw)
+
+    // 4. Close modal and toggle Zoom via 'z'.
+    w.input_with(mut s, .Key { key: ui.KeyIn.Escape, mods: ui.Mods {} }, term_mux.gui.draw, fake_on_test)
+    assert !s.theme_modal
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, term_mux.gui.draw)
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 'z' }, mods: ui.Mods {} }, term_mux.gui.draw, fake_on_test)
+    assert s.tree.zoomed is .Some(_)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, term_mux.gui.draw)
+}

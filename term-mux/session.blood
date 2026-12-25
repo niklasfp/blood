@@ -1,0 +1,570 @@
+namespace term_mux.session
+
+/// Default crisp monospace terminal cell geometry in logical points.
+pub fn default_metrics() -> ui.terminal.CellMetrics {
+    ui.terminal.CellMetrics {
+        cell_w: 7.4
+        cell_h: 15.6
+        ascent: 12.0
+        descent: 3.6
+        pad_x: 8.0
+        pad_y: 6.0
+        scale_factor: 2.0
+    }
+}
+
+/// Terminal font size paired with `default_metrics()`.
+pub const TERM_FONT_PT: f32 = 12.2
+
+/// Pure non-linear terminal pane state rendered by `ui.terminal.view_pane`.
+/// OS PTY handles live separately in linear `PtyTable` so Blood statically guarantees zero leaked shells/FDs.
+pub struct MuxPane {
+    pub id: u64
+    pub title: str
+    pub cwd: str
+    pub badge: str
+    pub is_live: bool
+    pub pane: ui.terminal.PaneState
+    pub exited: bool
+    pub exit_code: Option<u32>
+    pub bytes_rx: u64
+    pub last_w_pt: f32
+    pub last_h_pt: f32
+}
+
+/// Linear OS resource entry owning one live `LocalSession` PTY and optional `Window.watch_fd` wake.
+pub linear struct LivePty {
+    pub pane_id: u64
+    pub session: ui.terminal.LocalSession
+    pub wake: Option<ui.FdWake>
+}
+
+/// Explicitly closes both the host FD watcher and child PTY shell process.
+pub fn LivePty.close(move entry: LivePty) needs { pty.PtySys, std.os.Libc, ui.WindowHost } {
+    let LivePty { session, wake, .. } = move entry
+    match move wake {
+        .Some(w) => w.close()
+        .None => {}
+    }
+    let _ = session.kill_and_close()
+}
+
+/// Linear table of active OS PTY sessions paired by `pane_id` with `MuxPane`s.
+pub linear struct PtyTable {
+    entries: Vec<LivePty>
+}
+
+pub fn PtyTable.new() -> PtyTable {
+    PtyTable { entries: Vec.new_linear<LivePty>() }
+}
+
+pub fn PtyTable.len(tbl: PtyTable) -> u64 {
+    tbl.entries.len_linear()
+}
+
+pub fn PtyTable.insert(mut tbl: PtyTable, move entry: LivePty) {
+    tbl.entries.push_linear(move entry)
+}
+
+/// Attaches a `Window.watch_fd` readiness wake to every live PTY lacking one.
+pub fn PtyTable.attach_watches(mut tbl: PtyTable, sh: ui.Window) needs { pty.PtySys, std.os.Libc, ui.WindowHost } {
+    let old = std.mem.replace(mut tbl.entries, Vec.new_linear<LivePty>())
+    let next = Vec.new_linear<LivePty>()
+    for entry in move old {
+        let LivePty { pane_id, session, wake } = move entry
+        let next_wake = match move wake {
+            .Some(w) => Option<ui.FdWake>.Some(move w)
+            .None => {
+                if session.wait_handle().as_raw_fd() is .Some(fd) {
+                    sh.watch_fd(fd, 0u32)
+                } else {
+                    Option<ui.FdWake>.None
+                }
+            }
+        }
+        next.push_linear(LivePty { pane_id, session: move session, wake: move next_wake })
+    }
+    let empty_old = std.mem.replace(mut tbl.entries, move next)
+    Vec.drain_with(move empty_old) { move e => e.close() }
+}
+
+/// Writes outbound key/text bytes to the live PTY for `pane_id`.
+pub fn PtyTable.send_bytes(mut tbl: PtyTable, pane_id: u64, data: [u8]) -> bool needs { pty.PtySys, std.os.Libc } {
+    if data.len() == 0u64 { return false }
+    let sent = false
+    let old = std.mem.replace(mut tbl.entries, Vec.new_linear<LivePty>())
+    let next = Vec.new_linear<LivePty>()
+    for entry in move old {
+        let LivePty { pane_id: pid, session, wake } = move entry
+        if pid == pane_id {
+            if (try session.send(data)).is_ok() {
+                sent = true
+            }
+        }
+        next.push_linear(LivePty { pane_id: pid, session: move session, wake: move wake })
+    }
+    let empty_old = std.mem.replace(mut tbl.entries, move next)
+    Vec.drain_with(move empty_old) { move e => { let LivePty { session, .. } = move e; let _ = session.kill_and_close() } }
+    sent
+}
+
+/// Sends a PTY `TIOCSWINSZ` resize to the live PTY for `pane_id`.
+pub fn PtyTable.resize_pty(
+    mut tbl: PtyTable,
+    pane_id: u64,
+    size: vt.GridSize,
+    pixels: Option<vt.PixelSize>,
+) needs { pty.PtySys, std.os.Libc } {
+    let old = std.mem.replace(mut tbl.entries, Vec.new_linear<LivePty>())
+    let next = Vec.new_linear<LivePty>()
+    for entry in move old {
+        let LivePty { pane_id: pid, session, wake } = move entry
+        if pid == pane_id {
+            let resized = (try session.resize(size, pixels)).is_ok()
+            if !resized {
+                // Best-effort resize; child PTY may have exited concurrently.
+                let _ = pid
+            }
+        }
+        next.push_linear(LivePty { pane_id: pid, session: move session, wake: move wake })
+    }
+    let empty_old = std.mem.replace(mut tbl.entries, move next)
+    Vec.drain_with(move empty_old) { move e => { let LivePty { session, .. } = move e; let _ = session.kill_and_close() } }
+}
+
+/// Closes and removes the live PTY for `pane_id`, if present.
+pub fn PtyTable.close_pane(mut tbl: PtyTable, pane_id: u64) needs { pty.PtySys, std.os.Libc, ui.WindowHost } {
+    let old = std.mem.replace(mut tbl.entries, Vec.new_linear<LivePty>())
+    let kept = Vec.new_linear<LivePty>()
+    for entry in move old {
+        if entry.pane_id == pane_id {
+            entry.close()
+        } else {
+            kept.push_linear(move entry)
+        }
+    }
+    let empty_old = std.mem.replace(mut tbl.entries, move kept)
+    Vec.drain_with(move empty_old) { move e => e.close() }
+}
+
+/// Cleanly kills and closes every live PTY session and FD watcher on shutdown.
+pub fn PtyTable.close_all(move tbl: PtyTable) needs { pty.PtySys, std.os.Libc, ui.WindowHost } {
+    let PtyTable { entries } = move tbl
+    Vec.drain_with(move entries) { move e => e.close() }
+}
+
+/// Creates a configured `ui.terminal.PaneState` with our theme and monospace metrics.
+pub fn new_pane_state(
+    rows: u64,
+    cols: u64,
+    mode: term_mux.theme.ThemeMode,
+    accent: term_mux.theme.AccentPreset,
+) -> ui.terminal.PaneState {
+    let kind = term_mux.theme.terminal_theme_kind(mode)
+    let ps = ui.terminal.PaneState.with_scrollback(
+        rows,
+        cols,
+        kind,
+        4000u64,
+        ui.terminal.HostPlatform.current(),
+    )
+    ps.set_metrics(default_metrics(), TERM_FONT_PT)
+    ps.set_custom_theme(term_mux.theme.terminal_theme(mode, accent), kind)
+    move ps
+}
+
+/// Updates a pane's terminal color palette when switching Dark/Light or Accent.
+pub fn apply_pane_theme(
+    mut p: MuxPane,
+    mode: term_mux.theme.ThemeMode,
+    accent: term_mux.theme.AccentPreset,
+) {
+    let kind = term_mux.theme.terminal_theme_kind(mode)
+    p.pane.set_custom_theme(term_mux.theme.terminal_theme(mode, accent), kind)
+    p.pane.flush_snapshot()
+}
+
+/// Feeds raw UTF-8/ANSI VT100 text into a pane's `vt.Terminal` and flushes its render snapshot.
+pub fn feed_text(mut p: MuxPane, text: str, now_ns: u64) {
+    let bytes = std.bytes.of_str(text)
+    p.bytes_rx += bytes.len()
+    let actions: Vec<ui.terminal.PaneAction> = []
+    p.pane.feed(bytes.view_of(), now_ns, mut actions)
+    for act in move actions {
+        match move act {
+            .TitleChanged(t) => {
+                if t.trim() != "" {
+                    p.title = move t
+                }
+            }
+            .CwdChanged(c) => {
+                if c.trim() != "" {
+                    p.cwd = move c
+                }
+            }
+            _ => {}
+        }
+    }
+    p.pane.flush_snapshot()
+}
+
+/// Spawns a real interactive macOS shell PTY (`$SHELL` or `/bin/zsh`), registering its linear handle in `tbl`.
+pub fn spawn_live_pane(
+    id: u64,
+    cwd: str,
+    w_pt: f32,
+    h_pt: f32,
+    mode: term_mux.theme.ThemeMode,
+    accent: term_mux.theme.AccentPreset,
+    now_ns: u64,
+    mut tbl: PtyTable,
+) -> MuxPane needs { pty.PtySys, std.os.Libc, std.sys.Env } {
+    let metrics = default_metrics()
+    let grid = metrics.grid_for(w_pt, h_pt)
+    let rows = if grid.rows < 4u64 { 24u64 } else { grid.rows }
+    let cols = if grid.cols < 16u64 { 80u64 } else { grid.cols }
+    let ps = new_pane_state(rows, cols, mode, accent)
+    let shell_path = std.sys.Env.var("SHELL") ?? "/bin/zsh"
+    let shell_name = if shell_path.ends_with("zsh") {
+        "zsh"
+    } else if shell_path.ends_with("bash") {
+        "bash"
+    } else if shell_path.ends_with("fish") {
+        "fish"
+    } else {
+        "sh"
+    }
+    let extra_env: [(str, str); 4] = [
+        ("TERM", "xterm-256color")
+        ("COLORTERM", "truecolor")
+        ("LANG", "en_US.UTF-8")
+        ("TERM_MUX", "1")
+    ]
+    let args: [str; 1] = ["-i"]
+    let spawn_res: Result<ui.terminal.LocalSession, std.sys.IoError> = try {
+        ui.terminal.LocalSession.spawn_with_env(
+            shell_path,
+            args,
+            cwd,
+            vt.GridSize.new(rows, cols),
+            extra_env,
+        )?
+    }
+    match move spawn_res {
+        .Ok(sess) => {
+            ps.flush_snapshot()
+            tbl.insert(LivePty {
+                pane_id: id
+                session: move sess
+                wake: .None
+            })
+            MuxPane {
+                id
+                title: shell_name
+                cwd: cwd.clone()
+                badge: "PTY"
+                is_live: true
+                pane: move ps
+                exited: false
+                exit_code: .None
+                bytes_rx: 0u64
+                last_w_pt: w_pt
+                last_h_pt: h_pt
+            }
+        }
+        .Err(io_err) => {
+            let fallback = MuxPane {
+                id
+                title: "shell"
+                cwd: cwd.clone()
+                badge: "DEMO"
+                is_live: false
+                pane: move ps
+                exited: false
+                exit_code: .None
+                bytes_rx: 0u64
+                last_w_pt: w_pt
+                last_h_pt: h_pt
+            }
+            feed_text(mut fallback, "\x1b[1;38;2;251;113;133m[pty fallback]\x1b[0m could not spawn $shell_path: $io_err\r\n", now_ns)
+            move fallback
+        }
+    }
+}
+
+/// Non-blocking poll draining all live PTYs into their matching `MuxPane`s.
+pub fn poll_all_ptys(
+    mut tbl: PtyTable,
+    mut panes: Vec<MuxPane>,
+    mut scratch: std.bytes.Bytes,
+    now_ns: u64,
+) -> bool needs { pty.PtySys, std.os.Libc, ui.WindowHost } {
+    let any_changed = false
+    let old = std.mem.replace(mut tbl.entries, Vec.new_linear<LivePty>())
+    let next = Vec.new_linear<LivePty>()
+    for entry in move old {
+        let LivePty { pane_id: pid, session, wake } = move entry
+        let pane_idx: Option<u64> = .None
+        for i in 0..panes.len() {
+            if panes[i].id == pid {
+                pane_idx = .Some(i)
+                break
+            }
+        }
+        if pane_idx is .Some(idx) {
+            if session.has_pending_tx() {
+                if (try session.flush_tx()).is_err() {
+                    panes[idx].exited = true
+                }
+            }
+            let changed = false
+            let actions: Vec<ui.terminal.PaneAction> = []
+            let chunks: u64 = 0u64
+            while chunks < 8u64 {
+                chunks += 1u64
+                scratch.clear()
+                let poll_res: Result<ui.terminal.PollRead, std.sys.IoError> = try {
+                    session.poll_read(mut scratch)?
+                }
+                match poll_res {
+                    .Ok(pr) => match pr {
+                        .Ready(n) => {
+                            if n > 0u64 {
+                                panes[idx].bytes_rx += n
+                                panes[idx].pane.feed(scratch.view_of(), now_ns, mut actions)
+                                changed = true
+                            }
+                        }
+                        .Pending => break
+                        .Eof => {
+                            if !panes[idx].exited {
+                                panes[idx].exited = true
+                                if session.try_wait() is .Some(st) {
+                                    panes[idx].exit_code = st.code()
+                                }
+                                let code_lbl = match panes[idx].exit_code {
+                                    .Some(c) => "exit $c"
+                                    .None => "eof"
+                                }
+                                let msg = "\r\n\x1b[2m[process exited ($code_lbl)]\x1b[0m\r\n"
+                                let mb = std.bytes.of_str(msg)
+                                panes[idx].pane.feed(mb.view_of(), now_ns, mut actions)
+                                changed = true
+                            }
+                            break
+                        }
+                    }
+                    .Err(_) => break
+                }
+            }
+            for act in move actions {
+                match move act {
+                    .SendBytes(bs) => {
+                        if (try session.send(bs.view_of())).is_err() {
+                            panes[idx].exited = true
+                        }
+                    }
+                    .ResizePty { size, pixels } => {
+                        if (try session.resize(size, pixels)).is_err() {
+                            panes[idx].exited = true
+                        }
+                    }
+                    .TitleChanged(t) => {
+                        if t.trim() != "" {
+                            panes[idx].title = move t
+                            changed = true
+                        }
+                    }
+                    .CwdChanged(c) => {
+                        if c.trim() != "" {
+                            panes[idx].cwd = move c
+                            changed = true
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !panes[idx].exited {
+                if wake is .Some(w) {
+                    let _ = w.rearm()
+                }
+            }
+            if changed {
+                panes[idx].pane.flush_snapshot()
+                any_changed = true
+            }
+        }
+        next.push_linear(LivePty { pane_id: pid, session: move session, wake: move wake })
+    }
+    let empty_old = std.mem.replace(mut tbl.entries, move next)
+    Vec.drain_with(move empty_old) { move e => e.close() }
+    any_changed
+}
+
+/// Processes a `ui.terminal.PaneInput` event on `p` and forwards resulting bytes/resize to `tbl`.
+pub fn deliver_pane_input(
+    mut p: MuxPane,
+    mut tbl: PtyTable,
+    input: ui.terminal.PaneInput,
+    now_ns: u64,
+) -> bool needs { pty.PtySys, std.os.Libc } {
+    let actions: Vec<ui.terminal.PaneAction> = []
+    p.pane.handle_input(input, now_ns, mut actions)
+    let had_output = false
+    for act in move actions {
+        match move act {
+            .SendBytes(bs) => {
+                if p.is_live && !p.exited {
+                    let _ = tbl.send_bytes(p.id, bs.view_of())
+                } else if !p.is_live {
+                    let echo_acts: Vec<ui.terminal.PaneAction> = []
+                    p.pane.feed(bs.view_of(), now_ns, mut echo_acts)
+                }
+                had_output = true
+            }
+            .ResizePty { size, pixels } => {
+                if p.is_live {
+                    tbl.resize_pty(p.id, size, pixels)
+                }
+            }
+            .TitleChanged(t) => {
+                if t.trim() != "" { p.title = move t }
+            }
+            .CwdChanged(c) => {
+                if c.trim() != "" { p.cwd = move c }
+            }
+            _ => {}
+        }
+    }
+    p.pane.flush_snapshot()
+    had_output
+}
+
+/// Resizes a pane's VT grid and underlying PTY when its layout rectangle changes.
+pub fn sync_pane_geometry(
+    mut p: MuxPane,
+    mut tbl: PtyTable,
+    w_pt: f32,
+    h_pt: f32,
+    now_ns: u64,
+) needs { pty.PtySys, std.os.Libc } {
+    if w_pt < 60.0 || h_pt < 40.0 { return }
+    let dw = p.last_w_pt - w_pt
+    let dh = p.last_h_pt - h_pt
+    let adw = if dw < 0.0 { -dw } else { dw }
+    let adh = if dh < 0.0 { -dh } else { dh }
+    if adw < 2.0 && adh < 2.0 { return }
+    p.last_w_pt = w_pt
+    p.last_h_pt = h_pt
+    let actions: Vec<ui.terminal.PaneAction> = []
+    p.pane.handle_input(.Resize { width_pt: w_pt, height_pt: h_pt }, now_ns, mut actions)
+    for act in move actions {
+        if act is .ResizePty { size, pixels } {
+            if p.is_live {
+                tbl.resize_pty(p.id, size, pixels)
+            }
+        }
+    }
+    p.pane.flush_snapshot()
+}
+
+/// Builds a rich demo pane with authentic 24-bit ANSI/SGR output fed through `pkg/vt`.
+pub fn make_demo_pane(
+    id: u64,
+    title: str,
+    cwd: str,
+    rows: u64,
+    cols: u64,
+    mode: term_mux.theme.ThemeMode,
+    accent: term_mux.theme.AccentPreset,
+    ansi_body: str,
+    focused: bool,
+) -> MuxPane {
+    let ps = new_pane_state(rows, cols, mode, accent)
+    let p = MuxPane {
+        id
+        title: title.clone()
+        cwd: cwd.clone()
+        badge: "VT24"
+        is_live: false
+        pane: move ps
+        exited: false
+        exit_code: .None
+        bytes_rx: 0u64
+        last_w_pt: cols.to_f32() * 7.4 + 16.0
+        last_h_pt: rows.to_f32() * 15.6 + 12.0
+    }
+    let acts: Vec<ui.terminal.PaneAction> = []
+    p.pane.handle_input(.Focus(focused), 1_000_000u64, mut acts)
+    feed_text(mut p, ansi_body, 1_000_000u64)
+    move p
+}
+
+/// Rich 24-bit ANSI content for Pane 1: `blood test` + formal verification output.
+pub fn demo_blood_test_ansi() -> str {
+    let esc = "\x1b"
+    let s = ""
+    s.push("${esc}[38;2;16;176;118m➜${esc}[0m ${esc}[1;38;2;79;118;242mterm-mux${esc}[0m ${esc}[38;2;148;96;236mgit:(exp/07-term-mux)${esc}[0m blood test\r\n")
+    s.push("${esc}[2m   compiling term_mux (pkg/pty, pkg/vt, pkg/lua, pkg/ui.terminal)${esc}[0m\r\n\r\n")
+    s.push("  ${esc}[1;38;2;16;176;118mPASS${esc}[0m  layout_split_tree_bfs_and_liveness       ${esc}[2m(14.2 ms · 288 states)${esc}[0m\r\n")
+    s.push("  ${esc}[1;38;2;16;176;118mPASS${esc}[0m  conformance_replay_real_split_tree       ${esc}[2m( 9.8 ms · 1,152 edges)${esc}[0m\r\n")
+    s.push("  ${esc}[1;38;2;16;176;118mPASS${esc}[0m  mutation_gate_catches_zero_pane_bug      ${esc}[2m( 2.1 ms · killed)${esc}[0m\r\n")
+    s.push("  ${esc}[1;38;2;16;176;118mPASS${esc}[0m  pbt_random_splits_exact_viewport_tiling  ${esc}[2m(41.6 ms · 250 trials)${esc}[0m\r\n")
+    s.push("  ${esc}[1;38;2;16;176;118mPASS${esc}[0m  vt_24bit_truecolor_sgr_and_utf8_cells    ${esc}[2m( 0.8 ms · 0 allocs)${esc}[0m\r\n")
+    s.push("  ${esc}[1;38;2;16;176;118mPASS${esc}[0m  lua_5_1_sandbox_mux_api_and_isolation    ${esc}[2m( 3.4 ms · caps: [])${esc}[0m\r\n")
+    s.push("  ${esc}[1;38;2;16;176;118mPASS${esc}[0m  pty_live_posix_shell_roundtrip           ${esc}[2m(18.5 ms · zsh/sh)${esc}[0m\r\n")
+    s.push("  ${esc}[1;38;2;16;176;118mPASS${esc}[0m  headless_ui_fakeshell_multiplexer_draw   ${esc}[2m( 6.1 ms · 4 views)${esc}[0m\r\n\r\n")
+    s.push("${esc}[1;38;2;16;176;118mtest result: ok.${esc}[0m 8 passed; 0 failed; 0 lint findings\r\n\r\n")
+    s.push("${esc}[38;2;16;176;118m➜${esc}[0m ${esc}[1;38;2;79;118;242mterm-mux${esc}[0m ${esc}[38;2;148;96;236mgit:(exp/07-term-mux)${esc}[0m blood build --release ")
+    move s
+}
+
+/// Rich 24-bit ANSI content for Pane 2: authentic `htop` system monitor.
+pub fn demo_htop_ansi() -> str {
+    let esc = "\x1b"
+    let s = ""
+    s.push("  ${esc}[1;38;2;14;148;204mCPU0${esc}[0m [${esc}[38;2;16;176;118m||||||||||${esc}[38;2;217;119;6m||||${esc}[2m..........${esc}[0m ${esc}[1m58.2%${esc}[0m]  ${esc}[2mTasks: 112, 3 running${esc}[0m\r\n")
+    s.push("  ${esc}[1;38;2;14;148;204mCPU1${esc}[0m [${esc}[38;2;16;176;118m|||||||${esc}[2m.................${esc}[0m ${esc}[1m31.4%${esc}[0m]  ${esc}[2mLoad:  1.84 1.62 1.49${esc}[0m\r\n")
+    s.push("  ${esc}[1;38;2;14;148;204mCPU2${esc}[0m [${esc}[38;2;16;176;118m|||||||||${esc}[38;2;217;119;6m||${esc}[2m.............${esc}[0m ${esc}[1m46.0%${esc}[0m]  ${esc}[2mUptime: 6d 14:22:09${esc}[0m\r\n")
+    s.push("  ${esc}[1;38;2;148;96;236mMem ${esc}[0m [${esc}[38;2;16;176;118m||||||||||||${esc}[38;2;79;118;242m||||${esc}[2m........${esc}[0m ${esc}[1m11.4G/32G${esc}[0m] ${esc}[38;2;16;176;118mGPU Metal 120Hz${esc}[0m\r\n\r\n")
+    s.push("${esc}[1;38;2;255;255;255;48;2;16;150;105m  PID USER      CPU%  MEM%   RES   COMMAND                        ${esc}[0m\r\n")
+    s.push(" ${esc}[38;2;16;176;118m4821${esc}[0m niklas    ${esc}[1;38;2;217;119;6m14.2${esc}[0m   0.3  42.8M  ${esc}[1;38;2;79;118;242mterm-mux --gui${esc}[0m\r\n")
+    s.push(" 4824 niklas     2.1   0.1   8.4M  /bin/zsh -i (pty0)\r\n")
+    s.push(" 4830 niklas     1.6   0.1   7.9M  /bin/zsh -i (pty1)\r\n")
+    s.push(" 4712 niklas     8.4   0.9  94.2M  blood test --release\r\n")
+    s.push(" 1094 _window    5.3   1.4 182.0M  WindowServer (Metal)\r\n")
+    s.push(" 4855 niklas     0.4   0.0   4.1M  lua5.1 [sandbox caps:[]]\r\n")
+    move s
+}
+
+/// Rich 24-bit ANSI content for Pane 3: `git log --graph --oneline --decorate`.
+pub fn demo_git_log_ansi() -> str {
+    let esc = "\x1b"
+    let s = ""
+    s.push("${esc}[38;2;16;176;118m➜${esc}[0m ${esc}[1;38;2;79;118;242mblood${esc}[0m git log --graph --oneline --decorate -n 9\r\n")
+    s.push("${esc}[38;2;225;48;82m*${esc}[0m ${esc}[38;2;217;119;6m8f4c2a1${esc}[0m (${esc}[1;38;2;14;148;204mHEAD -> ${esc}[38;2;16;176;118mexp/07-term-mux${esc}[0m) feat(term-mux): live PTY + Lua 5.1\r\n")
+    s.push("${esc}[38;2;225;48;82m*${esc}[0m ${esc}[38;2;217;119;6m3b91e0d${esc}[0m feat(term-mux): binary split-tree + PBT tiling proof\r\n")
+    s.push("${esc}[38;2;225;48;82m|${esc}[38;2;14;148;204m\\${esc}[0m\r\n")
+    s.push("${esc}[38;2;225;48;82m|${esc}[0m ${esc}[38;2;14;148;204m*${esc}[0m ${esc}[38;2;217;119;6mc72d910${esc}[0m (${esc}[38;2;148;96;236mmain${esc}[0m) feat(synth-daw): polyphonic DSP studio\r\n")
+    s.push("${esc}[38;2;225;48;82m|${esc}[0m ${esc}[38;2;14;148;204m*${esc}[0m ${esc}[38;2;217;119;6ma104f5e${esc}[0m feat(sql-workbench): embedded bsqlite IDE\r\n")
+    s.push("${esc}[38;2;225;48;82m|${esc}[38;2;14;148;204m/${esc}[0m\r\n")
+    s.push("${esc}[38;2;225;48;82m*${esc}[0m ${esc}[38;2;217;119;6m9d55bc2${esc}[0m feat(chaos-gateway): HTTP/2 reverse proxy\r\n")
+    s.push("${esc}[38;2;225;48;82m*${esc}[0m ${esc}[38;2;217;119;6m4e19ab7${esc}[0m feat(git-browser): dual Metal GUI + 24-bit TUI\r\n")
+    s.push("${esc}[38;2;225;48;82m*${esc}[0m ${esc}[38;2;217;119;6m10c8e33${esc}[0m docs: add AGENTS.md standalone architecture rules\r\n")
+    move s
+}
+
+/// Rich 24-bit ANSI content for Pane 4: Lua 5.1 sandboxed host session transcript.
+pub fn demo_lua_pane_ansi() -> str {
+    let esc = "\x1b"
+    let s = ""
+    s.push("${esc}[1;38;2;148;96;236mLua 5.1.5${esc}[0m  ${esc}[2m[Blood pkg/lua · caps: [] · 250k step limit]${esc}[0m\r\n")
+    s.push("${esc}[38;2;14;148;204mlua>${esc}[0m print(type(io), type(os), type(dofile))\r\n")
+    s.push("${esc}[38;2;16;176;118mnil   nil   nil${esc}[0m  ${esc}[2m-- zero ambient host access${esc}[0m\r\n")
+    s.push("${esc}[38;2;14;148;204mlua>${esc}[0m mux.pane_count()\r\n")
+    s.push("${esc}[38;2;217;119;6m=> 4${esc}[0m\r\n")
+    s.push("${esc}[38;2;14;148;204mlua>${esc}[0m mux.info()\r\n")
+    s.push("${esc}[0m=> \"panes=4 focused=#1('blood test') theme=dark/indigo\"${esc}[0m\r\n")
+    s.push("${esc}[38;2;14;148;204mlua>${esc}[0m ${esc}[2m-- press Ctrl+L or ':' to script panes live ${esc}[0m")
+    move s
+}

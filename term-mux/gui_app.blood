@@ -1,0 +1,1815 @@
+namespace term_mux.gui
+
+/// Top bar height (compact 32pt macOS unified titlebar strip).
+pub const TOP_BAR_H: f32 = 32.0
+
+/// Bottom Zellij-style status & Lua command strip height.
+pub const BOTTOM_BAR_H: f32 = 28.0
+
+/// Collapsible Lua 5.1 REPL drawer height when open.
+pub const LUA_DRAWER_H: f32 = 216.0
+
+/// Razor-thin pane header strip height inside each tile.
+pub const PANE_HEADER_H: f32 = 22.0
+
+/// Divider strip thickness (interactive drag zone containing a 1px hairline).
+pub const DIVIDER_PT: f32 = 3.0
+
+/// One transcript entry inside the Lua 5.1 Console Drawer.
+@derive(Eq, Show)
+pub struct LuaLogEntry {
+    pub kind: LuaLogKind
+    pub text: str
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum LuaLogKind {
+    Command
+    Output
+    Result
+    Error
+    Info
+}
+
+/// Side effect queued by pure `reduce` and executed by the live PTY / Lua runtime loop.
+@derive(Eq, Show)
+pub enum MuxEffect {
+    SpawnPane { pane_id: u64 }
+    ClosePane { pane_id: u64 }
+    SyncGeometries
+    EvalLua { script: str }
+    SendText { pane_id: u64, text: str }
+    FocusLuaInput
+    Quit
+}
+
+/// Interactive UI messages for the multiplexer.
+@derive(Eq, Show)
+pub enum Msg {
+    SplitV
+    SplitH
+    CloseFocused
+    ClosePane { pane_id: u64 }
+    FocusPane { pane_id: u64 }
+    FocusNext
+    FocusPrev
+    FocusDir { dir: term_mux.layout.FocusDir }
+    ToggleZoom
+    DragSplit { split_id: u64, ratio_bps: i32 }
+    NudgeSplit { split_id: u64, delta_bps: i32 }
+    ToggleLuaDrawer
+    OpenLuaDrawer
+    CloseOverlays
+    SetLuaInput { text: str }
+    RunLuaInput
+    RunLuaPreset { script: str }
+    ClearLuaLog
+    ScrollLuaUp
+    ScrollLuaDown
+    ToggleThemeModal
+    SetThemeMode { mode: term_mux.theme.ThemeMode }
+    ToggleThemeMode
+    SetAccent { accent: term_mux.theme.AccentPreset }
+    CycleAccent
+    ScrollPane { pane_id: u64, delta_lines: i64 }
+    WindowResized { w: f32, h: f32 }
+    Quit
+}
+
+/// Complete non-linear UI & workspace state (cloneable for offscreen renders & FakeShell tests).
+pub struct AppState {
+    pub tree: term_mux.layout.SplitTree
+    pub panes: Vec<term_mux.session.MuxPane>
+    pub theme_mode: term_mux.theme.ThemeMode
+    pub accent: term_mux.theme.AccentPreset
+    pub live_pty_mode: bool
+    pub cwd: str
+    pub win_w: f32
+    pub win_h: f32
+    pub lua_open: bool
+    pub lua_input: str
+    pub lua_log: Vec<LuaLogEntry>
+    pub lua_scroll: u64
+    pub theme_modal: bool
+    pub status_msg: str
+    pub pending_effects: Vec<MuxEffect>
+}
+
+/// Returns the available workspace height below the top bar and above the bottom strip/drawer.
+pub fn workspace_height_pt(s: AppState) -> f32 {
+    let drawer = if s.lua_open { LUA_DRAWER_H } else { 0.0 }
+    let h = s.win_h - TOP_BAR_H - BOTTOM_BAR_H - drawer
+    if h < 120.0 { 120.0 } else { h }
+}
+
+/// Finds a pane index in `s.panes` by `pane_id`.
+pub fn find_pane_index(panes: [term_mux.session.MuxPane], pane_id: u64) -> Option<u64> {
+    for i in 0..panes.len() {
+        if panes[i].id == pane_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Updates focus highlight inside every `ui.terminal.PaneState` to match `s.tree.focused`.
+pub fn sync_pane_focus_flags(mut s: AppState, now_ns: u64) {
+    for mp in mut s.panes {
+        let is_foc = mp.id == s.tree.focused && !s.lua_open && !s.theme_modal
+        let acts: Vec<ui.terminal.PaneAction> = []
+        mp.pane.handle_input(.Focus(is_foc), now_ns, mut acts)
+        mp.pane.flush_snapshot()
+    }
+}
+
+/// Applies the active `(theme_mode, accent)` to every terminal pane.
+pub fn sync_all_pane_themes(mut s: AppState) {
+    for mp in mut s.panes {
+        term_mux.session.apply_pane_theme(mut mp, s.theme_mode, s.accent)
+    }
+}
+
+/// Builds a `LuaSnapshot` from the current `AppState`.
+pub fn lua_snapshot(s: AppState) -> term_mux.lua_host.LuaSnapshot {
+    let focused_title = match find_pane_index(s.panes.view_of(), s.tree.focused) {
+        .Some(idx) => s.panes[idx].title.clone()
+        .None => "pane"
+    }
+    term_mux.lua_host.LuaSnapshot {
+        pane_count: s.tree.pane_count()
+        focused_id: s.tree.focused
+        focused_title: move focused_title
+        theme_mode: s.theme_mode
+        accent: s.accent
+        zoomed: s.tree.zoomed is .Some(_)
+    }
+}
+
+/// Creates a clean initial live-PTY state (with pane #1 ready to receive a spawned shell).
+pub fn initial_live_state(cwd: str, win_w: f32, win_h: f32) -> AppState {
+    let log: Vec<LuaLogEntry> = [
+        LuaLogEntry { kind: .Info, text: "Lua 5.1.5 sandbox ready (caps: [] · zero host IO · 250k step limit)" }
+        LuaLogEntry { kind: .Info, text: "Try: mux.split_v(), mux.split_h(), mux.theme('light'), mux.accent('emerald'), mux.rename_pane('build')" }
+    ]
+    AppState {
+        tree: term_mux.layout.SplitTree.new()
+        panes: []
+        theme_mode: .Dark
+        accent: .Indigo
+        live_pty_mode: true
+        cwd: cwd.clone()
+        win_w
+        win_h
+        lua_open: false
+        lua_input: ""
+        lua_log: move log
+        lua_scroll: 0u64
+        theme_modal: false
+        status_msg: "Live PTY ready · type shell commands directly or press ⌃L for Lua 5.1"
+        pending_effects: []
+    }
+}
+
+/// Builds a rich 4-pane 24-bit ANSI showcase workspace for `--screenshot` and `--demo`.
+pub fn build_demo_state(
+    mode: term_mux.theme.ThemeMode = .Dark,
+    accent: term_mux.theme.AccentPreset = .Indigo,
+) -> AppState {
+    let tree = term_mux.layout.SplitTree.new()
+    // Root vertical split: left (54%) | right (46%)
+    let p2 = tree.split_focused(.Vertical, 5400u16) ?? 2u64
+    // Right side horizontal split: top-right (52%) / bottom-right (48%)
+    let p3 = tree.split_focused(.Horizontal, 5200u16) ?? 3u64
+    // Left side horizontal split: top-left (58%) / bottom-left (42%)
+    let _ = tree.focus_pane(1u64)
+    let p4 = tree.split_focused(.Horizontal, 5800u16) ?? 4u64
+    let _ = tree.focus_pane(1u64)
+
+    let panes: Vec<term_mux.session.MuxPane> = [
+        term_mux.session.make_demo_pane(
+            1u64,
+            "zsh · blood test",
+            "~/blood/term-mux",
+            22u64,
+            92u64,
+            mode,
+            accent,
+            term_mux.session.demo_blood_test_ansi(),
+            true,
+        )
+        term_mux.session.make_demo_pane(
+            p2,
+            "htop · Apple M-Series",
+            "~/blood/term-mux",
+            20u64,
+            78u64,
+            mode,
+            accent,
+            term_mux.session.demo_htop_ansi(),
+            false,
+        )
+        term_mux.session.make_demo_pane(
+            p3,
+            "git log --graph",
+            "~/blood",
+            18u64,
+            78u64,
+            mode,
+            accent,
+            term_mux.session.demo_git_log_ansi(),
+            false,
+        )
+        term_mux.session.make_demo_pane(
+            p4,
+            "lua 5.1 · mux.repl",
+            "sandbox://caps:[]",
+            14u64,
+            92u64,
+            mode,
+            accent,
+            term_mux.session.demo_lua_pane_ansi(),
+            false,
+        )
+    ]
+
+    let log: Vec<LuaLogEntry> = [
+        LuaLogEntry { kind: .Info, text: "Lua 5.1.5 sandbox · caps: [] (io=nil, os=nil, dofile=nil)" }
+        LuaLogEntry { kind: .Command, text: "mux.pane_count()" }
+        LuaLogEntry { kind: .Result, text: "=> 4" }
+    ]
+
+    AppState {
+        tree: move tree
+        panes: move panes
+        theme_mode: mode
+        accent
+        live_pty_mode: false
+        cwd: "~/blood/term-mux"
+        win_w: 1380.0
+        win_h: 860.0
+        lua_open: false
+        lua_input: "mux.split_v(0.5)"
+        lua_log: move log
+        lua_scroll: 0u64
+        theme_modal: false
+        status_msg: "VT100 24-bit · Lua 5.1 ready"
+        pending_effects: []
+    }
+}
+
+/// Appends a log line and auto-scrolls the Lua transcript to the bottom.
+pub fn push_lua_log(mut s: AppState, kind: LuaLogKind, text: str) {
+    s.lua_log.push(LuaLogEntry { kind, text: text.clone() })
+    if s.lua_log.len() > 200u64 {
+        let trimmed: Vec<LuaLogEntry> = s.lua_log.slice(s.lua_log.len() - 200u64, s.lua_log.len())
+        s.lua_log = move trimmed
+    }
+    if s.lua_log.len() > 6u64 {
+        s.lua_scroll = s.lua_log.len() - 6u64
+    } else {
+        s.lua_scroll = 0u64
+    }
+}
+
+/// Pure Elm/TEA state reducer for all multiplexer UI messages.
+pub fn reduce(mut s: AppState, move msg: Msg) {
+    match move msg {
+        .SplitV => {
+            if s.tree.split_focused(.Vertical, term_mux.layout.DEFAULT_RATIO_BPS) is .Some(new_id) {
+                s.status_msg = "Split vertical → pane #$new_id (${s.tree.pane_count()} panes)"
+                s.pending_effects.push(.SpawnPane { pane_id: new_id })
+                s.pending_effects.push(.SyncGeometries)
+            } else {
+                s.status_msg = "Max ${term_mux.layout.MAX_PANES} panes reached"
+            }
+        }
+        .SplitH => {
+            if s.tree.split_focused(.Horizontal, term_mux.layout.DEFAULT_RATIO_BPS) is .Some(new_id) {
+                s.status_msg = "Split horizontal → pane #$new_id (${s.tree.pane_count()} panes)"
+                s.pending_effects.push(.SpawnPane { pane_id: new_id })
+                s.pending_effects.push(.SyncGeometries)
+            } else {
+                s.status_msg = "Max ${term_mux.layout.MAX_PANES} panes reached"
+            }
+        }
+        .CloseFocused => {
+            if s.tree.close_focused() is .Some(closed_id) {
+                remove_pane_state(mut s, closed_id)
+                s.status_msg = "Closed pane #$closed_id (${s.tree.pane_count()} panes)"
+                s.pending_effects.push(.ClosePane { pane_id: closed_id })
+                s.pending_effects.push(.SyncGeometries)
+            } else {
+                s.status_msg = "Cannot close the last remaining pane"
+            }
+        }
+        .ClosePane { pane_id } => {
+            if s.tree.close_pane(pane_id) {
+                remove_pane_state(mut s, pane_id)
+                s.status_msg = "Closed pane #$pane_id (${s.tree.pane_count()} panes)"
+                s.pending_effects.push(.ClosePane { pane_id })
+                s.pending_effects.push(.SyncGeometries)
+            } else {
+                s.status_msg = "Cannot close the last remaining pane"
+            }
+        }
+        .FocusPane { pane_id } => {
+            if s.tree.focus_pane(pane_id) {
+                s.status_msg = "Focused pane #$pane_id"
+                sync_pane_focus_flags(mut s, 0u64)
+            }
+        }
+        .FocusNext => {
+            s.tree.focus_next()
+            s.status_msg = "Focused pane #${s.tree.focused}"
+            sync_pane_focus_flags(mut s, 0u64)
+        }
+        .FocusPrev => {
+            s.tree.focus_prev()
+            s.status_msg = "Focused pane #${s.tree.focused}"
+            sync_pane_focus_flags(mut s, 0u64)
+        }
+        .FocusDir { dir } => {
+            let vw = s.win_w.to_i32()
+            let vh = workspace_height_pt(s).to_i32()
+            if vw > 0i32 && vh > 0i32 && s.tree.focus_dir(dir, vw, vh) {
+                s.status_msg = "Focused pane #${s.tree.focused}"
+                sync_pane_focus_flags(mut s, 0u64)
+            }
+        }
+        .ToggleZoom => {
+            s.tree.toggle_zoom()
+            s.status_msg = if s.tree.zoomed is .Some(z) {
+                "Zoomed pane #$z"
+            } else {
+                "Restored ${s.tree.pane_count()}-pane grid"
+            }
+            s.pending_effects.push(.SyncGeometries)
+        }
+        .DragSplit { split_id, ratio_bps } => {
+            if s.tree.set_split_ratio(split_id, ratio_bps) {
+                s.pending_effects.push(.SyncGeometries)
+            }
+        }
+        .NudgeSplit { split_id, delta_bps } => {
+            let target_id = if split_id == 0u64 {
+                let sids = s.tree.split_ids()
+                if sids.len() > 0u64 { sids[0] } else { 0u64 }
+            } else {
+                split_id
+            }
+            if target_id != 0u64 && s.tree.nudge_split(target_id, delta_bps) {
+                if s.tree.split_ratio(target_id) is .Some(bps) {
+                    s.status_msg = "Split #$target_id ratio ${bps / 100u16}%"
+                }
+                s.pending_effects.push(.SyncGeometries)
+            }
+        }
+        .ToggleLuaDrawer => {
+            s.lua_open = !s.lua_open
+            if s.lua_open {
+                s.theme_modal = false
+                s.pending_effects.push(.FocusLuaInput)
+                s.status_msg = "Lua 5.1 Console open — type mux.* and press Enter"
+            } else {
+                s.status_msg = "Returned focus to pane #${s.tree.focused}"
+            }
+            s.pending_effects.push(.SyncGeometries)
+            sync_pane_focus_flags(mut s, 0u64)
+        }
+        .OpenLuaDrawer => {
+            s.lua_open = true
+            s.theme_modal = false
+            s.pending_effects.push(.FocusLuaInput)
+            s.pending_effects.push(.SyncGeometries)
+            sync_pane_focus_flags(mut s, 0u64)
+        }
+        .CloseOverlays => {
+            let changed = s.lua_open || s.theme_modal
+            s.lua_open = false
+            s.theme_modal = false
+            if changed {
+                s.pending_effects.push(.SyncGeometries)
+                sync_pane_focus_flags(mut s, 0u64)
+            }
+        }
+        .SetLuaInput { text } => {
+            s.lua_input = move text
+        }
+        .RunLuaInput => {
+            let script = s.lua_input.trim()
+            if script != "" {
+                s.lua_input = ""
+                s.pending_effects.push(.EvalLua { script: move script })
+            }
+        }
+        .RunLuaPreset { script } => {
+            s.lua_open = true
+            s.pending_effects.push(.EvalLua { script: move script })
+        }
+        .ClearLuaLog => {
+            s.lua_log.clear()
+            s.lua_scroll = 0u64
+            push_lua_log(mut s, .Info, "Console cleared.")
+        }
+        .ScrollLuaUp => {
+            if s.lua_scroll > 0u64 {
+                s.lua_scroll -= 1u64
+            }
+        }
+        .ScrollLuaDown => {
+            if s.lua_log.len() > 6u64 && s.lua_scroll + 6u64 < s.lua_log.len() {
+                s.lua_scroll += 1u64
+            }
+        }
+        .ToggleThemeModal => {
+            s.theme_modal = !s.theme_modal
+            sync_pane_focus_flags(mut s, 0u64)
+        }
+        .SetThemeMode { mode } => {
+            s.theme_mode = mode
+            sync_all_pane_themes(mut s)
+            s.status_msg = "Theme: ${mode.name()} · ${s.accent.label()}"
+        }
+        .ToggleThemeMode => {
+            s.theme_mode = s.theme_mode.toggle()
+            sync_all_pane_themes(mut s)
+            s.status_msg = "Theme: ${s.theme_mode.name()} · ${s.accent.label()}"
+        }
+        .SetAccent { accent } => {
+            s.accent = accent
+            sync_all_pane_themes(mut s)
+            s.status_msg = "Accent: ${accent.label()}"
+        }
+        .CycleAccent => {
+            s.accent = s.accent.next()
+            sync_all_pane_themes(mut s)
+            s.status_msg = "Accent: ${s.accent.label()}"
+        }
+        .ScrollPane { pane_id, delta_lines } => {
+            if find_pane_index(s.panes.view_of(), pane_id) is .Some(idx) {
+                let acts: Vec<ui.terminal.PaneAction> = []
+                s.panes[idx].pane.handle_input(
+                    .Scroll {
+                        delta_lines
+                        mods: vt.KeyMods.none()
+                        col: 0u64
+                        row: 0u64
+                        x_pt: 0.0
+                        y_pt: 0.0
+                    },
+                    0u64,
+                    mut acts,
+                )
+                s.panes[idx].pane.flush_snapshot()
+            }
+        }
+        .WindowResized { w, h } => {
+            if w > 100.0 && h > 100.0 {
+                s.win_w = w
+                s.win_h = h
+                s.pending_effects.push(.SyncGeometries)
+            }
+        }
+        .Quit => {
+            s.pending_effects.push(.Quit)
+        }
+    }
+}
+
+priv fn remove_pane_state(mut s: AppState, pane_id: u64) {
+    let kept: Vec<term_mux.session.MuxPane> = []
+    let old = std.mem.take(mut s.panes)
+    for p in move old {
+        if p.id != pane_id {
+            kept.push(move p)
+        }
+    }
+    s.panes = move kept
+}
+
+/// Applies commands emitted by `LuaHost.eval_script` onto `s` and logs the Lua transcript.
+pub fn apply_lua_result(
+    mut s: AppState,
+    script: str,
+    res: term_mux.lua_host.LuaEvalResult,
+) {
+    push_lua_log(mut s, .Command, script)
+    for line in res.prints {
+        push_lua_log(mut s, .Output, line)
+    }
+    if !res.ok {
+        push_lua_log(mut s, .Error, res.error)
+        s.status_msg = "Lua error: ${res.error}"
+        return
+    }
+    if res.value_str != "" {
+        push_lua_log(mut s, .Result, "=> ${res.value_str}")
+    }
+    for cmd in res.commands {
+        match cmd {
+            .SplitV { ratio_bps } => {
+                if s.tree.split_focused(.Vertical, ratio_bps) is .Some(new_id) {
+                    s.pending_effects.push(.SpawnPane { pane_id: new_id })
+                    s.pending_effects.push(.SyncGeometries)
+                    s.status_msg = "Lua: split_v -> pane #$new_id"
+                }
+            }
+            .SplitH { ratio_bps } => {
+                if s.tree.split_focused(.Horizontal, ratio_bps) is .Some(new_id) {
+                    s.pending_effects.push(.SpawnPane { pane_id: new_id })
+                    s.pending_effects.push(.SyncGeometries)
+                    s.status_msg = "Lua: split_h -> pane #$new_id"
+                }
+            }
+            .ClosePane => {
+                if s.tree.close_focused() is .Some(cid) {
+                    remove_pane_state(mut s, cid)
+                    s.pending_effects.push(.ClosePane { pane_id: cid })
+                    s.pending_effects.push(.SyncGeometries)
+                    s.status_msg = "Lua: closed pane #$cid"
+                }
+            }
+            .FocusDir { dir } => {
+                let vw = s.win_w.to_i32()
+                let vh = workspace_height_pt(s).to_i32()
+                if vw > 0i32 && vh > 0i32 {
+                    let _ = s.tree.focus_dir(dir, vw, vh)
+                }
+            }
+            .FocusPane { pane_id } => {
+                let _ = s.tree.focus_pane(pane_id)
+            }
+            .SetZoom { on } => {
+                s.tree.set_zoom(on)
+                s.pending_effects.push(.SyncGeometries)
+            }
+            .ToggleZoom => {
+                s.tree.toggle_zoom()
+                s.pending_effects.push(.SyncGeometries)
+            }
+            .SetTheme { mode } => {
+                s.theme_mode = mode
+                sync_all_pane_themes(mut s)
+                s.status_msg = "Lua: theme -> ${mode.name()}"
+            }
+            .SetAccent { accent } => {
+                s.accent = accent
+                sync_all_pane_themes(mut s)
+                s.status_msg = "Lua: accent -> ${accent.label()}"
+            }
+            .RenamePane { title } => {
+                if find_pane_index(s.panes.view_of(), s.tree.focused) is .Some(idx) {
+                    s.panes[idx].title = title.clone()
+                    s.status_msg = "Lua: renamed pane #${s.tree.focused} -> '$title'"
+                }
+            }
+            .SendText { text } => {
+                s.pending_effects.push(.SendText { pane_id: s.tree.focused, text: text.clone() })
+                s.status_msg = "Lua: sent text to pane #${s.tree.focused}"
+            }
+            .ClearConsole => {
+                s.lua_log.clear()
+                s.lua_scroll = 0u64
+            }
+        }
+    }
+}
+
+priv fn font_mono(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MONO) }
+priv fn font_sans(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_REGULAR) }
+priv fn font_medium(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MEDIUM) }
+priv fn font_semibold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_SEMIBOLD) }
+priv fn font_bold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_BOLD) }
+
+priv fn sf_icon(mut v: ui.View<Msg>, key: str, symbol: str, size: f32, color: ui.Color) {
+    v.icon(
+        key,
+        symbol,
+        ui.Size { w: size, h: size },
+        ui.IconSpec {
+            kind: .Symbol
+            weight: 1u8
+            pt_size: size
+            tint: .Color { color }
+        },
+    )
+}
+
+/// Compact minimal `32pt` full-bleed top titlebar (Ghostty/Zellij style, 84pt macOS traffic-light inset).
+priv fn draw_top_titlebar(mut v: ui.View<Msg>, p: term_mux.theme.MuxPalette, s: AppState) {
+    let bar_st = v.style(ui.Style {
+        bg: .Some(p.bar_bg)
+        border_w: 1.0
+        border: .Some(p.divider)
+        radius: 0.0
+        pad: ui.Insets { left: 84.0, top: 3.0, right: 12.0, bottom: 3.0 }
+        clip_children: true
+    })
+    let brand_st = v.style(ui.Style { font: font_bold(12.0), color: .Some(p.text) })
+    let action_lbl = v.style(ui.Style { font: font_medium(11.0), color: .Some(p.text) })
+    let muted_lbl = v.style(ui.Style { font: font_medium(11.0), color: .Some(p.muted) })
+
+    v.row("top_titlebar", ui.Box {
+        w: .Fill
+        h: .Fixed { pt: TOP_BAR_H }
+        justify: .SpaceBetween
+        align: .Center
+        gap: 8.0
+        style: bar_st
+    }) { mut v =>
+        // Left: sleek wordmark + live pane tab strip (never wraps).
+        v.row("top_left", ui.Box {
+            w: .Fill
+            h: .Fill
+            align: .Center
+            gap: 6.0
+            style: v.style(ui.Style { clip_children: true })
+        }) { mut v =>
+            let emblem_st = v.style(ui.Style {
+                bg: .Some(p.accent.with_alpha(0.18))
+                border_w: 1.0
+                border: .Some(p.accent.with_alpha(0.55))
+                radius: 5.0
+                pad: ui.Insets.xy(6.0, 2.0)
+            })
+            v.row("brand_chip", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: emblem_st }) { mut v =>
+                sf_icon(mut v, "brand_ic", "terminal.fill", 11.5, p.accent)
+                v.text("brand_txt", "term-mux", brand_st)
+            }
+
+            let sep_st = v.style(ui.Style { bg: .Some(p.divider) })
+            v.rect("sep_l", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 14.0 }, style: sep_st })
+
+            let ids = s.tree.pane_ids()
+            let max_tabs = if ids.len() > 6u64 { 6u64 } else { ids.len() }
+            for ti in 0..max_tabs {
+                let pid = ids[ti]
+                let is_active = pid == s.tree.focused
+                let title = match find_pane_index(s.panes.view_of(), pid) {
+                    .Some(idx) => ui.tokens.fit(s.panes[idx].title, 18u64, .Right)
+                    .None => "pane $pid"
+                }
+                let tab_st = if is_active {
+                    v.style(ui.Style {
+                        bg: .Some(p.accent.with_alpha(if p.is_light { 0.16 } else { 0.22 }))
+                        border_w: 1.0
+                        border: .Some(p.accent.with_alpha(0.70))
+                        radius: 5.0
+                        pad: ui.Insets.xy(8.0, 2.5)
+                        animate: true
+                    })
+                } else {
+                    v.style(ui.Style {
+                        bg: .Some(ui.Color.clear())
+                        hover_bg: .Some(p.hover_bg)
+                        border_w: 1.0
+                        border: .Some(ui.Color.clear())
+                        radius: 5.0
+                        pad: ui.Insets.xy(8.0, 2.5)
+                        animate: true
+                    })
+                }
+                let tab_txt = v.style(ui.Style {
+                    font: if is_active { font_semibold(11.0) } else { font_medium(11.0) }
+                    color: .Some(if is_active { p.text } else { p.muted })
+                })
+                let idx_txt = v.style(ui.Style {
+                    font: font_mono(10.5)
+                    color: .Some(if is_active { p.accent } else { p.muted })
+                })
+                v.row_ix(pid, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: tab_st }) { mut v =>
+                    v.on_click(.FocusPane { pane_id: pid })
+                    v.text("ti_num", "${ti + 1u64}:", idx_txt)
+                    v.text("ti_lbl", title, tab_txt)
+                }
+            }
+            if ids.len() > max_tabs {
+                v.text("ti_more", "+${ids.len() - max_tabs}", muted_lbl)
+            }
+        }
+
+        // Right: razor-compact mux triggers (Split-V, Split-H, Zoom, Lua 5.1, Theme).
+        v.row("top_actions", ui.Box {
+            w: .Hug
+            h: .Hug
+            gap: 4.0
+            align: .Center
+            style: v.style(ui.Style { clip_children: true })
+        }) { mut v =>
+            let btn_st = v.style(ui.Style {
+                bg: .Some(p.pill_bg)
+                hover_bg: .Some(p.hover_bg)
+                border_w: 1.0
+                border: .Some(p.divider)
+                radius: 5.0
+                pad: ui.Insets.xy(7.0, 2.5)
+                animate: true
+            })
+            let active_btn_st = v.style(ui.Style {
+                bg: .Some(p.accent.with_alpha(0.22))
+                hover_bg: .Some(p.accent.with_alpha(0.32))
+                border_w: 1.0
+                border: .Some(p.accent)
+                radius: 5.0
+                pad: ui.Insets.xy(7.0, 2.5)
+                animate: true
+            })
+
+            v.row("btn_split_v", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: btn_st }) { mut v =>
+                v.on_click(.SplitV)
+                sf_icon(mut v, "sv_ic", "rectangle.split.2x1", 11.5, p.text)
+                v.text("sv_t", "Split V", action_lbl)
+            }
+            v.row("btn_split_h", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: btn_st }) { mut v =>
+                v.on_click(.SplitH)
+                sf_icon(mut v, "sh_ic", "rectangle.split.1x2", 11.5, p.text)
+                v.text("sh_t", "Split H", action_lbl)
+            }
+            let is_zoomed = s.tree.zoomed is .Some(_)
+            v.row("btn_zoom", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: if is_zoomed { active_btn_st } else { btn_st } }) { mut v =>
+                v.on_click(.ToggleZoom)
+                sf_icon(mut v, "zm_ic", if is_zoomed { "arrow.down.right.and.arrow.up.left" } else { "arrow.up.left.and.arrow.down.right" }, 11.0, if is_zoomed { p.accent } else { p.text })
+                v.text("zm_t", "Zoom", action_lbl)
+            }
+            v.row("btn_lua", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: if s.lua_open { active_btn_st } else { btn_st } }) { mut v =>
+                v.on_click(.ToggleLuaDrawer)
+                sf_icon(mut v, "lu_ic", "chevron.left.forwardslash.chevron.right", 11.0, if s.lua_open { p.accent } else { p.cyan })
+                v.text("lu_t", "Lua 5.1", action_lbl)
+            }
+            let dot_st = v.style(ui.Style { bg: .Some(p.accent), corners: .Circle })
+            v.row("btn_theme", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: if s.theme_modal { active_btn_st } else { btn_st } }) { mut v =>
+                v.on_click(.ToggleThemeModal)
+                v.rect("th_dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot_st })
+                sf_icon(mut v, "th_ic", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 11.0, p.accent)
+            }
+        }
+    }
+}
+
+/// Renders one edge-to-edge terminal pane with razor-thin 1px active focus rim & slim 22pt header.
+priv fn draw_leaf_pane(
+    mut v: ui.View<Msg>,
+    p: term_mux.theme.MuxPalette,
+    s: AppState,
+    pane_id: u64,
+    w_sizing: ui.Sizing,
+    h_sizing: ui.Sizing,
+) {
+    let is_focused = pane_id == s.tree.focused
+    let pane_count = s.tree.pane_count()
+    let border_col = if is_focused { p.focus_rim } else { p.divider }
+    let outer_st = v.style(ui.Style {
+        bg: .Some(p.term_bg)
+        border_w: 1.0
+        border: .Some(border_col)
+        radius: 0.0
+        clip_children: true
+    })
+    let hdr_st = v.style(ui.Style {
+        bg: .Some(if is_focused { p.pane_hdr_active } else { p.pane_hdr_bg })
+        border_w: 0.0
+        pad: ui.Insets.xy(8.0, 2.0)
+        clip_children: true
+    })
+    let title_st = v.style(ui.Style {
+        font: if is_focused { font_semibold(11.0) } else { font_medium(11.0) }
+        color: .Some(if is_focused { p.text } else { p.muted })
+    })
+    let meta_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) })
+    let close_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.rose.with_alpha(0.22))
+        radius: 4.0
+        pad: ui.Insets.xy(4.0, 1.0)
+    })
+    let close_txt = v.style(ui.Style { font: font_bold(11.0), color: .Some(p.muted) })
+
+    v.col_ix(pane_id, ui.Box { w: w_sizing, h: h_sizing, gap: 0.0, style: outer_st }) { mut v =>
+        v.on_click(.FocusPane { pane_id })
+
+        match find_pane_index(s.panes.view_of(), pane_id) {
+            .Some(idx) => {
+                let mp = s.panes[idx]
+                // Razor-slim 22pt pane identity strip.
+                v.row("phdr", ui.Box {
+                    w: .Fill
+                    h: .Fixed { pt: PANE_HEADER_H }
+                    justify: .SpaceBetween
+                    align: .Center
+                    gap: 6.0
+                    style: hdr_st
+                }) { mut v =>
+                    v.row("phdr_l", ui.Box {
+                        w: .Fill
+                        h: .Fill
+                        align: .Center
+                        gap: 6.0
+                        style: v.style(ui.Style { clip_children: true })
+                    }) { mut v =>
+                        let dot_col = if is_focused { p.accent } else if mp.exited { p.rose } else { p.muted.with_alpha(0.45) }
+                        let dot_st = v.style(ui.Style { bg: .Some(dot_col), corners: .Circle })
+                        v.rect("fdot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot_st })
+                        let id_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(if is_focused { p.accent } else { p.muted }) })
+                        v.text("pid", "#$pane_id", id_st)
+                        v.text("ptitle", ui.tokens.fit(mp.title, 34u64, .Right), title_st)
+                        let badge_bg = if mp.is_live { p.emerald.with_alpha(0.18) } else { p.accent.with_alpha(0.14) }
+                        let badge_fg = if mp.is_live { p.emerald } else { p.accent }
+                        let b_st = v.style(ui.Style {
+                            bg: .Some(badge_bg)
+                            radius: 3.0
+                            pad: ui.Insets.xy(4.0, 0.5)
+                        })
+                        let bt_st = v.style(ui.Style { font: font_mono(9.5), color: .Some(badge_fg) })
+                        v.row("pbadge", ui.Box { w: .Hug, h: .Hug, align: .Center, style: b_st }) { mut v =>
+                            v.text("pbt", mp.badge, bt_st)
+                        }
+                    }
+
+                    v.row("phdr_r", ui.Box {
+                        w: .Hug
+                        h: .Fill
+                        align: .Center
+                        gap: 6.0
+                        style: v.style(ui.Style { clip_children: true })
+                    }) { mut v =>
+                        let g_rows = mp.pane.snap.size.rows
+                        let g_cols = mp.pane.snap.size.cols
+                        v.text("pdim", "${g_cols}×${g_rows}", meta_st)
+                        if pane_count > 1u64 {
+                            v.row("pclose", ui.Box { w: .Hug, h: .Hug, align: .Center, style: close_st }) { mut v =>
+                                v.on_click(.ClosePane { pane_id })
+                                v.text("px", "×", close_txt)
+                            }
+                        }
+                    }
+                }
+
+                // Hairline separator between pane header and terminal grid.
+                let hline_st = v.style(ui.Style { bg: .Some(if is_focused { p.accent.with_alpha(0.38) } else { p.divider.with_alpha(0.70) }) })
+                v.rect("phline", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: hline_st })
+
+                // Real GPU terminal renderer (`pkg/ui.terminal.view_pane`).
+                v.col("pbody", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                    v.on_click(.FocusPane { pane_id })
+                    ui.terminal.view_pane(mp.pane, mut v)
+                }
+            }
+            .None => {
+                v.col("pempty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    v.text("pe_t", "Spawning pane #$pane_id...", meta_st)
+                }
+            }
+        }
+    }
+}
+
+/// Recursively renders the binary split tree edge-to-edge with draggable razor dividers.
+priv fn draw_split_node(
+    mut v: ui.View<Msg>,
+    p: term_mux.theme.MuxPalette,
+    s: AppState,
+    node: term_mux.layout.LayoutNode,
+    avail_w: f32,
+    avail_h: f32,
+    w_sizing: ui.Sizing,
+    h_sizing: ui.Sizing,
+) {
+    match node {
+        .Leaf { pane_id } => {
+            draw_leaf_pane(mut v, p, s, pane_id, w_sizing, h_sizing)
+        }
+        .Split { id, axis, ratio_bps, first, second } => {
+            match axis {
+                .Vertical => {
+                    let usable_w = if avail_w > DIVIDER_PT + 40.0 { avail_w - DIVIDER_PT } else { 40.0 }
+                    let r = term_mux.layout.ratio_f32(ratio_bps)
+                    let w1 = usable_w * r
+                    let w2 = usable_w - w1
+                    let div_st = v.style(ui.Style {
+                        bg: .Some(p.divider.with_alpha(0.65))
+                        hover_bg: .Some(p.accent.with_alpha(0.85))
+                        pressed_bg: .Some(p.accent)
+                        animate: true
+                    })
+                    let sid = id
+                    let start_w = usable_w
+                    let base_bps = ratio_bps.to_i32()
+                    v.row_at("vsplit", id, ui.Box { w: w_sizing, h: h_sizing, gap: 0.0 }) { mut v =>
+                        draw_split_node(mut v, p, s, first, w1, avail_h, .Fixed { pt: w1 }, .Fill)
+                        v.col("vdiv", ui.Box { w: .Fixed { pt: DIVIDER_PT }, h: .Fill, align: .Center, justify: .Center, style: div_st }) { mut v =>
+                            v.on_drag { ev =>
+                                if (ev.kind is .Move || ev.kind is .End) && start_w > 20.0 {
+                                    let delta = ((ev.dx / start_w) * 10000.0).to_i32()
+                                    .Some(.DragSplit { split_id: sid, ratio_bps: base_bps + delta })
+                                } else {
+                                    .None
+                                }
+                            }
+                        }
+                        draw_split_node(mut v, p, s, second, w2, avail_h, .Fill, .Fill)
+                    }
+                }
+                .Horizontal => {
+                    let usable_h = if avail_h > DIVIDER_PT + 40.0 { avail_h - DIVIDER_PT } else { 40.0 }
+                    let r = term_mux.layout.ratio_f32(ratio_bps)
+                    let h1 = usable_h * r
+                    let h2 = usable_h - h1
+                    let div_st = v.style(ui.Style {
+                        bg: .Some(p.divider.with_alpha(0.65))
+                        hover_bg: .Some(p.accent.with_alpha(0.85))
+                        pressed_bg: .Some(p.accent)
+                        animate: true
+                    })
+                    let sid = id
+                    let start_h = usable_h
+                    let base_bps = ratio_bps.to_i32()
+                    v.col_at("hsplit", id, ui.Box { w: w_sizing, h: h_sizing, gap: 0.0 }) { mut v =>
+                        draw_split_node(mut v, p, s, first, avail_w, h1, .Fill, .Fixed { pt: h1 })
+                        v.row("hdiv", ui.Box { w: .Fill, h: .Fixed { pt: DIVIDER_PT }, align: .Center, justify: .Center, style: div_st }) { mut v =>
+                            v.on_drag { ev =>
+                                if (ev.kind is .Move || ev.kind is .End) && start_h > 20.0 {
+                                    let delta = ((ev.dy / start_h) * 10000.0).to_i32()
+                                    .Some(.DragSplit { split_id: sid, ratio_bps: base_bps + delta })
+                                } else {
+                                    .None
+                                }
+                            }
+                        }
+                        draw_split_node(mut v, p, s, second, avail_w, h2, .Fill, .Fill)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Docked collapsible Lua 5.1 Sandbox Console Drawer with proportional scrollbar & live `v.field`.
+priv fn draw_lua_drawer(mut v: ui.View<Msg>, p: term_mux.theme.MuxPalette, s: AppState) {
+    if !s.lua_open { return }
+    let drawer_st = v.style(ui.Style {
+        bg: .Some(p.drawer_bg)
+        border_w: 1.0
+        border: .Some(p.accent.with_alpha(0.65))
+        radius: 0.0
+        pad: ui.Insets.xy(10.0, 6.0)
+        clip_children: true
+    })
+    let title_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.emerald) })
+    let chip_st = v.style(ui.Style {
+        bg: .Some(p.pill_bg)
+        hover_bg: .Some(p.hover_bg)
+        border_w: 1.0
+        border: .Some(p.divider)
+        radius: 4.0
+        pad: ui.Insets.xy(6.0, 2.0)
+        animate: true
+    })
+    let chip_txt = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.cyan) })
+    let field_st = v.style(ui.Style {
+        bg: .Some(p.input_bg)
+        border_w: 1.0
+        border: .Some(p.accent.with_alpha(0.75))
+        radius: 5.0
+        color: .Some(p.text)
+        font: font_mono(12.0)
+        pad: ui.Insets.xy(8.0, 4.0)
+    })
+    let run_st = v.style(ui.Style {
+        bg: .Some(p.accent)
+        hover_bg: .Some(p.accent_alt)
+        radius: 5.0
+        pad: ui.Insets.xy(10.0, 5.0)
+        animate: true
+    })
+    let run_txt = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.on_accent) })
+
+    v.col("lua_drawer", ui.Box {
+        w: .Fill
+        h: .Fixed { pt: LUA_DRAWER_H }
+        gap: 6.0
+        style: drawer_st
+    }) { mut v =>
+        // Drawer header + clickable Lua 5.1 quick-action chips.
+        v.row("ld_hdr", ui.Box {
+            w: .Fill
+            h: .Hug
+            justify: .SpaceBetween
+            align: .Center
+            gap: 8.0
+            style: v.style(ui.Style { clip_children: true })
+        }) { mut v =>
+            v.row("ld_hl", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                sf_icon(mut v, "ld_ic", "terminal.fill", 12.0, p.accent)
+                v.text("ld_t", "Lua 5.1 Console", title_st)
+                v.text("ld_sb", "[sandbox caps: [] · io=nil · os=nil]", sub_st)
+            }
+            v.row("ld_chips", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                v.row("ch_sv", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
+                    v.on_click(.RunLuaPreset { script: "mux.split_v()" })
+                    v.text("ch_sv_t", "mux.split_v()", chip_txt)
+                }
+                v.row("ch_sh", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
+                    v.on_click(.RunLuaPreset { script: "mux.split_h()" })
+                    v.text("ch_sh_t", "mux.split_h()", chip_txt)
+                }
+                v.row("ch_th", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
+                    let next_mode = s.theme_mode.toggle().name()
+                    v.on_click(.RunLuaPreset { script: "mux.theme('$next_mode')" })
+                    v.text("ch_th_t", "mux.theme('$next_mode')", chip_txt)
+                }
+                v.row("ch_ac", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
+                    let next_acc = s.accent.next().short_name()
+                    v.on_click(.RunLuaPreset { script: "mux.accent('$next_acc')" })
+                    v.text("ch_ac_t", "mux.accent('$next_acc')", chip_txt)
+                }
+                v.row("ch_in", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
+                    v.on_click(.RunLuaPreset { script: "mux.info()" })
+                    v.text("ch_in_t", "mux.info()", chip_txt)
+                }
+                v.row("ch_clr", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
+                    v.on_click(.ClearLuaLog)
+                    v.text("ch_clr_t", "Clear", v.style(ui.Style { font: font_medium(10.5), color: .Some(p.muted) }))
+                }
+                v.row("ch_x", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
+                    v.on_click(.CloseOverlays)
+                    v.text("ch_x_t", "Esc", v.style(ui.Style { font: font_medium(10.5), color: .Some(p.muted) }))
+                }
+            }
+        }
+
+        // Scrollable transcript + proportional vertical scrollbar.
+        let total_lines = s.lua_log.len()
+        let vis_lines: u64 = 7u64
+        let start = if total_lines <= vis_lines {
+            0u64
+        } else if s.lua_scroll + vis_lines > total_lines {
+            total_lines - vis_lines
+        } else {
+            s.lua_scroll
+        }
+        let end = if start + vis_lines < total_lines { start + vis_lines } else { total_lines }
+
+        let log_bg_st = v.style(ui.Style {
+            bg: .Some(p.input_bg)
+            border_w: 1.0
+            border: .Some(p.divider)
+            radius: 4.0
+            pad: ui.Insets.xy(8.0, 5.0)
+            clip_children: true
+        })
+
+        v.row("ld_body", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: log_bg_st }) { mut v =>
+            v.col("ld_lines", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                for i in start..end {
+                    let entry = s.lua_log[i]
+                    let (prefix, col) = match entry.kind {
+                        .Command => ("lua> ", p.cyan)
+                        .Output => ("     ", p.emerald)
+                        .Result => ("     ", p.amber)
+                        .Error => ("err! ", p.rose)
+                        .Info => ("  -- ", p.muted)
+                    }
+                    let ln_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(col) })
+                    v.text_box("ll_$i", ui.tokens.fit("$prefix${entry.text}", 140u64, .Right), .Fill, .Hug, ln_st)
+                }
+            }
+
+            // Proportional vertical scrollbar track + thumb.
+            let track_h: f32 = 112.0
+            let thumb_ratio: f32 = if total_lines <= vis_lines {
+                1.0
+            } else {
+                vis_lines.to_f32() / total_lines.to_f32()
+            }
+            let thumb_h: f32 = if thumb_ratio * track_h < 22.0 { 22.0 } else { thumb_ratio * track_h }
+            let max_off: f32 = track_h - thumb_h
+            let scroll_frac: f32 = if total_lines <= vis_lines {
+                0.0
+            } else {
+                start.to_f32() / (total_lines - vis_lines).to_f32()
+            }
+            let top_pad: f32 = max_off * scroll_frac
+            let track_st = v.style(ui.Style {
+                bg: .Some(p.divider.with_alpha(0.35))
+                radius: 3.0
+                pad: ui.Insets { left: 0.0, top: top_pad, right: 0.0, bottom: 0.0 }
+                clip_children: true
+            })
+            let thumb_st = v.style(ui.Style {
+                bg: .Some(p.accent.with_alpha(0.75))
+                radius: 3.0
+            })
+            v.col("ld_sbar", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fill, style: track_st }) { mut v =>
+                v.rect("ld_sthumb", ui.Box { w: .Fill, h: .Fixed { pt: thumb_h }, style: thumb_st })
+            }
+        }
+
+        // Interactive Lua 5.1 command prompt (`v.field` + Run button).
+        v.row("ld_input_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            let prompt_st = v.style(ui.Style {
+                bg: .Some(p.accent.with_alpha(0.18))
+                border_w: 1.0
+                border: .Some(p.accent.with_alpha(0.55))
+                radius: 4.0
+                pad: ui.Insets.xy(7.0, 5.0)
+            })
+            let prompt_txt = v.style(ui.Style { font: font_bold(11.5), color: .Some(p.accent) })
+            v.row("ld_prompt", ui.Box { w: .Hug, h: .Hug, style: prompt_st }) { mut v =>
+                v.text("ld_pt", "lua>", prompt_txt)
+            }
+            v.field(
+                "lua_cmd_field",
+                "Enter Lua 5.1 command (e.g. mux.split_v(), mux.theme('light'), mux.rename_pane('api'))",
+                s.lua_input,
+                ui.FieldSpec {
+                    w: .Fill
+                    h: .Fixed { pt: 28.0 }
+                    style: field_st
+                },
+                { move txt => .SetLuaInput { text: move txt } },
+            )
+            v.row("ld_run", ui.Box { w: .Hug, h: .Hug, align: .Center, style: run_st }) { mut v =>
+                v.on_click(.RunLuaInput)
+                v.text("ld_rt", "Run ↵", run_txt)
+            }
+        }
+    }
+}
+
+/// Compact `28pt` Zellij-style bottom status & Lua quick-command strip.
+priv fn draw_bottom_status_strip(mut v: ui.View<Msg>, p: term_mux.theme.MuxPalette, s: AppState) {
+    let strip_st = v.style(ui.Style {
+        bg: .Some(p.status_bg)
+        border_w: 1.0
+        border: .Some(p.divider)
+        radius: 0.0
+        pad: ui.Insets.xy(10.0, 3.0)
+        clip_children: true
+    })
+    let (mode_lbl, mode_bg) = if s.lua_open {
+        ("LUA 5.1", p.cyan)
+    } else if s.tree.zoomed is .Some(_) {
+        ("ZOOM", p.amber)
+    } else if s.theme_modal {
+        ("THEME", p.accent_alt)
+    } else {
+        ("NORMAL", p.accent)
+    }
+    let badge_st = v.style(ui.Style {
+        bg: .Some(mode_bg)
+        radius: 4.0
+        pad: ui.Insets.xy(7.0, 2.0)
+    })
+    let badge_txt = v.style(ui.Style { font: font_bold(10.5), color: .Some(p.on_accent) })
+    let info_txt = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.text) })
+    let hint_key = v.style(ui.Style { font: font_bold(10.5), color: .Some(p.accent) })
+    let hint_lbl = v.style(ui.Style { font: font_sans(10.5), color: .Some(p.muted) })
+
+    v.row("bottom_strip", ui.Box {
+        w: .Fill
+        h: .Fixed { pt: BOTTOM_BAR_H }
+        justify: .SpaceBetween
+        align: .Center
+        gap: 10.0
+        style: strip_st
+    }) { mut v =>
+        // Left: Zellij mode pill + live multiplexer status.
+        v.row("bs_left", ui.Box {
+            w: .Fill
+            h: .Fill
+            align: .Center
+            gap: 8.0
+            style: v.style(ui.Style { clip_children: true })
+        }) { mut v =>
+            v.row("mode_pill", ui.Box { w: .Hug, h: .Hug, align: .Center, style: badge_st }) { mut v =>
+                v.text("mt", mode_lbl, badge_txt)
+            }
+            let pty_tag = if s.live_pty_mode { "PTY" } else { "VT24" }
+            let summary = "${s.tree.pane_count()} panes · $pty_tag · ${s.theme_mode.name()}/${s.accent.short_name()} · ${s.status_msg}"
+            v.text("bs_stat", ui.tokens.fit(summary, 78u64, .Right), info_txt)
+        }
+
+        // Center: clickable inline `:` Lua trigger pill.
+        let cmd_pill = v.style(ui.Style {
+            bg: .Some(p.input_bg)
+            hover_bg: .Some(p.hover_bg)
+            border_w: 1.0
+            border: .Some(if s.lua_open { p.accent } else { p.divider })
+            radius: 4.0
+            pad: ui.Insets.xy(8.0, 2.0)
+        })
+        v.row("bs_lua_btn", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: cmd_pill }) { mut v =>
+            v.on_click(.OpenLuaDrawer)
+            v.text("bs_lc", ":", hint_key)
+            v.text("bs_lt", "lua 5.1 command...", hint_lbl)
+        }
+
+        // Right: compact Zellij keybinding hints (single line, clipped).
+        v.row("bs_hints", ui.Box {
+            w: .Hug
+            h: .Fill
+            align: .Center
+            gap: 8.0
+            style: v.style(ui.Style { clip_children: true })
+        }) { mut v =>
+            v.row("hk1", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
+                v.text("k", "⌘D", hint_key)
+                v.text("l", "split-v", hint_lbl)
+            }
+            v.row("hk2", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
+                v.text("k", "⌘⇧D", hint_key)
+                v.text("l", "split-h", hint_lbl)
+            }
+            v.row("hk3", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
+                v.text("k", "⌘Z", hint_key)
+                v.text("l", "zoom", hint_lbl)
+            }
+            v.row("hk4", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
+                v.text("k", "⌃L", hint_key)
+                v.text("l", "lua", hint_lbl)
+            }
+            v.row("hk5", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
+                v.text("k", "⌘P", hint_key)
+                v.text("l", "theme", hint_lbl)
+            }
+        }
+    }
+}
+
+priv fn draw_accent_swatch(
+    mut v: ui.View<Msg>,
+    p: term_mux.theme.MuxPalette,
+    key: str,
+    preset: term_mux.theme.AccentPreset,
+    selected: bool,
+) {
+    let (c1, c2) = term_mux.theme.accent_ui_pair(preset, p.is_light)
+    let card_st = if selected {
+        v.style(ui.Style {
+            bg: .Some(c1.with_alpha(0.20))
+            border_w: 1.4
+            border: .Some(c1)
+            radius: 10.0
+            corners: .Squircle
+            pad: ui.Insets.xy(11.0, 8.0)
+            animate: true
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.pill_bg)
+            hover_bg: .Some(p.hover_bg)
+            border_w: 1.0
+            border: .Some(p.divider)
+            radius: 10.0
+            corners: .Squircle
+            pad: ui.Insets.xy(11.0, 8.0)
+            animate: true
+        })
+    }
+    let dot_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: c1, to: c2, vertical: false })
+        corners: .Circle
+    })
+    let lbl_st = v.style(ui.Style {
+        font: if selected { font_semibold(12.0) } else { font_medium(12.0) }
+        color: .Some(p.text)
+    })
+
+    v.row(key, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0, style: card_st }) { mut v =>
+        v.on_click(.SetAccent { accent: preset })
+        v.row("sw_l", ui.Box { w: .Hug, h: .Hug, gap: 9.0, align: .Center }) { mut v =>
+            v.rect("sw_d", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: dot_st })
+            v.text("sw_n", preset.label(), lbl_st)
+        }
+        if selected {
+            sf_icon(mut v, "sw_c", "checkmark.circle.fill", 14.0, c1)
+        }
+    }
+}
+
+/// Frosted Theme & Accent Studio modal (Dark/Light + 6 Accent Presets).
+priv fn draw_theme_studio_modal(mut v: ui.View<Msg>, p: term_mux.theme.MuxPalette, s: AppState) {
+    if !s.theme_modal { return }
+    let backdrop_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(p.backdrop)
+        pad: ui.Insets.all(32.0)
+        fade_enter: true
+        animate: true
+    })
+    let dialog_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        frost: 0.80
+        bg: .Some(p.modal_bg)
+        border_w: 1.2
+        border: .Some(p.accent.with_alpha(0.75))
+        radius: 14.0
+        corners: .Squircle
+        glass: .Surface
+        pad: ui.Insets.all(18.0)
+        shadow_blur: 32.0
+        shadow_dy: 12.0
+        shadow_alpha: if p.is_light { 0.22 } else { 0.55 }
+        fade_enter: true
+        enter_dy: 12.0
+        animate: true
+    })
+    let title_st = v.style(ui.Style { font: font_bold(15.0), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
+    let mode_btn_active = v.style(ui.Style {
+        bg: .Some(p.accent)
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 5.0)
+    })
+    let mode_btn_idle = v.style(ui.Style {
+        bg: .Some(p.pill_bg)
+        hover_bg: .Some(p.hover_bg)
+        border_w: 1.0
+        border: .Some(p.divider)
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 5.0)
+    })
+    let act_txt = v.style(ui.Style { font: font_semibold(12.0), color: .Some(p.on_accent) })
+    let idle_txt = v.style(ui.Style { font: font_medium(12.0), color: .Some(p.text) })
+
+    v.col("theme_backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop_st }) { mut v =>
+        v.col("theme_dialog", ui.Box { w: .Fixed { pt: 500.0 }, h: .Hug, gap: 14.0, style: dialog_st }) { mut v =>
+            v.row("th_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.row("th_hl", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    sf_icon(mut v, "th_i", "paintbrush.fill", 16.0, p.accent)
+                    v.text("th_t", "Theme & Accent Studio", title_st)
+                }
+                v.row("th_modes", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                    let dark_on = s.theme_mode is .Dark
+                    v.row("m_dark", ui.Box { w: .Hug, h: .Hug, style: if dark_on { mode_btn_active } else { mode_btn_idle } }) { mut v =>
+                        v.on_click(.SetThemeMode { mode: .Dark })
+                        v.text("md_t", "Dark", if dark_on { act_txt } else { idle_txt })
+                    }
+                    v.row("m_light", ui.Box { w: .Hug, h: .Hug, style: if !dark_on { mode_btn_active } else { mode_btn_idle } }) { mut v =>
+                        v.on_click(.SetThemeMode { mode: .Light })
+                        v.text("ml_t", "Light", if !dark_on { act_txt } else { idle_txt })
+                    }
+                }
+            }
+            v.text("th_sub", "Synchronizes terminal VT palettes, active 1px focus rims, cursors, and Lua scripts (t / T / p):", sub_st)
+            v.row("sw_r1", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                draw_accent_swatch(mut v, p, "sw_indigo", .Indigo, s.accent is .Indigo)
+                draw_accent_swatch(mut v, p, "sw_emerald", .Emerald, s.accent is .Emerald)
+            }
+            v.row("sw_r2", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                draw_accent_swatch(mut v, p, "sw_crimson", .Crimson, s.accent is .Crimson)
+                draw_accent_swatch(mut v, p, "sw_amber", .Amber, s.accent is .Amber)
+            }
+            v.row("sw_r3", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                draw_accent_swatch(mut v, p, "sw_cyan", .Cyan, s.accent is .Cyan)
+                draw_accent_swatch(mut v, p, "sw_rose", .Rose, s.accent is .Rose)
+            }
+            v.row("th_ftr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("th_lua", "Lua API: mux.theme('dark'|'light'), mux.accent('emerald')", v.style(ui.Style { font: font_mono(11.0), color: .Some(p.muted) }))
+                v.row("th_done", ui.Box { w: .Hug, h: .Hug, style: mode_btn_active }) { mut v =>
+                    v.on_click(.CloseOverlays)
+                    v.text("thd_t", "Done (Esc)", act_txt)
+                }
+            }
+        }
+    }
+}
+
+/// Top-level declarative Metal GPU GUI view for `term-mux`.
+pub fn draw(s: AppState, mut v: ui.View<Msg>) {
+    let p = term_mux.theme.resolve_palette(s.theme_mode, s.accent)
+    let root_st = v.style(ui.Style {
+        bg: .Some(p.term_bg)
+        pad: ui.Insets.zero()
+        clip_children: true
+    })
+    let grid_h = workspace_height_pt(s)
+
+    v.stack("mux_window_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("mux_root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_st }) { mut v =>
+            // 1. Minimal full-bleed 32pt macOS titlebar strip (84pt left traffic-light inset).
+            draw_top_titlebar(mut v, p, s)
+
+            // 2. Edge-to-edge frameless tiling terminal grid (0pt padding, razor-thin 1px borders).
+            v.col("mux_grid", ui.Box {
+                w: .Fill
+                h: .Fill
+                gap: 0.0
+                style: v.style(ui.Style { bg: .Some(p.term_bg), pad: ui.Insets.zero(), clip_children: true })
+            }) { mut v =>
+                if s.tree.zoomed is .Some(z_id) && s.tree.contains(z_id) {
+                    draw_leaf_pane(mut v, p, s, z_id, .Fill, .Fill)
+                } else {
+                    draw_split_node(mut v, p, s, s.tree.root, s.win_w, grid_h, .Fill, .Fill)
+                }
+            }
+
+            // 3. Docked collapsible Lua 5.1 Console Drawer.
+            draw_lua_drawer(mut v, p, s)
+
+            // 4. Compact 28pt Zellij-style bottom status & command strip.
+            draw_bottom_status_strip(mut v, p, s)
+        }
+
+        // 5. Frosted Theme & Accent Studio overlay.
+        draw_theme_studio_modal(mut v, p, s)
+    }
+
+    // Keyboard bindings when overlays (Lua Drawer / Theme Modal) or Demo mode are active.
+    let no_mod = ui.Mods {}
+    let cmd_mod = ui.Mods { cmd: true }
+    let cmd_shift = ui.Mods { cmd: true, shift: true }
+    let ctrl_mod = ui.Mods { ctrl: true }
+
+    v.key(ui.KeyIn.Char { ch: 'd' }, cmd_mod, .SplitV)
+    v.key(ui.KeyIn.Char { ch: 'd' }, cmd_shift, .SplitH)
+    v.key(ui.KeyIn.Char { ch: 'w' }, cmd_mod, .CloseFocused)
+    v.key(ui.KeyIn.Char { ch: 'z' }, cmd_mod, .ToggleZoom)
+    v.key(ui.KeyIn.Char { ch: 'l' }, cmd_mod, .ToggleLuaDrawer)
+    v.key(ui.KeyIn.Char { ch: 'l' }, ctrl_mod, .ToggleLuaDrawer)
+    v.key(ui.KeyIn.Char { ch: 'p' }, cmd_mod, .ToggleThemeModal)
+    v.key(ui.KeyIn.Char { ch: 't' }, cmd_mod, .CycleAccent)
+    v.key(ui.KeyIn.Char { ch: 't' }, cmd_shift, .ToggleThemeMode)
+    v.key(ui.KeyIn.Char { ch: ']' }, cmd_mod, .FocusNext)
+    v.key(ui.KeyIn.Char { ch: '[' }, cmd_mod, .FocusPrev)
+
+    if s.lua_open {
+        v.key(ui.KeyIn.Enter, no_mod, .RunLuaInput)
+        v.key(ui.KeyIn.Escape, no_mod, .CloseOverlays)
+        v.key(ui.KeyIn.Up, no_mod, .ScrollLuaUp)
+        v.key(ui.KeyIn.Down, no_mod, .ScrollLuaDown)
+    } else if s.theme_modal {
+        v.key(ui.KeyIn.Escape, no_mod, .CloseOverlays)
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+    } else if !s.live_pty_mode {
+        // In non-PTY showcase/test mode, single-letter shortcuts also work directly.
+        v.key(ui.KeyIn.Char { ch: ':' }, no_mod, .OpenLuaDrawer)
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+        v.key(ui.KeyIn.Char { ch: 'p' }, no_mod, .ToggleThemeModal)
+        v.key(ui.KeyIn.Char { ch: 'z' }, no_mod, .ToggleZoom)
+    }
+}
+
+priv fn pure_on(
+    mut s: AppState,
+    move msg: Msg,
+    move cmds: ui.Cmds<Msg>,
+) -> ui.Cmds<Msg> {
+    reduce(mut s, move msg)
+    for eff in s.pending_effects {
+        if eff is .Quit {
+            cmds.quit()
+        }
+    }
+    move cmds
+}
+
+/// Synchronizes all panes' VT grid sizes and live PTY window sizes against the SplitTree rects.
+priv fn sync_all_geometries(
+    mut s: AppState,
+    mut pty_tbl: term_mux.session.PtyTable,
+    now_ns: u64,
+) needs { pty.PtySys, std.os.Libc } {
+    let vw = s.win_w.to_i32()
+    let vh = workspace_height_pt(s).to_i32()
+    if vw < 80i32 || vh < 60i32 { return }
+    let rects = s.tree.compute_rects(0i32, 0i32, vw, vh)
+    for r in rects {
+        if find_pane_index(s.panes.view_of(), r.pane_id) is .Some(idx) {
+            let pane_w = (r.w - 4i32).to_f32()
+            let pane_h = (r.h.to_f32() - PANE_HEADER_H - 4.0)
+            term_mux.session.sync_pane_geometry(mut s.panes[idx], mut pty_tbl, pane_w, pane_h, now_ns)
+        }
+    }
+}
+
+/// Executes queued `MuxEffect`s (spawning/closing live PTYs, evaluating Lua 5.1 scripts, syncing sizes).
+priv fn flush_effects(
+    mut s: AppState,
+    mut pty_tbl: term_mux.session.PtyTable,
+    mut lua_host: term_mux.lua_host.LuaHost,
+    sh: ui.Window,
+    now_ns: u64,
+) -> bool needs { pty.PtySys, std.os.Libc, std.sys.Env, ui.WindowHost } {
+    let should_quit = false
+    let rounds: u64 = 0u64
+    while s.pending_effects.len() > 0u64 && rounds < 6u64 {
+        rounds += 1u64
+        let batch = std.mem.take(mut s.pending_effects)
+        for eff in move batch {
+            match move eff {
+                .SpawnPane { pane_id } => {
+                    let vw = s.win_w.to_i32()
+                    let vh = workspace_height_pt(s).to_i32()
+                    let (pw, ph): (f32, f32) = match s.tree.find_rect(pane_id, vw, vh) {
+                        .Some(r) => ((r.w - 4i32).to_f32(), r.h.to_f32() - PANE_HEADER_H - 4.0)
+                        .None => (640.0, 420.0)
+                    }
+                    let new_pane = if s.live_pty_mode {
+                        term_mux.session.spawn_live_pane(
+                            pane_id,
+                            s.cwd,
+                            pw,
+                            ph,
+                            s.theme_mode,
+                            s.accent,
+                            now_ns,
+                            mut pty_tbl,
+                        )
+                    } else {
+                        let body = "\x1b[38;2;52;211;153m➜\x1b[0m \x1b[1;38;2;122;162;247mpane #$pane_id\x1b[0m spawned via split\r\n"
+                        term_mux.session.make_demo_pane(
+                            pane_id,
+                            "shell #$pane_id",
+                            s.cwd,
+                            20u64,
+                            72u64,
+                            s.theme_mode,
+                            s.accent,
+                            body,
+                            true,
+                        )
+                    }
+                    s.panes.push(move new_pane)
+                    pty_tbl.attach_watches(sh)
+                    sync_pane_focus_flags(mut s, now_ns)
+                }
+                .ClosePane { pane_id } => {
+                    pty_tbl.close_pane(pane_id)
+                }
+                .SyncGeometries => {
+                    sync_all_geometries(mut s, mut pty_tbl, now_ns)
+                }
+                .EvalLua { script } => {
+                    let snap = lua_snapshot(s)
+                    let res = lua_host.eval_script(script, snap)
+                    apply_lua_result(mut s, script, res)
+                }
+                .SendText { pane_id, text } => {
+                    let bs = std.bytes.of_str(text)
+                    if find_pane_index(s.panes.view_of(), pane_id) is .Some(idx) {
+                        if s.panes[idx].is_live {
+                            let _ = pty_tbl.send_bytes(pane_id, bs.view_of())
+                        } else {
+                            term_mux.session.feed_text(mut s.panes[idx], text, now_ns)
+                        }
+                    }
+                }
+                .FocusLuaInput => {}
+                .Quit => {
+                    should_quit = true
+                }
+            }
+        }
+    }
+    should_quit
+}
+
+/// Checks if a raw host key event is a global multiplexer shortcut when a live PTY pane has focus.
+priv fn match_mux_hotkey(ev: ui.engine.HostEvent) -> Option<Msg> {
+    if ev.kind != ui.engine.EV_KEY { return .None }
+    let mods = ui.terminal.mods_from_host_for(ev.mods, ui.terminal.HostPlatform.current())
+    let .Some(key) = ui.terminal.key_from_host(ev.a, mods) else { return .None }
+
+    // Ctrl+L toggles Lua 5.1 Console Drawer.
+    if mods.ctrl && !mods.super_key && !mods.alt {
+        if key is vt.Key.Char(cp) && (cp == 108u32 || cp == 76u32) {
+            return .Some(.ToggleLuaDrawer)
+        }
+    }
+
+    // macOS Cmd shortcuts for multiplexing (keeps all Ctrl+C/D/Z/R/A/E/L shell controls intact!).
+    if mods.super_key && !mods.ctrl {
+        match key {
+            .Char(cp) => {
+                if (cp == 100u32 || cp == 68u32) && !mods.shift { return .Some(.SplitV) }
+                if (cp == 100u32 || cp == 68u32) && mods.shift { return .Some(.SplitH) }
+                if cp == 119u32 || cp == 87u32 { return .Some(.CloseFocused) }
+                if cp == 122u32 || cp == 90u32 { return .Some(.ToggleZoom) }
+                if cp == 108u32 || cp == 76u32 { return .Some(.ToggleLuaDrawer) }
+                if cp == 112u32 || cp == 80u32 { return .Some(.ToggleThemeModal) }
+                if (cp == 116u32 || cp == 84u32) && mods.shift { return .Some(.ToggleThemeMode) }
+                if (cp == 116u32 || cp == 84u32) && !mods.shift { return .Some(.CycleAccent) }
+                if cp == 93u32 { return .Some(.FocusNext) }
+                if cp == 91u32 { return .Some(.FocusPrev) }
+                if cp >= 49u32 && cp <= 56u32 {
+                    return .Some(.FocusPane { pane_id: (cp - 48u32).to_u64() })
+                }
+            }
+            .Left => return .Some(.FocusDir { dir: .Left })
+            .Right => return .Some(.FocusDir { dir: .Right })
+            .Up => return .Some(.FocusDir { dir: .Up })
+            .Down => return .Some(.FocusDir { dir: .Down })
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// Runs the native interactive Metal GPU multiplexer window (with real live `/bin/zsh` PTYs or demo mode).
+pub fn run_gui(live_pty: bool, cwd: str) -> u8 needs {
+    ui.WindowHost,
+    pty.PtySys,
+    std.os.Libc,
+    std.sys.Env,
+} {
+    let lua_host_res = try term_mux.lua_host.LuaHost.new()
+    let .Ok(lua_host) = move lua_host_res else { return 2u8 }
+
+    let mode = ui.SurfaceMode.Standard {
+        unified_toolbar: true
+        min_w_pt: 1080.0
+        min_h_pt: 680.0
+    }
+    let sh = ui.Window.open(1380.0, 860.0, "term-mux", ui.tokens.Theme.Dark, mode)
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+
+    let pty_tbl = term_mux.session.PtyTable.new()
+    defer pty_tbl.close_all()
+
+    let state = if live_pty {
+        let st = initial_live_state(cwd, 1380.0, 860.0)
+        // Spawn two real interactive live macOS shell PTYs side-by-side so the mux is immediately alive!
+        let p2 = st.tree.split_focused(.Vertical, 5500u16) ?? 2u64
+        let _ = st.tree.focus_pane(1u64)
+        st.pending_effects.push(.SpawnPane { pane_id: 1u64 })
+        st.pending_effects.push(.SpawnPane { pane_id: p2 })
+        st.pending_effects.push(.SyncGeometries)
+        move st
+    } else {
+        build_demo_state(.Dark, .Indigo)
+    }
+
+    let _ = flush_effects(mut state, mut pty_tbl, mut lua_host, sh, 1_000_000u64)
+    sync_pane_focus_flags(mut state, 1_000_000u64)
+
+    let scene = ui.Scene.new<Msg>(1380.0, 860.0)
+    let scratch = std.bytes.Bytes.with_capacity(65_536u64)
+    let ev_buf = std.buf.filled<ui.engine.HostEvent>(64u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 })
+    let input_tracker = ui.terminal.InputTracker.new()
+    let pointer_x: f32 = 0.0
+    let pointer_y: f32 = 0.0
+    let needs_draw = true
+    let running = true
+    let now_ns: u64 = 1_000_000u64
+
+    while running {
+        // 1. Drain live PTY output into VT terminals.
+        if term_mux.session.poll_all_ptys(mut pty_tbl, mut state.panes, mut scratch, now_ns) {
+            needs_draw = true
+        }
+
+        // 2. Render frame if anything changed.
+        if needs_draw {
+            let kind = scene.step_host_with(state, mut sh, draw)
+            let _ = sh.present(mut scene, kind, true)
+            needs_draw = false
+        }
+
+        // 3. Poll window events (woken immediately by PTY fd readiness via Window.watch_fd).
+        let n = sh.poll(16u64, mut std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 64u64))
+        for i in 0..n {
+            let ev = std.buf.slice<ui.engine.HostEvent>(ev_buf, 0u64, 64u64)[i]
+            if ev.t_ns > now_ns { now_ns = ev.t_ns }
+
+            if ev.kind == ui.engine.EV_QUIT {
+                running = false
+                break
+            }
+            if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
+                pointer_x = ev.a.to_f32() / 16.0
+                pointer_y = ev.b.to_f32() / 16.0
+            }
+            if ev.kind == ui.engine.EV_RESIZE {
+                let nw = ev.a.to_f32() / 16.0
+                let nh = ev.b.to_f32() / 16.0
+                reduce(mut state, .WindowResized { w: nw, h: nh })
+                let _ = sh.route_event_with(ev, mut scene, mut state, draw, pure_on)
+                needs_draw = true
+                continue
+            }
+
+            let is_key_ev = ev.kind == ui.engine.EV_KEY
+                || ev.kind == ui.engine.EV_KEY_UP
+                || ev.kind == ui.engine.EV_TEXT
+                || ev.kind == ui.engine.EV_PREEDIT
+                || ev.kind == ui.engine.EV_COMMIT
+
+            // Direct live PTY keyboard path when terminal pane holds focus (no Lua drawer or modal open).
+            if is_key_ev && !state.lua_open && !state.theme_modal && state.live_pty_mode {
+                if match_mux_hotkey(ev) is .Some(hotkey_msg) {
+                    reduce(mut state, move hotkey_msg)
+                    needs_draw = true
+                    continue
+                }
+                if find_pane_index(state.panes.view_of(), state.tree.focused) is .Some(idx) {
+                    let ctx = ui.terminal.InputContext {
+                        overlay_open: false
+                        has_selection: false
+                        platform: ui.terminal.HostPlatform.current()
+                    }
+                    let size = state.panes[idx].pane.snap.size
+                    let translated = ui.terminal.translate_host_event(
+                        ev,
+                        term_mux.session.default_metrics(),
+                        size,
+                        pointer_x,
+                        pointer_y,
+                        ctx,
+                        "",
+                        mut input_tracker,
+                    )
+                    if translated is .Some(p_in) {
+                        let _ = term_mux.session.deliver_pane_input(mut state.panes[idx], mut pty_tbl, p_in, now_ns)
+                        needs_draw = true
+                    }
+                    continue
+                }
+            }
+
+            // Route pointer clicks, splitter drags, wheel scrolls, Lua `v.field` editing, and modal keys.
+            let alive = sh.route_event_with(ev, mut scene, mut state, draw, pure_on)
+            if !alive {
+                running = false
+                break
+            }
+            if ev.kind != ui.engine.EV_TICK {
+                needs_draw = true
+            }
+        }
+
+        // 4. Execute any queued side effects (PTY spawns/closes, Lua evaluations, resizes).
+        if state.pending_effects.len() > 0u64 {
+            if flush_effects(mut state, mut pty_tbl, mut lua_host, sh, now_ns) {
+                running = false
+            }
+            needs_draw = true
+        }
+    }
+    0u8
+}
+
+priv fn capture_view_png(
+    mut sh: ui.Window,
+    state: AppState,
+    out_path: str,
+) -> bool needs { ui.WindowHost } {
+    let scene = ui.Scene.new<Msg>(1380.0, 860.0)
+    let k1 = scene.step_host_with(state, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k1, true)
+    let st_copy = state.clone()
+    scene.input_with(mut st_copy, .Tick { now_ns: 650_000_000u64 }, draw, pure_on)
+    let k2 = scene.step_host_with(st_copy, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k2, true)
+    sh.screenshot(out_path)
+}
+
+/// Renders 4 headless Retina 2x Metal GPU screenshots into `out_dir`:
+/// 1. `gui-multipane-dark.png`
+/// 2. `gui-lua-repl.png`
+/// 3. `gui-light-emerald.png`
+/// 4. `gui-theme-studio.png`
+pub fn render_screenshots(out_dir: str) -> u8 needs { ui.WindowHost } {
+    let lua_host_res = try term_mux.lua_host.LuaHost.new()
+    let .Ok(lua_host) = move lua_host_res else { return 2u8 }
+
+    let sh = ui.Window.open(1380.0, 860.0, "term-mux", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Retina2x })
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+
+    // 1. Edge-to-edge 4-pane Dark Obsidian + Electric Indigo.
+    let state = build_demo_state(.Dark, .Indigo)
+    let ok1 = capture_view_png(mut sh, state, std.path.join(out_dir, "gui-multipane-dark.png"))
+
+    // 2. Live Lua 5.1 Console Drawer executing real `pkg/lua` commands!
+    let lua_state = build_demo_state(.Dark, .Cyan)
+    lua_state.lua_open = true
+    let s1 = "mux.rename_pane('zsh · verify + pbt')"
+    let r1 = lua_host.eval_script(s1, lua_snapshot(lua_state))
+    apply_lua_result(mut lua_state, s1, r1)
+    let s2 = "print('sandbox ok:', io == nil, os == nil, 'panes=' .. mux.pane_count())"
+    let r2 = lua_host.eval_script(s2, lua_snapshot(lua_state))
+    apply_lua_result(mut lua_state, s2, r2)
+    lua_state.lua_input = "mux.split_v(0.6)"
+    lua_state.status_msg = "Lua 5.1 REPL · 2 commands executed"
+    let ok2 = capture_view_png(mut sh, lua_state, std.path.join(out_dir, "gui-lua-repl.png"))
+
+    // 3. Light Porcelain Mode + Mint Emerald accent across all 4 terminal panes.
+    let light_state = build_demo_state(.Light, .Emerald)
+    light_state.status_msg = "Light Porcelain · Mint Emerald"
+    let ok3 = capture_view_png(mut sh, light_state, std.path.join(out_dir, "gui-light-emerald.png"))
+
+    // 4. Frosted Theme & Accent Studio modal with Blood Crimson accent active.
+    let studio_state = build_demo_state(.Dark, .Crimson)
+    studio_state.theme_modal = true
+    studio_state.status_msg = "Theme Studio · Blood Crimson"
+    let ok4 = capture_view_png(mut sh, studio_state, std.path.join(out_dir, "gui-theme-studio.png"))
+
+    if ok1 && ok2 && ok3 && ok4 { 0u8 } else { 3u8 }
+}
