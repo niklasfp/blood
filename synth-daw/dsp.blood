@@ -1,0 +1,783 @@
+namespace synth_daw.dsp
+
+/// Output of a full multi-bar PCM render pass.
+pub struct RenderResult {
+    pub sample_rate: u32
+    pub frames: u64
+    /// Interleaved stereo samples `[L0, R0, L1, R1, ...]` strictly bounded in `[-1.0, 1.0]`.
+    pub samples: Vec<f32>
+    pub track_peaks: [f32; 8]
+    pub track_rms: [f32; 8]
+    pub telemetry: synth_daw.model.TelemetrySnapshot
+}
+
+/// Result of lossless FLAC encoding.
+pub struct FlacExportResult {
+    pub flac_bytes: Vec<u8>
+    pub pcm_bytes_len: u64
+    pub frames: u64
+    pub sample_rate: u32
+}
+
+/// Kick drum synthesizer voice (pitch-swept sine + punch transient, zero heap allocs).
+@derive(Copy)
+pub struct KickVoice {
+    pub active: bool = false
+    pub phase: f32 = 0.0
+    pub env: f32 = 0.0
+    pub pitch_env: f32 = 0.0
+    pub click_env: f32 = 0.0
+    pub vel: f32 = 1.0
+    pub base_hz: f32 = 48.0
+    pub rng: u64 = 0x101u64
+}
+
+pub fn KickVoice.trigger(mut v: KickVoice, vel: f32, base_hz: f32) {
+    v.active = true
+    v.phase = 0.0
+    v.env = 1.0
+    v.pitch_env = 1.0
+    v.click_env = 1.0
+    v.vel = audio.clamp_f32(vel, 0.05, 1.0)
+    v.base_hz = audio.clamp_f32(base_hz, 36.0, 80.0)
+}
+
+pub fn KickVoice.step(mut v: KickVoice, sr_f32: f32) -> f32 {
+    if !v.active { return 0.0 }
+    let hz = v.base_hz + 150.0 * v.pitch_env * v.pitch_env
+    v.phase = audio.wrap01(v.phase + hz / sr_f32)
+    let body = audio.fast_sin01(v.phase)
+    let click = audio.rng_bipolar(mut v.rng) * v.click_env * 0.28
+    let out = audio.tanh7((body * 1.35 + click) * v.env * v.vel)
+    v.env *= 0.99942
+    v.pitch_env *= 0.9972
+    v.click_env *= 0.982
+    if v.env < 0.0005 {
+        v.active = false
+        v.env = 0.0
+    }
+    out
+}
+
+/// Snare synthesizer voice (body sine + SVF band-pass noise burst, zero heap allocs).
+@derive(Copy)
+pub struct SnareVoice {
+    pub active: bool = false
+    pub phase: f32 = 0.0
+    pub body_env: f32 = 0.0
+    pub noise_env: f32 = 0.0
+    pub vel: f32 = 1.0
+    pub rng: u64 = 0x202u64
+    pub svf: audio.CytomicSvf = audio.CytomicSvf {}
+}
+
+pub fn SnareVoice.trigger(mut v: SnareVoice, vel: f32, sr_f32: f32) {
+    v.active = true
+    v.phase = 0.0
+    v.body_env = 1.0
+    v.noise_env = 1.0
+    v.vel = audio.clamp_f32(vel, 0.05, 1.0)
+    v.svf.set_params_at_sr(2400.0, 1.4, sr_f32)
+}
+
+pub fn SnareVoice.step(mut v: SnareVoice, sr_f32: f32) -> f32 {
+    if !v.active { return 0.0 }
+    let hz = 175.0 + 70.0 * v.body_env
+    v.phase = audio.wrap01(v.phase + hz / sr_f32)
+    let body = audio.fast_sin01(v.phase) * v.body_env * 0.65
+    let noise = v.svf.step(.BandPass, audio.rng_bipolar(mut v.rng)) * v.noise_env * 1.15
+    let out = audio.tanh7((body + noise) * v.vel)
+    v.body_env *= 0.9986
+    v.noise_env *= 0.99915
+    if v.noise_env < 0.0005 && v.body_env < 0.0005 {
+        v.active = false
+    }
+    out
+}
+
+/// Crisp Hi-Hat voice (metallic partials + SVF high-pass noise, zero heap allocs).
+@derive(Copy)
+pub struct HiHatVoice {
+    pub active: bool = false
+    pub p1: f32 = 0.0
+    pub p2: f32 = 0.0
+    pub env: f32 = 0.0
+    pub decay: f32 = 0.9975
+    pub vel: f32 = 1.0
+    pub rng: u64 = 0x303u64
+    pub svf: audio.CytomicSvf = audio.CytomicSvf {}
+}
+
+pub fn HiHatVoice.trigger(mut v: HiHatVoice, vel: f32, open: bool, sr_f32: f32) {
+    v.active = true
+    v.env = 1.0
+    v.vel = audio.clamp_f32(vel, 0.05, 1.0)
+    v.decay = if open { 0.99935 } else { 0.9972 }
+    v.svf.set_params_at_sr(7600.0, 1.2, sr_f32)
+}
+
+pub fn HiHatVoice.step(mut v: HiHatVoice, sr_f32: f32) -> f32 {
+    if !v.active { return 0.0 }
+    v.p1 = audio.wrap01(v.p1 + 3140.0 / sr_f32)
+    v.p2 = audio.wrap01(v.p2 + 4590.0 / sr_f32)
+    let metal = (if v.p1 < 0.5 { 0.25 } else { -0.25 }) + (if v.p2 < 0.5 { 0.25 } else { -0.25 })
+    let raw = audio.rng_bipolar(mut v.rng) * 0.8 + metal * 0.5
+    let out = v.svf.step(.HighPass, raw) * v.env * v.vel * 0.72
+    v.env *= v.decay
+    if v.env < 0.0005 { v.active = false }
+    audio.clamp_f32(out, -1.0, 1.0)
+}
+
+/// Multi-tap studio clap voice (staggered burst envelopes through SVF band-pass).
+@derive(Copy)
+pub struct ClapVoice {
+    pub active: bool = false
+    pub age: u32 = 0u32
+    pub env: f32 = 0.0
+    pub vel: f32 = 1.0
+    pub rng: u64 = 0x404u64
+    pub svf: audio.CytomicSvf = audio.CytomicSvf {}
+}
+
+pub fn ClapVoice.trigger(mut v: ClapVoice, vel: f32, sr_f32: f32) {
+    v.active = true
+    v.age = 0u32
+    v.env = 1.0
+    v.vel = audio.clamp_f32(vel, 0.05, 1.0)
+    v.svf.set_params_at_sr(1350.0, 1.8, sr_f32)
+}
+
+pub fn ClapVoice.step(mut v: ClapVoice) -> f32 {
+    if !v.active { return 0.0 }
+    if v.age == 420u32 || v.age == 860u32 || v.age == 1320u32 {
+        v.env = 0.92
+    }
+    v.age += 1u32
+    let n = v.svf.step(.BandPass, audio.rng_bipolar(mut v.rng))
+    let out = audio.tanh7(n * v.env * v.vel * 1.4)
+    let decay = if v.age < 1500u32 { 0.9945 } else { 0.9990 }
+    v.env *= decay
+    if v.age > 1600u32 && v.env < 0.0005 { v.active = false }
+    out
+}
+
+/// TB-303 style Acid Bass voice using `audio.PolyBlepOsc` + 4-pole `audio.LadderFilter`.
+pub struct AcidBassVoice {
+    pub active: bool = false
+    pub osc: audio.PolyBlepOsc = audio.PolyBlepOsc {}
+    pub sub: audio.PolyBlepOsc = audio.PolyBlepOsc {}
+    pub filter: audio.LadderFilter = audio.LadderFilter {}
+    pub freq_hz: f32 = 73.42
+    pub env: f32 = 0.0
+    pub filt_env: f32 = 0.0
+    pub vel: f32 = 1.0
+    pub update_cnt: u32 = 0u32
+}
+
+pub fn AcidBassVoice.trigger(
+    mut v: AcidBassVoice,
+    midi: u8,
+    vel: f32,
+    base_cutoff: f32,
+    res: f32,
+    drive: f32,
+    sr_f32: f32,
+) {
+    v.active = true
+    v.freq_hz = audio.midi_to_hz(midi.to_f32())
+    v.env = 1.0
+    v.filt_env = 1.0
+    v.vel = audio.clamp_f32(vel, 0.1, 1.0)
+    v.update_cnt = 0u32
+    let peak_cut = audio.clamp_f32(base_cutoff * (1.2 + v.vel * 2.2), 180.0, 12000.0)
+    v.filter.set_params_at_sr(peak_cut, audio.clamp_f32(res, 0.0, 0.92), 1.0 + drive * 1.4, sr_f32)
+}
+
+pub fn AcidBassVoice.step(
+    mut v: AcidBassVoice,
+    base_cutoff: f32,
+    res: f32,
+    drive: f32,
+    sr_f32: f32,
+) -> f32 {
+    if !v.active { return 0.0 }
+    if (v.update_cnt & 15u32) == 0u32 {
+        let env_cut = base_cutoff * (0.38 + 2.4 * v.filt_env * v.filt_env)
+        v.filter.set_params_at_sr(
+            audio.clamp_f32(env_cut, 120.0, 13000.0),
+            audio.clamp_f32(res, 0.0, 0.92),
+            1.0 + drive * 1.4,
+            sr_f32,
+        )
+    }
+    v.update_cnt += 1u32
+    let saw = v.osc.step(.Saw, v.freq_hz, 0.5)
+    let sub = v.sub.step(.Sine, v.freq_hz * 0.5, 0.5) * 0.35
+    let filtered = v.filter.step(saw * 0.72 + sub)
+    let out = audio.tanh7(filtered * v.env * v.vel * 1.25)
+    v.env *= 0.99962
+    v.filt_env *= 0.99935
+    if v.env < 0.0005 { v.active = false }
+    out
+}
+
+/// Dual-detuned poly-BLEP Lead synth with Cytomic SVF low-pass.
+@derive(Copy)
+pub struct LeadVoice {
+    pub active: bool = false
+    pub osc1: audio.PolyBlepOsc = audio.PolyBlepOsc {}
+    pub osc2: audio.PolyBlepOsc = audio.PolyBlepOsc {}
+    pub svf: audio.CytomicSvf = audio.CytomicSvf {}
+    pub freq_hz: f32 = 293.66
+    pub env: f32 = 0.0
+    pub vel: f32 = 1.0
+}
+
+pub fn LeadVoice.trigger(mut v: LeadVoice, midi: u8, vel: f32, cutoff: f32, res: f32, sr_f32: f32) {
+    v.active = true
+    v.freq_hz = audio.midi_to_hz(midi.to_f32())
+    v.env = 1.0
+    v.vel = audio.clamp_f32(vel, 0.1, 1.0)
+    let q = 0.75 + audio.clamp_f32(res, 0.0, 0.9) * 3.2
+    v.svf.set_params_at_sr(audio.clamp_f32(cutoff * 1.25, 240.0, 14000.0), q, sr_f32)
+}
+
+pub fn LeadVoice.step(mut v: LeadVoice) -> f32 {
+    if !v.active { return 0.0 }
+    let s1 = v.osc1.step(.Saw, v.freq_hz * 1.004, 0.5)
+    let s2 = v.osc2.step(.Pulse, v.freq_hz * 0.996, 0.38)
+    let raw = (s1 * 0.55 + s2 * 0.45) * 0.75
+    let out = audio.tanh7(v.svf.step(.LowPass, raw) * v.env * v.vel)
+    v.env *= 0.99972
+    if v.env < 0.0005 { v.active = false }
+    out
+}
+
+/// Lush 3-oscillator chord shimmer Pad voice (root + minor/major 3rd + 5th).
+pub struct PadVoice {
+    pub active: bool = false
+    pub o1: audio.PolyBlepOsc = audio.PolyBlepOsc {}
+    pub o2: audio.PolyBlepOsc = audio.PolyBlepOsc {}
+    pub o3: audio.PolyBlepOsc = audio.PolyBlepOsc {}
+    pub svf: audio.CytomicSvf = audio.CytomicSvf {}
+    pub f1: f32 = 220.0
+    pub f2: f32 = 261.63
+    pub f3: f32 = 329.63
+    pub env: f32 = 0.0
+    pub attack: f32 = 0.0
+    pub vel: f32 = 0.8
+}
+
+pub fn PadVoice.trigger(mut v: PadVoice, midi: u8, minor: bool, vel: f32, cutoff: f32, sr_f32: f32) {
+    v.active = true
+    let root = midi.to_f32()
+    let third = if minor { root + 3.0 } else { root + 4.0 }
+    v.f1 = audio.midi_to_hz(root)
+    v.f2 = audio.midi_to_hz(third)
+    v.f3 = audio.midi_to_hz(root + 7.0)
+    v.env = 1.0
+    v.attack = 0.08
+    v.vel = audio.clamp_f32(vel, 0.1, 1.0)
+    v.svf.set_params_at_sr(audio.clamp_f32(cutoff * 0.85, 220.0, 9000.0), 0.85, sr_f32)
+}
+
+pub fn PadVoice.step(mut v: PadVoice) -> (f32, f32) {
+    if !v.active { return (0.0, 0.0) }
+    if v.attack < 1.0 {
+        v.attack = audio.clamp_f32(v.attack + 0.0009, 0.0, 1.0)
+    }
+    let a = v.o1.step(.Saw, v.f1, 0.5)
+    let b = v.o2.step(.Tri, v.f2 * 1.003, 0.5)
+    let c = v.o3.step(.Saw, v.f3 * 0.997, 0.5)
+    let mono = v.svf.step(.LowPass, (a + b + c) * 0.30)
+    let gain = v.env * v.attack * v.vel * 0.72
+    let l = audio.tanh7((mono + (a - c) * 0.14) * gain)
+    let r = audio.tanh7((mono + (c - a) * 0.14) * gain)
+    v.env *= 0.99990
+    if v.env < 0.0005 { v.active = false }
+    (l, r)
+}
+
+/// Crisp plucky arpeggiator synth voice.
+@derive(Copy)
+pub struct ArpVoice {
+    pub active: bool = false
+    pub osc: audio.PolyBlepOsc = audio.PolyBlepOsc {}
+    pub overtone: audio.PolyBlepOsc = audio.PolyBlepOsc {}
+    pub svf: audio.CytomicSvf = audio.CytomicSvf {}
+    pub freq_hz: f32 = 587.33
+    pub env: f32 = 0.0
+    pub vel: f32 = 1.0
+}
+
+pub fn ArpVoice.trigger(mut v: ArpVoice, midi: u8, vel: f32, cutoff: f32, sr_f32: f32) {
+    v.active = true
+    v.freq_hz = audio.midi_to_hz(midi.to_f32())
+    v.env = 1.0
+    v.vel = audio.clamp_f32(vel, 0.1, 1.0)
+    v.svf.set_params_at_sr(audio.clamp_f32(cutoff * 1.6, 400.0, 14500.0), 1.35, sr_f32)
+}
+
+pub fn ArpVoice.step(mut v: ArpVoice) -> f32 {
+    if !v.active { return 0.0 }
+    let p = v.osc.step(.Pulse, v.freq_hz, 0.28)
+    let ov = v.overtone.step(.Sine, v.freq_hz * 2.0, 0.5) * 0.35
+    let out = v.svf.step(.LowPass, (p * 0.65 + ov) * 0.85) * v.env * v.vel
+    v.env *= 0.99930
+    if v.env < 0.0005 { v.active = false }
+    audio.tanh7(out)
+}
+
+/// Complete 8-voice deterministic synthesizer engine (stack-only, zero heap allocations).
+pub struct SynthEngine {
+    pub kick: KickVoice = KickVoice {}
+    pub snare: SnareVoice = SnareVoice {}
+    pub hihat: HiHatVoice = HiHatVoice {}
+    pub clap: ClapVoice = ClapVoice {}
+    pub bass: AcidBassVoice = AcidBassVoice {}
+    pub lead: LeadVoice = LeadVoice {}
+    pub pad: PadVoice = PadVoice {}
+    pub arp: ArpVoice = ArpVoice {}
+    pub reverb_l: f32 = 0.0
+    pub reverb_r: f32 = 0.0
+    pub reverb_lp_l: f32 = 0.0
+    pub reverb_lp_r: f32 = 0.0
+    pub track_gains: [f32; 8] = [0.85; 8]
+    pub track_pans: [f32; 8] = [0.0; 8]
+    pub track_audible: [bool; 8] = [true; 8]
+    pub cutoff_hz: f32 = 4200.0
+    pub resonance: f32 = 0.34
+    pub reverb_mix: f32 = 0.38
+    pub drive: f32 = 0.24
+    pub is_minor: bool = true
+    pub sr_f32: f32 = 48000.0
+}
+
+/// Per-sample output carrying master stereo `(l, r)` and per-track instantaneous amplitudes.
+@derive(Copy)
+pub struct SampleFrame {
+    pub l: f32
+    pub r: f32
+    pub track_lvl: [f32; 8]
+}
+
+/// Builds a configured zero-alloc `SynthEngine` from `AppState`.
+pub fn SynthEngine.from_state(s: synth_daw.model.AppState, sample_rate: u32) -> SynthEngine {
+    let any_solo = false
+    for i in 0..8u64 {
+        if s.tracks[i].solo { any_solo = true }
+    }
+    let gains: [f32; 8] = [0.0; 8]
+    let pans: [f32; 8] = [0.0; 8]
+    let audible: [bool; 8] = [false; 8]
+    for i in 0..8u64 {
+        gains[i] = audio.clamp_f32(s.tracks[i].gain_pct.to_f32() / 100.0, 0.0, 1.0)
+        pans[i] = audio.clamp_f32(s.tracks[i].pan_pct.to_f32() / 50.0, -1.0, 1.0)
+        audible[i] = !s.tracks[i].muted && (!any_solo || s.tracks[i].solo)
+    }
+    SynthEngine {
+        track_gains: gains
+        track_pans: pans
+        track_audible: audible
+        cutoff_hz: audio.clamp_f32(s.cutoff_hz.to_f32(), 180.0, 14000.0)
+        resonance: audio.clamp_f32(s.resonance_pct.to_f32() / 100.0, 0.0, 0.92)
+        reverb_mix: audio.clamp_f32(s.reverb_pct.to_f32() / 100.0, 0.0, 0.80)
+        drive: audio.clamp_f32(s.drive_pct.to_f32() / 100.0, 0.0, 1.0)
+        is_minor: !(s.preset is .AmbientGlass)
+        sr_f32: sample_rate.to_f32()
+    }
+}
+
+/// Triggers all active tracks scheduled on `step_idx` (0..16). Zero heap allocations.
+pub fn SynthEngine.trigger_step(
+    mut eng: SynthEngine,
+    tracks: [synth_daw.model.TrackState; 8],
+    step_idx: u64,
+) {
+    let st = step_idx % 16
+    for ti in 0..8u64 {
+        if !eng.track_audible[ti] { continue }
+        if !tracks[ti].steps[st] { continue }
+        let vel = audio.clamp_f32(tracks[ti].velocities[st].to_f32() / 127.0, 0.1, 1.0)
+        let note = tracks[ti].notes[st]
+        match ti {
+            0 => eng.kick.trigger(vel, 48.0 + (note.to_f32() - 36.0) * 0.5)
+            1 => eng.snare.trigger(vel, eng.sr_f32)
+            2 => eng.hihat.trigger(vel, vel > 0.88, eng.sr_f32)
+            3 => eng.clap.trigger(vel, eng.sr_f32)
+            4 => eng.bass.trigger(note, vel, eng.cutoff_hz, eng.resonance, eng.drive, eng.sr_f32)
+            5 => eng.lead.trigger(note, vel, eng.cutoff_hz, eng.resonance, eng.sr_f32)
+            6 => eng.pad.trigger(note, eng.is_minor, vel, eng.cutoff_hz, eng.sr_f32)
+            _ => eng.arp.trigger(note, vel, eng.cutoff_hz, eng.sr_f32)
+        }
+    }
+}
+
+/// Per-sample zero-allocation DSP inner kernel: steps all 8 synth voices, stereo pan,
+/// lush feedback shimmer tail, and tanh soft-clip master ceiling strictly in `[-1.0, 1.0]`.
+pub fn SynthEngine.step_sample(mut eng: SynthEngine) -> SampleFrame {
+    let s0 = eng.kick.step(eng.sr_f32) * eng.track_gains[0] * 0.92
+    let s1 = eng.snare.step(eng.sr_f32) * eng.track_gains[1] * 0.72
+    let s2 = eng.hihat.step(eng.sr_f32) * eng.track_gains[2] * 0.52
+    let s3 = eng.clap.step() * eng.track_gains[3] * 0.62
+    let s4 = eng.bass.step(eng.cutoff_hz, eng.resonance, eng.drive, eng.sr_f32) * eng.track_gains[4] * 0.78
+    let s5 = eng.lead.step() * eng.track_gains[5] * 0.64
+    let (p6_l, p6_r) = eng.pad.step()
+    let s6_l = p6_l * eng.track_gains[6] * 0.68
+    let s6_r = p6_r * eng.track_gains[6] * 0.68
+    let s7 = eng.arp.step() * eng.track_gains[7] * 0.58
+
+    let sum_l: f32 = s6_l
+    let sum_r: f32 = s6_r
+
+    let (gl0, gr0) = audio.equal_power_pan(eng.track_pans[0])
+    sum_l += s0 * gl0
+    sum_r += s0 * gr0
+    let (gl1, gr1) = audio.equal_power_pan(eng.track_pans[1])
+    sum_l += s1 * gl1
+    sum_r += s1 * gr1
+    let (gl2, gr2) = audio.equal_power_pan(eng.track_pans[2])
+    sum_l += s2 * gl2
+    sum_r += s2 * gr2
+    let (gl3, gr3) = audio.equal_power_pan(eng.track_pans[3])
+    sum_l += s3 * gl3
+    sum_r += s3 * gr3
+    let (gl4, gr4) = audio.equal_power_pan(eng.track_pans[4])
+    sum_l += s4 * gl4
+    sum_r += s4 * gr4
+    let (gl5, gr5) = audio.equal_power_pan(eng.track_pans[5])
+    sum_l += s5 * gl5
+    sum_r += s5 * gr5
+    let (gl7, gr7) = audio.equal_power_pan(eng.track_pans[7])
+    sum_l += s7 * gl7
+    sum_r += s7 * gr7
+
+    // Lightweight zero-alloc cross-coupled spatial shimmer feedback.
+    let wet_send_l = (s1 * 0.3 + s3 * 0.4 + s5 * 0.5 + s6_l * 0.7 + s7 * 0.5)
+    let wet_send_r = (s1 * 0.3 + s3 * 0.4 + s5 * 0.5 + s6_r * 0.7 + s7 * 0.5)
+    eng.reverb_lp_l = audio.denorm_guard(eng.reverb_lp_l * 0.92 + (wet_send_l + eng.reverb_r * 0.48) * 0.08)
+    eng.reverb_lp_r = audio.denorm_guard(eng.reverb_lp_r * 0.92 + (wet_send_r - eng.reverb_l * 0.48) * 0.08)
+    eng.reverb_l = eng.reverb_lp_l
+    eng.reverb_r = eng.reverb_lp_r
+
+    let drive_gain = 0.82 + eng.drive * 0.65
+    let raw_l = (sum_l + eng.reverb_l * eng.reverb_mix * 0.55) * drive_gain
+    let raw_r = (sum_r + eng.reverb_r * eng.reverb_mix * 0.55) * drive_gain
+
+    // Soft-clip limiter guarantees finite samples strictly inside [-1.0, 1.0].
+    let out_l = audio.clamp_f32(audio.tanh7(raw_l) * 0.96, -1.0, 1.0)
+    let out_r = audio.clamp_f32(audio.tanh7(raw_r) * 0.96, -1.0, 1.0)
+
+    let a0 = if s0 < 0.0 { -s0 } else { s0 }
+    let a1 = if s1 < 0.0 { -s1 } else { s1 }
+    let a2 = if s2 < 0.0 { -s2 } else { s2 }
+    let a3 = if s3 < 0.0 { -s3 } else { s3 }
+    let a4 = if s4 < 0.0 { -s4 } else { s4 }
+    let a5 = if s5 < 0.0 { -s5 } else { s5 }
+    let p6m = (p6_l + p6_r) * 0.5 * eng.track_gains[6] * 0.68
+    let a6 = if p6m < 0.0 { -p6m } else { p6m }
+    let a7 = if s7 < 0.0 { -s7 } else { s7 }
+
+    SampleFrame {
+        l: out_l
+        r: out_r
+        track_lvl: [a0, a1, a2, a3, a4, a5, a6, a7]
+    }
+}
+
+priv fn approx_sqrt(x: f32) -> f32 {
+    if x <= 0.0 { return 0.0 }
+    // Newton-Raphson square root (no libc dependency).
+    let g = if x > 1.0 { x * 0.5 } else { 0.5 }
+    for _ in 0..8u64 {
+        g = 0.5 * (g + x / g)
+    }
+    g
+}
+
+/// Computes a 24-bin log-spaced normalized FFT spectrum using `audio.hann_window` + `audio.fft_radix2_inplace`.
+pub fn compute_spectrum_24(mono_window: [f32]) -> [f32; 24] {
+    let n: u64 = 256u64
+    let win = audio.hann_window(n)
+    let re = Vec.filled(n, 0.0f32)
+    let im = Vec.filled(n, 0.0f32)
+    let avail = mono_window.len()
+    for i in 0..n {
+        let s = if i < avail { mono_window[i] } else { 0.0 }
+        re[i] = s * win[i]
+    }
+    audio.fft_radix2_inplace(mut re, mut im, n)
+
+    // Map 128 positive FFT bins into 24 perceptually-spaced bands.
+    let bin_edges: [u64; 25] = [
+        1, 2, 3, 4, 5, 6, 7, 9, 11, 13, 16, 19, 23, 28, 34, 41, 49, 58, 69, 81, 94, 106, 117, 124, 128,
+    ]
+    let out: [f32; 24] = [0.0; 24]
+    for b in 0..24u64 {
+        let lo = bin_edges[b]
+        let hi = bin_edges[b + 1]
+        let peak_mag: f32 = 0.0
+        for k in lo..hi {
+            let mag2 = re[k] * re[k] + im[k] * im[k]
+            let mag = approx_sqrt(mag2) / 36.0
+            if mag > peak_mag { peak_mag = mag }
+        }
+        // Slight high-frequency tilt compensation so harmonics read vividly.
+        let tilt = 1.0 + b.to_f32() * 0.085
+        let boosted = approx_sqrt(peak_mag * tilt)
+        out[b] = audio.clamp_f32(boosted, 0.03, 1.0)
+    }
+    out
+}
+
+/// Extracts 48 trigger-aligned oscilloscope samples from a mono audio slice.
+priv fn extract_scope_48(mono: [f32]) -> [f32; 48] {
+    let out: [f32; 48] = [0.0; 48]
+    let len = mono.len()
+    if len < 96 { return out }
+    let stride: u64 = 4u64
+    let needed = 48u64 * stride
+    let search_end = if len > needed + 64 { len - needed } else { 1u64 }
+    let start: u64 = 0u64
+    // Rising zero-crossing trigger for a clean analog oscilloscope display.
+    let lim = if search_end > 256 { 256u64 } else { search_end }
+    for i in 1..lim {
+        if mono[i - 1] <= 0.0 && mono[i] > 0.01 {
+            start = i
+            break
+        }
+    }
+    for j in 0..48u64 {
+        let idx = start + j * stride
+        if idx < len {
+            out[j] = audio.clamp_f32(mono[idx], -1.0, 1.0)
+        }
+    }
+    out
+}
+
+/// Renders `bars` full bars of stereo PCM at `sample_rate` Hz using `audio.Groove.mpc` swing timing.
+pub fn render_pattern_pcm(s: synth_daw.model.AppState, bars: u64, sample_rate: u32) -> RenderResult {
+    let bar_count = if bars == 0 { 1u64 } else { bars }
+    let total_steps = bar_count * 16u64
+    let groove = audio.Groove.mpc(s.bpm.to_f64(), s.swing_pct.to_f32())
+    let total_ns = groove.grid.bars_ns(bar_count.to_u32())
+    let total_frames_raw = audio.ns_to_frame(total_ns, sample_rate)
+    let total_frames = if total_frames_raw < 512 { 512u64 } else { total_frames_raw }
+
+    // Precompute swung step onset frame numbers.
+    let onsets: Vec<u64> = Vec.with_capacity(total_steps)
+    for st in 0..total_steps {
+        let t_ns = groove.swung_step_ns(st)
+        let f = audio.ns_to_frame(t_ns, sample_rate)
+        onsets.push(if f < total_frames { f } else { total_frames - 1 })
+    }
+
+    let eng = SynthEngine.from_state(s, sample_rate)
+    let samples = Vec.filled(total_frames * 2, 0.0f32)
+    let track_peaks: [f32; 8] = [0.0; 8]
+    let track_sq: [f64; 8] = [0.0; 8]
+    let peak_l: f32 = 0.0
+    let peak_r: f32 = 0.0
+    let sq_l: f64 = 0.0
+    let sq_r: f64 = 0.0
+
+    let focus_step = s.playhead % 16
+    let focus_start = onsets[focus_step]
+    let focus_end = if focus_step + 1 < total_steps { onsets[focus_step + 1] } else { total_frames }
+    let focus_mono: Vec<f32> = Vec.with_capacity(512)
+    let next_ev: u64 = 0u64
+
+    for f in 0..total_frames {
+        while next_ev < total_steps && onsets[next_ev] == f {
+            eng.trigger_step(s.tracks, next_ev % 16)
+            next_ev += 1
+        }
+        let fr = eng.step_sample()
+        samples[f * 2] = fr.l
+        samples[f * 2 + 1] = fr.r
+
+        let al = if fr.l < 0.0 { -fr.l } else { fr.l }
+        let ar = if fr.r < 0.0 { -fr.r } else { fr.r }
+        if al > peak_l { peak_l = al }
+        if ar > peak_r { peak_r = ar }
+        sq_l += (fr.l * fr.l).to_f64()
+        sq_r += (fr.r * fr.r).to_f64()
+
+        if f >= focus_start && f < focus_end {
+            for ti in 0..8u64 {
+                let lv = fr.track_lvl[ti]
+                if lv > track_peaks[ti] { track_peaks[ti] = lv }
+                track_sq[ti] += (lv * lv).to_f64()
+            }
+            if focus_mono.len() < 512 {
+                focus_mono.push((fr.l + fr.r) * 0.5)
+            }
+        }
+    }
+
+    let focus_len = if focus_end > focus_start { (focus_end - focus_start).to_f64() } else { 1.0 }
+    let track_rms: [f32; 8] = [0.0; 8]
+    let peak_track_idx: u64 = 0u64
+    let best_peak: f32 = 0.0
+    for ti in 0..8u64 {
+        track_rms[ti] = audio.clamp_f32(approx_sqrt((track_sq[ti] / focus_len).to_f32()), 0.0, 1.0)
+        track_peaks[ti] = audio.clamp_f32(track_peaks[ti], 0.0, 1.0)
+        if track_peaks[ti] > best_peak {
+            best_peak = track_peaks[ti]
+            peak_track_idx = ti
+        }
+    }
+
+    let rms_l = audio.clamp_f32(approx_sqrt((sq_l / total_frames.to_f64()).to_f32()), 0.0, 1.0)
+    let rms_r = audio.clamp_f32(approx_sqrt((sq_r / total_frames.to_f64()).to_f32()), 0.0, 1.0)
+    let rms_avg = ((rms_l + rms_r) * 0.5).to_f64()
+    let lufs_db = if rms_avg > 0.0001 { audio.lin_to_db(rms_avg) - 0.69 } else { -60.0 }
+
+    let telemetry = synth_daw.model.TelemetrySnapshot {
+        scope: extract_scope_48(focus_mono)
+        spectrum: compute_spectrum_24(focus_mono)
+        peak_l
+        peak_r
+        rms_l
+        rms_r
+        lufs_db: audio.clamp_f32(lufs_db, -60.0, 0.0)
+        rendered_frames: total_frames
+        peak_track_idx
+    }
+
+    RenderResult {
+        sample_rate
+        frames: total_frames
+        samples: move samples
+        track_peaks
+        track_rms
+        telemetry
+    }
+}
+
+/// Fast live DSP telemetry analyzer (renders 4-step lookback window into active playhead at 24 kHz
+/// so reverb/bass/pad tails flow realistically into the oscilloscope, 24-bin FFT spectrum, and VU meters).
+pub fn refresh_telemetry(mut s: synth_daw.model.AppState) {
+    let sr: u32 = 24000u32
+    let groove = audio.Groove.mpc(s.bpm.to_f64(), s.swing_pct.to_f32())
+    let step_frames_raw = audio.ns_to_frame(groove.grid.step_ns(), sr)
+    let step_frames = if step_frames_raw < 640 { 640u64 } else { step_frames_raw }
+    let window_steps: u64 = 4u64
+    let total_frames = step_frames * window_steps
+    let start_step = (s.playhead + 16 - (window_steps - 1)) % 16
+
+    let eng = SynthEngine.from_state(s, sr)
+    let track_peaks: [f32; 8] = [0.0; 8]
+    let track_sq: [f64; 8] = [0.0; 8]
+    let peak_l: f32 = 0.0
+    let peak_r: f32 = 0.0
+    let sq_l: f64 = 0.0
+    let sq_r: f64 = 0.0
+    let focus_start = step_frames * (window_steps - 1)
+    let focus_mono: Vec<f32> = Vec.with_capacity(512)
+
+    for w in 0..window_steps {
+        let cur_step = (start_step + w) % 16
+        eng.trigger_step(s.tracks, cur_step)
+        let in_focus = w == window_steps - 1
+        for k in 0..step_frames {
+            let fr = eng.step_sample()
+            if in_focus {
+                let al = if fr.l < 0.0 { -fr.l } else { fr.l }
+                let ar = if fr.r < 0.0 { -fr.r } else { fr.r }
+                if al > peak_l { peak_l = al }
+                if ar > peak_r { peak_r = ar }
+                sq_l += (fr.l * fr.l).to_f64()
+                sq_r += (fr.r * fr.r).to_f64()
+                for ti in 0..8u64 {
+                    let lv = fr.track_lvl[ti]
+                    if lv > track_peaks[ti] { track_peaks[ti] = lv }
+                    track_sq[ti] += (lv * lv).to_f64()
+                }
+                if k >= 24 && focus_mono.len() < 512 {
+                    focus_mono.push((fr.l + fr.r) * 0.5)
+                }
+            }
+        }
+    }
+
+    let flen = step_frames.to_f64()
+    let peak_track_idx: u64 = 0u64
+    let best_peak: f32 = 0.0
+    for ti in 0..8u64 {
+        let pk = audio.clamp_f32(track_peaks[ti], 0.0, 1.0)
+        let rm = audio.clamp_f32(approx_sqrt((track_sq[ti] / flen).to_f32()), 0.0, 1.0)
+        s.tracks[ti].peak_vu = pk
+        s.tracks[ti].rms_vu = rm
+        if pk > best_peak {
+            best_peak = pk
+            peak_track_idx = ti
+        }
+    }
+    let rms_l = audio.clamp_f32(approx_sqrt((sq_l / flen).to_f32()), 0.0, 1.0)
+    let rms_r = audio.clamp_f32(approx_sqrt((sq_r / flen).to_f32()), 0.0, 1.0)
+    let rms_avg = ((rms_l + rms_r) * 0.5).to_f64()
+    let lufs_db = if rms_avg > 0.0001 { audio.lin_to_db(rms_avg) - 0.69 } else { -60.0 }
+
+    let _ = focus_start
+    s.telemetry = synth_daw.model.TelemetrySnapshot {
+        scope: extract_scope_48(focus_mono)
+        spectrum: compute_spectrum_24(focus_mono)
+        peak_l
+        peak_r
+        rms_l
+        rms_r
+        lufs_db: audio.clamp_f32(lufs_db, -60.0, 0.0)
+        rendered_frames: total_frames
+        peak_track_idx
+    }
+}
+
+/// Converts interleaved `[-1.0, 1.0]` stereo `f32` PCM samples to signed 16-bit little-endian bytes.
+pub fn pcm_f32_to_i16_le(samples: [f32]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(samples.len() * 2)
+    for x in samples {
+        let clamped = audio.clamp_f32(if std.f32.is_finite(x) { x } else { 0.0 }, -1.0, 1.0)
+        let scaled = (clamped * 32767.0).to_i64()
+        let bounded = if scaled < -32768 { -32768i64 } else if scaled > 32767 { 32767i64 } else { scaled }
+        let bits: u16 = if bounded < 0 {
+            (bounded + 65536i64).to_u16()
+        } else {
+            bounded.to_u16()
+        }
+        out.push((bits & 0xFFu16).to_u8())
+        out.push(((bits >> 8u16) & 0xFFu16).to_u8())
+    }
+    out
+}
+
+/// Renders full 48 kHz 16-bit stereo PCM for `bars` bars and encodes it losslessly via `pkg/flac`.
+pub fn encode_pattern_flac(s: synth_daw.model.AppState, bars: u64) -> FlacExportResult fails { flac.Error } {
+    let rendered = render_pattern_pcm(s, bars, audio.SR)
+    let pcm_le = pcm_f32_to_i16_le(rendered.samples)
+    let pcm_len = pcm_le.len()
+    let fmt = flac.Format {
+        sample_rate: rendered.sample_rate
+        channels: 2u8
+        bits_per_sample: 16u8
+    }
+    let flac_bytes = flac.encode(fmt, pcm_le)?
+    FlacExportResult {
+        flac_bytes: move flac_bytes
+        pcm_bytes_len: pcm_len
+        frames: rendered.frames
+        sample_rate: rendered.sample_rate
+    }
+}
+
+/// Renders and writes a genuine lossless `.flac` file to `path`.
+pub fn export_pattern_flac_file(
+    s: synth_daw.model.AppState,
+    path: str,
+    bars: u64,
+) -> FlacExportResult needs { std.sys.Fs } fails { flac.Error, std.sys.IoError } {
+    let res = encode_pattern_flac(s, bars)?
+    std.sys.Fs.write(path, res.flac_bytes)?
+    res
+}

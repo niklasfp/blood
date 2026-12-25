@@ -1,0 +1,174 @@
+namespace synth_daw
+
+@derive(Copy, Eq, Show)
+pub enum LaunchMode {
+    Gui
+    Tui
+    Screenshot
+    TuiDump
+    ExportFlac
+    Help
+}
+
+@derive(Eq, Show)
+pub struct LaunchConfig {
+    pub mode: LaunchMode = .Gui
+    pub out_path: str = ""
+    pub preset: synth_daw.model.PresetId = .SynthwaveDrive
+}
+
+/// Parses CLI arguments (`--gui`, `--tui`, `--screenshot DIR`, `--tui-dump DIR`, `--export-flac FILE`, `--preset 1|2|3`, `--help`).
+pub fn parse_args(args: [str]) -> LaunchConfig {
+    let mode: LaunchMode = .Gui
+    let out_path = ""
+    let preset: synth_daw.model.PresetId = .SynthwaveDrive
+    let expect_path = false
+    let expect_preset = false
+    for a in args {
+        if expect_path {
+            out_path = a.clone()
+            expect_path = false
+            continue
+        }
+        if expect_preset {
+            if a == "2" || a == "acid" {
+                preset = .AcidTechno
+            } else if a == "3" || a == "ambient" {
+                preset = .AmbientGlass
+            } else {
+                preset = .SynthwaveDrive
+            }
+            expect_preset = false
+            continue
+        }
+        if a == "-h" || a == "--help" {
+            return LaunchConfig { mode: .Help }
+        } else if a == "--tui" || a == "-t" {
+            mode = .Tui
+        } else if a == "--gui" || a == "-g" {
+            mode = .Gui
+        } else if a == "--screenshot" {
+            mode = .Screenshot
+            expect_path = true
+        } else if a == "--tui-dump" {
+            mode = .TuiDump
+            expect_path = true
+        } else if a == "--export-flac" {
+            mode = .ExportFlac
+            expect_path = true
+        } else if a == "--preset" {
+            expect_preset = true
+        }
+    }
+    LaunchConfig { mode, out_path: move out_path, preset }
+}
+
+priv fn usage_text() -> str {
+    """
+    synth-daw — Dual Metal GPU GUI & Terminal UI 8-Track Synth Sequencer & FLAC Exporter in Blood
+
+    Usage:
+      blood run -- [--gui | --tui | --screenshot DIR | --tui-dump DIR | --export-flac FILE.flac]
+      blood run synth_daw.gui.main
+      blood run synth_daw.tui.main
+
+    Options:
+      --gui, -g                Launch native Metal GPU desktop GUI (default)
+      --tui, -t                Launch full-screen 24-bit truecolor terminal tracker
+      --screenshot DIR         Render 4 headless Retina 2x GPU PNG screenshots into DIR
+      --tui-dump DIR           Capture 2 headless 24-bit truecolor ANSI TUI frames into DIR
+      --export-flac FILE.flac  Render 2 seamless bars (48kHz 16-bit stereo) to lossless FLAC
+      --preset 1|2|3           Select preset (1=Synthwave Drive, 2=Acid Techno, 3=Ambient Glass)
+      --help, -h               Show this help message
+
+    Keybindings (shared across GUI and TUI):
+      Space / n / b            Play-Pause / Step playhead forward-backward
+      1 / 2 / 3                Switch built-in musical presets
+      hjkl / Arrows + Enter    Navigate 8x16 step matrix & toggle step pads
+      m / s                    Mute / Solo selected track
+      [ / ]                    Adjust BPM (60..200)
+      f / F and r / R          Sweep Ladder Filter Cutoff & Resonance
+      e                        Export lossless 48kHz stereo FLAC
+      t / T / p                Cycle accent / Dark-Light / Theme & Accent Studio
+      ? / Esc / q              Help / Close modal / Quit
+    """
+}
+
+/// Unified entrypoint dispatching GUI, TUI, headless screenshot/TUI dumps, or direct FLAC export.
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        std.tasks.PoolTasks,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        terminal.TermWakeSys,
+        ui.WindowHost,
+    } {
+        let cfg = parse_args(std.os.args())
+        match cfg.mode {
+            .Help => {
+                std.sys.Stdio.write_out(usage_text())?
+                0u8
+            }
+            .Gui => synth_daw.gui.run_gui()
+            .Tui => synth_daw.tui.run_tui()
+            .Screenshot => {
+                let dir = if cfg.out_path != "" { cfg.out_path } else { "." }
+                synth_daw.gui.render_screenshots(dir)
+            }
+            .TuiDump => {
+                let dir = if cfg.out_path != "" { cfg.out_path } else { "." }
+                synth_daw.tui.render_tui_snapshots(dir)?
+            }
+            .ExportFlac => {
+                let out_file = if cfg.out_path != "" { cfg.out_path } else { "synth-daw-mix.flac" }
+                let s = synth_daw.state.initial_state()
+                let _ = synth_daw.state.reduce(mut s, .LoadPreset { preset: cfg.preset })
+                let ok = try {
+                    let res = synth_daw.dsp.export_pattern_flac_file(s, out_file, 2)?
+                    let ratio = if res.pcm_bytes_len > 0 { (res.flac_bytes.len() * 100) / res.pcm_bytes_len } else { 100 }
+                    let msg = "Wrote lossless FLAC: $out_file (${res.frames} frames @ ${res.sample_rate}Hz stereo, ${res.flac_bytes.len()} B vs ${res.pcm_bytes_len} B raw PCM, $ratio%)\n"
+                    std.sys.Stdio.write_out(msg)?
+                    true
+                } catch {
+                    flac.Error.Truncated
+                    | flac.Error.Malformed
+                    | flac.Error.ChecksumMismatch
+                    | flac.Error.Unsupported
+                    | flac.Error.OutputTooLarge
+                    | flac.Error.InvalidInput => {
+                        std.sys.Stdio.eprintln("error: FLAC encoding failed")
+                        false
+                    }
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("error: failed to write $out_file")
+                        false
+                    }
+                }
+                if ok { 0u8 } else { 1u8 }
+            }
+        }
+    }
+}
+
+test "parse_args handles gui, tui, screenshot, tui-dump, export-flac, preset, and help" {
+    let c1 = parse_args([])
+    assert c1.mode is .Gui
+
+    let c2 = parse_args(["--tui"])
+    assert c2.mode is .Tui
+
+    let c3 = parse_args(["--screenshot", "/tmp/shots"])
+    assert c3.mode is .Screenshot && c3.out_path == "/tmp/shots"
+
+    let c4 = parse_args(["--tui-dump", "/tmp/tui"])
+    assert c4.mode is .TuiDump && c4.out_path == "/tmp/tui"
+
+    let c5 = parse_args(["--export-flac", "out.flac", "--preset", "2"])
+    assert c5.mode is .ExportFlac && c5.out_path == "out.flac" && c5.preset is .AcidTechno
+
+    let c6 = parse_args(["--help"])
+    assert c6.mode is .Help
+}
