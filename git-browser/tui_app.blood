@@ -275,6 +275,39 @@ priv fn themed_panel_header(mut v: tui.View<git_browser.model.Msg>, p: TuiPalett
     }
 }
 
+priv fn draw_tui_scrollbar(
+    mut v: tui.View<git_browser.model.Msg>,
+    p: TuiPalette,
+    key: str,
+    pos: u64,
+    visible: u64,
+    total: u64,
+) {
+    let rows = if visible > 0 { visible } else { 12 }
+    let eff_total = if total > 0 { total } else { 1 }
+    let thumb_h = if eff_total <= rows {
+        rows
+    } else {
+        let raw = (rows * rows) / eff_total
+        if raw < 1 { 1 } else if raw > rows { rows } else { raw }
+    }
+    let max_scroll = if eff_total > rows { eff_total - rows } else { 1 }
+    let clamped = if pos > max_scroll { max_scroll } else { pos }
+    let top_cells = if eff_total <= rows { 0 } else { ((rows - thumb_h) * clamped) / max_scroll }
+    v.col_keyed(key, tui.Box {
+        width: .Fixed { cells: 1 }
+        height: .Fill
+        background: p.surface
+    }) { mut v =>
+        for r in 0..rows {
+            let in_thumb = r >= top_cells && r < top_cells + thumb_h
+            let ch = if in_thumb { "┃" } else { "│" }
+            let fg = if in_thumb { p.accent } else { p.border }
+            v.text(ch, tui.TextOptions { foreground: fg, background: p.surface, bold: in_thumb })
+        }
+    }
+}
+
 priv fn draw_diff_panel(
     mut v: tui.View<git_browser.model.Msg>,
     p: TuiPalette,
@@ -326,31 +359,40 @@ priv fn draw_diff_panel(
             }
         }
         let body_rows = if visible_rows > 11 { visible_rows - 11 } else { 12 }
-        match s.diff_mode {
-            .Unified => {
-                let total = s.diff_lines.len()
-                if total == 0 {
-                    v.text("(No diff loaded)", tui.TextOptions { foreground: p.muted })
-                } else {
-                    let start = if s.diff_scroll < total { s.diff_scroll } else { 0 }
-                    let end = if start + body_rows < total { start + body_rows } else { total }
-                    for i in start..end {
-                        draw_highlighted_line(mut v, p, s.diff_lines[i], true)
+        let total_diff = match s.diff_mode {
+            .Unified => s.diff_lines.len()
+            .Split => s.split_rows.len()
+        }
+        v.row_keyed("diff_scroll_row", tui.Box { width: .Fill, height: .Fill, gap: 0 }) { mut v =>
+            v.col_keyed("diff_lines_col", tui.Box { width: .Fill, height: .Fill, background: p.surface }) { mut v =>
+                match s.diff_mode {
+                    .Unified => {
+                        let total = s.diff_lines.len()
+                        if total == 0 {
+                            v.text("(No diff loaded)", tui.TextOptions { foreground: p.muted })
+                        } else {
+                            let start = if s.diff_scroll < total { s.diff_scroll } else { 0 }
+                            let end = if start + body_rows < total { start + body_rows } else { total }
+                            for i in start..end {
+                                draw_highlighted_line(mut v, p, s.diff_lines[i], true)
+                            }
+                        }
+                    }
+                    .Split => {
+                        let total = s.split_rows.len()
+                        if total == 0 {
+                            v.text("(No split diff available)", tui.TextOptions { foreground: p.muted })
+                        } else {
+                            let start = if s.diff_scroll < total { s.diff_scroll } else { 0 }
+                            let end = if start + body_rows < total { start + body_rows } else { total }
+                            for i in start..end {
+                                draw_split_row(mut v, p, s.split_rows[i])
+                            }
+                        }
                     }
                 }
             }
-            .Split => {
-                let total = s.split_rows.len()
-                if total == 0 {
-                    v.text("(No split diff available)", tui.TextOptions { foreground: p.muted })
-                } else {
-                    let start = if s.diff_scroll < total { s.diff_scroll } else { 0 }
-                    let end = if start + body_rows < total { start + body_rows } else { total }
-                    for i in start..end {
-                        draw_split_row(mut v, p, s.split_rows[i])
-                    }
-                }
-            }
+            draw_tui_scrollbar(mut v, p, "tui_diff_sb", s.diff_scroll, body_rows, total_diff)
         }
     }
 }

@@ -238,9 +238,11 @@ pub struct SplitDiffRow {
     pub left_no: u64 = 0
     pub left_kind: DiffLineKind = .Meta
     pub left_text: str = ""
+    pub left_spans: Vec<SyntaxSpan> = []
     pub right_no: u64 = 0
     pub right_kind: DiffLineKind = .Meta
     pub right_text: str = ""
+    pub right_spans: Vec<SyntaxSpan> = []
 }
 
 /// Summary of one file changed in a commit.
