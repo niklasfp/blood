@@ -1,0 +1,1787 @@
+namespace md_studio.gui
+
+/// Registered editorial serif faces (loaded via `Window.font` on macOS, graceful fallback in headless/FakeShell).
+priv const FACE_SERIF: u8 = ui.FACE_USER
+priv const FACE_SERIF_BOLD: u8 = ui.FACE_USER + 1u8
+
+/// Editorial Paper & Ink palette resolved from `(ThemeMode, AccentPreset)`.
+priv struct EditorialPalette {
+    kit_theme: ui.tokens.Theme
+    is_light: bool
+    canvas_bg: ui.Color
+    rail_bg: ui.Color
+    editor_bg: ui.Color
+    bar_bg: ui.Color
+    code_bg: ui.Color
+    math_bg: ui.Color
+    diagram_bg: ui.Color
+    table_hdr_bg: ui.Color
+    table_alt_bg: ui.Color
+    hover_bg: ui.Color
+    active_bg: ui.Color
+    modal_bg: ui.Color
+    backdrop: ui.Color
+    hairline: ui.Color
+    border_strong: ui.Color
+    accent: ui.Color
+    accent_soft: ui.Color
+    accent_alt: ui.Color
+    ink: ui.Color
+    ink_soft: ui.Color
+    muted: ui.Color
+    on_accent: ui.Color
+    syn_kw: ui.Color
+    syn_str: ui.Color
+    syn_num: ui.Color
+    syn_ty: ui.Color
+    syn_fn: ui.Color
+    syn_prop: ui.Color
+    syn_comment: ui.Color
+    ok: ui.Color
+    err: ui.Color
+}
+
+priv fn accent_colors(a: md_studio.model.AccentPreset, is_light: bool) -> (ui.Color, ui.Color) {
+    if is_light {
+        match a {
+            .Terracotta => (ui.Color.srgb(178, 72, 46, 1.0), ui.Color.srgb(142, 52, 34, 1.0))
+            .Cobalt => (ui.Color.srgb(38, 86, 158, 1.0), ui.Color.srgb(28, 66, 128, 1.0))
+            .Forest => (ui.Color.srgb(42, 108, 78, 1.0), ui.Color.srgb(30, 82, 58, 1.0))
+            .Ochre => (ui.Color.srgb(166, 104, 22, 1.0), ui.Color.srgb(134, 78, 14, 1.0))
+            .Plum => (ui.Color.srgb(126, 48, 86, 1.0), ui.Color.srgb(98, 34, 68, 1.0))
+            .Slate => (ui.Color.srgb(68, 82, 102, 1.0), ui.Color.srgb(46, 58, 74, 1.0))
+        }
+    } else {
+        match a {
+            .Terracotta => (ui.Color.srgb(226, 118, 88, 1.0), ui.Color.srgb(204, 92, 66, 1.0))
+            .Cobalt => (ui.Color.srgb(112, 162, 238, 1.0), ui.Color.srgb(88, 134, 214, 1.0))
+            .Forest => (ui.Color.srgb(98, 186, 142, 1.0), ui.Color.srgb(72, 158, 118, 1.0))
+            .Ochre => (ui.Color.srgb(228, 168, 78, 1.0), ui.Color.srgb(204, 140, 56, 1.0))
+            .Plum => (ui.Color.srgb(208, 122, 164, 1.0), ui.Color.srgb(178, 92, 136, 1.0))
+            .Slate => (ui.Color.srgb(156, 174, 198, 1.0), ui.Color.srgb(122, 140, 166, 1.0))
+        }
+    }
+}
+
+priv fn resolve_palette(mode: md_studio.model.ThemeMode, accent: md_studio.model.AccentPreset) -> EditorialPalette {
+    let is_light = mode is .Light
+    let (acc, acc_alt) = accent_colors(accent, is_light)
+    if is_light {
+        EditorialPalette {
+            kit_theme: .Light
+            is_light: true
+            canvas_bg: ui.Color.srgb(250, 248, 243, 1.0)
+            rail_bg: ui.Color.srgb(243, 239, 231, 1.0)
+            editor_bg: ui.Color.srgb(246, 243, 236, 1.0)
+            bar_bg: ui.Color.srgb(244, 240, 232, 1.0)
+            code_bg: ui.Color.srgb(239, 235, 226, 1.0)
+            math_bg: ui.Color.srgb(244, 240, 231, 1.0)
+            diagram_bg: ui.Color.srgb(246, 243, 235, 1.0)
+            table_hdr_bg: ui.Color.srgb(237, 232, 222, 1.0)
+            table_alt_bg: ui.Color.srgb(246, 243, 236, 1.0)
+            hover_bg: ui.Color.srgb(232, 226, 215, 0.85)
+            active_bg: acc.with_alpha(0.11)
+            modal_bg: ui.Color.srgb(251, 249, 244, 0.94)
+            backdrop: ui.Color.srgb(28, 24, 20, 0.34)
+            hairline: ui.Color.srgb(220, 213, 200, 1.0)
+            border_strong: ui.Color.srgb(196, 187, 172, 1.0)
+            accent: acc
+            accent_soft: acc.with_alpha(0.14)
+            accent_alt: acc_alt
+            ink: ui.Color.srgb(32, 29, 26, 1.0)
+            ink_soft: ui.Color.srgb(68, 63, 56, 1.0)
+            muted: ui.Color.srgb(122, 114, 102, 1.0)
+            on_accent: ui.Color.srgb(252, 250, 246, 1.0)
+            syn_kw: ui.Color.srgb(148, 56, 40, 1.0)
+            syn_str: ui.Color.srgb(42, 108, 72, 1.0)
+            syn_num: ui.Color.srgb(156, 94, 20, 1.0)
+            syn_ty: ui.Color.srgb(44, 86, 146, 1.0)
+            syn_fn: ui.Color.srgb(112, 54, 106, 1.0)
+            syn_prop: ui.Color.srgb(38, 104, 122, 1.0)
+            syn_comment: ui.Color.srgb(138, 130, 118, 1.0)
+            ok: ui.Color.srgb(38, 112, 74, 1.0)
+            err: ui.Color.srgb(184, 46, 46, 1.0)
+        }
+    } else {
+        EditorialPalette {
+            kit_theme: .Dark
+            is_light: false
+            canvas_bg: ui.Color.srgb(23, 22, 20, 1.0)
+            rail_bg: ui.Color.srgb(19, 18, 16, 1.0)
+            editor_bg: ui.Color.srgb(26, 25, 23, 1.0)
+            bar_bg: ui.Color.srgb(28, 27, 24, 1.0)
+            code_bg: ui.Color.srgb(31, 30, 27, 1.0)
+            math_bg: ui.Color.srgb(29, 28, 25, 1.0)
+            diagram_bg: ui.Color.srgb(28, 27, 24, 1.0)
+            table_hdr_bg: ui.Color.srgb(34, 32, 29, 1.0)
+            table_alt_bg: ui.Color.srgb(27, 26, 23, 1.0)
+            hover_bg: ui.Color.srgb(44, 42, 38, 0.85)
+            active_bg: acc.with_alpha(0.16)
+            modal_bg: ui.Color.srgb(30, 29, 26, 0.94)
+            backdrop: ui.Color.srgb(8, 7, 6, 0.56)
+            hairline: ui.Color.srgb(48, 46, 42, 1.0)
+            border_strong: ui.Color.srgb(72, 68, 62, 1.0)
+            accent: acc
+            accent_soft: acc.with_alpha(0.18)
+            accent_alt: acc_alt
+            ink: ui.Color.srgb(235, 230, 220, 1.0)
+            ink_soft: ui.Color.srgb(196, 189, 176, 1.0)
+            muted: ui.Color.srgb(138, 130, 118, 1.0)
+            on_accent: ui.Color.srgb(20, 18, 16, 1.0)
+            syn_kw: ui.Color.srgb(226, 128, 102, 1.0)
+            syn_str: ui.Color.srgb(136, 198, 146, 1.0)
+            syn_num: ui.Color.srgb(232, 178, 106, 1.0)
+            syn_ty: ui.Color.srgb(132, 178, 232, 1.0)
+            syn_fn: ui.Color.srgb(206, 146, 214, 1.0)
+            syn_prop: ui.Color.srgb(122, 196, 210, 1.0)
+            syn_comment: ui.Color.srgb(124, 118, 108, 1.0)
+            ok: ui.Color.srgb(112, 196, 142, 1.0)
+            err: ui.Color.srgb(232, 108, 108, 1.0)
+        }
+    }
+}
+
+priv fn font_serif(pt: f32) -> ui.Font { ui.Font.sized(pt, FACE_SERIF) }
+priv fn font_serif_bold(pt: f32) -> ui.Font { ui.Font.sized(pt, FACE_SERIF_BOLD) }
+priv fn font_sans(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_REGULAR) }
+priv fn font_medium(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MEDIUM) }
+priv fn font_semibold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_SEMIBOLD) }
+priv fn font_mono(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MONO) }
+
+priv fn sf_icon(mut v: ui.View<md_studio.model.Msg>, key: str, symbol: str, size: f32, color: ui.Color) {
+    v.icon(
+        key,
+        symbol,
+        ui.Size { w: size, h: size },
+        ui.IconSpec {
+            kind: .Symbol
+            weight: 1u8
+            pt_size: size
+            tint: .Color { color }
+        },
+    )
+}
+
+priv fn tone_color(p: EditorialPalette, tone: syntax.Tone) -> ui.Color {
+    match tone {
+        .Keyword => p.syn_kw
+        .StringLit => p.syn_str
+        .Comment => p.syn_comment
+        .Number | .Constant => p.syn_num
+        .Type => p.syn_ty
+        .Function => p.syn_fn
+        .Property | .Parameter => p.syn_prop
+        .Operator | .Punctuation => p.muted
+        .Addition => p.ok
+        .Deletion => p.err
+        .Info => p.accent
+        .Plain | .Space | .Variable => p.ink
+    }
+}
+
+priv fn rgba_to_ui(c: color.Rgba) -> ui.Color {
+    ui.Color { r: c.r, g: c.g, b: c.b, a: c.a }
+}
+
+/// Renders a sleek proportional vertical scrollbar track with draggable thumb.
+priv fn draw_v_scrollbar(
+    mut v: ui.View<md_studio.model.Msg>,
+    p: EditorialPalette,
+    key: str,
+    total_items: u64,
+    visible_items: u64,
+    offset: u64,
+    track_h: f32,
+    is_preview: bool,
+) {
+    let eff_h = if track_h < 120.0 { 120.0 } else { track_h }
+    let max_off = if total_items > visible_items { total_items - visible_items } else { 0 }
+    let frac_h: f32 = if total_items == 0 || total_items <= visible_items {
+        1.0
+    } else {
+        let r = visible_items.to_f64() / total_items.to_f64()
+        let f = r.to_f32()
+        if f < 0.12 { 0.12 } else if f > 1.0 { 1.0 } else { f }
+    }
+    let thumb_h = eff_h * frac_h
+    let travel = eff_h - thumb_h
+    let frac_pos: f32 = if max_off == 0 {
+        0.0
+    } else {
+        let clamped = if offset > max_off { max_off } else { offset }
+        (clamped.to_f64() / max_off.to_f64()).to_f32()
+    }
+    let top_pad = travel * frac_pos
+
+    let track_st = v.style(ui.Style {
+        bg: .Some(p.hairline.with_alpha(0.28))
+        corners: .Capsule
+        pad: ui.Insets { left: 1.0, top: top_pad, right: 1.0, bottom: 0.0 }
+        clip_children: true
+    })
+    let thumb_st = v.style(ui.Style {
+        bg: .Some(p.muted.with_alpha(0.45))
+        hover_bg: .Some(p.accent.with_alpha(0.80))
+        corners: .Capsule
+        inherit_hover: true
+        animate: true
+    })
+
+    v.col(key, ui.Box { w: .Fixed { pt: 6.0 }, h: .Fill, align: .Center, style: track_st }) { mut v =>
+        v.on_drag { ev =>
+            if max_off == 0 { return .None }
+            match ev.kind {
+                .Move => {
+                    let ratio = (ev.y / eff_h).to_f64()
+                    let clamped = if ratio < 0.0 { 0.0 } else if ratio > 1.0 { 1.0 } else { ratio }
+                    let target = (clamped * max_off.to_f64()).to_u64()
+                    if is_preview {
+                        .Some(.ScrollPreviewTo { idx: target })
+                    } else {
+                        .Some(.ScrollSourceTo { line: target })
+                    }
+                }
+                _ => .None
+            }
+        }
+        v.rect("thumb", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: thumb_h }, style: thumb_st })
+    }
+}
+
+/// Renders a laid-out `pkg/math.tex` `MathBox` at Retina precision using `v.stack` + `v.canvas` + positioned glyphs.
+priv fn draw_math_box(
+    mut v: ui.View<md_studio.model.Msg>,
+    p: EditorialPalette,
+    key: str,
+    layout: md_studio.model.MathLayout,
+    max_w: f32,
+) {
+    let err_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.err) })
+    let src_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.muted) })
+    if !layout.error.is_empty() || layout.items.len() == 0 {
+        v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            v.text("err", layout.error, err_st)
+            v.text("src", ui.tokens.fit(layout.source, 72, .Right), src_st)
+        }
+        return
+    }
+    let avail = if max_w > 180.0 { max_w } else { 420.0 }
+    let scale: f32 = if layout.width > avail && layout.width > 1.0 {
+        avail / layout.width
+    } else {
+        1.0
+    }
+    let pad_y: f32 = 10.0
+    let pad_x: f32 = 12.0
+    let box_w = layout.width * scale + pad_x * 2.0
+    let box_h = (layout.height + layout.depth) * scale + pad_y * 2.0
+    let safe_w = if box_w < 60.0 { 60.0 } else { box_w }
+    let safe_h = if box_h < 32.0 { 32.0 } else { box_h }
+    let baseline_y = pad_y + layout.height * scale
+    let ink = p.ink
+
+    // Copy items for canvas closure (rules & lines only).
+    let rules_lines: Vec<math.tex.PlacedItem> = []
+    for it in layout.items {
+        if it is .Rule { .. } || it is .Line { .. } {
+            rules_lines.push(it)
+        }
+    }
+
+    v.stack(key, ui.Box { w: .Fixed { pt: safe_w }, h: .Fixed { pt: safe_h } }) { mut v =>
+        // Layer 1: vector rules (fraction bars, overlines) and radical lines on GPU canvas.
+        if rules_lines.len() > 0 {
+            v.canvas("math_vec", ui.Size { w: safe_w, h: safe_h }) { mut c, _ =>
+                let drawn: u64 = 0
+                for rl in rules_lines {
+                    if drawn >= 220 { break }
+                    match rl {
+                        .Rule { x, y, width, height } => {
+                            let rx = pad_x + x * scale
+                            let ry_mid = baseline_y - (y + height * 0.5) * scale
+                            let stroke_w = if height * scale < 1.15 { 1.15 } else { height * scale }
+                            let st = ui.canvas.StrokeStyle { width: stroke_w, ink }
+                            c.line(ui.canvas.Pt.new(rx, ry_mid), ui.canvas.Pt.new(rx + width * scale, ry_mid), st)
+                            drawn += 1
+                        }
+                        .Line { x0, y0, x1, y1, thickness } => {
+                            let stroke_w = if thickness * scale < 1.15 { 1.15 } else { thickness * scale }
+                            let st = ui.canvas.StrokeStyle { width: stroke_w, ink }
+                            c.line(
+                                ui.canvas.Pt.new(pad_x + x0 * scale, baseline_y - y0 * scale),
+                                ui.canvas.Pt.new(pad_x + x1 * scale, baseline_y - y1 * scale),
+                                st,
+                            )
+                            drawn += 1
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        // Layer 2: positioned TeX glyphs and text runs at exact baseline offsets.
+        let gi: u64 = 0
+        for item in layout.items {
+            match item {
+                .Glyph { x, y, size, codepoint, .. } => {
+                    let fsz = if size * scale < 8.5 { 8.5 } else { size * scale }
+                    let gx = pad_x + x * scale
+                    let gy = baseline_y - y * scale - fsz * 0.88
+                    let clamped_x = if gx < 0.0 { 0.0 } else { gx }
+                    let clamped_y = if gy < 0.0 { 0.0 } else { gy }
+                    let g_st = v.style(ui.Style {
+                        font: font_serif(fsz)
+                        color: .Some(ink)
+                        pad: ui.Insets { left: clamped_x, top: clamped_y, right: 0.0, bottom: 0.0 }
+                    })
+                    let ch = std.text.from_scalar(codepoint)
+                    v.text("g_$gi", ch, g_st)
+                    gi += 1
+                }
+                .Text { x, y, size, byte_off, byte_len } => {
+                    let s0 = byte_off.to_u64()
+                    let s1 = s0 + byte_len.to_u64()
+                    if s1 <= layout.text.len() {
+                        let tv: view str = layout.text[s0..s1]
+                        let fsz = if size * scale < 8.5 { 8.5 } else { size * scale }
+                        let tx = pad_x + x * scale
+                        let ty = baseline_y - y * scale - fsz * 0.88
+                        let clamped_x = if tx < 0.0 { 0.0 } else { tx }
+                        let clamped_y = if ty < 0.0 { 0.0 } else { ty }
+                        let t_st = v.style(ui.Style {
+                            font: font_serif(fsz)
+                            color: .Some(ink)
+                            pad: ui.Insets { left: clamped_x, top: clamped_y, right: 0.0, bottom: 0.0 }
+                        })
+                        v.text("t_$gi", tv.to_owned(), t_st)
+                        gi += 1
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Renders a laid-out `pkg/mermaid` `Scene` as true Retina vectors + positioned CoreText labels.
+priv fn draw_mermaid_scene(
+    mut v: ui.View<md_studio.model.Msg>,
+    p: EditorialPalette,
+    key: str,
+    data: md_studio.model.MermaidData,
+    max_w: f32,
+) {
+    let err_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.err) })
+    if !data.has_scene {
+        v.text(key, data.error, err_st)
+        return
+    }
+    let raw_w = if data.width > 1.0 { data.width } else { 320.0 }
+    let raw_h = if data.height > 1.0 { data.height } else { 140.0 }
+    let avail = if max_w > 220.0 { max_w } else { 480.0 }
+    let scale: f32 = if raw_w > avail { avail / raw_w } else { 1.0 }
+    let draw_w = raw_w * scale
+    let draw_h = raw_h * scale
+
+    // Copy vector primitives for GPU canvas closure.
+    let tris_all: Vec<mermaid.SceneTri> = Vec.with_capacity(data.tris.len())
+    for t in data.tris { tris_all.push(t) }
+    let tri_fills: Vec<mermaid.Fill> = []
+    for f in data.fills {
+        if f is .Tris { .. } { tri_fills.push(f) }
+    }
+    let strokes: Vec<mermaid.Stroke> = Vec.with_capacity(data.strokes.len())
+    for st in data.strokes { strokes.push(st) }
+
+    v.stack(key, ui.Box { w: .Fixed { pt: draw_w }, h: .Fixed { pt: draw_h } }) { mut v =>
+        // Layer 1: Rounded/Capsule/Circle filled rectangles (subgraphs, nodes, label backgrounds).
+        let fi: u64 = 0
+        for fill in data.fills {
+            if fill is .Rect { x, y, w, h, radius, corners, color, .. } {
+                let ui_corners: ui.CornerShape = match corners {
+                    .Rounded => .Rounded
+                    .Capsule => .Capsule
+                    .Circle => .Circle
+                    .Sharp => .Sharp
+                }
+                let rx = if x * scale < 0.0 { 0.0 } else { x * scale }
+                let ry = if y * scale < 0.0 { 0.0 } else { y * scale }
+                let wrap_st = v.style(ui.Style {
+                    pad: ui.Insets { left: rx, top: ry, right: 0.0, bottom: 0.0 }
+                })
+                let box_st = v.style(ui.Style {
+                    bg: .Some(rgba_to_ui(color))
+                    radius: radius * scale
+                    corners: ui_corners
+                })
+                v.col("mf_$fi", ui.Box { w: .Hug, h: .Hug, style: wrap_st }) { mut v =>
+                    v.rect("r", ui.Box { w: .Fixed { pt: w * scale }, h: .Fixed { pt: h * scale }, style: box_st })
+                }
+                fi += 1
+            }
+        }
+
+        // Layer 2: Triangulated fills (diamonds, arrowheads, pie slices) + Bézier/line/arc strokes on GPU canvas.
+        v.canvas("m_vec", ui.Size { w: draw_w, h: draw_h }) { mut c, _ =>
+            let tri_drawn: u64 = 0
+            for tf in tri_fills {
+                if tf is .Tris { from, len, color, .. } {
+                    let ink = rgba_to_ui(color)
+                    let start = from.to_u64()
+                    let end = start + len.to_u64()
+                    let lim = if end <= tris_all.len() { end } else { tris_all.len() }
+                    for ti in start..lim {
+                        if tri_drawn >= 120 { break }
+                        let tr = tris_all[ti]
+                        c.tri_solid(
+                            ui.canvas.Pt.new(tr.a.x * scale, tr.a.y * scale),
+                            ui.canvas.Pt.new(tr.b.x * scale, tr.b.y * scale),
+                            ui.canvas.Pt.new(tr.c.x * scale, tr.c.y * scale),
+                            ink,
+                            tr.sharp_bits,
+                        )
+                        tri_drawn += 1
+                    }
+                }
+            }
+            let st_drawn: u64 = 0
+            for st in strokes {
+                if st_drawn >= 240 { break }
+                let ink = rgba_to_ui(st.color)
+                let lw = if st.width * scale < 1.0 { 1.0 } else { st.width * scale }
+                let c_st = ui.canvas.StrokeStyle {
+                    width: lw
+                    ink
+                    dash_period: st.dash_period * scale
+                    dash_duty: st.dash_duty
+                }
+                match st.kind {
+                    .Line => {
+                        c.line(
+                            ui.canvas.Pt.new(st.p0.x * scale, st.p0.y * scale),
+                            ui.canvas.Pt.new(st.p1.x * scale, st.p1.y * scale),
+                            c_st,
+                        )
+                    }
+                    .QuadBezier => {
+                        c.quad_bezier(
+                            ui.canvas.Pt.new(st.p0.x * scale, st.p0.y * scale),
+                            ui.canvas.Pt.new(st.ctrl.x * scale, st.ctrl.y * scale),
+                            ui.canvas.Pt.new(st.p1.x * scale, st.p1.y * scale),
+                            c_st,
+                        )
+                    }
+                    .Arc => {
+                        c.arc(
+                            ui.canvas.Pt.new(st.p0.x * scale, st.p0.y * scale),
+                            st.p1.x * scale,
+                            st.ctrl.x,
+                            st.ctrl.y,
+                            c_st,
+                        )
+                    }
+                }
+                st_drawn += 1
+            }
+        }
+
+        // Layer 3: Crisp Retina text labels positioned at exact Mermaid layout boxes.
+        let li: u64 = 0
+        for lb in data.labels {
+            let lx = if lb.x * scale < 0.0 { 0.0 } else { lb.x * scale }
+            let ly = if lb.y * scale < 0.0 { 0.0 } else { lb.y * scale }
+            let lw = if lb.w * scale < 16.0 { 16.0 } else { lb.w * scale + 6.0 }
+            let fsz = if lb.size_pt * scale < 9.0 { 9.0 } else { lb.size_pt * scale }
+            let align: ui.TextAlign = match lb.align {
+                .Left => .Left
+                .Center => .Center
+                .Right => .Right
+            }
+            let face = if lb.mono {
+                ui.FACE_MONO
+            } else if lb.weight >= 600 {
+                ui.FACE_SEMIBOLD
+            } else {
+                ui.FACE_REGULAR
+            }
+            let wrap_st = v.style(ui.Style {
+                pad: ui.Insets { left: lx, top: ly, right: 0.0, bottom: 0.0 }
+            })
+            let txt_st = v.style(ui.Style {
+                font: ui.Font.aligned(fsz, face, align)
+                color: .Some(rgba_to_ui(lb.color))
+            })
+            v.col("ml_$li", ui.Box { w: .Hug, h: .Hug, style: wrap_st }) { mut v =>
+                v.text_box("t", lb.text, .Fixed { pt: lw }, .Hug, txt_st)
+            }
+            li += 1
+        }
+    }
+}
+
+/// Renders an inline `MathLayout` into readable Unicode math text from its laid-out `pkg/math.tex` glyphs.
+priv fn inline_math_unicode(layout: md_studio.model.MathLayout) -> str {
+    if !layout.error.is_empty() || layout.items.len() == 0 {
+        return layout.source.clone()
+    }
+    let out = ""
+    for item in layout.items {
+        match item {
+            .Glyph { codepoint, .. } => {
+                std.text.push_scalar(mut out, codepoint)
+            }
+            .Text { byte_off, byte_len, .. } => {
+                let s0 = byte_off.to_u64()
+                let s1 = s0 + byte_len.to_u64()
+                if s1 <= layout.text.len() {
+                    let tv: view str = layout.text[s0..s1]
+                    out.push(tv.to_owned())
+                }
+            }
+            _ => {}
+        }
+    }
+    if out.is_empty() { layout.source.clone() } else { move out }
+}
+
+/// Composes parsed inline runs (including `pkg/math.tex` inline math) into clean editorial prose.
+priv fn compose_inline_text(fallback: str, runs: [md_studio.model.InlineRun]) -> str {
+    if runs.len() == 0 { return fallback.clone() }
+    let out = ""
+    for r in runs {
+        match r.kind {
+            .MathInline => {
+                match r.math_box {
+                    .Some(mb) => out.push(inline_math_unicode(mb))
+                    .None => out.push(r.text)
+                }
+            }
+            .Code => {
+                out.push("`")
+                out.push(r.text)
+                out.push("`")
+            }
+            _ => out.push(r.text)
+        }
+    }
+    if out.is_empty() { fallback.clone() } else { move out }
+}
+
+/// Renders one paragraph or list item's wrapped prose with clean editorial typography.
+priv fn draw_wrapped_prose(
+    mut v: ui.View<md_studio.model.Msg>,
+    p: EditorialPalette,
+    key: str,
+    text: str,
+    max_chars: u64,
+    is_quote: bool,
+) {
+    let lines = md_studio.pdf_export.wrap_lines(text, max_chars)
+    let font = ui.Font {
+        size_pt: if is_quote { 14.5 } else { 15.0 }
+        face: FACE_SERIF
+        line_height: 22.5
+    }
+    let ink = if is_quote { p.ink_soft } else { p.ink }
+    let txt_st = v.style(ui.Style { font, color: .Some(ink) })
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+        for i in 0..lines.len() {
+            v.text("l_$i", lines[i], txt_st)
+        }
+    }
+}
+
+/// Renders one syntax-highlighted fenced code block in editorial paper-and-ink style.
+priv fn draw_code_block(
+    mut v: ui.View<md_studio.model.Msg>,
+    p: EditorialPalette,
+    key: str,
+    lang: str,
+    lines: [md_studio.model.CodeLine],
+) {
+    let frame_st = v.style(ui.Style {
+        bg: .Some(p.code_bg)
+        border_w: 1.0
+        border: .Some(p.hairline)
+        radius: 6.0
+        pad: ui.Insets.xy(14.0, 11.0)
+        clip_children: true
+    })
+    let hdr_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+    let num_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.muted.with_alpha(0.65)) })
+
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: frame_st }) { mut v =>
+        v.row("code_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("lang", ui.tokens.fit(lang, 24, .Right), hdr_st)
+            v.text("cnt", "${lines.len()} lines", hdr_st)
+        }
+        v.rect("sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
+        let max_show = if lines.len() > 24 { 24 } else { lines.len() }
+        for li in 0..max_show {
+            let ln = lines[li].clone()
+            v.row_ix(li, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                let num_txt = if ln.line_no < 10 { " ${ln.line_no}" } else { "${ln.line_no}" }
+                v.text_box("n", num_txt, .Fixed { pt: 24.0 }, .Hug, num_st)
+                if ln.spans.len() == 0 {
+                    let plain_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.ink) })
+                    v.text("t", ln.text, plain_st)
+                } else {
+                    v.row("sp", ui.Box { w: .Fixed { pt: 1400.0 }, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
+                        let pos: u64 = 0
+                        let len = ln.text.len()
+                        let si: u64 = 0
+                        for sp in ln.spans {
+                            if sp.start > pos && sp.start <= len {
+                                let gap: view str = ln.text[pos..sp.start]
+                                let g_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.ink) })
+                                v.text("g_$si", gap.to_owned(), g_st)
+                                si += 1
+                            }
+                            if sp.end > sp.start && sp.end <= len {
+                                let tok: view str = ln.text[sp.start..sp.end]
+                                let t_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(tone_color(p, sp.tone)) })
+                                v.text("s_$si", tok.to_owned(), t_st)
+                                si += 1
+                                pos = sp.end
+                            }
+                        }
+                        if pos < len {
+                            let tail: view str = ln.text[pos..len]
+                            let t_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.ink) })
+                            v.text("tail", tail.to_owned(), t_st)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Renders one editorial GFM table with crisp hairline rules and aligned cells.
+priv fn draw_table_block(
+    mut v: ui.View<md_studio.model.Msg>,
+    p: EditorialPalette,
+    key: str,
+    tbl: md_studio.model.TableData,
+) {
+    let ncols = if tbl.headers.len() > 0 { tbl.headers.len() } else { 1 }
+    let frame_st = v.style(ui.Style {
+        border_w: 1.0
+        border: .Some(p.hairline)
+        radius: 6.0
+        clip_children: true
+    })
+    let hdr_row_st = v.style(ui.Style {
+        bg: .Some(p.table_hdr_bg)
+        pad: ui.Insets.xy(10.0, 7.0)
+        clip_children: true
+    })
+    let hdr_txt_st = v.style(ui.Style { font: font_semibold(12.0), color: .Some(p.ink) })
+    let cell_txt_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.ink_soft) })
+
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: frame_st }) { mut v =>
+        v.row("th", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: hdr_row_st }) { mut v =>
+            for ci in 0..tbl.headers.len() {
+                v.text_box("h_$ci", ui.tokens.fit(tbl.headers[ci], 22, .Right), .Fill, .Hug, hdr_txt_st)
+            }
+        }
+        v.rect("tsep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.border_strong) }) })
+        for ri in 0..tbl.rows.len() {
+            let row_bg = if ri % 2 == 1 { p.table_alt_bg } else { p.canvas_bg }
+            let r_st = v.style(ui.Style { bg: .Some(row_bg), pad: ui.Insets.xy(10.0, 6.0), clip_children: true })
+            let row = tbl.rows[ri].clone()
+            v.row_ix(ri, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: r_st }) { mut v =>
+                for ci in 0..ncols {
+                    let cell = if ci < row.len() { row[ci].clone() } else { "" }
+                    v.text_box("c_$ci", ui.tokens.fit(cell, 24, .Right), .Fill, .Hug, cell_txt_st)
+                }
+            }
+            if ri + 1 < tbl.rows.len() {
+                v.rect("rsep_$ri", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
+            }
+        }
+    }
+}
+
+/// Renders one `DocBlock` inside the editorial preview column.
+priv fn draw_doc_block(
+    mut v: ui.View<md_studio.model.Msg>,
+    p: EditorialPalette,
+    idx: u64,
+    blk: md_studio.model.DocBlock,
+    col_w: f32,
+) {
+    let wrap_chars: u64 = if col_w > 600.0 { 82 } else if col_w > 460.0 { 68 } else { 52 }
+    match blk {
+        .Heading { level, title, .. } => {
+            let (sz, top_gap) = match level {
+                1 => (26.0f32, 4.0f32)
+                2 => (19.0f32, 12.0f32)
+                3 => (15.5f32, 8.0f32)
+                _ => (14.0f32, 6.0f32)
+            }
+            let h_st = v.style(ui.Style {
+                font: font_serif_bold(sz)
+                color: .Some(p.ink)
+            })
+            let wrap = v.style(ui.Style {
+                pad: ui.Insets { left: 0.0, top: top_gap, right: 0.0, bottom: 2.0 }
+            })
+            v.col("b_$idx", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: wrap }) { mut v =>
+                let h_lines = md_studio.pdf_export.wrap_lines(title, if level == 1 { 40 } else { 56 })
+                for hi in 0..h_lines.len() {
+                    v.text("hl_$hi", h_lines[hi], h_st)
+                }
+                if level == 1 {
+                    v.rect("h1_rule", ui.Box { w: .Fixed { pt: 72.0 }, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(p.accent) }) })
+                } else if level == 2 {
+                    v.rect("h2_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
+                }
+            }
+        }
+        .Paragraph { text, runs, quote_depth } => {
+            let rendered_txt = compose_inline_text(text, runs.view_of())
+            if quote_depth > 0 {
+                let q_st = v.style(ui.Style {
+                    pad: ui.Insets { left: 14.0, top: 4.0, right: 8.0, bottom: 4.0 }
+                })
+                let bar_st = v.style(ui.Style {
+                    bg: .Some(p.accent)
+                    corners: .Capsule
+                })
+                v.row("b_$idx", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                    v.rect("qbar", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: bar_st })
+                    v.col("qbody", ui.Box { w: .Fill, h: .Hug, style: q_st }) { mut v =>
+                        draw_wrapped_prose(mut v, p, "qt", rendered_txt, wrap_chars - 6, true)
+                    }
+                }
+            } else {
+                draw_wrapped_prose(mut v, p, "b_$idx", rendered_txt, wrap_chars, false)
+            }
+        }
+        .ListItem { ordered, ordinal, task, text, runs, depth } => {
+            let rendered_txt = compose_inline_text(text, runs.view_of())
+            let indent = depth.to_f64().to_f32() * 16.0
+            let marker = match task {
+                .Checked => "☑"
+                .Unchecked => "☐"
+                .None => if ordered { "$ordinal." } else { "•" }
+            }
+            let m_col = match task {
+                .Checked => p.ok
+                .Unchecked => p.muted
+                .None => p.accent
+            }
+            let m_st = v.style(ui.Style { font: font_semibold(13.5), color: .Some(m_col) })
+            let row_st = v.style(ui.Style { pad: ui.Insets { left: indent, top: 1.0, right: 0.0, bottom: 1.0 } })
+            v.row("b_$idx", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Start, style: row_st }) { mut v =>
+                v.text_box("mk", marker, .Fixed { pt: 20.0 }, .Hug, m_st)
+                draw_wrapped_prose(mut v, p, "li", rendered_txt, wrap_chars - 6, false)
+            }
+        }
+        .CodeBlock { lang, lines, .. } => {
+            draw_code_block(mut v, p, "b_$idx", lang, lines.view_of())
+        }
+        .MathBlock { layout, .. } => {
+            let frame_st = v.style(ui.Style {
+                bg: .Some(p.math_bg)
+                border_w: 1.0
+                border: .Some(p.hairline)
+                radius: 6.0
+                pad: ui.Insets.xy(16.0, 12.0)
+                clip_children: true
+            })
+            let tag_st = v.style(ui.Style { font: font_mono(9.5), color: .Some(p.muted) })
+            v.col("b_$idx", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center, style: frame_st }) { mut v =>
+                v.row("mh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
+                    v.text("ml", "TeX · pkg/math.tex", tag_st)
+                    v.text("md", "${layout.items.len()} primitives", tag_st)
+                }
+                draw_math_box(mut v, p, "mb", layout, col_w - 44.0)
+            }
+        }
+        .MermaidBlock { data } => {
+            let frame_st = v.style(ui.Style {
+                bg: .Some(p.diagram_bg)
+                border_w: 1.0
+                border: .Some(p.hairline)
+                radius: 6.0
+                pad: ui.Insets.xy(14.0, 12.0)
+                clip_children: true
+            })
+            let tag_st = v.style(ui.Style { font: font_mono(9.5), color: .Some(p.muted) })
+            v.col("b_$idx", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: frame_st }) { mut v =>
+                v.row("dh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
+                    v.text("dl", "Mermaid Vector · pkg/mermaid", tag_st)
+                    let stats_txt = if data.node_count > 0 {
+                        "${data.node_count} nodes · ${data.edge_count} edges"
+                    } else {
+                        "${data.labels.len()} labels · ${data.strokes.len()} vectors"
+                    }
+                    v.text("dc", stats_txt, tag_st)
+                }
+                draw_mermaid_scene(mut v, p, "ms", data, col_w - 36.0)
+            }
+        }
+        .Table { table } => {
+            draw_table_block(mut v, p, "b_$idx", table)
+        }
+        .Rule => {
+            let pad_st = v.style(ui.Style { pad: ui.Insets.xy(0.0, 8.0) })
+            v.col("b_$idx", ui.Box { w: .Fill, h: .Hug, style: pad_st }) { mut v =>
+                v.rect("hr", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
+            }
+        }
+    }
+}
+
+/// Renders the quiet left Outline & Document Shelf rail.
+priv fn draw_outline_rail(
+    mut v: ui.View<md_studio.model.Msg>,
+    p: EditorialPalette,
+    s: md_studio.model.AppState,
+) {
+    let rail_st = v.style(ui.Style {
+        bg: .Some(p.rail_bg)
+        border_w: 1.0
+        border: .Some(p.hairline)
+        radius: 8.0
+        pad: ui.Insets.all(12.0)
+        clip_children: true
+    })
+    let sec_lbl_st = v.style(ui.Style { font: font_semibold(10.0), color: .Some(p.muted) })
+    let meta_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) })
+
+    v.col("outline_rail", ui.Box { w: .Fixed { pt: 214.0 }, h: .Fill, gap: 10.0, style: rail_st }) { mut v =>
+        // Built-in Essays shelf.
+        v.text("shelf_hdr", "LIBRARY", sec_lbl_st)
+        v.col("shelf_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            for di in 0..md_studio.samples.BUILTIN_COUNT {
+                let active = s.file_path.is_empty() && s.doc_idx == di
+                let fname = md_studio.samples.builtin_filename(di)
+                let row_st = v.style(ui.Style {
+                    bg: .Some(if active { p.active_bg } else { ui.Color.clear() })
+                    hover_bg: .Some(p.hover_bg)
+                    radius: 5.0
+                    pad: ui.Insets.xy(8.0, 5.0)
+                    clip_children: true
+                })
+                let lbl_st = v.style(ui.Style {
+                    font: if active { font_semibold(11.5) } else { font_sans(11.5) }
+                    color: .Some(if active { p.accent } else { p.ink_soft })
+                })
+                v.row_ix(di, ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: row_st }) { mut v =>
+                    v.on_click(.SelectBuiltin { idx: di })
+                    sf_icon(mut v, "ic", "doc.text", 11.0, if active { p.accent } else { p.muted })
+                    v.text("nm", ui.tokens.fit(fname, 21, .Right), lbl_st)
+                }
+            }
+            if !s.file_path.is_empty() {
+                let ext_st = v.style(ui.Style {
+                    bg: .Some(p.active_bg)
+                    radius: 5.0
+                    pad: ui.Insets.xy(8.0, 5.0)
+                    clip_children: true
+                })
+                let lbl_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.accent) })
+                v.row("ext_file", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: ext_st }) { mut v =>
+                    sf_icon(mut v, "ic", "bolt.horizontal.circle", 11.0, p.ok)
+                    v.text("nm", ui.tokens.fit(s.doc_name, 20, .Right), lbl_st)
+                }
+            }
+        }
+
+        v.rect("rail_sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
+
+        // Document Outline / Table of Contents.
+        v.text("toc_hdr", "OUTLINE", sec_lbl_st)
+        v.col("toc_list", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            if s.parsed.toc.len() == 0 {
+                v.text("toc_empty", "No headings yet", meta_st)
+            } else {
+                let lim = if s.parsed.toc.len() > 18 { 18 } else { s.parsed.toc.len() }
+                for ti in 0..lim {
+                    let entry = s.parsed.toc[ti].clone()
+                    let is_sel = ti == s.toc_sel
+                    let indent = if entry.level <= 1 { 6.0f32 } else if entry.level == 2 { 14.0f32 } else { 22.0f32 }
+                    let row_st = v.style(ui.Style {
+                        bg: .Some(if is_sel { p.active_bg } else { ui.Color.clear() })
+                        hover_bg: .Some(p.hover_bg)
+                        radius: 5.0
+                        pad: ui.Insets { left: indent, top: 4.5, right: 6.0, bottom: 4.5 }
+                        clip_children: true
+                    })
+                    let lbl_st = v.style(ui.Style {
+                        font: if entry.level == 1 || is_sel { font_semibold(11.5) } else { font_sans(11.5) }
+                        color: .Some(if is_sel { p.accent } else { p.ink_soft })
+                    })
+                    v.row_ix(ti, ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: row_st }) { mut v =>
+                        v.on_click(.SelectToc { idx: ti })
+                        if is_sel {
+                            v.rect("bar", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 12.0 }, style: v.style(ui.Style { bg: .Some(p.accent), corners: .Capsule }) })
+                        }
+                        v.text("tl", ui.tokens.fit(entry.title, 22, .Right), lbl_st)
+                    }
+                }
+            }
+        }
+
+        // Quiet editorial colophon at bottom of rail.
+        v.rect("col_sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
+        v.col("colophon", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+            v.text("c1", "${s.parsed.word_count} words · ${s.parsed.line_count} lines", meta_st)
+            v.text("c2", "${s.parsed.math_count} TeX · ${s.parsed.mermaid_count} Mermaid · ${s.parsed.code_block_count} code", meta_st)
+            if s.watch_active {
+                let w_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.ok) })
+                v.text("c3", "● Watch active (reloads: ${s.watch_reloads})", w_st)
+            }
+        }
+    }
+}
+
+/// Renders the live multiline `v.editor_in_styled` source pane backed by `ui.SharedDocument` + scrollbar.
+priv fn draw_source_pane(
+    mut v: ui.View<md_studio.model.Msg>,
+    p: EditorialPalette,
+    s: md_studio.model.AppState,
+    shared_doc: ui.SharedDocument,
+    pane_owner: ui.authority.Owner,
+    pane_w: ui.Sizing,
+) {
+    let border_col = if s.editor_focused { p.accent.with_alpha(0.75) } else { p.hairline }
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.editor_bg)
+        border_w: 1.0
+        border: .Some(border_col)
+        radius: 8.0
+        pad: ui.Insets { left: 14.0, top: 10.0, right: 8.0, bottom: 10.0 }
+        clip_children: true
+    })
+    let hdr_st = v.style(ui.Style { font: font_semibold(10.5), color: .Some(p.muted) })
+    let meta_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+    let (cur_line, cur_col) = md_studio.state.line_and_col(s.doc.text(), s.caret)
+    let ed_st = v.style(ui.Style {
+        bg: .Some(p.editor_bg)
+        color: .Some(p.ink)
+        font: ui.Font { size_pt: 12.5, face: ui.FACE_MONO, line_height: 19.0 }
+        pad: ui.Insets.xy(4.0, 6.0)
+    })
+    let track_h = if v.vp().h > 200.0 { v.vp().h - 140.0 } else { 620.0 }
+
+    v.col("source_pane", ui.Box { w: pane_w, h: .Fill, gap: 8.0, style: card_st }) { mut v =>
+        v.row("src_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let dirty_mark = if s.dirty { " · edited" } else { "" }
+            let foc_mark = if s.editor_focused { " · EDITING" } else { "" }
+            v.text("sl", ui.tokens.fit("SOURCE${dirty_mark}${foc_mark}", 34, .Right), hdr_st)
+            v.text("sc", "Ln $cur_line, Col $cur_col · ⌘Z ${s.doc.undo_len()}", meta_st)
+        }
+        v.rect("src_sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
+
+        v.row("src_body", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+            v.scroll("src_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.editor_in_styled("source_editor", "Markdown Source", .Fill, .Hug, ed_st, shared_doc, pane_owner)
+                v.on_input { move ev =>
+                    match ev.kind {
+                        .Down { .. } => .Send(.EditorFocusChanged { focused: true })
+                        .Focus => .Send(.EditorFocusChanged { focused: true })
+                        .Blur => .Send(.EditorFocusChanged { focused: false })
+                        .Wheel { dy, .. } => {
+                            let step: i64 = if dy > 0.0 { 3 } else if dy < 0.0 { -3 } else { 0 }
+                            if step != 0 { .Send(.ScrollSource { delta: step }) } else { .Pass }
+                        }
+                        .Text { text } => .Send(.EditorOp { op: .InsertText { text: move text } })
+                        .Key { key, .. } => {
+                            if ev.mods.cmd {
+                                match key {
+                                    .Char { ch: 'z' } => {
+                                        if ev.mods.shift {
+                                            .Send(.EditorOp { op: .Redo })
+                                        } else {
+                                            .Send(.EditorOp { op: .Undo })
+                                        }
+                                    }
+                                    .Char { ch: 'a' } => .Send(.EditorOp { op: .SelectAll })
+                                    .Char { ch: 's' } => .Send(.SaveFile)
+                                    .Char { ch: 'e' } => .Send(.ExportPdf)
+                                    _ => .Pass
+                                }
+                            } else {
+                                match key {
+                                    .Escape => .Send(.EditorFocusChanged { focused: false })
+                                    .Enter => .Send(.EditorOp { op: .Newline })
+                                    .Space => .Send(.EditorOp { op: .InsertText { text: " " } })
+                                    .Tab => .Send(.EditorOp { op: .Tab })
+                                    .Backspace => .Send(.EditorOp { op: .Backspace })
+                                    .Delete => .Send(.EditorOp { op: .Delete })
+                                    .Left => .Send(.EditorOp { op: .MoveCaret { delta: -1 } })
+                                    .Right => .Send(.EditorOp { op: .MoveCaret { delta: 1 } })
+                                    .Up => .Send(.EditorOp { op: .MoveLine { delta: -1 } })
+                                    .Down => .Send(.EditorOp { op: .MoveLine { delta: 1 } })
+                                    .Home => .Send(.EditorOp { op: .LineHome })
+                                    .End => .Send(.EditorOp { op: .LineEnd })
+                                    _ => .Pass
+                                }
+                            }
+                        }
+                        _ => .Pass
+                    }
+                }
+            }
+            draw_v_scrollbar(mut v, p, "src_sb", s.parsed.line_count, 32, s.source_scroll, track_h, false)
+        }
+    }
+}
+
+/// Renders the live editorial Typeset Preview pane with generous reading column + proportional scrollbar.
+priv fn draw_preview_pane(
+    mut v: ui.View<md_studio.model.Msg>,
+    p: EditorialPalette,
+    s: md_studio.model.AppState,
+    col_w: f32,
+) {
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.canvas_bg)
+        border_w: 1.0
+        border: .Some(p.hairline)
+        radius: 8.0
+        pad: ui.Insets { left: 16.0, top: 10.0, right: 8.0, bottom: 10.0 }
+        clip_children: true
+    })
+    let hdr_st = v.style(ui.Style { font: font_semibold(10.5), color: .Some(p.muted) })
+    let meta_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+    let total_blocks = s.parsed.blocks.len()
+    let start_idx = md_studio.state.clamp_index(s.preview_scroll, total_blocks)
+    let visible_blocks: u64 = 12
+    let end_idx = if start_idx + visible_blocks < total_blocks { start_idx + visible_blocks } else { total_blocks }
+    let track_h = if v.vp().h > 200.0 { v.vp().h - 140.0 } else { 620.0 }
+    let reading_w = if s.view_mode is .Preview {
+        let cap: f32 = 680.0
+        if col_w - 48.0 < cap { col_w - 48.0 } else { cap }
+    } else {
+        col_w - 42.0
+    }
+
+    v.col("preview_pane", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: card_st }) { mut v =>
+        v.row("prev_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.text("pl", ui.tokens.fit("TYPESET PREVIEW · ${s.parsed.title}", 48, .Right), hdr_st)
+            let shown_no = if total_blocks == 0 { 0 } else { start_idx + 1 }
+            v.text("pc", "§ $shown_no/$total_blocks", meta_st)
+        }
+        v.rect("prev_sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
+
+        v.row("prev_body_row", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            v.col("prev_wheel_wrap", ui.Box { w: .Fill, h: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                let pad_col = v.style(ui.Style {
+                    pad: ui.Insets.xy(12.0, 10.0)
+                })
+                let col_box = if s.view_mode is .Preview {
+                    ui.Box { w: .Fixed { pt: reading_w + 24.0 }, h: .Hug, gap: 12.0, style: pad_col }
+                } else {
+                    ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: pad_col }
+                }
+                v.col("reading_col", col_box) { mut v =>
+                    for bi in start_idx..end_idx {
+                        draw_doc_block(mut v, p, bi, s.parsed.blocks[bi].clone(), reading_w)
+                    }
+                }
+            }
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Wheel { dy, .. } => {
+                        if dy > 2.0 {
+                            .Send(.ScrollPreview { delta: 1 })
+                        } else if dy < -2.0 {
+                            .Send(.ScrollPreview { delta: -1 })
+                        } else {
+                            .Pass
+                        }
+                    }
+                    _ => .Pass
+                }
+            }
+            draw_v_scrollbar(mut v, p, "prev_sb", total_blocks, 6, start_idx, track_h, true)
+        }
+    }
+}
+
+/// Draggable hairline vertical splitter between Source and Preview panes.
+priv fn draw_split_handle(
+    mut v: ui.View<md_studio.model.Msg>,
+    p: EditorialPalette,
+    s: md_studio.model.AppState,
+    usable_w: f32,
+) {
+    let anchor = s.drag_split_anchor
+    let track_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.accent.with_alpha(0.12))
+        corners: .Capsule
+        animate: true
+    })
+    let bar_st = v.style(ui.Style {
+        bg: .Some(p.border_strong.with_alpha(0.60))
+        hover_bg: .Some(p.accent)
+        corners: .Capsule
+        inherit_hover: true
+        animate: true
+    })
+    v.col("split_handle", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fill, align: .Center, justify: .Center, style: track_st }) { mut v =>
+        v.on_drag { ev =>
+            match ev.kind {
+                .Start => .Some(.StartSplitDrag)
+                .Move => {
+                    let denom = if usable_w > 240.0 { usable_w } else { 900.0 }
+                    let dp = ((ev.dx / denom) * 100.0).to_i64()
+                    let raw = anchor.to_i64() + dp
+                    let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+                    .Some(.DragSplitTo { pct: next })
+                }
+                _ => .None
+            }
+        }
+        v.rect("grip", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 48.0 }, style: bar_st })
+    }
+}
+
+/// One editorial ink swatch card inside the Theme & Accent Studio sheet.
+priv fn draw_accent_swatch(
+    mut v: ui.View<md_studio.model.Msg>,
+    p: EditorialPalette,
+    key: str,
+    preset: md_studio.model.AccentPreset,
+    selected: bool,
+) {
+    let (acc, acc_alt) = accent_colors(preset, p.is_light)
+    let card_st = v.style(ui.Style {
+        bg: .Some(if selected { acc.with_alpha(0.12) } else { p.rail_bg })
+        hover_bg: .Some(p.hover_bg)
+        border_w: if selected { 1.5 } else { 1.0 }
+        border: .Some(if selected { acc } else { p.hairline })
+        radius: 8.0
+        pad: ui.Insets.xy(12.0, 10.0)
+        animate: true
+    })
+    let dot_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: acc, to: acc_alt, vertical: false })
+        corners: .Circle
+    })
+    let name_st = v.style(ui.Style { font: font_semibold(12.5), color: .Some(p.ink) })
+    let sub_st = v.style(ui.Style { font: font_sans(10.5), color: .Some(p.muted) })
+
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: card_st }) { mut v =>
+        v.on_click(.SetAccent { accent: preset })
+        v.rect("dot", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: dot_st })
+        v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("nm", preset.label(), name_st)
+            v.text("sb", ui.tokens.fit(preset.subtitle(), 32, .Right), sub_st)
+        }
+        if selected {
+            sf_icon(mut v, "ck", "checkmark.circle.fill", 15.0, acc)
+        }
+    }
+}
+
+/// Renders the Theme & Accent Studio or Keyboard Shortcuts modal sheet.
+priv fn draw_modal(mut v: ui.View<md_studio.model.Msg>, p: EditorialPalette, s: md_studio.model.AppState) {
+    if s.modal is .None { return }
+    let backdrop_st = v.style(ui.Style {
+        bg: .Some(p.backdrop)
+        overlay: true
+        blocks_input: true
+    })
+    let sheet_st = v.style(ui.Style {
+        bg: .Some(p.modal_bg)
+        border_w: 1.0
+        border: .Some(p.border_strong)
+        radius: 12.0
+        corners: .Squircle
+        frost: 0.78
+        pad: ui.Insets.all(22.0)
+        shadow_blur: 32.0
+        shadow_dy: 12.0
+        shadow_alpha: if p.is_light { 0.18 } else { 0.48 }
+        fade_enter: true
+        enter_dy: 12.0
+        animate: true
+    })
+    let title_st = v.style(ui.Style { font: font_serif_bold(18.0), color: .Some(p.ink) })
+    let sub_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
+    let done_st = v.style(ui.Style {
+        bg: .Some(p.accent)
+        radius: 6.0
+        pad: ui.Insets.xy(14.0, 6.0)
+    })
+    let done_lbl = v.style(ui.Style { font: font_semibold(12.0), color: .Some(p.on_accent) })
+
+    v.col("modal_backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop_st }) { mut v =>
+        match s.modal {
+            .ThemeStudio => {
+                let mode_idx: u64 = if s.theme_mode is .Light { 0 } else { 1 }
+                v.col("theme_sheet", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: 14.0, style: sheet_st }) { mut v =>
+                    v.row("th_top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.col("th_t", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                            v.text("h", "Paper & Ink Studio", title_st)
+                            v.text("s", "Editorial reading palette and letterpress accents", sub_st)
+                        }
+                        let labels: [str; 2] = ["Paper Light", "Ink Dark"]
+                        ui.kit.segments(mut v, "mode_seg", labels, mode_idx, 184.0, p.kit_theme, { idx =>
+                            .SetThemeMode { mode: if idx == 0 { .Light } else { .Dark } }
+                        })
+                    }
+                    v.rect("msep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
+                    v.row("sw1", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        draw_accent_swatch(mut v, p, "sw_t", .Terracotta, s.accent is .Terracotta)
+                        draw_accent_swatch(mut v, p, "sw_c", .Cobalt, s.accent is .Cobalt)
+                    }
+                    v.row("sw2", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        draw_accent_swatch(mut v, p, "sw_f", .Forest, s.accent is .Forest)
+                        draw_accent_swatch(mut v, p, "sw_o", .Ochre, s.accent is .Ochre)
+                    }
+                    v.row("sw3", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        draw_accent_swatch(mut v, p, "sw_p", .Plum, s.accent is .Plum)
+                        draw_accent_swatch(mut v, p, "sw_s", .Slate, s.accent is .Slate)
+                    }
+                    v.row("th_foot", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("hint", "Shortcuts: T toggles Paper/Ink · t cycles accent · p opens Studio", sub_st)
+                        v.row("done_btn", ui.Box { w: .Hug, h: .Hug, style: done_st }) { mut v =>
+                            v.on_click(.CloseModal)
+                            v.text("dl", "Done", done_lbl)
+                        }
+                    }
+                }
+            }
+            .Help => {
+                let mono_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.ink) })
+                v.col("help_sheet", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: 8.0, style: sheet_st }) { mut v =>
+                    v.text("ht", "md-studio Keyboard Reference", title_st)
+                    v.rect("hsep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
+                    v.text("h1", "Click Source  Focus multiline editor (Esc to unfocus)", mono_st)
+                    v.text("h2", "⌘Z / ⇧⌘Z     Undo / Redo inside live Markdown buffer", mono_st)
+                    v.text("h3", "⌘S / ⌘E      Save watched .md file / Export vector PDF", mono_st)
+                    v.text("h4", "1 / 2 / 3     Switch built-in showcase essays", mono_st)
+                    v.text("h5", "v / o         Cycle Split·Preview·Source / Toggle Outline", mono_st)
+                    v.text("h6", "j / k / ↑ / ↓ Scroll preview blocks (or mouse wheel)", mono_st)
+                    v.text("h7", "< / >         Resize source/preview split (or drag bar)", mono_st)
+                    v.text("h8", "T / t / p     Paper-Ink mode / Cycle accent / Theme Studio", mono_st)
+                    v.row("hf", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                        v.row("h_done", ui.Box { w: .Hug, h: .Hug, style: done_st }) { mut v =>
+                            v.on_click(.CloseModal)
+                            v.text("dl", "Close", done_lbl)
+                        }
+                    }
+                }
+            }
+            .None => {}
+        }
+    }
+}
+
+/// Top-level declarative editorial view builder for `md-studio`.
+pub fn draw_with_editor(
+    s: md_studio.model.AppState,
+    shared_doc: ui.SharedDocument,
+    pane_owner: ui.authority.Owner,
+    mut v: ui.View<md_studio.model.Msg>,
+) {
+    let p = resolve_palette(s.theme_mode, s.accent)
+    let root_st = v.style(ui.Style {
+        bg: .Some(p.canvas_bg)
+        pad: ui.Insets.zero()
+    })
+    // Full-bleed macOS unified toolbar with mandatory 84pt left traffic-light safe inset.
+    let bar_st = v.style(ui.Style {
+        bg: .Some(p.bar_bg)
+        radius: 0.0
+        pad: ui.Insets { left: 84.0, top: 10.0, right: 16.0, bottom: 10.0 }
+        clip_children: true
+    })
+    let body_st = v.style(ui.Style {
+        pad: ui.Insets.all(12.0)
+    })
+    let brand_st = v.style(ui.Style { font: font_serif_bold(14.5), color: .Some(p.ink) })
+    let sub_st = v.style(ui.Style { font: font_sans(11.5), color: .Some(p.muted) })
+    let quiet_btn = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.hover_bg)
+        radius: 5.0
+        pad: ui.Insets.xy(8.0, 4.5)
+    })
+    let quiet_lbl = v.style(ui.Style { font: font_medium(11.5), color: .Some(p.ink_soft) })
+    let export_st = v.style(ui.Style {
+        bg: .Some(p.accent)
+        hover_bg: .Some(p.accent_alt)
+        radius: 5.0
+        pad: ui.Insets.xy(10.0, 4.5)
+    })
+    let export_lbl = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.on_accent) })
+
+    let vp_w = if v.vp().w > 640.0 { v.vp().w } else { 1380.0 }
+    let rail_w: f32 = if s.show_outline { 226.0 } else { 0.0 }
+    let usable_w = vp_w - 24.0 - rail_w
+    let split_source_w = usable_w * (s.split_pct.to_f64() / 100.0).to_f32()
+    let clamped_src_w = if split_source_w < 260.0 { 260.0 } else if split_source_w > usable_w - 300.0 { usable_w - 300.0 } else { split_source_w }
+    let preview_col_w = match s.view_mode {
+        .Split => usable_w - clamped_src_w - 14.0
+        .Preview => usable_w
+        .Source => usable_w
+    }
+
+    v.stack("window_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_st }) { mut v =>
+            // Full-bleed quiet editorial top titlebar (84pt left inset for macOS traffic lights).
+            v.row("titlebar", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0, style: bar_st }) { mut v =>
+                v.row("tb_left", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                    v.row("outline_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, style: quiet_btn }) { mut v =>
+                        v.on_click(.ToggleOutline)
+                        sf_icon(mut v, "ol_ic", "sidebar.left", 13.5, if s.show_outline { p.accent } else { p.muted })
+                    }
+                    v.text("app_brand", "md-studio", brand_st)
+                    v.text("sep_dot", "·", sub_st)
+                    v.text("doc_nm", ui.tokens.fit(s.doc_name, 30, .Right), sub_st)
+                }
+
+                // Quiet Split / Preview / Source view mode switcher.
+                let seg_tray = v.style(ui.Style {
+                    bg: .Some(p.rail_bg)
+                    border_w: 1.0
+                    border: .Some(p.hairline)
+                    radius: 6.0
+                    pad: ui.Insets.all(2.0)
+                })
+                v.row("view_modes", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center, style: seg_tray }) { mut v =>
+                    let active_vm = s.view_mode.index()
+                    let modes: [md_studio.model.ViewMode; 3] = [.Split, .Preview, .Source]
+                    for mi in 0..3u64 {
+                        let m = modes[mi]
+                        let is_act = active_vm == mi
+                        let item_st = v.style(ui.Style {
+                            bg: .Some(if is_act { p.canvas_bg } else { ui.Color.clear() })
+                            border_w: if is_act { 1.0 } else { 0.0 }
+                            border: .Some(if is_act { p.hairline } else { ui.Color.clear() })
+                            radius: 4.5
+                            pad: ui.Insets.xy(11.0, 3.5)
+                        })
+                        let m_lbl = v.style(ui.Style {
+                            font: if is_act { font_semibold(11.5) } else { font_sans(11.5) }
+                            color: .Some(if is_act { p.accent } else { p.muted })
+                        })
+                        v.row("vm_$mi", ui.Box { w: .Hug, h: .Hug, align: .Center, style: item_st }) { mut v =>
+                            v.on_click(.SetViewMode { mode: m })
+                            v.text("vl", m.label(), m_lbl)
+                        }
+                    }
+                }
+
+                // Right quiet publishing & theme controls.
+                v.row("tb_right", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    let sw_dot = v.style(ui.Style { bg: .Some(p.accent), corners: .Circle })
+                    v.row("theme_btn", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: quiet_btn }) { mut v =>
+                        v.on_click(.OpenThemeModal)
+                        v.rect("dot", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: sw_dot })
+                        sf_icon(mut v, "tm", if p.is_light { "sun.max" } else { "moon" }, 12.0, p.ink_soft)
+                        v.text("tl", ui.tokens.fit(s.accent.label(), 14, .Right), quiet_lbl)
+                    }
+                    v.row("export_btn", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: export_st }) { mut v =>
+                        v.on_click(.ExportPdf)
+                        sf_icon(mut v, "ex_ic", "arrow.down.doc", 11.5, p.on_accent)
+                        v.text("ex_l", "Export PDF", export_lbl)
+                    }
+                    v.row("help_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, style: quiet_btn }) { mut v =>
+                        v.on_click(.OpenHelpModal)
+                        v.text("hl", "?", quiet_lbl)
+                    }
+                }
+            }
+            v.rect("tb_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
+
+            // Main editorial studio workspace padded cleanly below the full-bleed titlebar.
+            v.row("workspace", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: body_st }) { mut v =>
+                if s.show_outline {
+                    draw_outline_rail(mut v, p, s)
+                }
+                match s.view_mode {
+                    .Split => {
+                        draw_source_pane(mut v, p, s, shared_doc, pane_owner, .Fixed { pt: clamped_src_w })
+                        draw_split_handle(mut v, p, s, usable_w)
+                        draw_preview_pane(mut v, p, s, preview_col_w)
+                    }
+                    .Preview => {
+                        draw_preview_pane(mut v, p, s, preview_col_w)
+                    }
+                    .Source => {
+                        draw_source_pane(mut v, p, s, shared_doc, pane_owner, .Fill)
+                    }
+                }
+            }
+        }
+
+        // Quiet floating toast notification.
+        if !(s.toast_level is .None) && !s.toast_text.is_empty() {
+            let tone: ui.kit.FeedbackTone = match s.toast_level {
+                .Success => .Ok
+                .Error => .Danger
+                .Info | .None => .Info
+            }
+            v.col("toast_wrap", ui.Box {
+                w: .Fill
+                h: .Fill
+                align: .End
+                justify: .End
+                style: v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.all(20.0) })
+            }) { mut v =>
+                ui.kit.toast(mut v, "toast", tone, s.toast_text, "Dismiss", p.kit_theme, .Some(.DismissToast))
+            }
+        }
+
+        // Paper & Ink Theme Studio or Shortcuts modal.
+        draw_modal(mut v, p, s)
+    }
+
+    // Keyboard shortcuts (non-intrusive when the live source editor holds focus).
+    let no_mod = ui.Mods {}
+    let cmd_mod = ui.Mods { cmd: true }
+    v.key(ui.KeyIn.Escape, no_mod, if !(s.modal is .None) { .CloseModal } else if s.editor_focused { .EditorFocusChanged { focused: false } } else { .DismissToast })
+    v.key(ui.KeyIn.Char { ch: 'e' }, cmd_mod, .ExportPdf)
+    v.key(ui.KeyIn.Char { ch: 's' }, cmd_mod, .SaveFile)
+    if s.modal is .None && !s.editor_focused {
+        v.key(ui.KeyIn.Char { ch: '1' }, no_mod, .SelectBuiltin { idx: 0 })
+        v.key(ui.KeyIn.Char { ch: '2' }, no_mod, .SelectBuiltin { idx: 1 })
+        v.key(ui.KeyIn.Char { ch: '3' }, no_mod, .SelectBuiltin { idx: 2 })
+        v.key(ui.KeyIn.Char { ch: 'v' }, no_mod, .CycleViewMode)
+        v.key(ui.KeyIn.Char { ch: 'V' }, no_mod, .PrevViewMode)
+        v.key(ui.KeyIn.Char { ch: 'o' }, no_mod, .ToggleOutline)
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+        v.key(ui.KeyIn.Char { ch: 'p' }, no_mod, .OpenThemeModal)
+        v.key(ui.KeyIn.Char { ch: '?' }, no_mod, .OpenHelpModal)
+        v.key(ui.KeyIn.Char { ch: 'j' }, no_mod, .ScrollPreview { delta: 1 })
+        v.key(ui.KeyIn.Char { ch: 'k' }, no_mod, .ScrollPreview { delta: -1 })
+        v.key(ui.KeyIn.Down, no_mod, .ScrollPreview { delta: 1 })
+        v.key(ui.KeyIn.Up, no_mod, .ScrollPreview { delta: -1 })
+        v.key(ui.KeyIn.Char { ch: '<' }, no_mod, .NudgeSplit { delta: -4 })
+        v.key(ui.KeyIn.Char { ch: '>' }, no_mod, .NudgeSplit { delta: 4 })
+    } else if s.modal is .ThemeStudio {
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+    }
+}
+
+/// Container bundling `AppState` with its live `ui.SharedDocument` and mounted pane owner.
+pub struct LiveStudio {
+    pub state: md_studio.model.AppState
+    pub shared_doc: ui.SharedDocument
+    pub pane_owner: ui.authority.Owner
+}
+
+/// Builds a fresh `SharedDocument` + mounted pane owner for `window_id` (`1u64` for default `Scene`).
+pub fn make_shared_editor(text: str, window_id: u64) -> Option<(ui.SharedDocument, ui.authority.Owner)> {
+    let doc_id = ui.key("md_studio_doc")
+    let pane_id = ui.key("source_editor")
+    let sdoc = ui.SharedDocument.new(doc_id, text.clone(), ui.doc.HistoryLimit { edits: 256, bytes: 4_194_304 }, 4u64)?
+    let owner = sdoc.mount(pane_id, window_id)?
+    .Some((move sdoc, owner))
+}
+
+/// Syncs `LiveStudio.shared_doc` to match `LiveStudio.state.doc` and positions the live caret/selection.
+pub fn sync_shared_editor(mut ls: LiveStudio, window_id: u64) {
+    let text = ls.state.doc.to_str()
+    if make_shared_editor(text, window_id) is .Some((sdoc, owner)) {
+        let _ = sdoc.position(
+            owner,
+            0u64,
+            ui.doc.Selection { anchor: ls.state.anchor, caret: ls.state.caret },
+            ls.state.source_scroll.to_f64().to_f32() * 19.0,
+        )
+        ls.shared_doc = move sdoc
+        ls.pane_owner = owner
+    }
+}
+
+pub fn draw_live(ls: LiveStudio, mut v: ui.View<md_studio.model.Msg>) {
+    draw_with_editor(ls.state, ls.shared_doc, ls.pane_owner, mut v)
+}
+
+priv fn register_editorial_fonts(mut sh: ui.Window) needs { ui.WindowHost } {
+    let _ = sh.font(FACE_SERIF, "Georgia", 0u8)
+    let _ = sh.font(FACE_SERIF_BOLD, "Georgia", 3u8)
+}
+
+priv fn apply_live_effects(
+    mut ls: LiveStudio,
+    move effs: Vec<md_studio.model.AppEffect>,
+    mut cmds: ui.Cmds<md_studio.model.Msg>,
+) needs { std.sys.Fs } {
+    for eff in move effs {
+        match move eff {
+            .SyncSharedDoc { .. } => {
+                sync_shared_editor(mut ls, 1u64)
+            }
+            .ExportPdf { out_path } => {
+                let pdf_res: Result<md_studio.pdf_export.PdfExportReport, str> = try {
+                    .Ok(md_studio.pdf_export.build_vector_pdf(ls.state.parsed)?)
+                } catch {
+                    e => .Err(pdf.format_pdf_error(e))
+                }
+                match move pdf_res {
+                    .Ok(rep) => {
+                        let n_bytes = rep.bytes.len()
+                        let written = try {
+                            std.sys.Fs.write(out_path, rep.bytes)?
+                            true
+                        } catch {
+                            std.sys.IoError { .. } => false
+                        }
+                        if written {
+                            let _ = md_studio.state.reduce(mut ls.state, .PdfExportDone {
+                                path: out_path
+                                pages: rep.page_count
+                                bytes: n_bytes
+                            })
+                        } else {
+                            let _ = md_studio.state.reduce(mut ls.state, .PdfExportFailed { reason: "filesystem write error" })
+                        }
+                    }
+                    .Err(reason) => {
+                        let _ = md_studio.state.reduce(mut ls.state, .PdfExportFailed { reason: move reason })
+                    }
+                }
+            }
+            .SaveFile { path } => {
+                try {
+                    std.sys.write_text(path, ls.state.doc.to_str())?
+                } catch {
+                    std.sys.IoError { .. } => {
+                        ls.state.toast_level = .Error
+                        ls.state.toast_text = "Save failed: I/O error writing ${path}"
+                    }
+                }
+            }
+            .Quit => cmds.quit()
+        }
+    }
+}
+
+/// Runs the native macOS editorial desktop studio (with optional `.md` file path & live `pkg/watch` hot-reload).
+pub fn run_gui(file_path: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let state = md_studio.state.initial_state()
+    let watch_target = ""
+    let watchers = Vec.new_linear<watch.Watch>()
+    defer watchers.drain_with { move w => w.close() }
+
+    if !file_path.is_empty() {
+        let loaded: Result<str, str> = try {
+            let content = std.sys.Fs.read_text(file_path)?
+            .Ok(move content)
+        } catch {
+            std.sys.IoError { .. } => .Err("I/O error opening ${file_path}")
+            std.Malformed { .. } => .Err("invalid UTF-8 in ${file_path}")
+        }
+        match move loaded {
+            .Ok(content) => {
+                let _ = md_studio.state.reduce(mut state, .LoadExternalContent {
+                    path: file_path.clone()
+                    content: move content
+                    from_watch: false
+                })
+                watch_target = std.path.normalize(file_path)
+                let parent_dir = std.path.parent(watch_target) catch { NotFound { .. } => "." }
+                let watch_ok = try {
+                    let w = watch.Watch.open(watch.Config.new())?
+                    let _ = w.attach(parent_dir)
+                    watchers.push_linear(move w)
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false
+                }
+                state.watch_active = watch_ok
+            }
+            .Err(reason) => {
+                state.toast_level = .Error
+                state.toast_text = "${reason} (loaded built-in essay)"
+            }
+        }
+    }
+
+    let .Some((sdoc, owner)) = make_shared_editor(state.doc.to_str(), 1u64) else { return 2u8 }
+    let ls = LiveStudio { state: move state, shared_doc: move sdoc, pane_owner: owner }
+
+    let title = "md-studio — ${ls.state.doc_name}"
+    let mode = ui.SurfaceMode.Standard {
+        unified_toolbar: true
+        min_w_pt: 1020.0
+        min_h_pt: 660.0
+    }
+    let sh = ui.Window.open(1380.0, 860.0, title, ui.tokens.Theme.Light, mode)
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    register_editorial_fonts(mut sh)
+
+    let scene = ui.Scene.new<md_studio.model.Msg>(1380.0, 860.0)
+    // Schedule non-blocking `pkg/watch` polling when watching a live file on disk.
+    if watchers.len() > 0 {
+        let init_sink = ui.dispatch_prepare(mut scene)
+        init_sink.after(std.time.Duration { ns: 300_000_000i64 }, .PollWatch)
+        ui.dispatch_commit(mut scene, move init_sink)
+    }
+
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
+    let done = false
+    defer { if !done { drv.abort(mut scene) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                draw_live(ls, mut scene.draft)
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
+                drv = move next_d
+                pump = move next_p
+            }
+            .On { msg } => {
+                let sink = ui.dispatch_prepare(mut scene)
+                if msg is .PollWatch {
+                    if watchers.len() > 0 {
+                        let polled = try {
+                            let w = watchers.pop_linear()?
+                            let evs: Vec<watch.Event> = []
+                            let n = w.next_batch(mut evs, 0u64) catch { std.sys.IoError { .. } => 0u64 }
+                            watchers.push_linear(move w)
+                            if n > 0 {
+                                let matched = false
+                                for ev in evs {
+                                    if ev.path.ends_with(ls.state.doc_name) || ev.path == watch_target {
+                                        matched = true
+                                    }
+                                }
+                                if matched && !ls.state.file_path.is_empty() {
+                                    let fresh: Option<str> = try {
+                                        let txt = std.sys.Fs.read_text(ls.state.file_path)?
+                                        .Some(move txt)
+                                    } catch {
+                                        std.sys.IoError { .. } => .None
+                                        std.Malformed { .. } => .None
+                                    }
+                                    if fresh is .Some(txt) {
+                                        if txt != ls.state.doc.to_str() {
+                                            let effs = md_studio.state.reduce(mut ls.state, .LoadExternalContent {
+                                                path: ls.state.file_path.clone()
+                                                content: move txt
+                                                from_watch: true
+                                            })
+                                            apply_live_effects(mut ls, move effs, mut sink)
+                                        }
+                                    }
+                                }
+                            }
+                            true
+                        } catch {
+                            NotFound { .. } => false
+                        }
+                        if polled {
+                            sink.after(std.time.Duration { ns: 300_000_000i64 }, .PollWatch)
+                        }
+                    }
+                } else {
+                    let prev_mode = ls.state.theme_mode
+                    let effs = md_studio.state.reduce(mut ls.state, move msg)
+                    apply_live_effects(mut ls, move effs, mut sink)
+                    if !(ls.state.theme_mode == prev_mode) {
+                        let _ = sh.set_theme(if ls.state.theme_mode is .Light { .Light } else { .Dark })
+                    }
+                }
+                ui.dispatch_commit(mut scene, move sink)
+                pump = .Draw
+            }
+        }
+    }
+    done = true
+    0u8
+}
+
+priv fn pure_on_noop(
+    mut _ls: LiveStudio,
+    move _msg: md_studio.model.Msg,
+    move cmds: ui.Cmds<md_studio.model.Msg>,
+) -> ui.Cmds<md_studio.model.Msg> {
+    move cmds
+}
+
+priv fn capture_studio_png(
+    mut sh: ui.Window,
+    ls: LiveStudio,
+    out_path: str,
+) -> bool needs { ui.WindowHost } {
+    let scene = ui.Scene.new<md_studio.model.Msg>(1380.0, 860.0)
+    let k1 = scene.step_host_with(ls, mut sh, draw_live)
+    let _ = sh.present_offscreen(mut scene, k1, true)
+    let .Some((sdoc2, owner2)) = make_shared_editor(ls.state.doc.to_str(), 1u64) else { return false }
+    let ls_copy = LiveStudio { state: ls.state.duplicate(), shared_doc: move sdoc2, pane_owner: owner2 }
+    scene.input_with(mut ls_copy, .Tick { now_ns: 650_000_000u64 }, draw_live, pure_on_noop)
+    let k2 = scene.step_host_with(ls_copy, mut sh, draw_live)
+    let _ = sh.present_offscreen(mut scene, k2, true)
+    sh.screenshot(out_path)
+}
+
+/// Captures all 4 Retina 2x headless Metal GPU screenshots into `out_dir`:
+/// 1. `gui-split-dark.png`
+/// 2. `gui-preview-light.png`
+/// 3. `gui-mermaid-math.png`
+/// 4. `gui-theme-studio.png`
+pub fn render_screenshots(out_dir: str) -> u8 needs { ui.WindowHost, std.sys.Fs } {
+    let dir_ok = try {
+        std.sys.Fs.make_dir_all(out_dir)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !dir_ok { return 2u8 }
+
+    let sh = ui.Window.open(1380.0, 860.0, "md-studio", ui.tokens.Theme.Light, ui.SurfaceMode.Headless { scale: .Retina2x })
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    register_editorial_fonts(mut sh)
+
+    let state = md_studio.state.initial_state()
+    let .Some((sdoc, owner)) = make_shared_editor(state.doc.to_str(), 1u64) else { return 2u8 }
+    let ls = LiveStudio { state: move state, shared_doc: move sdoc, pane_owner: owner }
+
+    // 1. gui-split-dark.png — Editorial Obsidian Ink Dark, Split Mode (Outline + Source Editor + Live Preview).
+    let _ = md_studio.state.reduce(mut ls.state, .SetThemeMode { mode: .Dark })
+    let _ = md_studio.state.reduce(mut ls.state, .SetAccent { accent: .Terracotta })
+    let _ = md_studio.state.reduce(mut ls.state, .SetViewMode { mode: .Split })
+    let _ = md_studio.state.reduce(mut ls.state, .DismissToast)
+    sync_shared_editor(mut ls, 1u64)
+    let ok1 = capture_studio_png(mut sh, ls, std.path.join(out_dir, "gui-split-dark.png"))
+
+    // 2. gui-preview-light.png — Warm Editorial Paper Light, pure Preview reading mode with serif prose, equations & table.
+    let _ = md_studio.state.reduce(mut ls.state, .SetThemeMode { mode: .Light })
+    let _ = md_studio.state.reduce(mut ls.state, .SetAccent { accent: .Forest })
+    let _ = md_studio.state.reduce(mut ls.state, .SetViewMode { mode: .Preview })
+    let _ = md_studio.state.reduce(mut ls.state, .ScrollPreviewTo { idx: 0 })
+    let _ = md_studio.state.reduce(mut ls.state, .DismissToast)
+    sync_shared_editor(mut ls, 1u64)
+    let ok2 = capture_studio_png(mut sh, ls, std.path.join(out_dir, "gui-preview-light.png"))
+
+    // 3. gui-mermaid-math.png — Doc 2 (Raft Consensus) in Warm Paper Split mode highlighting Mermaid Sequence + State + LaTeX Math!
+    let _ = md_studio.state.reduce(mut ls.state, .SelectBuiltin { idx: 1 })
+    let _ = md_studio.state.reduce(mut ls.state, .SetThemeMode { mode: .Light })
+    let _ = md_studio.state.reduce(mut ls.state, .SetAccent { accent: .Cobalt })
+    let _ = md_studio.state.reduce(mut ls.state, .SetViewMode { mode: .Split })
+    let _ = md_studio.state.reduce(mut ls.state, .DragSplitTo { pct: 40 })
+    let _ = md_studio.state.reduce(mut ls.state, .ScrollPreviewTo { idx: 3 })
+    let _ = md_studio.state.reduce(mut ls.state, .DismissToast)
+    sync_shared_editor(mut ls, 1u64)
+    let ok3 = capture_studio_png(mut sh, ls, std.path.join(out_dir, "gui-mermaid-math.png"))
+
+    // 4. gui-theme-studio.png — Paper & Ink Theme Studio sheet open over Doc 3 (Microfacet BRDF).
+    let _ = md_studio.state.reduce(mut ls.state, .SelectBuiltin { idx: 2 })
+    let _ = md_studio.state.reduce(mut ls.state, .SetThemeMode { mode: .Light })
+    let _ = md_studio.state.reduce(mut ls.state, .SetAccent { accent: .Plum })
+    let _ = md_studio.state.reduce(mut ls.state, .SetViewMode { mode: .Split })
+    let _ = md_studio.state.reduce(mut ls.state, .DragSplitTo { pct: 46 })
+    let _ = md_studio.state.reduce(mut ls.state, .DismissToast)
+    let _ = md_studio.state.reduce(mut ls.state, .OpenThemeModal)
+    sync_shared_editor(mut ls, 1u64)
+    let ok4 = capture_studio_png(mut sh, ls, std.path.join(out_dir, "gui-theme-studio.png"))
+
+    if ok1 && ok2 && ok3 && ok4 { 0u8 } else { 3u8 }
+}

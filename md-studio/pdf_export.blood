@@ -1,0 +1,762 @@
+namespace md_studio.pdf_export
+
+/// Verified multi-page PDF export result validated by `pkg/pdf`.
+pub struct PdfExportReport {
+    pub bytes: Vec<u8>
+    pub page_count: u64
+    pub object_count: u64
+    pub stream_count: u64
+}
+
+priv const PAGE_W: f32 = 612.0
+priv const PAGE_H: f32 = 792.0
+priv const MARGIN_X: f32 = 62.0
+priv const MARGIN_TOP: f32 = 66.0
+priv const MARGIN_BOT: f32 = 62.0
+priv const CONTENT_W: f32 = 488.0
+
+/// Escapes a string into PDF literal string syntax (`(...)`) using printable ASCII / Latin-1 fallbacks.
+priv fn pdf_escape(s: str) -> str {
+    let out = ""
+    for cp in s.chars() {
+        if cp == '(' {
+            out.push("\\(")
+        } else if cp == ')' {
+            out.push("\\)")
+        } else if cp == '\\' {
+            out.push("\\\\")
+        } else if cp >= 32 && cp <= 126 {
+            std.text.push_scalar(mut out, cp)
+        } else {
+            out.push(math_scalar_ascii(cp))
+        }
+    }
+    move out
+}
+
+/// Maps common Unicode typography & TeX math scalars to clean ASCII/editorial equivalents for Standard-14 PDF fonts.
+pub fn math_scalar_ascii(cp: u32) -> str {
+    match cp {
+        0x2013 => "-"
+        0x2014 => "--"
+        0x2018 | 0x2019 => "'"
+        0x201C | 0x201D => "\""
+        0x2022 => "*"
+        0x00B7 | 0x22C5 => "."
+        0x00D7 => "x"
+        0x00B1 => "+/-"
+        0x2212 => "-"
+        0x221E => "inf"
+        0x222B => "Int"
+        0x2211 => "Sum"
+        0x220F => "Prod"
+        0x2202 => "d"
+        0x221A => "sqrt"
+        0x2264 => "<="
+        0x2265 => ">="
+        0x2260 => "!="
+        0x2248 => "~="
+        0x2229 => " cap "
+        0x222A => " cup "
+        0x2192 => "->"
+        0x2190 => "<-"
+        0x2194 => "<->"
+        0x03B1 => "alpha"
+        0x03B2 => "beta"
+        0x03B3 => "gamma"
+        0x03B4 => "delta"
+        0x03B5 => "eps"
+        0x03B8 => "theta"
+        0x03BB => "lambda"
+        0x03BC => "mu"
+        0x03BE => "xi"
+        0x03C0 => "pi"
+        0x03C3 => "sigma"
+        0x03C4 => "tau"
+        0x03C6 => "phi"
+        0x03C9 => "omega"
+        0x03A9 => "Omega"
+        0x0394 => "Delta"
+        0x230A => "floor("
+        0x230B => ")"
+        0x211D => "R"
+        0x1D53C => "E"
+        0x2611 => "[x]"
+        0x2610 => "[ ]"
+        _ => {
+            // Map Mathematical Alphanumeric Symbols (italic/bold Latin) back to ASCII letters.
+            if cp >= 0x1D44E && cp <= 0x1D467 {
+                return std.text.from_scalar(0x61 + (cp - 0x1D44E))
+            }
+            if cp >= 0x1D434 && cp <= 0x1D44D {
+                return std.text.from_scalar(0x41 + (cp - 0x1D434))
+            }
+            if cp >= 0x1D41A && cp <= 0x1D433 {
+                return std.text.from_scalar(0x61 + (cp - 0x1D41A))
+            }
+            if cp >= 0x1D400 && cp <= 0x1D419 {
+                return std.text.from_scalar(0x41 + (cp - 0x1D400))
+            }
+            if cp == 0x210E { return "h" }
+            " "
+        }
+    }
+}
+
+priv fn push_pt(mut buf: std.bytes.Bytes, v: f32) {
+    let s = ""
+    std.text.push_f32(mut s, v, 2u8)
+    buf.push_str(s)
+}
+
+priv fn push_rgb_fill(mut buf: std.bytes.Bytes, r: f32, g: f32, b: f32) {
+    push_pt(mut buf, r)
+    buf.push_str(" ")
+    push_pt(mut buf, g)
+    buf.push_str(" ")
+    push_pt(mut buf, b)
+    buf.push_str(" rg\n")
+}
+
+priv fn push_rgb_stroke(mut buf: std.bytes.Bytes, r: f32, g: f32, b: f32) {
+    push_pt(mut buf, r)
+    buf.push_str(" ")
+    push_pt(mut buf, g)
+    buf.push_str(" ")
+    push_pt(mut buf, b)
+    buf.push_str(" RG\n")
+}
+
+priv fn push_text_at(mut buf: std.bytes.Bytes, font: str, size: f32, x: f32, y: f32, text: str) {
+    buf.push_str("BT /")
+    buf.push_str(font)
+    buf.push_str(" ")
+    push_pt(mut buf, size)
+    buf.push_str(" Tf 1 0 0 1 ")
+    push_pt(mut buf, x)
+    buf.push_str(" ")
+    push_pt(mut buf, y)
+    buf.push_str(" Tm (")
+    buf.push_str(pdf_escape(text))
+    buf.push_str(") Tj ET\n")
+}
+
+priv fn push_filled_rect(mut buf: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32) {
+    push_pt(mut buf, x)
+    buf.push_str(" ")
+    push_pt(mut buf, y)
+    buf.push_str(" ")
+    push_pt(mut buf, w)
+    buf.push_str(" ")
+    push_pt(mut buf, h)
+    buf.push_str(" re f\n")
+}
+
+priv fn push_stroked_rect(mut buf: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32, line_w: f32) {
+    push_pt(mut buf, line_w)
+    buf.push_str(" w ")
+    push_pt(mut buf, x)
+    buf.push_str(" ")
+    push_pt(mut buf, y)
+    buf.push_str(" ")
+    push_pt(mut buf, w)
+    buf.push_str(" ")
+    push_pt(mut buf, h)
+    buf.push_str(" re S\n")
+}
+
+priv fn push_line(mut buf: std.bytes.Bytes, x0: f32, y0: f32, x1: f32, y1: f32, line_w: f32) {
+    push_pt(mut buf, line_w)
+    buf.push_str(" w ")
+    push_pt(mut buf, x0)
+    buf.push_str(" ")
+    push_pt(mut buf, y0)
+    buf.push_str(" m ")
+    push_pt(mut buf, x1)
+    buf.push_str(" ")
+    push_pt(mut buf, y1)
+    buf.push_str(" l S\n")
+}
+
+/// Word-wraps `text` into lines of at most `max_chars` characters for clean editorial PDF columns.
+pub fn wrap_lines(text: str, max_chars: u64) -> Vec<str> {
+    let lim = if max_chars < 16 { 16 } else { max_chars }
+    let out: Vec<str> = []
+    let current = ""
+    let n = text.len()
+    let pos: u64 = 0
+    while pos < n {
+        while pos < n && (text.byte(pos) == ' ' || text.byte(pos) == '\t') {
+            pos += 1
+        }
+        if pos >= n { break }
+        let start = pos
+        while pos < n && text.byte(pos) != ' ' && text.byte(pos) != '\t' && text.byte(pos) != '\n' {
+            pos += 1
+        }
+        let word_v: view str = text[start..pos]
+        let word = word_v.to_owned()
+        if current.is_empty() {
+            current = move word
+        } else if current.len() + 1 + word.len() <= lim {
+            current.push(" ")
+            current.push(word)
+        } else {
+            out.push(move current)
+            current = move word
+        }
+        if pos < n && text.byte(pos) == '\n' {
+            pos += 1
+            if !current.is_empty() {
+                out.push(move current)
+                current = ""
+            }
+        }
+    }
+    if !current.is_empty() {
+        out.push(move current)
+    }
+    if out.len() == 0 {
+        out.push("")
+    }
+    move out
+}
+
+priv struct PageBuilder {
+    pages: Vec<std.bytes.Bytes>
+    cur: std.bytes.Bytes
+    cursor_y: f32
+    doc_title: str
+}
+
+priv fn PageBuilder.new(doc_title: str) -> PageBuilder {
+    let cur = std.bytes.Bytes.with_capacity(4096)
+    // Warm paper ivory page tint (subtle archival finish).
+    push_rgb_fill(mut cur, 0.992, 0.988, 0.976)
+    push_filled_rect(mut cur, 0.0, 0.0, PAGE_W, PAGE_H)
+    PageBuilder {
+        pages: []
+        cur: move cur
+        cursor_y: PAGE_H - MARGIN_TOP
+        doc_title: doc_title.clone()
+    }
+}
+
+priv fn PageBuilder.start_new_page(mut pb: PageBuilder) {
+    let finished = std.mem.replace(mut pb.cur, std.bytes.Bytes.with_capacity(4096))
+    pb.pages.push(move finished)
+    push_rgb_fill(mut pb.cur, 0.992, 0.988, 0.976)
+    push_filled_rect(mut pb.cur, 0.0, 0.0, PAGE_W, PAGE_H)
+    pb.cursor_y = PAGE_H - MARGIN_TOP
+}
+
+priv fn PageBuilder.ensure_space(mut pb: PageBuilder, need_h: f32) {
+    if pb.cursor_y - need_h < MARGIN_BOT {
+        pb.start_new_page()
+    }
+}
+
+priv fn PageBuilder.finish(move pb: PageBuilder) -> Vec<std.bytes.Bytes> {
+    let pages = move pb.pages
+    pages.push(move pb.cur)
+    let total = pages.len()
+    for i in 0..total {
+        let page_no = i + 1
+        // Running editorial header on pages > 1.
+        if page_no > 1 {
+            push_rgb_fill(mut pages[i], 0.45, 0.42, 0.38)
+            push_text_at(mut pages[i], "F3", 8.5, MARGIN_X, PAGE_H - 36.0, pb.doc_title)
+            push_rgb_stroke(mut pages[i], 0.85, 0.82, 0.76)
+            push_line(mut pages[i], MARGIN_X, PAGE_H - 42.0, PAGE_W - MARGIN_X, PAGE_H - 42.0, 0.5)
+        }
+        // Running footer with page numbers.
+        push_rgb_stroke(mut pages[i], 0.85, 0.82, 0.76)
+        push_line(mut pages[i], MARGIN_X, 46.0, PAGE_W - MARGIN_X, 46.0, 0.5)
+        push_rgb_fill(mut pages[i], 0.45, 0.42, 0.38)
+        push_text_at(mut pages[i], "F6", 8.5, MARGIN_X, 32.0, "md-studio Vector PDF Publisher")
+        push_text_at(mut pages[i], "F6", 8.5, PAGE_W - MARGIN_X - 58.0, 32.0, "Page $page_no of $total")
+    }
+    move pages
+}
+
+priv fn draw_math_block_pdf(mut pb: PageBuilder, source: str, layout: md_studio.model.MathLayout) {
+    let box_h = if layout.error.is_empty() && layout.items.len() > 0 {
+        let raw_h = layout.height + layout.depth + 26.0
+        if raw_h < 42.0 { 42.0 } else { raw_h }
+    } else {
+        36.0
+    }
+    pb.ensure_space(box_h + 14.0)
+    let top_y = pb.cursor_y
+    let bot_y = top_y - box_h
+    // Soft archival equation frame.
+    push_rgb_fill(mut pb.cur, 0.955, 0.941, 0.912)
+    push_filled_rect(mut pb.cur, MARGIN_X, bot_y, CONTENT_W, box_h)
+    push_rgb_stroke(mut pb.cur, 0.84, 0.80, 0.73)
+    push_stroked_rect(mut pb.cur, MARGIN_X, bot_y, CONTENT_W, box_h, 0.6)
+
+    if layout.error.is_empty() && layout.items.len() > 0 {
+        let scale: f32 = if layout.width > CONTENT_W - 40.0 && layout.width > 1.0 {
+            (CONTENT_W - 40.0) / layout.width
+        } else {
+            1.0
+        }
+        let draw_w = layout.width * scale
+        let origin_x = MARGIN_X + (CONTENT_W - draw_w) * 0.5
+        let baseline_y = bot_y + 13.0 + layout.depth * scale
+        push_rgb_fill(mut pb.cur, 0.13, 0.12, 0.11)
+        push_rgb_stroke(mut pb.cur, 0.13, 0.12, 0.11)
+        for item in layout.items {
+            match item {
+                .Rule { x, y, width, height } => {
+                    let h = if height * scale < 0.6 { 0.6 } else { height * scale }
+                    push_filled_rect(mut pb.cur, origin_x + x * scale, baseline_y + y * scale, width * scale, h)
+                }
+                .Line { x0, y0, x1, y1, thickness } => {
+                    let t = if thickness * scale < 0.6 { 0.6 } else { thickness * scale }
+                    push_line(
+                        mut pb.cur,
+                        origin_x + x0 * scale,
+                        baseline_y + y0 * scale,
+                        origin_x + x1 * scale,
+                        baseline_y + y1 * scale,
+                        t,
+                    )
+                }
+                .Glyph { x, y, size, codepoint, .. } => {
+                    let ch = math_scalar_ascii(codepoint)
+                    let fsz = if size * scale < 6.0 { 6.0 } else { size * scale }
+                    push_text_at(mut pb.cur, "F3", fsz, origin_x + x * scale, baseline_y + y * scale, ch)
+                }
+                .Text { x, y, size, byte_off, byte_len } => {
+                    let s0 = byte_off.to_u64()
+                    let s1 = s0 + byte_len.to_u64()
+                    if s1 <= layout.text.len() {
+                        let tv: view str = layout.text[s0..s1]
+                        let fsz = if size * scale < 6.0 { 6.0 } else { size * scale }
+                        push_text_at(mut pb.cur, "F1", fsz, origin_x + x * scale, baseline_y + y * scale, tv.to_owned())
+                    }
+                }
+            }
+        }
+    } else {
+        push_rgb_fill(mut pb.cur, 0.25, 0.22, 0.20)
+        push_text_at(mut pb.cur, "F4", 10.0, MARGIN_X + 14.0, bot_y + 14.0, source)
+    }
+    pb.cursor_y = bot_y - 12.0
+}
+
+priv fn linear_to_srgb_pdf(c: f32) -> f32 {
+    if c <= 0.0 { 0.0 } else if c >= 1.0 { 1.0 } else {
+        // Quick gamma 1/2.2 approximation via sqrt blend for clean PDF sRGB colors.
+        let s = c.to_f64().sqrt().to_f32()
+        s * 0.85 + c * 0.15
+    }
+}
+
+priv fn draw_mermaid_pdf(mut pb: PageBuilder, data: md_studio.model.MermaidData) {
+    if !data.has_scene {
+        pb.ensure_space(34.0)
+        push_rgb_fill(mut pb.cur, 0.65, 0.20, 0.15)
+        push_text_at(mut pb.cur, "F4", 9.0, MARGIN_X, pb.cursor_y - 14.0, "Mermaid error: ${data.error}")
+        pb.cursor_y -= 28.0
+        return
+    }
+    let sc_w = if data.width > 1.0 { data.width } else { 320.0 }
+    let sc_h = if data.height > 1.0 { data.height } else { 140.0 }
+    let max_w = CONTENT_W - 24.0
+    let max_h: f32 = 260.0
+    let sx = max_w / sc_w
+    let sy = max_h / sc_h
+    let scale = if sx < sy { sx } else { sy }
+    let eff_scale = if scale > 1.0 { 1.0 } else { scale }
+    let draw_w = sc_w * eff_scale
+    let draw_h = sc_h * eff_scale
+    let frame_h = draw_h + 24.0
+
+    pb.ensure_space(frame_h + 14.0)
+    let top_y = pb.cursor_y
+    let bot_y = top_y - frame_h
+    // Diagram card backdrop.
+    push_rgb_fill(mut pb.cur, 0.965, 0.955, 0.935)
+    push_filled_rect(mut pb.cur, MARGIN_X, bot_y, CONTENT_W, frame_h)
+    push_rgb_stroke(mut pb.cur, 0.82, 0.78, 0.71)
+    push_stroked_rect(mut pb.cur, MARGIN_X, bot_y, CONTENT_W, frame_h, 0.6)
+
+    let ox = MARGIN_X + (CONTENT_W - draw_w) * 0.5
+    let oy_top = top_y - 12.0
+
+    // 1. Filled rects & triangulated shapes.
+    for fill in data.fills {
+        match fill {
+            .Rect { x, y, w, h, color, .. } => {
+                push_rgb_fill(mut pb.cur, linear_to_srgb_pdf(color.r), linear_to_srgb_pdf(color.g), linear_to_srgb_pdf(color.b))
+                let rx = ox + x * eff_scale
+                let ry = oy_top - (y + h) * eff_scale
+                push_filled_rect(mut pb.cur, rx, ry, w * eff_scale, h * eff_scale)
+            }
+            .Tris { from, len, color, .. } => {
+                push_rgb_fill(mut pb.cur, linear_to_srgb_pdf(color.r), linear_to_srgb_pdf(color.g), linear_to_srgb_pdf(color.b))
+                let start = from.to_u64()
+                let end = start + len.to_u64()
+                let lim = if end <= data.tris.len() { end } else { data.tris.len() }
+                for ti in start..lim {
+                    let tr = data.tris[ti]
+                    push_pt(mut pb.cur, ox + tr.a.x * eff_scale)
+                    pb.cur.push_str(" ")
+                    push_pt(mut pb.cur, oy_top - tr.a.y * eff_scale)
+                    pb.cur.push_str(" m ")
+                    push_pt(mut pb.cur, ox + tr.b.x * eff_scale)
+                    pb.cur.push_str(" ")
+                    push_pt(mut pb.cur, oy_top - tr.b.y * eff_scale)
+                    pb.cur.push_str(" l ")
+                    push_pt(mut pb.cur, ox + tr.c.x * eff_scale)
+                    pb.cur.push_str(" ")
+                    push_pt(mut pb.cur, oy_top - tr.c.y * eff_scale)
+                    pb.cur.push_str(" l f\n")
+                }
+            }
+        }
+    }
+
+    // 2. Vector strokes (lines, quadratic Béziers converted to cubic, arcs).
+    for st in data.strokes {
+        push_rgb_stroke(mut pb.cur, linear_to_srgb_pdf(st.color.r), linear_to_srgb_pdf(st.color.g), linear_to_srgb_pdf(st.color.b))
+        let lw = if st.width * eff_scale < 0.6 { 0.6 } else { st.width * eff_scale }
+        match st.kind {
+            .Line => {
+                push_line(
+                    mut pb.cur,
+                    ox + st.p0.x * eff_scale,
+                    oy_top - st.p0.y * eff_scale,
+                    ox + st.p1.x * eff_scale,
+                    oy_top - st.p1.y * eff_scale,
+                    lw,
+                )
+            }
+            .QuadBezier => {
+                let x0 = ox + st.p0.x * eff_scale
+                let y0 = oy_top - st.p0.y * eff_scale
+                let cx = ox + st.ctrl.x * eff_scale
+                let cy = oy_top - st.ctrl.y * eff_scale
+                let x1 = ox + st.p1.x * eff_scale
+                let y1 = oy_top - st.p1.y * eff_scale
+                // Degree-elevate quadratic Bézier to cubic PDF `c` operator.
+                let c1x = x0 + (cx - x0) * 0.6667
+                let c1y = y0 + (cy - y0) * 0.6667
+                let c2x = x1 + (cx - x1) * 0.6667
+                let c2y = y1 + (cy - y1) * 0.6667
+                push_pt(mut pb.cur, lw)
+                pb.cur.push_str(" w ")
+                push_pt(mut pb.cur, x0)
+                pb.cur.push_str(" ")
+                push_pt(mut pb.cur, y0)
+                pb.cur.push_str(" m ")
+                push_pt(mut pb.cur, c1x)
+                pb.cur.push_str(" ")
+                push_pt(mut pb.cur, c1y)
+                pb.cur.push_str(" ")
+                push_pt(mut pb.cur, c2x)
+                pb.cur.push_str(" ")
+                push_pt(mut pb.cur, c2y)
+                pb.cur.push_str(" ")
+                push_pt(mut pb.cur, x1)
+                pb.cur.push_str(" ")
+                push_pt(mut pb.cur, y1)
+                pb.cur.push_str(" c S\n")
+            }
+            .Arc => {
+                // Approximate small corner arcs cleanly with chord segments.
+                let cx = ox + st.p0.x * eff_scale
+                let cy = oy_top - st.p0.y * eff_scale
+                let r = st.p1.x * eff_scale
+                let a0 = st.ctrl.x.to_f64()
+                let a1 = st.ctrl.y.to_f64()
+                let steps: u64 = 6
+                let px = cx + r * a0.cos().to_f32()
+                let py = cy - r * a0.sin().to_f32()
+                push_pt(mut pb.cur, lw)
+                pb.cur.push_str(" w ")
+                push_pt(mut pb.cur, px)
+                pb.cur.push_str(" ")
+                push_pt(mut pb.cur, py)
+                pb.cur.push_str(" m ")
+                for si in 1..=steps {
+                    let t = si.to_f64() / steps.to_f64()
+                    let ang = a0 + (a1 - a0) * t
+                    push_pt(mut pb.cur, cx + r * ang.cos().to_f32())
+                    pb.cur.push_str(" ")
+                    push_pt(mut pb.cur, cy - r * ang.sin().to_f32())
+                    pb.cur.push_str(" l ")
+                }
+                pb.cur.push_str("S\n")
+            }
+        }
+    }
+
+    // 3. Diagram labels.
+    for lb in data.labels {
+        push_rgb_fill(mut pb.cur, linear_to_srgb_pdf(lb.color.r), linear_to_srgb_pdf(lb.color.g), linear_to_srgb_pdf(lb.color.b))
+        let fsz = if lb.size_pt * eff_scale < 6.5 { 6.5 } else { lb.size_pt * eff_scale }
+        let lx = ox + lb.x * eff_scale + 2.0
+        let ly = oy_top - (lb.y + lb.h * 0.78) * eff_scale
+        let font = if lb.weight >= 600 { "F5" } else { "F6" }
+        push_text_at(mut pb.cur, font, fsz, lx, ly, lb.text)
+    }
+
+    pb.cursor_y = bot_y - 12.0
+}
+
+/// Builds a multi-page vector PDF 1.7 document from a parsed Markdown + LaTeX + Mermaid document
+/// and validates every object, page, and stream with `pkg/pdf` (`pdf.parse_doc` + `pdf.check_doc`).
+pub fn build_vector_pdf(doc: md_studio.model.ParsedDocument) -> PdfExportReport fails { pdf.Error } {
+    let pb = PageBuilder.new(doc.title)
+
+    for blk in doc.blocks {
+        match blk {
+            .Heading { level, title, .. } => {
+                let (fsz, lead, gap_before) = match level {
+                    1 => (22.0f32, 28.0f32, 8.0f32)
+                    2 => (15.5f32, 21.0f32, 12.0f32)
+                    3 => (13.0f32, 18.0f32, 8.0f32)
+                    _ => (11.5f32, 16.0f32, 6.0f32)
+                }
+                let lines = wrap_lines(title, if level == 1 { 42 } else { 62 })
+                pb.ensure_space(gap_before + lead * lines.len().to_f64().to_f32() + 18.0)
+                pb.cursor_y -= gap_before
+                push_rgb_fill(mut pb.cur, 0.11, 0.10, 0.09)
+                for ln in lines {
+                    pb.cursor_y -= lead
+                    push_text_at(mut pb.cur, "F2", fsz, MARGIN_X, pb.cursor_y, ln)
+                }
+                if level == 1 {
+                    push_rgb_stroke(mut pb.cur, 0.72, 0.29, 0.18)
+                    push_line(mut pb.cur, MARGIN_X, pb.cursor_y - 6.0, PAGE_W - MARGIN_X, pb.cursor_y - 6.0, 1.0)
+                    pb.cursor_y -= 14.0
+                } else {
+                    pb.cursor_y -= 6.0
+                }
+            }
+            .Paragraph { text, quote_depth, .. } => {
+                let indent = if quote_depth > 0 { 16.0f32 } else { 0.0f32 }
+                let lines = wrap_lines(text, if quote_depth > 0 { 74 } else { 82 })
+                let line_h: f32 = 15.5
+                let need = lines.len().to_f64().to_f32() * line_h + 10.0
+                pb.ensure_space(need)
+                let start_y = pb.cursor_y
+                let font = if quote_depth > 0 { "F3" } else { "F1" }
+                if quote_depth > 0 {
+                    push_rgb_fill(mut pb.cur, 0.34, 0.31, 0.28)
+                } else {
+                    push_rgb_fill(mut pb.cur, 0.15, 0.14, 0.13)
+                }
+                for ln in lines {
+                    pb.cursor_y -= line_h
+                    push_text_at(mut pb.cur, font, 10.8, MARGIN_X + indent, pb.cursor_y, ln)
+                }
+                if quote_depth > 0 {
+                    push_rgb_stroke(mut pb.cur, 0.72, 0.29, 0.18)
+                    push_line(mut pb.cur, MARGIN_X + 4.0, start_y - 3.0, MARGIN_X + 4.0, pb.cursor_y - 2.0, 2.0)
+                }
+                pb.cursor_y -= 8.0
+            }
+            .ListItem { ordered, ordinal, task, text, depth, .. } => {
+                let indent = 14.0f32 + depth.to_f64().to_f32() * 14.0f32
+                let marker = match task {
+                    .Checked => "[x] "
+                    .Unchecked => "[ ] "
+                    .None => if ordered { "$ordinal. " } else { "* " }
+                }
+                let lines = wrap_lines("${marker}${text}", 76)
+                pb.ensure_space(lines.len().to_f64().to_f32() * 14.5 + 4.0)
+                push_rgb_fill(mut pb.cur, 0.15, 0.14, 0.13)
+                for ln in lines {
+                    pb.cursor_y -= 14.5
+                    push_text_at(mut pb.cur, "F1", 10.5, MARGIN_X + indent, pb.cursor_y, ln)
+                }
+                pb.cursor_y -= 3.0
+            }
+            .CodeBlock { lang, lines, .. } => {
+                let row_h: f32 = 12.5
+                let cap_lines = if lines.len() > 28 { 28 } else { lines.len() }
+                let box_h = 22.0 + cap_lines.to_f64().to_f32() * row_h
+                pb.ensure_space(box_h + 12.0)
+                let top_y = pb.cursor_y
+                let bot_y = top_y - box_h
+                push_rgb_fill(mut pb.cur, 0.945, 0.933, 0.905)
+                push_filled_rect(mut pb.cur, MARGIN_X, bot_y, CONTENT_W, box_h)
+                push_rgb_stroke(mut pb.cur, 0.82, 0.78, 0.71)
+                push_stroked_rect(mut pb.cur, MARGIN_X, bot_y, CONTENT_W, box_h, 0.6)
+                push_rgb_fill(mut pb.cur, 0.50, 0.45, 0.39)
+                push_text_at(mut pb.cur, "F5", 8.0, MARGIN_X + 10.0, top_y - 12.0, lang)
+                push_rgb_fill(mut pb.cur, 0.16, 0.15, 0.14)
+                let cy = top_y - 24.0
+                for li in 0..cap_lines {
+                    let ln = lines[li].text.clone()
+                    let clipped = ui.tokens.fit(ln, 76, .Right)
+                    push_text_at(mut pb.cur, "F4", 8.8, MARGIN_X + 10.0, cy, clipped)
+                    cy -= row_h
+                }
+                pb.cursor_y = bot_y - 10.0
+            }
+            .MathBlock { source, layout } => {
+                draw_math_block_pdf(mut pb, source, layout)
+            }
+            .MermaidBlock { data } => {
+                draw_mermaid_pdf(mut pb, data)
+            }
+            .Table { table } => {
+                let ncols = if table.headers.len() > 0 { table.headers.len() } else { 1 }
+                let row_h: f32 = 18.0
+                let total_h = (1 + table.rows.len()).to_f64().to_f32() * row_h + 6.0
+                pb.ensure_space(total_h + 10.0)
+                let col_w = CONTENT_W / ncols.to_f64().to_f32()
+                let y = pb.cursor_y
+                // Header band.
+                push_rgb_fill(mut pb.cur, 0.935, 0.920, 0.888)
+                push_filled_rect(mut pb.cur, MARGIN_X, y - row_h, CONTENT_W, row_h)
+                push_rgb_fill(mut pb.cur, 0.12, 0.11, 0.10)
+                for ci in 0..table.headers.len() {
+                    let cx = MARGIN_X + ci.to_f64().to_f32() * col_w + 6.0
+                    push_text_at(mut pb.cur, "F5", 9.0, cx, y - 12.5, ui.tokens.fit(table.headers[ci], 22, .Right))
+                }
+                y -= row_h
+                push_rgb_stroke(mut pb.cur, 0.72, 0.68, 0.62)
+                push_line(mut pb.cur, MARGIN_X, y, MARGIN_X + CONTENT_W, y, 0.75)
+                for ri in 0..table.rows.len() {
+                    if ri % 2 == 1 {
+                        push_rgb_fill(mut pb.cur, 0.972, 0.964, 0.946)
+                        push_filled_rect(mut pb.cur, MARGIN_X, y - row_h, CONTENT_W, row_h)
+                    }
+                    push_rgb_fill(mut pb.cur, 0.16, 0.15, 0.14)
+                    let row = table.rows[ri].clone()
+                    let lim = if row.len() < ncols { row.len() } else { ncols }
+                    for ci in 0..lim {
+                        let cx = MARGIN_X + ci.to_f64().to_f32() * col_w + 6.0
+                        push_text_at(mut pb.cur, "F1", 9.2, cx, y - 12.5, ui.tokens.fit(row[ci], 24, .Right))
+                    }
+                    y -= row_h
+                    push_rgb_stroke(mut pb.cur, 0.87, 0.84, 0.79)
+                    push_line(mut pb.cur, MARGIN_X, y, MARGIN_X + CONTENT_W, y, 0.4)
+                }
+                pb.cursor_y = y - 12.0
+            }
+            .Rule => {
+                pb.ensure_space(16.0)
+                push_rgb_stroke(mut pb.cur, 0.78, 0.74, 0.68)
+                push_line(mut pb.cur, MARGIN_X, pb.cursor_y - 6.0, PAGE_W - MARGIN_X, pb.cursor_y - 6.0, 0.6)
+                pb.cursor_y -= 16.0
+            }
+        }
+    }
+
+    let page_streams = pb.finish()
+    let raw_pdf = serialize_pdf17(page_streams)
+
+    // Validate the generated PDF through `pkg/pdf` (`parse_doc` + `check_doc` + `collect_pages`)
+    // and canonicalize via `pdf.Writer` (`append_doc_pages` + `finish_pdf`).
+    let parsed = pdf.parse_doc(raw_pdf.view_of())?
+    let _ = pdf.check_doc(raw_pdf.view_of(), mut parsed)?
+    let pages = pdf.collect_pages(raw_pdf.view_of(), mut parsed)?
+    let selected: Vec<u64> = Vec.with_capacity(pages.len())
+    for i in 0..pages.len() {
+        selected.push(i)
+    }
+    let writer = pdf.Writer.new(raw_pdf.len() + 4096)
+    pdf.append_doc_pages(mut writer, raw_pdf.view_of(), mut parsed, pages.view_of(), selected.view_of())?
+    pdf.finish_pdf(mut writer)?
+
+    let final_bytes = std.bytes.Bytes.into_vec(move writer.out)
+    let verify_doc = pdf.parse_doc(final_bytes.view_of())?
+    let verify_sum = pdf.check_doc(final_bytes.view_of(), mut verify_doc)?
+    PdfExportReport {
+        bytes: move final_bytes
+        page_count: verify_sum.pages
+        object_count: verify_sum.objects
+        stream_count: verify_sum.streams
+    }
+}
+
+/// Serializes page content streams into a clean PDF 1.7 byte buffer with exact xref table.
+priv fn serialize_pdf17(page_streams: Vec<std.bytes.Bytes>) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(16_384)
+    out.push_str("%PDF-1.7\n")
+    out.push_bytes([37, 226, 227, 207, 211, 10])
+
+    // Object numbering:
+    // 1: Catalog
+    // 2: Pages
+    // 3..8: Standard-14 Fonts (F1=Times-Roman, F2=Times-Bold, F3=Times-Italic, F4=Courier, F5=Helvetica-Bold, F6=Helvetica)
+    // 9..: pairs of (Page obj, Content stream obj)
+    let n_pages = page_streams.len()
+    let total_objs: u64 = 9 + n_pages * 2
+    let offsets: Vec<u64> = Vec.filled(total_objs, 0u64)
+
+    offsets[1] = out.len()
+    out.push_str("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+
+    offsets[2] = out.len()
+    out.push_str("2 0 obj\n<< /Type /Pages /Count ")
+    out.push_u64(n_pages)
+    out.push_str(" /Kids [ ")
+    for i in 0..n_pages {
+        let page_obj = 9 + i * 2
+        out.push_u64(page_obj)
+        out.push_str(" 0 R ")
+    }
+    out.push_str("] >>\nendobj\n")
+
+    let fonts: [str; 6] = [
+        "Times-Roman"
+        "Times-Bold"
+        "Times-Italic"
+        "Courier"
+        "Helvetica-Bold"
+        "Helvetica"
+    ]
+    for fi in 0..6u64 {
+        let id = 3 + fi
+        offsets[id] = out.len()
+        out.push_u64(id)
+        out.push_str(" 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /")
+        out.push_str(fonts[fi])
+        out.push_str(" >>\nendobj\n")
+    }
+
+    for i in 0..n_pages {
+        let page_obj = 9 + i * 2
+        let stream_obj = page_obj + 1
+        offsets[page_obj] = out.len()
+        out.push_u64(page_obj)
+        out.push_str(" 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R /F5 7 0 R /F6 8 0 R >> >> /Contents ")
+        out.push_u64(stream_obj)
+        out.push_str(" 0 R >>\nendobj\n")
+
+        let st_bytes = page_streams[i].view_of()
+        offsets[stream_obj] = out.len()
+        out.push_u64(stream_obj)
+        out.push_str(" 0 obj\n<< /Length ")
+        out.push_u64(st_bytes.len())
+        out.push_str(" >>\nstream\n")
+        out.push_bytes(st_bytes)
+        out.push_str("\nendstream\nendobj\n")
+    }
+
+    let xref_off = out.len()
+    out.push_str("xref\n0 ")
+    out.push_u64(total_objs)
+    out.push_str("\n0000000000 65535 f \n")
+    for id in 1..total_objs {
+        let off = offsets[id]
+        let s = ""
+        std.text.push_u64_pad_start(mut s, off, 10, std.text.Char('0'))
+        out.push_str(s)
+        out.push_str(" 00000 n \n")
+    }
+    out.push_str("trailer\n<< /Size ")
+    out.push_u64(total_objs)
+    out.push_str(" /Root 1 0 R >>\nstartxref\n")
+    out.push_u64(xref_off)
+    out.push_str("\n%%EOF\n")
+    std.bytes.Bytes.into_vec(move out)
+}
