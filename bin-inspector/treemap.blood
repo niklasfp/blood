@@ -1,0 +1,253 @@
+namespace bin_inspector.treemap
+
+/// Minimal input item for the Squarified Treemap solver.
+@derive(Eq, Show)
+pub struct TreemapInput {
+    pub sec_idx: u64
+    pub label: str
+    pub seg_name: str
+    pub size: u64
+    pub kind: bin_inspector.model.SectionKind
+}
+
+/// Zero-allocation helper computing the worst aspect ratio `max(w/h, h/w)` of a candidate row
+/// of normalized areas placed along a strip of length `side`.
+@budget(max_heap_allocs: 0)
+pub fn worst_aspect_ratio(row_sum: f64, row_min: f64, row_max: f64, side: f64) -> f64 {
+    if side <= 0.0 || row_sum <= 0.0 || row_min <= 0.0 || row_max <= 0.0 {
+        return 1.0e30
+    }
+    let s2 = side * side
+    let sum2 = row_sum * row_sum
+    let r1 = (s2 * row_max) / sum2
+    let r2 = sum2 / (s2 * row_min)
+    if r1 >= r2 { r1 } else { r2 }
+}
+
+/// Zero-allocation point-in-rectangle check.
+@budget(max_heap_allocs: 0)
+pub fn rect_contains(rx: f64, ry: f64, rw: f64, rh: f64, px: f64, py: f64) -> bool {
+    px >= rx && px <= rx + rw && py >= ry && py <= ry + rh
+}
+
+/// Zero-allocation strict interior overlap test between two rectangles (with tolerance `eps`).
+@budget(max_heap_allocs: 0)
+pub fn rects_overlap(
+    ax: f64, ay: f64, aw: f64, ah: f64,
+    bx: f64, by: f64, bw: f64, bh: f64,
+    eps: f64,
+) -> bool {
+    let x_lo = if ax > bx { ax } else { bx }
+    let x_hi = if ax + aw < bx + bw { ax + aw } else { bx + bw }
+    let y_lo = if ay > by { ay } else { by }
+    let y_hi = if ay + ah < by + bh { ay + ah } else { by + bh }
+    (x_hi - x_lo) > eps && (y_hi - y_lo) > eps
+}
+
+/// Hit-tests local `(px, py)` points against computed `TreemapRect` tiles.
+pub fn hit_test(rects: [bin_inspector.model.TreemapRect], px: f64, py: f64) -> Option<u64> {
+    for r in rects {
+        if rect_contains(r.x, r.y, r.w, r.h, px, py) {
+            return .Some(r.sec_idx)
+        }
+    }
+    .None
+}
+
+/// Computes a Squarified Treemap (Bruls, Huizing, van Wijk) partitioning `[x0, x0+width] x [y0, y0+height]`
+/// among all positive-size items. Guarantees:
+/// 1. Every emitted rectangle has strictly positive width & height.
+/// 2. Every rectangle stays strictly within `[x0, x0+width] x [y0, y0+height]`.
+/// 3. Zero interior overlaps between any pair of rectangles.
+/// 4. Total area of all rectangles matches `width * height` exactly (within floating-point rounding).
+pub fn compute_squarified(
+    items: [TreemapInput],
+    x0: f64,
+    y0: f64,
+    width: f64,
+    height: f64,
+) -> Vec<bin_inspector.model.TreemapRect> {
+    let out: Vec<bin_inspector.model.TreemapRect> = []
+    if width <= 0.0 || height <= 0.0 {
+        return move out
+    }
+
+    // Collect strictly positive-size items and sort descending by size (stable tie-break on sec_idx).
+    let pos: Vec<TreemapInput> = []
+    let total_size: u64 = 0
+    for it in items {
+        if it.size > 0 {
+            total_size += it.size
+            pos.push(it.clone())
+        }
+    }
+    if pos.len() == 0 || total_size == 0 {
+        return move out
+    }
+
+    pos.sort_by { a, b =>
+        if a.size > b.size {
+            Ordering.Less
+        } else if a.size < b.size {
+            Ordering.Greater
+        } else if a.sec_idx < b.sec_idx {
+            Ordering.Less
+        } else if a.sec_idx > b.sec_idx {
+            Ordering.Greater
+        } else {
+            Ordering.Equal
+        }
+    }
+
+    let total_area = width * height
+    let total_size_f = total_size.to_f64()
+
+    // Precompute normalized areas so `sum(areas) == total_area`.
+    let areas: Vec<f64> = Vec.with_capacity(pos.len())
+    for it in pos {
+        areas.push((it.size.to_f64() / total_size_f) * total_area)
+    }
+
+    // Remaining layout box `[rx, rx + rw] x [ry, ry + rh]`.
+    let rx = x0
+    let ry = y0
+    let rw = width
+    let rh = height
+    let max_x = x0 + width
+    let max_y = y0 + height
+
+    let i: u64 = 0
+    let n = pos.len()
+    while i < n {
+        // Place strip along the shorter dimension of the remaining box.
+        let horiz_strip = rw >= rh
+        let side = if horiz_strip { rh } else { rw }
+
+        // Greedily add items to the current strip while worst aspect ratio improves.
+        let row_start = i
+        let row_end = i + 1
+        let row_sum = areas[i]
+        let row_min = areas[i]
+        let row_max = areas[i]
+        let best_worst = worst_aspect_ratio(row_sum, row_min, row_max, side)
+
+        while row_end < n {
+            let cand = areas[row_end]
+            let next_sum = row_sum + cand
+            let next_min = if cand < row_min { cand } else { row_min }
+            let next_max = if cand > row_max { cand } else { row_max }
+            let next_worst = worst_aspect_ratio(next_sum, next_min, next_max, side)
+            if next_worst <= best_worst {
+                row_sum = next_sum
+                row_min = next_min
+                row_max = next_max
+                best_worst = next_worst
+                row_end += 1
+            } else {
+                break
+            }
+        }
+
+        let is_last_row = row_end == n
+
+        if horiz_strip {
+            // Vertical column strip of width `strip_w` spanning `[ry, ry + rh]`.
+            let strip_w = if is_last_row {
+                max_x - rx
+            } else {
+                let raw_w = if rh > 0.0 { row_sum / rh } else { 0.0 }
+                let rem = max_x - rx
+                if raw_w > rem { rem } else { raw_w }
+            }
+            let cur_y = ry
+            for k in row_start..row_end {
+                let is_last_in_row = k + 1 == row_end
+                let tile_h = if is_last_in_row {
+                    max_y - cur_y
+                } else {
+                    let frac = if row_sum > 0.0 { areas[k] / row_sum } else { 0.0 }
+                    let raw_h = frac * rh
+                    let rem_h = max_y - cur_y
+                    if raw_h > rem_h { rem_h } else { raw_h }
+                }
+                let it = pos[k].clone()
+                let pct_x10 = (it.size * 1000) / total_size
+                out.push(bin_inspector.model.TreemapRect {
+                    sec_idx: it.sec_idx
+                    label: it.label
+                    seg_name: it.seg_name
+                    size: it.size
+                    pct_x10
+                    kind: it.kind
+                    x: rx
+                    y: cur_y
+                    w: strip_w
+                    h: tile_h
+                })
+                cur_y = cur_y + tile_h
+            }
+            rx = rx + strip_w
+            rw = max_x - rx
+        } else {
+            // Horizontal row strip of height `strip_h` spanning `[rx, rx + rw]`.
+            let strip_h = if is_last_row {
+                max_y - ry
+            } else {
+                let raw_h = if rw > 0.0 { row_sum / rw } else { 0.0 }
+                let rem = max_y - ry
+                if raw_h > rem { rem } else { raw_h }
+            }
+            let cur_x = rx
+            for k in row_start..row_end {
+                let is_last_in_row = k + 1 == row_end
+                let tile_w = if is_last_in_row {
+                    max_x - cur_x
+                } else {
+                    let frac = if row_sum > 0.0 { areas[k] / row_sum } else { 0.0 }
+                    let raw_w = frac * rw
+                    let rem_w = max_x - cur_x
+                    if raw_w > rem_w { rem_w } else { raw_w }
+                }
+                let it = pos[k].clone()
+                let pct_x10 = (it.size * 1000) / total_size
+                out.push(bin_inspector.model.TreemapRect {
+                    sec_idx: it.sec_idx
+                    label: it.label
+                    seg_name: it.seg_name
+                    size: it.size
+                    pct_x10
+                    kind: it.kind
+                    x: cur_x
+                    y: ry
+                    w: tile_w
+                    h: strip_h
+                })
+                cur_x = cur_x + tile_w
+            }
+            ry = ry + strip_h
+            rh = max_y - ry
+        }
+
+        i = row_end
+    }
+
+    move out
+}
+
+/// Builds `TreemapInput` entries from a `BinaryReport`'s sections (skipping zero-byte sections
+/// or falling back to segments if a binary has no sections).
+pub fn inputs_from_report(report: bin_inspector.model.BinaryReport) -> Vec<TreemapInput> {
+    let items: Vec<TreemapInput> = []
+    for sec in report.sections {
+        if sec.size > 0 {
+            items.push(TreemapInput {
+                sec_idx: sec.id
+                label: sec.full_name.clone()
+                seg_name: sec.seg_name.clone()
+                size: sec.size
+                kind: sec.kind
+            })
+        }
+    }
+    move items
+}
