@@ -1,0 +1,218 @@
+namespace shader_studio.grading
+
+pub const LUT_COUNT: u64 = 5
+
+priv fn clamp01(x: f32) -> f32 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+priv fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn fmt_3dp(x: f32) -> str {
+    let clamped = clamp01(x)
+    let scaled = std.f32.round(clamped * 1000.0).to_u64()
+    let whole = scaled / 1000
+    let frac = scaled % 1000
+    if frac < 10 {
+        "$whole.00$frac"
+    } else if frac < 100 {
+        "$whole.0$frac"
+    } else {
+        "$whole.$frac"
+    }
+}
+
+/// Evaluates the color transform for one 3D LUT entry `(r, g, b)` in `[0, 1]^3`.
+priv fn lut_transform(preset: shader_studio.model.LutPreset, r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    match preset {
+        .Neutral => (r, g, b)
+        .TealOrange => {
+            // Cinematic shadow teal + highlight warm amber split tone
+            let sh = clamp01(1.0 - luma * 1.45)
+            let hi = clamp01((luma - 0.32) * 1.55)
+            let nr = clamp01(r * (0.94 + hi * 0.24) - sh * 0.06)
+            let ng = clamp01(g * (0.98 + hi * 0.06) + sh * 0.05)
+            let nb = clamp01(b * (0.92 - hi * 0.14) + sh * 0.14)
+            (nr, ng, nb)
+        }
+        .Kodak2383 => {
+            // Classic 2383 film print S-curve, warm creamy highlights, lush cyan shadows
+            let sr = r * r * (3.0 - 2.0 * r)
+            let sg = g * g * (3.0 - 2.0 * g)
+            let sb = b * b * (3.0 - 2.0 * b)
+            let nr = clamp01(lerp_f32(r, sr, 0.42) * 1.05 + 0.012)
+            let ng = clamp01(lerp_f32(g, sg, 0.38) * 1.01 + 0.008)
+            let nb = clamp01(lerp_f32(b, sb, 0.46) * 0.94 + (1.0 - luma) * 0.035)
+            (nr, ng, nb)
+        }
+        .Cyberpunk => {
+            // Hyper-chromatic magenta-cyan electric push
+            let hi = clamp01(luma * 1.25)
+            let nr = clamp01(r * 1.18 + (1.0 - g) * 0.10 * hi)
+            let ng = clamp01(g * 0.88 + b * 0.14)
+            let nb = clamp01(b * 1.22 + (1.0 - r) * 0.08)
+            (nr, ng, nb)
+        }
+        .Noir => {
+            // Silver-gelatin high-contrast monochrome with crisp selenium highlight sheen
+            let c = luma * luma * (3.0 - 2.0 * luma)
+            let m = clamp01(lerp_f32(luma, c, 0.65))
+            (clamp01(m * 1.02), clamp01(m * 1.00), clamp01(m * 1.05 + 0.01))
+        }
+    }
+}
+
+/// Builds a valid Adobe `.cube` 3D LUT string (`LUT_3D_SIZE 9` = 729 RGB entries, red-fastest).
+pub fn build_cube_source(preset: shader_studio.model.LutPreset) -> str {
+    let out = "TITLE \"${preset.label()}\"\nLUT_3D_SIZE 9\nDOMAIN_MIN 0.0 0.0 0.0\nDOMAIN_MAX 1.0 1.0 1.0\n"
+    for bi in 0..9u64 {
+        let b = bi.to_f32() / 8.0
+        for gi in 0..9u64 {
+            let g = gi.to_f32() / 8.0
+            for ri in 0..9u64 {
+                let r = ri.to_f32() / 8.0
+                let (or, og, ob) = lut_transform(preset, r, g, b)
+                out.push("${fmt_3dp(or)} ${fmt_3dp(og)} ${fmt_3dp(ob)}\n")
+            }
+        }
+    }
+    out
+}
+
+/// Pre-parsed bank of all 5 3D `.cube` LUTs via `color.CubeLut.parse`.
+pub struct LutBank {
+    pub luts: Vec<color.CubeLut>
+}
+
+pub fn load_lut_bank() -> LutBank fails { color.CubeError } {
+    let luts: Vec<color.CubeLut> = []
+    for i in 0..LUT_COUNT {
+        let preset = shader_studio.model.LutPreset.from_index(i)
+        let src = build_cube_source(preset)
+        let parsed = color.CubeLut.parse(src)?
+        luts.push(move parsed)
+    }
+    LutBank { luts: move luts }
+}
+
+/// Narkowicz ACES filmic tone mapping approximation (zero heap allocations).
+@budget(max_heap_allocs: 0)
+priv fn aces_channel(x: f32) -> f32 {
+    let v = if x < 0.0 { 0.0 } else { x }
+    let num = v * (2.51 * v + 0.03)
+    let den = v * (2.43 * v + 0.59) + 0.14
+    clamp01(num / den)
+}
+
+/// Zero-allocation per-pixel color grading kernel:
+/// sRGB -> linear -> White Balance matrix -> Exposure EV -> ACES Filmic -> 3D CubeLut Trilinear -> sRGB8.
+@budget(max_heap_allocs: 0)
+pub fn grade_pixel(
+    r_u8: u8,
+    g_u8: u8,
+    b_u8: u8,
+    wb: color.ColorMatrix,
+    exposure_ev: f32,
+    aces: bool,
+    lut: color.CubeLut,
+    lut_strength: f32,
+) -> [u8; 3] {
+    let lin = color.Rgb.from_srgb_u8(r_u8, g_u8, b_u8)
+    let balanced = wb.apply(lin)
+    let exposed = color.exposure(balanced, exposure_ev)
+
+    let mapped = if aces {
+        color.Rgb.new(aces_channel(exposed.r), aces_channel(exposed.g), aces_channel(exposed.b))
+    } else {
+        color.Rgb.new(clamp01(exposed.r), clamp01(exposed.g), clamp01(exposed.b))
+    }
+
+    // Cube LUT operates in display-normalized RGB [0, 1]
+    let pre = mapped.to_srgb_u8()
+    let lut_in = color.Rgb.new(pre[0].to_f32() / 255.0, pre[1].to_f32() / 255.0, pre[2].to_f32() / 255.0)
+    let lut_out = lut.sample(lut_in, .Trilinear)
+    let mix_k = clamp01(lut_strength)
+
+    let fr = clamp01(lerp_f32(lut_in.r, lut_out.r, mix_k))
+    let fg = clamp01(lerp_f32(lut_in.g, lut_out.g, mix_k))
+    let fb = clamp01(lerp_f32(lut_in.b, lut_out.b, mix_k))
+
+    [
+        std.f32.round(fr * 255.0).to_u8(),
+        std.f32.round(fg * 255.0).to_u8(),
+        std.f32.round(fb * 255.0).to_u8(),
+    ]
+}
+
+/// Grades `rgba` in-place using `pkg/color` and computes the 24-bin live RGB Histogram in one pass.
+pub fn grade_and_histogram(
+    mut rgba: Vec<u8>,
+    grade: shader_studio.model.GradeParams,
+    lut: color.CubeLut,
+) -> shader_studio.model.RgbHistogram {
+    let wb = color.white_balance(grade.kelvin, grade.tint)
+    let r_bins: [u32; 24] = [0; 24]
+    let g_bins: [u32; 24] = [0; 24]
+    let b_bins: [u32; 24] = [0; 24]
+    let luma_acc: f64 = 0.0
+    let px_count = rgba.len() / 4
+
+    for i in 0..px_count {
+        let base = i * 4
+        let out = grade_pixel(
+            rgba[base],
+            rgba[base + 1],
+            rgba[base + 2],
+            wb,
+            grade.exposure,
+            grade.aces,
+            lut,
+            grade.lut_strength,
+        )
+        rgba[base] = out[0]
+        rgba[base + 1] = out[1]
+        rgba[base + 2] = out[2]
+        rgba[base + 3] = 255u8
+
+        let rb = (out[0].to_u64() * 24) / 256
+        let gb = (out[1].to_u64() * 24) / 256
+        let bb = (out[2].to_u64() * 24) / 256
+        r_bins[rb] = r_bins[rb] + 1u32
+        g_bins[gb] = g_bins[gb] + 1u32
+        b_bins[bb] = b_bins[bb] + 1u32
+        luma_acc = luma_acc + (0.2126 * out[0].to_f64() + 0.7152 * out[1].to_f64() + 0.0722 * out[2].to_f64()) / 255.0
+    }
+
+    let max_bin: u32 = 1
+    for b in 0..24u64 {
+        if r_bins[b] > max_bin { max_bin = r_bins[b] }
+        if g_bins[b] > max_bin { max_bin = g_bins[b] }
+        if b_bins[b] > max_bin { max_bin = b_bins[b] }
+    }
+    let avg_luma = if px_count > 0 { (luma_acc / px_count.to_f64()).to_f32() } else { 0.0 }
+
+    shader_studio.model.RgbHistogram {
+        r: r_bins
+        g: g_bins
+        b: b_bins
+        max_bin
+        avg_luma
+    }
+}
+
+/// Encodes `rgba` (`w x h`) to PNG bytes via `image.png_encode`.
+pub fn encode_rgba_png(move rgba: Vec<u8>, w: u32, h: u32) -> Vec<u8> fails { image.Error } {
+    let img = image.Image { w, h, pixels: move rgba }
+    image.png_encode(img)?
+}
+
+/// Encodes `rgba` (`w x h`) and writes the resulting PNG to `path`, returning byte length.
+pub fn export_png_file(move rgba: Vec<u8>, w: u32, h: u32, path: str) -> u64 needs { std.sys.Fs } fails { image.Error, std.sys.IoError } {
+    let bytes = encode_rgba_png(move rgba, w, h)?
+    let n = bytes.len()
+    std.sys.Fs.write(path, bytes)?
+    n
+}

@@ -1,0 +1,648 @@
+namespace shader_studio.state
+
+pub const HUD_MIN_PCT: u64 = 22
+pub const HUD_MAX_PCT: u64 = 42
+
+/// Clamps the floating HUD drawer width percentage to `22..=42`.
+pub fn clamp_hud_pct(pct: u64) -> u64
+    ensures { r => r >= HUD_MIN_PCT && r <= HUD_MAX_PCT }
+{
+    if pct < HUD_MIN_PCT { HUD_MIN_PCT } else if pct > HUD_MAX_PCT { HUD_MAX_PCT } else { pct }
+}
+
+/// Clamps exposure stops to `-2.0..=2.0`.
+pub fn clamp_exposure(ev: f32) -> f32
+    ensures { r => r >= -2.0 && r <= 2.0 }
+{
+    if ev < -2.0 { -2.0 } else if ev > 2.0 { 2.0 } else { ev }
+}
+
+/// Clamps white balance color temperature to `3000.0..=9500.0` K.
+pub fn clamp_kelvin(k: f32) -> f32
+    ensures { r => r >= 3000.0 && r <= 9500.0 }
+{
+    if k < 3000.0 { 3000.0 } else if k > 9500.0 { 9500.0 } else { k }
+}
+
+/// Clamps green-magenta tint to `-1.0..=1.0`.
+pub fn clamp_tint(t: f32) -> f32
+    ensures { r => r >= -1.0 && r <= 1.0 }
+{
+    if t < -1.0 { -1.0 } else if t > 1.0 { 1.0 } else { t }
+}
+
+/// Clamps a shader preset index to `0..SHADER_COUNT`.
+pub fn clamp_shader_idx(idx: u64) -> u64
+    ensures { r => r < shader_studio.shaders.SHADER_COUNT }
+{
+    if idx >= shader_studio.shaders.SHADER_COUNT { shader_studio.shaders.SHADER_COUNT - 1 } else { idx }
+}
+
+/// Clamps a material preset index to `0..20`.
+pub fn clamp_material_idx(idx: u64) -> u64
+    ensures { r => r < 20 }
+{
+    if idx >= 20 { 19 } else { idx }
+}
+
+/// Clamps a noise preset index to `0..NOISE_COUNT`.
+pub fn clamp_noise_idx(idx: u64) -> u64
+    ensures { r => r < shader_studio.noise_engine.NOISE_COUNT }
+{
+    if idx >= shader_studio.noise_engine.NOISE_COUNT { shader_studio.noise_engine.NOISE_COUNT - 1 } else { idx }
+}
+
+/// Creates the initial studio state with all 4 editable WGSL shader sources populated.
+pub fn initial_state() -> shader_studio.model.AppState {
+    shader_studio.model.AppState {
+        mode: .Wgsl
+        shader_idx: 0
+        material_idx: 3
+        noise_idx: 0
+        lut: .Neutral
+        time_s: 1.4
+        speed: 1.0
+        intensity: 1.15
+        playing: false
+        render_w: 480
+        render_h: 280
+        shader_sources: shader_studio.shaders.default_sources()
+        wgsl_editor_open: false
+        hud_open: true
+        hud_width_pct: 27
+        drag_hud_anchor: 27
+        dock_scroll: 0
+        theme_mode: .Dark
+        accent: .Indigo
+        modal: .None
+        render_dirty: true
+    }
+}
+
+/// Splits source text into mutable lines (always at least 1 line).
+pub fn split_source_lines(src: str) -> Vec<str> {
+    let lines = src.split("\n")
+    if lines.len() == 0 {
+        [""]
+    } else {
+        move lines
+    }
+}
+
+/// Joins lines back into a newline-delimited WGSL source string.
+pub fn join_source_lines(lines: [str]) -> str {
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        out.push(lines[i])
+    }
+    out
+}
+
+/// Active WGSL source for the currently selected shader slot.
+pub fn current_wgsl(s: shader_studio.model.AppState) -> str {
+    let idx = clamp_shader_idx(s.shader_idx)
+    if idx < s.shader_sources.len() {
+        s.shader_sources[idx].clone()
+    } else {
+        shader_studio.shaders.WGSL_AURORA_PLASMA
+    }
+}
+
+priv fn set_current_wgsl(mut s: shader_studio.model.AppState, move src: str) {
+    let idx = clamp_shader_idx(s.shader_idx)
+    while s.shader_sources.len() <= idx {
+        s.shader_sources.push(shader_studio.shaders.WGSL_AURORA_PLASMA.clone())
+    }
+    s.shader_sources[idx] = move src
+    s.render_dirty = true
+}
+
+priv fn clamp_editor_cursor(mut s: shader_studio.model.AppState) {
+    let lines = split_source_lines(current_wgsl(s))
+    if s.editor_line >= lines.len() {
+        s.editor_line = lines.len() - 1
+    }
+    let ln_len = lines[s.editor_line].len()
+    if s.editor_col > ln_len {
+        s.editor_col = ln_len
+    }
+    if s.editor_line < s.editor_scroll {
+        s.editor_scroll = s.editor_line
+    } else if s.editor_line >= s.editor_scroll + 28 {
+        s.editor_scroll = s.editor_line - 27
+    }
+}
+
+priv fn insert_in_line(line: str, col: u64, text: str) -> (str, u64) {
+    let c = if col > line.len() { line.len() } else { line.floor_char_boundary(col) }
+    let out = ""
+    if c > 0 { out.push(line[0..c]) }
+    out.push(text)
+    if c < line.len() { out.push(line[c..line.len()]) }
+    (move out, c + text.len())
+}
+
+priv fn apply_editor_snippet(mut s: shader_studio.model.AppState, kind: u8) {
+    let idx = clamp_shader_idx(s.shader_idx)
+    let defs = shader_studio.shaders.default_sources()
+    let base = defs[idx].clone()
+    match kind {
+        0u8 => {
+            // Boost Glow: amplify final output brightness in the WGSL shader!
+            let next = base.replace("params.intensity", "(params.intensity * 1.65)")
+            set_current_wgsl(mut s, move next)
+            s.toast_text = "WGSL live edit: boosted glow multiplier ×1.65"
+            s.toast_is_err = false
+        }
+        1u8 => {
+            // Invert Palette: invert color output right before return!
+            let next = base.replace("return vec4f(clamp(", "return vec4f(vec3f(1.0) - clamp(")
+            set_current_wgsl(mut s, move next)
+            s.toast_text = "WGSL live edit: inverted spectral palette"
+            s.toast_is_err = false
+        }
+        2u8 => {
+            // Intentional syntax error to demonstrate live WGSL line-number diagnostics!
+            let lines = split_source_lines(current_wgsl(s))
+            let target = if lines.len() > 14 { 14 } else { lines.len() - 1 }
+            lines[target] = "  let broken_expr = sin(uv.x + ??? ; // live WGSL error test"
+            set_current_wgsl(mut s, join_source_lines(lines.view_of()))
+            s.editor_line = target
+            s.editor_col = lines[target].len()
+            clamp_editor_cursor(mut s)
+            s.toast_text = "Injected WGSL syntax error — see inline diagnostic"
+            s.toast_is_err = true
+        }
+        _ => {
+            set_current_wgsl(mut s, move base)
+            s.editor_line = 0
+            s.editor_col = 0
+            s.editor_scroll = 0
+            s.toast_text = "Reset WGSL shader to clean preset"
+            s.toast_is_err = false
+        }
+    }
+}
+
+priv fn ensure_material_visible(mut s: shader_studio.model.AppState) {
+    let visible: u64 = 6
+    if s.material_idx < s.dock_scroll {
+        s.dock_scroll = s.material_idx
+    } else if s.material_idx >= s.dock_scroll + visible {
+        s.dock_scroll = s.material_idx + 1 - visible
+    }
+    if s.dock_scroll > 14 { s.dock_scroll = 14 }
+}
+
+/// Pure Elm/TEA state reducer for Shader Studio.
+pub fn reduce(mut s: shader_studio.model.AppState, move msg: shader_studio.model.Msg) -> Vec<shader_studio.model.AppEffect> {
+    let effs: Vec<shader_studio.model.AppEffect> = []
+    match move msg {
+        .SelectMode { mode } => {
+            s.mode = mode
+            s.render_dirty = true
+            if !(mode is .Wgsl) {
+                s.editor_focused = false
+            }
+        }
+        .NextMode => {
+            s.mode = shader_studio.model.StudioMode.from_index(s.mode.index() + 1)
+            s.render_dirty = true
+            if !(s.mode is .Wgsl) {
+                s.editor_focused = false
+            }
+        }
+        .SelectShader { idx } => {
+            s.mode = .Wgsl
+            s.shader_idx = clamp_shader_idx(idx)
+            s.editor_line = 0
+            s.editor_col = 0
+            s.editor_scroll = 0
+            s.render_dirty = true
+        }
+        .SelectMaterial { idx } => {
+            s.mode = .OpenPbr
+            s.material_idx = clamp_material_idx(idx)
+            ensure_material_visible(mut s)
+            s.render_dirty = true
+        }
+        .SelectNoise { idx } => {
+            s.mode = .Noise
+            s.noise_idx = clamp_noise_idx(idx)
+            s.render_dirty = true
+        }
+        .StepPreset { delta } => {
+            match s.mode {
+                .Wgsl => {
+                    let n = shader_studio.shaders.SHADER_COUNT.to_i64()
+                    let next = ((s.shader_idx.to_i64() + delta) % n + n) % n
+                    s.shader_idx = clamp_shader_idx(next.to_u64())
+                    s.editor_line = 0
+                    s.editor_col = 0
+                    s.editor_scroll = 0
+                }
+                .OpenPbr => {
+                    let n: i64 = 20
+                    let next = ((s.material_idx.to_i64() + delta) % n + n) % n
+                    s.material_idx = clamp_material_idx(next.to_u64())
+                    ensure_material_visible(mut s)
+                }
+                .Noise => {
+                    let n = shader_studio.noise_engine.NOISE_COUNT.to_i64()
+                    let next = ((s.noise_idx.to_i64() + delta) % n + n) % n
+                    s.noise_idx = clamp_noise_idx(next.to_u64())
+                }
+            }
+            s.render_dirty = true
+        }
+        .ScrollDock { delta } => {
+            let raw = s.dock_scroll.to_i64() + delta
+            s.dock_scroll = if raw < 0 { 0 } else if raw > 14 { 14 } else { raw.to_u64() }
+        }
+        .SelectLut { lut } => {
+            s.lut = lut
+            s.render_dirty = true
+        }
+        .CycleLut => {
+            s.lut = shader_studio.model.LutPreset.from_index(s.lut.index() + 1)
+            s.render_dirty = true
+            s.toast_text = "3D LUT: ${s.lut.label()}"
+            s.toast_is_err = false
+        }
+        .TogglePlay => {
+            s.playing = !s.playing
+        }
+        .AnimTick => {
+            if s.playing {
+                let dt = 0.055 * (if s.speed < 0.05 { 0.05 } else { s.speed })
+                s.time_s = s.time_s + dt
+                if s.time_s > 600.0 { s.time_s = s.time_s - 600.0 }
+                s.render_dirty = true
+            }
+        }
+        .StepTime { dt } => {
+            let next = s.time_s + dt
+            s.time_s = if next < 0.0 { 0.0 } else if next > 600.0 { 600.0 } else { next }
+            s.render_dirty = true
+        }
+        .SetTime { time_s } => {
+            s.time_s = std.f32.clamp(time_s, 0.0, 20.0)
+            s.render_dirty = true
+        }
+        .SetSpeed { speed } => {
+            s.speed = std.f32.clamp(speed, 0.0, 2.5)
+            s.render_dirty = true
+        }
+        .SetIntensity { intensity } => {
+            s.intensity = std.f32.clamp(intensity, 0.2, 2.5)
+            s.render_dirty = true
+        }
+        .SetExposure { ev } => {
+            s.grade.exposure = clamp_exposure(ev)
+            s.render_dirty = true
+        }
+        .SetKelvin { kelvin } => {
+            s.grade.kelvin = clamp_kelvin(kelvin)
+            s.render_dirty = true
+        }
+        .SetTint { tint } => {
+            s.grade.tint = clamp_tint(tint)
+            s.render_dirty = true
+        }
+        .SetLutStrength { strength } => {
+            s.grade.lut_strength = std.f32.clamp(strength, 0.0, 1.0)
+            s.render_dirty = true
+        }
+        .ToggleAces => {
+            s.grade.aces = !s.grade.aces
+            s.render_dirty = true
+        }
+        .SetLightYaw { yaw } => {
+            s.pbr.light_yaw = std.f32.clamp(yaw, -3.14, 3.14)
+            s.render_dirty = true
+        }
+        .SetLightElev { elev } => {
+            s.pbr.light_elev = std.f32.clamp(elev, -0.35, 1.45)
+            s.render_dirty = true
+        }
+        .SetBumpScale { bump } => {
+            s.pbr.bump_scale = std.f32.clamp(bump, 0.0, 2.5)
+            s.render_dirty = true
+        }
+        .SetRoughnessBias { bias } => {
+            s.pbr.roughness_bias = std.f32.clamp(bias, -0.5, 0.5)
+            s.render_dirty = true
+        }
+        .SetEnvIntensity { env } => {
+            s.pbr.env_intensity = std.f32.clamp(env, 0.1, 2.5)
+            s.render_dirty = true
+        }
+        .SetUvScale { scale } => {
+            s.pbr.uv_scale = std.f32.clamp(scale, 0.3, 3.0)
+            s.render_dirty = true
+        }
+        .SetNoiseScale { scale } => {
+            s.noise_params.scale = std.f32.clamp(scale, 0.6, 8.0)
+            s.render_dirty = true
+        }
+        .SetNoiseOctaves { octaves } => {
+            s.noise_params.octaves = if octaves < 1 { 1u32 } else if octaves > 8 { 8u32 } else { octaves }
+            s.render_dirty = true
+        }
+        .SetNoiseWarp { warp } => {
+            s.noise_params.warp_strength = std.f32.clamp(warp, 0.0, 2.0)
+            s.render_dirty = true
+        }
+        .SetNoiseRelief { relief } => {
+            s.noise_params.relief = std.f32.clamp(relief, 0.0, 3.0)
+            s.render_dirty = true
+        }
+        .NextNoiseSeed => {
+            s.noise_params.seed = if s.noise_params.seed > 999900u32 { 101u32 } else { s.noise_params.seed + 79u32 }
+            s.render_dirty = true
+        }
+        .ToggleHud => {
+            s.hud_open = !s.hud_open
+        }
+        .ToggleWgslEditor => {
+            s.wgsl_editor_open = !s.wgsl_editor_open
+            if s.wgsl_editor_open {
+                s.mode = .Wgsl
+                s.render_dirty = true
+                clamp_editor_cursor(mut s)
+            } else {
+                s.editor_focused = false
+            }
+        }
+        .StartHudDrag => {
+            s.drag_hud_anchor = s.hud_width_pct
+        }
+        .DragHudTo { pct } => {
+            s.hud_width_pct = clamp_hud_pct(pct)
+        }
+        .NudgeHudWidth { delta } => {
+            let raw = s.hud_width_pct.to_i64() + delta
+            let clamped = if raw < 0 { 0u64 } else { raw.to_u64() }
+            s.hud_width_pct = clamp_hud_pct(clamped)
+            s.drag_hud_anchor = s.hud_width_pct
+        }
+        .EditorFocus { focused } => {
+            s.editor_focused = focused
+        }
+        .EditorSelectLine { line } => {
+            let lines = split_source_lines(current_wgsl(s))
+            s.editor_line = if line >= lines.len() { lines.len() - 1 } else { line }
+            s.editor_col = lines[s.editor_line].len()
+            s.editor_focused = true
+            clamp_editor_cursor(mut s)
+        }
+        .EditorReplaceLine { line, text } => {
+            let lines = split_source_lines(current_wgsl(s))
+            if line < lines.len() {
+                lines[line] = move text
+                s.editor_line = line
+                s.editor_col = lines[line].len()
+                set_current_wgsl(mut s, join_source_lines(lines.view_of()))
+            }
+        }
+        .EditorInsertText { text } => {
+            if text.len() > 0 {
+                let lines = split_source_lines(current_wgsl(s))
+                clamp_editor_cursor(mut s)
+                let (next_line, next_col) = insert_in_line(lines[s.editor_line], s.editor_col, text)
+                lines[s.editor_line] = move next_line
+                s.editor_col = next_col
+                set_current_wgsl(mut s, join_source_lines(lines.view_of()))
+            }
+        }
+        .EditorNewline => {
+            let lines = split_source_lines(current_wgsl(s))
+            clamp_editor_cursor(mut s)
+            let cur = lines[s.editor_line].clone()
+            let c = cur.floor_char_boundary(if s.editor_col > cur.len() { cur.len() } else { s.editor_col })
+            let left = if c > 0 { cur[0..c].clone() } else { "" }
+            let right = if c < cur.len() { cur[c..cur.len()].clone() } else { "" }
+            let next_lines: Vec<str> = []
+            for i in 0..lines.len() {
+                if i == s.editor_line {
+                    next_lines.push(left.clone())
+                    next_lines.push(right.clone())
+                } else {
+                    next_lines.push(lines[i].clone())
+                }
+            }
+            s.editor_line = s.editor_line + 1
+            s.editor_col = 0
+            set_current_wgsl(mut s, join_source_lines(next_lines.view_of()))
+            clamp_editor_cursor(mut s)
+        }
+        .EditorBackspace => {
+            let lines = split_source_lines(current_wgsl(s))
+            clamp_editor_cursor(mut s)
+            if s.editor_col > 0 {
+                let cur = lines[s.editor_line].clone()
+                let prev_b = cur.floor_char_boundary(s.editor_col - 1)
+                let end_b = cur.floor_char_boundary(s.editor_col)
+                let next_l = ""
+                if prev_b > 0 { next_l.push(cur[0..prev_b]) }
+                if end_b < cur.len() { next_l.push(cur[end_b..cur.len()]) }
+                lines[s.editor_line] = move next_l
+                s.editor_col = prev_b
+                set_current_wgsl(mut s, join_source_lines(lines.view_of()))
+            } else if s.editor_line > 0 {
+                let prev_line = lines[s.editor_line - 1].clone()
+                let cur_line = lines[s.editor_line].clone()
+                let join_col = prev_line.len()
+                let merged = prev_line.clone()
+                merged.push(cur_line)
+                let next_lines: Vec<str> = []
+                for i in 0..lines.len() {
+                    if i == s.editor_line - 1 {
+                        next_lines.push(merged.clone())
+                    } else if i != s.editor_line {
+                        next_lines.push(lines[i].clone())
+                    }
+                }
+                s.editor_line = s.editor_line - 1
+                s.editor_col = join_col
+                set_current_wgsl(mut s, join_source_lines(next_lines.view_of()))
+                clamp_editor_cursor(mut s)
+            }
+        }
+        .EditorMoveLine { delta } => {
+            let lines = split_source_lines(current_wgsl(s))
+            let raw = s.editor_line.to_i64() + delta
+            let max_l = lines.len().to_i64() - 1
+            s.editor_line = if raw < 0 { 0 } else if raw > max_l { max_l.to_u64() } else { raw.to_u64() }
+            clamp_editor_cursor(mut s)
+        }
+        .EditorMoveCol { delta } => {
+            let lines = split_source_lines(current_wgsl(s))
+            clamp_editor_cursor(mut s)
+            let raw = s.editor_col.to_i64() + delta
+            let max_c = lines[s.editor_line].len().to_i64()
+            s.editor_col = if raw < 0 { 0 } else if raw > max_c { max_c.to_u64() } else { raw.to_u64() }
+        }
+        .EditorScroll { delta } => {
+            let lines = split_source_lines(current_wgsl(s))
+            let max_s = if lines.len() > 28 { lines.len() - 28 } else { 0 }
+            let raw = s.editor_scroll.to_i64() + delta
+            s.editor_scroll = if raw < 0 { 0 } else if raw > max_s.to_i64() { max_s } else { raw.to_u64() }
+        }
+        .EditorApplySnippet { kind } => {
+            apply_editor_snippet(mut s, kind)
+        }
+        .EditorResetCurrent => {
+            apply_editor_snippet(mut s, 3u8)
+        }
+        .ToggleThemeMode => {
+            s.theme_mode = s.theme_mode.toggle()
+            if s.mode is .OpenPbr {
+                s.render_dirty = true
+            }
+        }
+        .SetThemeMode { mode } => {
+            s.theme_mode = mode
+            if s.mode is .OpenPbr {
+                s.render_dirty = true
+            }
+        }
+        .CycleAccent => {
+            s.accent = s.accent.next()
+            s.toast_text = "Accent: ${s.accent.label()}"
+            s.toast_is_err = false
+        }
+        .SetAccent { accent } => {
+            s.accent = accent
+        }
+        .OpenThemeModal => {
+            s.modal = .ThemePicker
+            s.editor_focused = false
+        }
+        .OpenWgslModal => {
+            s.modal = .WgslSource
+            s.editor_focused = false
+        }
+        .OpenHelpModal => {
+            s.modal = .Help
+            s.editor_focused = false
+        }
+        .CloseModal => {
+            s.modal = .None
+        }
+        .ResetParams => {
+            s.grade = shader_studio.model.GradeParams {}
+            s.pbr = shader_studio.model.PbrParams {}
+            s.noise_params = shader_studio.model.NoiseParams {}
+            s.lut = .Neutral
+            s.speed = 1.0
+            s.intensity = 1.15
+            s.render_dirty = true
+            s.toast_text = "Reset grading & studio parameters"
+            s.toast_is_err = false
+        }
+        .TriggerExport => {
+            effs.push(.ExportPng { path: s.export_path.clone() })
+        }
+        .ExportFinished { ok, msg: status_msg } => {
+            s.toast_text = move status_msg
+            s.toast_is_err = !ok
+        }
+        .DismissToast => {
+            s.toast_text = ""
+            s.toast_is_err = false
+        }
+        .Quit => {
+            effs.push(.Quit)
+        }
+    }
+    move effs
+}
+
+/// Renders the active engine (`WGSL`, `OpenPBR 3D`, or `Noise Field`) at `(w, h)` into `out_rgba`,
+/// applies the 3D `.cube` LUT + color grading pipeline, and returns the 24-bin RGB Histogram.
+pub fn render_frame_into(
+    mut s: shader_studio.model.AppState,
+    luts: shader_studio.grading.LutBank,
+    mats: [materials.MatSpec],
+    w: u64,
+    h: u64,
+    mut out_rgba: Vec<u8>,
+) -> shader_studio.model.RgbHistogram {
+    match s.mode {
+        .Wgsl => {
+            let presets = shader_studio.shaders.presets()
+            let idx = clamp_shader_idx(s.shader_idx)
+            let src = current_wgsl(s)
+            let raw: Vec<u8> = []
+            let res = try {
+                shader_studio.shaders.compile_and_render(
+                    presets[idx].id,
+                    src,
+                    w,
+                    h,
+                    s.time_s,
+                    s.intensity,
+                    s.speed,
+                    mut raw,
+                )?
+            } catch {
+                e => {
+                    s.compile_ok = false
+                    s.compile_error = e.msg
+                    s.compile_error_line = e.line
+                    // Keep last good framebuffer visible on compile error!
+                    if out_rgba.len() == w * h * 4 {
+                        return s.histogram.clone()
+                    }
+                    // Otherwise fill dark diagnostic slate
+                    out_rgba.clear()
+                    for _ in 0..(w * h) {
+                        out_rgba.push(18u8)
+                        out_rgba.push(20u8)
+                        out_rgba.push(32u8)
+                        out_rgba.push(255u8)
+                    }
+                    return shader_studio.model.RgbHistogram {}
+                }
+            }
+            s.compile_ok = true
+            s.compile_error = ""
+            s.compile_error_line = 0
+            s.compiled_param_count = res.0
+            s.compiled_param_names = move res.1
+            out_rgba = move raw
+        }
+        .OpenPbr => {
+            let idx = clamp_material_idx(s.material_idx)
+            let spec = mats[idx].clone()
+            let light_theme = s.theme_mode is .Light
+            shader_studio.pbr.render_material_sphere(spec, idx, s.pbr, s.time_s, light_theme, w, h, mut out_rgba)
+        }
+        .Noise => {
+            let kind = shader_studio.model.NoiseKind.from_index(clamp_noise_idx(s.noise_idx))
+            shader_studio.noise_engine.render_noise_field(kind, s.noise_params, s.time_s, w, h, mut out_rgba)
+        }
+    }
+
+    let lut_idx = s.lut.index()
+    let hist = shader_studio.grading.grade_and_histogram(mut out_rgba, s.grade, luts.luts[lut_idx])
+    hist
+}
+
+/// Renders the live viewport buffer inside `AppState` and clears `render_dirty`.
+pub fn refresh_viewport(
+    mut s: shader_studio.model.AppState,
+    luts: shader_studio.grading.LutBank,
+    mats: [materials.MatSpec],
+) needs { std.sys.Clock } {
+    let t0 = std.time.Timer.start()
+    let buf = std.mem.take(mut s.rgba)
+    let hist = render_frame_into(mut s, luts, mats, s.render_w, s.render_h, mut buf)
+    s.rgba = move buf
+    s.histogram = move hist
+    s.last_render_ms = t0.elapsed_ms()
+    s.render_dirty = false
+    s.render_epoch = s.render_epoch + 1
+}

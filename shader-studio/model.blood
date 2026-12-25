@@ -1,0 +1,380 @@
+namespace shader_studio.model
+
+/// Active generative engine displayed in the hero viewport.
+@derive(Copy, Eq, Hash, Show)
+pub enum StudioMode {
+    Wgsl
+    OpenPbr
+    Noise
+}
+
+pub fn StudioMode.label(m: StudioMode) -> str {
+    match m {
+        .Wgsl => "WGSL Shader"
+        .OpenPbr => "OpenPBR 3D"
+        .Noise => "Noise Field"
+    }
+}
+
+pub fn StudioMode.index(m: StudioMode) -> u64 {
+    match m {
+        .Wgsl => 0
+        .OpenPbr => 1
+        .Noise => 2
+    }
+}
+
+pub fn StudioMode.from_index(i: u64) -> StudioMode {
+    match i % 3 {
+        0 => .Wgsl
+        1 => .OpenPbr
+        _ => .Noise
+    }
+}
+
+/// Global UI surface appearance (Dark Obsidian vs. Light Porcelain Glass).
+@derive(Copy, Eq, Hash, Show)
+pub enum ThemeMode {
+    Dark
+    Light
+}
+
+pub fn ThemeMode.toggle(m: ThemeMode) -> ThemeMode {
+    match m {
+        .Dark => .Light
+        .Light => .Dark
+    }
+}
+
+pub fn ThemeMode.label(m: ThemeMode) -> str {
+    match m {
+        .Dark => "Dark Obsidian"
+        .Light => "Light Porcelain"
+    }
+}
+
+/// Six curated live accent presets for Theme & Accent Studio.
+@derive(Copy, Eq, Hash, Show)
+pub enum AccentPreset {
+    Indigo
+    Emerald
+    Crimson
+    Amber
+    Cyan
+    Rose
+}
+
+pub fn AccentPreset.next(a: AccentPreset) -> AccentPreset {
+    match a {
+        .Indigo => .Emerald
+        .Emerald => .Crimson
+        .Crimson => .Amber
+        .Amber => .Cyan
+        .Cyan => .Rose
+        .Rose => .Indigo
+    }
+}
+
+pub fn AccentPreset.label(a: AccentPreset) -> str {
+    match a {
+        .Indigo => "Electric Indigo"
+        .Emerald => "Mint Emerald"
+        .Crimson => "Blood Crimson"
+        .Amber => "Solar Amber"
+        .Cyan => "Arctic Cyan"
+        .Rose => "Neon Rose"
+    }
+}
+
+/// Five 3D Adobe `.cube` color grading LUTs parsed via `color.CubeLut.parse`.
+@derive(Copy, Eq, Hash, Show)
+pub enum LutPreset {
+    Neutral
+    TealOrange
+    Kodak2383
+    Cyberpunk
+    Noir
+}
+
+pub fn LutPreset.label(l: LutPreset) -> str {
+    match l {
+        .Neutral => "Neutral"
+        .TealOrange => "Teal & Orange"
+        .Kodak2383 => "Kodak 2383"
+        .Cyberpunk => "Cyberpunk"
+        .Noir => "Noir B&W"
+    }
+}
+
+pub fn LutPreset.index(l: LutPreset) -> u64 {
+    match l {
+        .Neutral => 0
+        .TealOrange => 1
+        .Kodak2383 => 2
+        .Cyberpunk => 3
+        .Noir => 4
+    }
+}
+
+pub fn LutPreset.from_index(i: u64) -> LutPreset {
+    match i % 5 {
+        0 => .Neutral
+        1 => .TealOrange
+        2 => .Kodak2383
+        3 => .Cyberpunk
+        _ => .Noir
+    }
+}
+
+/// Five procedural noise fields using `pkg/noise` with analytical gradient lighting.
+@derive(Copy, Eq, Hash, Show)
+pub enum NoiseKind {
+    NebulaFbm
+    VolcanicRidged
+    WorleyCrystal
+    CurlTurbulence
+    SimplexMarble
+}
+
+pub fn NoiseKind.label(k: NoiseKind) -> str {
+    match k {
+        .NebulaFbm => "Nebula Warp"
+        .VolcanicRidged => "Volcanic Ridge"
+        .WorleyCrystal => "Worley Crystal"
+        .CurlTurbulence => "Curl Fluid"
+        .SimplexMarble => "Veined Marble"
+    }
+}
+
+pub fn NoiseKind.subtitle(k: NoiseKind) -> str {
+    match k {
+        .NebulaFbm => "Domain-warped Simplex fBm · pullback gradient"
+        .VolcanicRidged => "Perlin ridged canyon · molten relief shading"
+        .WorleyCrystal => "Worley F2−F1 cellular · bevel normal lighting"
+        .CurlTurbulence => "Curl velocity field + Simplex turbulence"
+        .SimplexMarble => "Anisotropic warped mineral veins"
+    }
+}
+
+pub fn NoiseKind.index(k: NoiseKind) -> u64 {
+    match k {
+        .NebulaFbm => 0
+        .VolcanicRidged => 1
+        .WorleyCrystal => 2
+        .CurlTurbulence => 3
+        .SimplexMarble => 4
+    }
+}
+
+pub fn NoiseKind.from_index(i: u64) -> NoiseKind {
+    match i % 5 {
+        0 => .NebulaFbm
+        1 => .VolcanicRidged
+        2 => .WorleyCrystal
+        3 => .CurlTurbulence
+        _ => .SimplexMarble
+    }
+}
+
+/// Active frosted glass modal overlay.
+@derive(Copy, Eq, Hash, Show)
+pub enum Modal {
+    None
+    ThemePicker
+    WgslSource
+    Help
+}
+
+/// Real-time post-processing color grading parameters.
+@derive(Copy, Eq)
+pub struct GradeParams {
+    pub exposure: f32 = 0.0
+    pub kelvin: f32 = 6500.0
+    pub tint: f32 = 0.0
+    pub lut_strength: f32 = 0.85
+    pub aces: bool = true
+}
+
+/// Interactive 3D OpenPBR studio sphere lighting & micro-relief parameters.
+@derive(Copy, Eq)
+pub struct PbrParams {
+    pub light_yaw: f32 = 0.65
+    pub light_elev: f32 = 0.58
+    pub bump_scale: f32 = 1.0
+    pub roughness_bias: f32 = 0.0
+    pub env_intensity: f32 = 1.0
+    pub uv_scale: f32 = 1.0
+}
+
+/// Interactive procedural noise field parameters.
+@derive(Copy, Eq)
+pub struct NoiseParams {
+    pub scale: f32 = 2.6
+    pub octaves: u32 = 5
+    pub warp_strength: f32 = 0.72
+    pub relief: f32 = 1.35
+    pub seed: u32 = 1337
+}
+
+/// 24-bin live RGB histogram telemetry computed from the graded viewport image.
+@derive(Eq)
+pub struct RgbHistogram {
+    pub r: [u32; 24] = [0; 24]
+    pub g: [u32; 24] = [0; 24]
+    pub b: [u32; 24] = [0; 24]
+    pub max_bin: u32 = 1
+    pub avg_luma: f32 = 0.0
+}
+
+/// Metadata for a built-in WGSL shader preset.
+pub struct ShaderPreset {
+    pub id: str
+    pub name: str
+    pub subtitle: str
+    pub r0: u8
+    pub g0: u8
+    pub b0: u8
+    pub r1: u8
+    pub g1: u8
+    pub b1: u8
+    pub source: str
+}
+
+/// Side effects requested by the pure state reducer.
+pub enum AppEffect {
+    None
+    ExportPng { path: str }
+    Quit
+}
+
+/// Complete Elm/TEA state for the Shader Studio application.
+pub struct AppState {
+    pub mode: StudioMode = .Wgsl
+    pub shader_idx: u64 = 0
+    pub material_idx: u64 = 8
+    pub noise_idx: u64 = 0
+    pub lut: LutPreset = .Neutral
+    pub grade: GradeParams = GradeParams {}
+    pub pbr: PbrParams = PbrParams {}
+    pub noise_params: NoiseParams = NoiseParams {}
+
+    // Transport / animation
+    pub time_s: f32 = 1.4
+    pub speed: f32 = 1.0
+    pub intensity: f32 = 1.15
+    pub playing: bool = false
+
+    // Live rendered framebuffer
+    pub render_w: u64 = 448
+    pub render_h: u64 = 280
+    pub rgba: Vec<u8> = []
+    pub histogram: RgbHistogram = RgbHistogram {}
+    pub last_render_ms: u64 = 0
+    pub render_dirty: bool = true
+    pub render_epoch: u64 = 0
+
+    // Live editable WGSL code per shader slot (4 slots)
+    pub shader_sources: Vec<str> = []
+    pub wgsl_editor_open: bool = false
+    pub editor_line: u64 = 0
+    pub editor_col: u64 = 0
+    pub editor_scroll: u64 = 0
+    pub editor_focused: bool = false
+    pub compile_ok: bool = true
+    pub compile_error: str = ""
+    pub compile_error_line: u64 = 0
+    pub compiled_param_count: u64 = 0
+    pub compiled_param_names: Vec<str> = []
+
+    // Collapsible & resizable floating Liquid-Glass HUD drawer
+    pub hud_open: bool = true
+    pub hud_width_pct: u64 = 27
+    pub drag_hud_anchor: u64 = 27
+    pub dock_scroll: u64 = 0
+
+    // Appearance & modals
+    pub theme_mode: ThemeMode = .Dark
+    pub accent: AccentPreset = .Indigo
+    pub modal: Modal = .None
+    pub toast_text: str = ""
+    pub toast_is_err: bool = false
+    pub export_path: str = "shader-studio-export.png"
+}
+
+/// All user and timer messages handled by `shader_studio.state.reduce`.
+pub enum Msg {
+    SelectMode { mode: StudioMode }
+    NextMode
+    SelectShader { idx: u64 }
+    SelectMaterial { idx: u64 }
+    SelectNoise { idx: u64 }
+    StepPreset { delta: i64 }
+    ScrollDock { delta: i64 }
+    SelectLut { lut: LutPreset }
+    CycleLut
+
+    // Transport
+    TogglePlay
+    AnimTick
+    StepTime { dt: f32 }
+    SetTime { time_s: f32 }
+    SetSpeed { speed: f32 }
+    SetIntensity { intensity: f32 }
+
+    // Grading sliders
+    SetExposure { ev: f32 }
+    SetKelvin { kelvin: f32 }
+    SetTint { tint: f32 }
+    SetLutStrength { strength: f32 }
+    ToggleAces
+
+    // OpenPBR sliders
+    SetLightYaw { yaw: f32 }
+    SetLightElev { elev: f32 }
+    SetBumpScale { bump: f32 }
+    SetRoughnessBias { bias: f32 }
+    SetEnvIntensity { env: f32 }
+    SetUvScale { scale: f32 }
+
+    // Noise sliders
+    SetNoiseScale { scale: f32 }
+    SetNoiseOctaves { octaves: u32 }
+    SetNoiseWarp { warp: f32 }
+    SetNoiseRelief { relief: f32 }
+    NextNoiseSeed
+
+    // Floating drawers & splitter
+    ToggleHud
+    ToggleWgslEditor
+    StartHudDrag
+    DragHudTo { pct: u64 }
+    NudgeHudWidth { delta: i64 }
+
+    // Live WGSL code editor
+    EditorFocus { focused: bool }
+    EditorSelectLine { line: u64 }
+    EditorReplaceLine { line: u64, text: str }
+    EditorInsertText { text: str }
+    EditorNewline
+    EditorBackspace
+    EditorMoveLine { delta: i64 }
+    EditorMoveCol { delta: i64 }
+    EditorScroll { delta: i64 }
+    EditorApplySnippet { kind: u8 }
+    EditorResetCurrent
+
+    // Theme, modals, export & reset
+    ToggleThemeMode
+    SetThemeMode { mode: ThemeMode }
+    CycleAccent
+    SetAccent { accent: AccentPreset }
+    OpenThemeModal
+    OpenWgslModal
+    OpenHelpModal
+    CloseModal
+    ResetParams
+    TriggerExport
+    ExportFinished { ok: bool, msg: str }
+    DismissToast
+    Quit
+}
