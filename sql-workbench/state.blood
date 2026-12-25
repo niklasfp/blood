@@ -1,0 +1,546 @@
+namespace sql_workbench.state
+
+/// Clamps an index into `0..len` (or `0` when `len == 0`).
+pub fn clamp_index(idx: u64, len: u64) -> u64
+    ensures { r => (len == 0 && r == 0) || (len > 0 && r < len) }
+{
+    if len == 0 {
+        0
+    } else if idx >= len {
+        len - 1
+    } else {
+        idx
+    }
+}
+
+/// Clamps the sidebar width percentage to `20..=65`.
+pub fn clamp_sidebar_pct(pct: u64) -> u64
+    ensures { r => r >= 20 && r <= 65 }
+{
+    if pct < 20 {
+        20
+    } else if pct > 65 {
+        65
+    } else {
+        pct
+    }
+}
+
+/// Clamps the SQL editor vertical height percentage to `20..=60`.
+pub fn clamp_editor_pct(pct: u64) -> u64
+    ensures { r => r >= 20 && r <= 60 }
+{
+    if pct < 20 {
+        20
+    } else if pct > 60 {
+        60
+    } else {
+        pct
+    }
+}
+
+/// Creates a fresh `AppState` populated with built-in SQL query presets.
+pub fn initial_state(start_path: str) -> sql_workbench.model.AppState {
+    let presets = sql_workbench.engine.builtin_presets()
+    let init_sql = if presets.len() >= 2 { presets[1].sql.clone() } else { "SELECT 1;" }
+    let lines = sql_workbench.engine.highlight_sql(init_sql)
+    sql_workbench.model.AppState {
+        start_path: start_path.clone()
+        presets: move presets
+        preset_sel: 1
+        query_sql: move init_sql
+        sql_lines: move lines
+        loading: true
+    }
+}
+
+/// Rebuilds the highlighted DDL lines for the currently selected table.
+priv fn refresh_selected_ddl(mut s: sql_workbench.model.AppState) {
+    if s.snapshot.tables.len() == 0 {
+        s.ddl_lines = []
+        return
+    }
+    let idx = clamp_index(s.table_sel, s.snapshot.tables.len())
+    s.table_sel = idx
+    let ddl = s.snapshot.tables[idx].ddl.clone()
+    s.ddl_lines = sql_workbench.engine.highlight_sql(ddl)
+    s.schema_col_sel = clamp_index(s.schema_col_sel, s.snapshot.tables[idx].columns.len())
+}
+
+/// Rebuilds the CSV/TSV preview string from the active `QueryResult`.
+priv fn refresh_csv_preview(mut s: sql_workbench.model.AppState) {
+    s.csv_preview = sql_workbench.engine.format_result_csv(s.result, s.csv_delimiter)
+}
+
+/// Recomputes `fuzzy_results` using `pkg/fuzzy` across tables, `table.column` pairs, and preset queries.
+pub fn rebuild_fuzzy(mut s: sql_workbench.model.AppState) {
+    let items: Vec<sql_workbench.model.FuzzyItem> = []
+    let lines: Vec<str> = []
+
+    for ti in 0..s.snapshot.tables.len() {
+        let tbl = s.snapshot.tables[ti]
+        let lbl = "${tbl.name} (${tbl.row_count} rows)"
+        items.push(sql_workbench.model.FuzzyItem {
+            kind: .Table
+            label: lbl.clone()
+            detail: tbl.kind.clone()
+            table_idx: ti
+            preset_idx: 0
+        })
+        lines.push(move lbl)
+
+        for col in tbl.columns {
+            let clbl = "${tbl.name}.${col.name} : ${col.decl_type}"
+            items.push(sql_workbench.model.FuzzyItem {
+                kind: .Column
+                label: clbl.clone()
+                detail: if col.is_pk { "PK" } else if col.is_decimal { "DEC" } else { "COL" }
+                table_idx: ti
+                preset_idx: 0
+            })
+            lines.push(move clbl)
+        }
+    }
+
+    for pi in 0..s.presets.len() {
+        let p = s.presets[pi]
+        let plbl = "${p.name} — ${p.category}"
+        items.push(sql_workbench.model.FuzzyItem {
+            kind: .Query
+            label: plbl.clone()
+            detail: "SQL"
+            table_idx: 0
+            preset_idx: pi
+        })
+        lines.push(move plbl)
+    }
+
+    let q = s.fuzzy_query.trim()
+    let out: Vec<sql_workbench.model.FuzzyItem> = []
+    if q == "" {
+        let lim = if items.len() > 28 { 28 } else { items.len() }
+        for i in 0..lim {
+            out.push(items[i].clone())
+        }
+    } else {
+        let m = fuzzy.Matcher.new(.Smart)
+        let ranked = m.rank_lines(q, lines, 28, .Fuzzy)
+        for r in ranked {
+            if r.index < items.len() {
+                out.push(items[r.index].clone())
+            }
+        }
+    }
+    s.fuzzy_results = move out
+    s.fuzzy_sel = clamp_index(s.fuzzy_sel, s.fuzzy_results.len())
+}
+
+/// Pure Elm/TEA state reducer shared identically by both GUI and TUI frontends.
+pub fn reduce(mut s: sql_workbench.model.AppState, move msg: sql_workbench.model.Msg) -> Vec<sql_workbench.model.AppEffect> {
+    let effs: Vec<sql_workbench.model.AppEffect> = []
+    match move msg {
+        .SelectTab { tab } => {
+            s.active_tab = tab
+            if tab is .Export {
+                refresh_csv_preview(mut s)
+            } else if tab is .Schema {
+                refresh_selected_ddl(mut s)
+            }
+        }
+        .NextTab => {
+            s.active_tab = s.active_tab.next()
+            if s.active_tab is .Export {
+                refresh_csv_preview(mut s)
+            } else if s.active_tab is .Schema {
+                refresh_selected_ddl(mut s)
+            }
+        }
+        .PrevTab => {
+            s.active_tab = s.active_tab.prev()
+            if s.active_tab is .Export {
+                refresh_csv_preview(mut s)
+            } else if s.active_tab is .Schema {
+                refresh_selected_ddl(mut s)
+            }
+        }
+        .ToggleSidebarSection => {
+            s.sidebar_section = match s.sidebar_section {
+                .Tables => .Presets
+                .Presets => .Tables
+            }
+        }
+        .SelectTable { idx } => {
+            if s.snapshot.tables.len() > 0 {
+                s.table_sel = clamp_index(idx, s.snapshot.tables.len())
+                s.schema_col_sel = 0
+                refresh_selected_ddl(mut s)
+                if s.active_tab is .Query {
+                    let tname = s.snapshot.tables[s.table_sel].name.clone()
+                    let sql = "SELECT * FROM \"$tname\" LIMIT 50;"
+                    s.query_sql = sql.clone()
+                    s.sql_lines = sql_workbench.engine.highlight_sql(sql)
+                    if s.snapshot.db_path != "" {
+                        s.loading = true
+                        effs.push(.ExecuteQuery { db_path: s.snapshot.db_path.clone(), sql: move sql })
+                    }
+                }
+            }
+        }
+        .SelectPreset { idx } => {
+            if s.presets.len() > 0 {
+                s.preset_sel = clamp_index(idx, s.presets.len())
+                let sql = s.presets[s.preset_sel].sql.clone()
+                s.query_sql = sql.clone()
+                s.sql_lines = sql_workbench.engine.highlight_sql(sql)
+                s.active_tab = .Query
+                if s.snapshot.db_path != "" {
+                    s.loading = true
+                    effs.push(.ExecuteQuery { db_path: s.snapshot.db_path.clone(), sql: move sql })
+                }
+            }
+        }
+        .MoveUp => {
+            match s.active_tab {
+                .Query => {
+                    if s.result.rows.len() > 0 && s.row_sel > 0 {
+                        s.row_sel -= 1
+                    }
+                }
+                .Schema => {
+                    if s.snapshot.tables.len() > 0 && s.table_sel > 0 {
+                        s.table_sel -= 1
+                        s.schema_col_sel = 0
+                        refresh_selected_ddl(mut s)
+                    }
+                }
+                .Charts => {
+                    if s.preset_sel > 0 { s.preset_sel -= 1 }
+                }
+                .Export => {
+                    if s.row_scroll > 0 { s.row_scroll -= 1 }
+                }
+            }
+        }
+        .MoveDown => {
+            match s.active_tab {
+                .Query => {
+                    if s.result.rows.len() > 0 && s.row_sel + 1 < s.result.rows.len() {
+                        s.row_sel += 1
+                    }
+                }
+                .Schema => {
+                    if s.snapshot.tables.len() > 0 && s.table_sel + 1 < s.snapshot.tables.len() {
+                        s.table_sel += 1
+                        s.schema_col_sel = 0
+                        refresh_selected_ddl(mut s)
+                    }
+                }
+                .Charts => {
+                    if s.presets.len() > 0 && s.preset_sel + 1 < s.presets.len() {
+                        s.preset_sel += 1
+                    }
+                }
+                .Export => {
+                    s.row_scroll += 1
+                }
+            }
+        }
+        .PageUp => {
+            if s.active_tab is .Query {
+                s.row_sel = if s.row_sel >= 15 { s.row_sel - 15 } else { 0 }
+            }
+        }
+        .PageDown => {
+            if s.active_tab is .Query && s.result.rows.len() > 0 {
+                let next = s.row_sel + 15
+                s.row_sel = clamp_index(next, s.result.rows.len())
+            }
+        }
+        .JumpTop => {
+            if s.active_tab is .Query {
+                s.row_sel = 0
+            } else if s.active_tab is .Schema {
+                s.table_sel = 0
+                refresh_selected_ddl(mut s)
+            }
+        }
+        .JumpBottom => {
+            if s.active_tab is .Query && s.result.rows.len() > 0 {
+                s.row_sel = s.result.rows.len() - 1
+            } else if s.active_tab is .Schema && s.snapshot.tables.len() > 0 {
+                s.table_sel = s.snapshot.tables.len() - 1
+                refresh_selected_ddl(mut s)
+            }
+        }
+        .ScrollCols { delta } => {
+            let max_off = if s.result.columns.len() > 1 { s.result.columns.len() - 1 } else { 0 }
+            let raw = s.col_offset.to_i64() + delta
+            if raw < 0 {
+                s.col_offset = 0
+            } else if raw.to_u64() > max_off {
+                s.col_offset = max_off
+            } else {
+                s.col_offset = raw.to_u64()
+            }
+        }
+        .SetQuerySql { sql } => {
+            s.sql_lines = sql_workbench.engine.highlight_sql(sql)
+            s.query_sql = move sql
+        }
+        .RunActiveQuery => {
+            if s.query_sql.trim() == "" {
+                s.toast_level = .Error
+                s.toast_text = "Enter a SQL query before running."
+            } else if s.snapshot.db_path != "" {
+                s.loading = true
+                effs.push(.ExecuteQuery {
+                    db_path: s.snapshot.db_path.clone()
+                    sql: s.query_sql.clone()
+                })
+            }
+        }
+        .QueryTablePreview { table_name } => {
+            let sql = "SELECT * FROM \"$table_name\" LIMIT 50;"
+            s.query_sql = sql.clone()
+            s.sql_lines = sql_workbench.engine.highlight_sql(sql)
+            s.active_tab = .Query
+            if s.snapshot.db_path != "" {
+                s.loading = true
+                effs.push(.ExecuteQuery { db_path: s.snapshot.db_path.clone(), sql: move sql })
+            }
+        }
+        .ToggleCsvDelimiter => {
+            s.csv_delimiter = s.csv_delimiter.toggle()
+            s.csv_export_path = "export_query${s.csv_delimiter.ext()}"
+            refresh_csv_preview(mut s)
+            s.toast_level = .Info
+            s.toast_text = "Export format: ${s.csv_delimiter.label()}"
+        }
+        .SetExportPath { path } => {
+            s.csv_export_path = move path
+        }
+        .ExportCsvNow => {
+            refresh_csv_preview(mut s)
+            let out_p = if s.csv_export_path.trim() != "" {
+                s.csv_export_path.trim()
+            } else {
+                "export_query${s.csv_delimiter.ext()}"
+            }
+            effs.push(.WriteCsv {
+                path: move out_p
+                content: s.csv_preview.clone()
+                rows: s.result.total_rows
+            })
+        }
+        .OpenImportModal => {
+            s.modal = .ImportCsv
+        }
+        .SetImportPath { path } => {
+            s.import_csv_path = move path
+        }
+        .SubmitImportCsv => {
+            let p = s.import_csv_path.trim()
+            if p == "" {
+                s.toast_level = .Error
+                s.toast_text = "Provide a local .csv or .tsv file path."
+            } else {
+                s.modal = .None
+                effs.push(.ImportCsvFile {
+                    db_path: s.snapshot.db_path.clone()
+                    csv_path: move p
+                    table_name: s.import_table_name.clone()
+                })
+            }
+        }
+        .OpenParquetModal => {
+            s.modal = .ParquetInspect
+        }
+        .SetParquetPath { path } => {
+            s.parquet_input_path = move path
+        }
+        .SubmitInspectParquet => {
+            let p = s.parquet_input_path.trim()
+            if p == "" {
+                s.toast_level = .Error
+                s.toast_text = "Provide a local .parquet file path."
+            } else {
+                s.modal = .None
+                effs.push(.InspectParquetFile { path: move p })
+            }
+        }
+        .StartSidebarDrag => {
+            s.drag_sidebar_anchor = s.sidebar_pct
+        }
+        .DragSidebarTo { pct } => {
+            s.sidebar_pct = clamp_sidebar_pct(pct)
+        }
+        .NudgeSidebar { delta } => {
+            let raw = s.sidebar_pct.to_i64() + delta
+            let clamped = if raw < 0 { 0u64 } else { raw.to_u64() }
+            s.sidebar_pct = clamp_sidebar_pct(clamped)
+            s.drag_sidebar_anchor = s.sidebar_pct
+        }
+        .StartEditorDrag => {
+            s.drag_editor_anchor = s.editor_pct
+        }
+        .DragEditorTo { pct } => {
+            s.editor_pct = clamp_editor_pct(pct)
+        }
+        .NudgeEditor { delta } => {
+            let raw = s.editor_pct.to_i64() + delta
+            let clamped = if raw < 0 { 0u64 } else { raw.to_u64() }
+            s.editor_pct = clamp_editor_pct(clamped)
+            s.drag_editor_anchor = s.editor_pct
+        }
+        .ToggleThemeMode => {
+            s.theme_mode = s.theme_mode.toggle()
+            s.toast_level = .Info
+            s.toast_text = "Theme: ${s.theme_mode.label()} · ${s.accent.label()}"
+        }
+        .SetThemeMode { mode } => {
+            s.theme_mode = mode
+            s.toast_level = .Info
+            s.toast_text = "Theme: ${s.theme_mode.label()} · ${s.accent.label()}"
+        }
+        .CycleAccent => {
+            s.accent = s.accent.next()
+            s.toast_level = .Info
+            s.toast_text = "Accent: ${s.accent.label()}"
+        }
+        .SetAccent { accent } => {
+            s.accent = accent
+            s.toast_level = .Info
+            s.toast_text = "Accent: ${s.accent.label()}"
+        }
+        .OpenThemeModal => {
+            s.modal = .ThemePicker
+        }
+        .OpenFuzzyModal => {
+            s.modal = .FuzzyJump
+            s.fuzzy_query = ""
+            s.fuzzy_sel = 0
+            rebuild_fuzzy(mut s)
+        }
+        .FuzzyQueryChanged { query } => {
+            s.fuzzy_query = move query
+            s.fuzzy_sel = 0
+            rebuild_fuzzy(mut s)
+        }
+        .FuzzyMove { delta } => {
+            if s.fuzzy_results.len() > 0 {
+                let raw = s.fuzzy_sel.to_i64() + delta
+                let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+                s.fuzzy_sel = clamp_index(next, s.fuzzy_results.len())
+            }
+        }
+        .FuzzySelect { idx } => {
+            if idx < s.fuzzy_results.len() {
+                s.fuzzy_sel = idx
+                let accepted = reduce(mut s, .FuzzyAccept)
+                for a in move accepted { effs.push(move a) }
+            }
+        }
+        .FuzzyAccept => {
+            if s.fuzzy_results.len() > 0 && s.fuzzy_sel < s.fuzzy_results.len() {
+                let item = s.fuzzy_results[s.fuzzy_sel].clone()
+                s.modal = .None
+                match item.kind {
+                    .Table | .Column => {
+                        s.table_sel = clamp_index(item.table_idx, s.snapshot.tables.len())
+                        s.active_tab = .Schema
+                        refresh_selected_ddl(mut s)
+                    }
+                    .Query => {
+                        let sub = reduce(mut s, .SelectPreset { idx: item.preset_idx })
+                        for e in move sub { effs.push(move e) }
+                    }
+                }
+            } else {
+                s.modal = .None
+            }
+        }
+        .OpenHelpModal => {
+            s.modal = .Help
+        }
+        .CloseModal => {
+            s.modal = .None
+        }
+        .DismissToast => {
+            s.toast_level = .None
+            s.toast_text = ""
+        }
+        .RefreshDb => {
+            s.loading = true
+            effs.push(.LoadDb { path: s.start_path.clone() })
+        }
+        .Quit => {
+            effs.push(.Quit)
+        }
+        .DbLoaded { snapshot, initial_sql, result } => {
+            s.loading = false
+            s.error_text = ""
+            s.snapshot = move snapshot
+            s.query_sql = initial_sql.clone()
+            s.sql_lines = sql_workbench.engine.highlight_sql(initial_sql)
+            s.result = move result
+            s.row_sel = 0
+            s.col_offset = 0
+            s.query_count += 1
+            s.table_sel = clamp_index(s.table_sel, s.snapshot.tables.len())
+            refresh_selected_ddl(mut s)
+            refresh_csv_preview(mut s)
+        }
+        .DbFailed { error } => {
+            s.loading = false
+            s.error_text = error.clone()
+            s.toast_level = .Error
+            s.toast_text = move error
+        }
+        .QueryCompleted { sql, result } => {
+            s.loading = false
+            s.query_sql = sql.clone()
+            s.sql_lines = sql_workbench.engine.highlight_sql(sql)
+            if result.error != "" {
+                s.toast_level = .Error
+                s.toast_text = result.error.clone()
+            } else {
+                s.toast_level = .Success
+                s.toast_text = "${result.total_rows} rows · ${result.elapsed_us} µs (${result.plan_label})"
+            }
+            s.result = move result
+            s.row_sel = 0
+            s.col_offset = 0
+            s.query_count += 1
+            refresh_csv_preview(mut s)
+        }
+        .CsvExported { path, rows, bytes } => {
+            s.toast_level = .Success
+            s.toast_text = "Exported $rows rows ($bytes B) → $path"
+        }
+        .CsvExportFailed { error } => {
+            s.toast_level = .Error
+            s.toast_text = move error
+        }
+        .CsvImported { table_name, rows } => {
+            s.toast_level = .Success
+            s.toast_text = "Imported $rows CSV rows into table '$table_name'"
+            effs.push(.LoadDb { path: s.snapshot.db_path.clone() })
+        }
+        .CsvImportFailed { error } => {
+            s.toast_level = .Error
+            s.toast_text = move error
+        }
+        .ParquetLoaded { summary } => {
+            if summary.error != "" {
+                s.toast_level = .Error
+                s.toast_text = summary.error.clone()
+            } else {
+                s.toast_level = .Success
+                s.toast_text = "Parquet: ${summary.num_rows} rows, ${summary.columns.len()} columns"
+                s.active_tab = .Schema
+            }
+            s.snapshot.parquet = move summary
+        }
+    }
+    effs
+}

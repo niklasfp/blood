@@ -1,0 +1,1327 @@
+namespace sql_workbench.engine
+
+/// Returns the 8 built-in analytical & operational SQL query presets.
+pub fn builtin_presets() -> Vec<sql_workbench.model.SavedQuery> {
+    [
+        sql_workbench.model.SavedQuery {
+            name: "Revenue by Category"
+            category: "Finance"
+            description: "Exact decimal revenue, order volume, and avg ticket by product category"
+            sql: """
+                SELECT
+                    p.category AS category,
+                    COUNT(*) AS order_count,
+                    SUM(o.qty) AS units_sold,
+                    ROUND(SUM(CAST(o.total_dec AS REAL)), 2) AS total_revenue,
+                    ROUND(AVG(CAST(o.total_dec AS REAL)), 2) AS avg_order
+                FROM orders o
+                JOIN products p ON p.id = o.product_id
+                WHERE o.status = 'paid'
+                GROUP BY p.category
+                ORDER BY total_revenue DESC;
+                """
+        }
+        sql_workbench.model.SavedQuery {
+            name: "High-Value Orders"
+            category: "Finance"
+            description: "Top paid orders with exact DECIMAL unit price, tax, and line totals"
+            sql: """
+                SELECT
+                    o.id AS order_id,
+                    o.order_month AS month,
+                    c.company AS customer,
+                    p.sku AS sku,
+                    p.category AS category,
+                    o.qty AS qty,
+                    o.unit_price_dec AS unit_price,
+                    o.tax_dec AS tax_amount,
+                    o.total_dec AS total_amount,
+                    o.region AS region
+                FROM orders o
+                JOIN customers c ON c.id = o.customer_id
+                JOIN products p ON p.id = o.product_id
+                WHERE o.status = 'paid'
+                ORDER BY CAST(o.total_dec AS REAL) DESC
+                LIMIT 45;
+                """
+        }
+        sql_workbench.model.SavedQuery {
+            name: "Monthly Revenue Trend"
+            category: "Analytics"
+            description: "12-month revenue curve across all product lines"
+            sql: """
+                SELECT
+                    order_month AS month,
+                    COUNT(*) AS orders,
+                    SUM(qty) AS units,
+                    ROUND(SUM(CAST(total_dec AS REAL)), 2) AS gross_revenue,
+                    ROUND(SUM(CAST(tax_dec AS REAL)), 2) AS tax_collected
+                FROM orders
+                WHERE status != 'refunded'
+                GROUP BY order_month
+                ORDER BY order_month ASC;
+                """
+        }
+        sql_workbench.model.SavedQuery {
+            name: "Top Enterprise Customers"
+            category: "CRM"
+            description: "Highest-spend accounts ranked by realized order totals"
+            sql: """
+                SELECT
+                    c.company AS customer,
+                    c.tier AS tier,
+                    c.region AS region,
+                    COUNT(o.id) AS orders,
+                    c.lifetime_spend_dec AS lifetime_spend,
+                    ROUND(SUM(CAST(o.total_dec AS REAL)), 2) AS ytd_total
+                FROM customers c
+                JOIN orders o ON o.customer_id = c.id
+                WHERE o.status = 'paid'
+                GROUP BY c.id, c.company, c.tier, c.region, c.lifetime_spend_dec
+                ORDER BY ytd_total DESC
+                LIMIT 25;
+                """
+        }
+        sql_workbench.model.SavedQuery {
+            name: "Service Telemetry p99"
+            category: "Ops"
+            description: "Latency percentiles, throughput (QPS), and RSS memory per engine service"
+            sql: """
+                SELECT
+                    service,
+                    COUNT(*) AS samples,
+                    ROUND(AVG(p50_ms), 2) AS avg_p50_ms,
+                    ROUND(AVG(p99_ms), 2) AS avg_p99_ms,
+                    ROUND(MAX(p99_ms), 2) AS peak_p99_ms,
+                    ROUND(AVG(qps), 0) AS avg_qps,
+                    ROUND(AVG(memory_mb), 1) AS avg_rss_mb
+                FROM telemetry_metrics
+                GROUP BY service
+                ORDER BY avg_p99_ms ASC;
+                """
+        }
+        sql_workbench.model.SavedQuery {
+            name: "Regional Mix & Refunds"
+            category: "Finance"
+            description: "Paid, pending, and refunded order breakdown across global regions"
+            sql: """
+                SELECT
+                    region,
+                    status,
+                    COUNT(*) AS orders,
+                    ROUND(SUM(CAST(total_dec AS REAL)), 2) AS total_amount
+                FROM orders
+                GROUP BY region, status
+                ORDER BY region ASC, total_amount DESC;
+                """
+        }
+        sql_workbench.model.SavedQuery {
+            name: "Product Catalog & Margins"
+            category: "Catalog"
+            description: "All 24 SKUs with unit price, cost, stock depth, and unit margin"
+            sql: """
+                SELECT
+                    sku,
+                    name,
+                    category,
+                    unit_price_dec AS unit_price,
+                    unit_cost_dec AS unit_cost,
+                    stock_qty,
+                    ROUND(CAST(unit_price_dec AS REAL) - CAST(unit_cost_dec AS REAL), 2) AS unit_margin
+                FROM products
+                ORDER BY category ASC, CAST(unit_price_dec AS REAL) DESC;
+                """
+        }
+        sql_workbench.model.SavedQuery {
+            name: "SQLite Schema Catalog"
+            category: "System"
+            description: "Inspect sqlite_master tables, views, and index definitions"
+            sql: """
+                SELECT
+                    type,
+                    name,
+                    tbl_name,
+                    rootpage
+                FROM sqlite_master
+                WHERE name NOT LIKE 'sqlite_%'
+                ORDER BY type ASC, name ASC;
+                """
+        }
+    ]
+}
+
+/// Highlights multi-line SQL or DDL text using `pkg/syntax` (`"sql"` grammar).
+pub fn highlight_sql(sql: str) -> Vec<sql_workbench.model.HighlightedLine> {
+    let lexer = syntax.start("sql")
+    let lines = sql.lines()
+    let out: Vec<sql_workbench.model.HighlightedLine> = []
+    for i in 0..lines.len() {
+        let ln = lines[i]
+        let clean = strip_cr(ln)
+        let raw: Vec<syntax.Span> = []
+        syntax.lex_line(mut lexer, clean, mut raw)
+        let spans: Vec<sql_workbench.model.SyntaxSpan> = []
+        for sp in raw {
+            spans.push(sql_workbench.model.SyntaxSpan {
+                start: sp.start
+                end: sp.end
+                tone: sp.tone
+            })
+        }
+        out.push(sql_workbench.model.HighlightedLine {
+            line_no: i + 1
+            text: move clean
+            spans: move spans
+        })
+    }
+    if out.len() == 0 {
+        out.push(sql_workbench.model.HighlightedLine { line_no: 1, text: "", spans: [] })
+    }
+    out
+}
+
+priv fn strip_cr(s: str) -> str {
+    let n = s.len()
+    if n > 0 && s.byte(n - 1) == '\r' {
+        let v: view str = s[0..n - 1]
+        return v.to_owned()
+    }
+    s.clone()
+}
+
+/// Returns true when a column name or declared type denotes a financial/decimal column.
+pub fn is_decimal_column(col_name: str, decl_type: str) -> bool {
+    let lo_name = ascii_lower(col_name)
+    let lo_decl = ascii_lower(decl_type)
+    if lo_decl.contains("dec") || lo_decl.contains("numeric") || lo_decl.contains("money") {
+        return true
+    }
+    lo_name.contains("dec")
+        || lo_name.contains("price")
+        || lo_name.contains("total")
+        || lo_name.contains("amount")
+        || lo_name.contains("tax")
+        || lo_name.contains("revenue")
+        || lo_name.contains("spend")
+        || lo_name.contains("cost")
+        || lo_name.contains("margin")
+        || lo_name.contains("avg_order")
+}
+
+priv fn ascii_lower(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 'A' && c <= 'Z' {
+            b.push_byte(c + 32)
+        } else {
+            b.push_byte(c)
+        }
+    }
+    b.to_str() ?? s.clone()
+}
+
+/// Formats an integer cent value into an exact `decimal.Decimal` fixed 2-dp string (e.g. `24995` -> `"249.95"`).
+pub fn format_cents_decimal(cents: i64) -> str {
+    let d = decimal.Decimal.from_i64_scale(cents, 2u8) ?? decimal.Decimal.ZERO
+    format_decimal_2dp(d)
+}
+
+/// Formats any `decimal.Decimal` rounded to 2 decimal places (`HalfEven`) with exact digits.
+pub fn format_decimal_2dp(d: decimal.Decimal) -> str {
+    let r = d.round_dp_with(2u8, .HalfEven) ?? d
+    let s = r.to_str()
+    // Ensure trailing .00 or .x0 for aligned financial display.
+    let dot_idx = try { Option.Some(s.find(".")?) } catch { std.NotFound {} => .None }
+    match dot_idx {
+        .None => "$s.00"
+        .Some(pos) => {
+            let frac_len = s.len() - pos - 1
+            if frac_len == 0 {
+                "${s}00"
+            } else if frac_len == 1 {
+                "${s}0"
+            } else {
+                s
+            }
+        }
+    }
+}
+
+/// Formats an exact `decimal.Decimal` with currency symbol and thousands separators (e.g. `"$142,890.45"`).
+pub fn format_usd_decimal(d: decimal.Decimal) -> str {
+    let neg = d.is_negative()
+    let abs_d = if neg { d.neg() } else { d }
+    let raw = format_decimal_2dp(abs_d)
+    let dot_pos = try { raw.find(".")? } catch { std.NotFound {} => raw.len() }
+    let int_part: view str = raw[0..dot_pos]
+    let frac_part: view str = raw[dot_pos..raw.len()]
+    let b = std.bytes.Bytes.with_capacity(raw.len() + 8)
+    if neg { b.push_byte('-') }
+    b.push_byte('$')
+    let n = int_part.len()
+    for i in 0..n {
+        if i > 0 && (n - i) % 3 == 0 {
+            b.push_byte(',')
+        }
+        b.push_byte(int_part.byte(i))
+    }
+    b.push_str(frac_part.to_owned())
+    b.to_str() ?? "$$raw"
+}
+
+/// Exact `pkg/decimal` summation over an array of decimal string cells (zero IEEE-754 drift).
+pub fn sum_decimal_strings(values: [str]) -> (decimal.Decimal, u64) {
+    let total = decimal.Decimal.ZERO
+    let count: u64 = 0
+    for s in values {
+        let trimmed = s.trim()
+        if trimmed == "" || trimmed == "NULL" { continue }
+        let parsed = (try decimal.Decimal.parse(trimmed)).ok()
+        if parsed is .Some(d) {
+            total = total.checked_add(d) ?? total.saturating_add(d)
+            count += 1
+        }
+    }
+    (total, count)
+}
+
+/// Converts a `bsqlite.Plan` into a compact human badge label.
+priv fn plan_label(plan: bsqlite.Plan) -> str {
+    match plan {
+        .NoTable => "Eval"
+        .Join => "NestedJoin"
+        .HashJoin => "HashJoin"
+        .Derived => "Derived"
+        .Compound => "Compound"
+        .CountStar => "CountStar"
+        .RowidSeek(_) => "RowidSeek"
+        .RowidRange(_) => "RowidRange"
+        .IndexEq => "IndexEq"
+        .IndexRange => "IndexRange"
+        .IndexScan => "IndexScan"
+        .PrimaryIndex => "PKScan"
+        .TableScan => "TableScan"
+        .LimitZero => "Limit0"
+    }
+}
+
+/// Formats an `f64` to at most 2 decimal places for crisp data grids.
+pub fn format_f64_compact(v: f64) -> str {
+    let dec = (try decimal.Decimal.from_f64(v)).ok()
+    match dec {
+        .Some(d) => {
+            let rounded = d.round_dp_with(2u8, .HalfEven) ?? d
+            rounded.normalize().to_str()
+        }
+        .None => "$v"
+    }
+}
+
+priv fn cell_from_val(v: bsqlite.OwnedVal, col_is_dec: bool) -> sql_workbench.model.GridCell {
+    match v {
+        .Null => sql_workbench.model.GridCell { kind: .Null, text: "NULL", is_numeric: false }
+        .Int(n) => sql_workbench.model.GridCell { kind: .Int, text: "$n", is_numeric: true }
+        .Real(f) => {
+            if col_is_dec {
+                let d_opt = (try decimal.Decimal.from_f64(f)).ok()
+                let txt = match d_opt {
+                    .Some(d) => format_decimal_2dp(d)
+                    .None => format_f64_compact(f)
+                }
+                sql_workbench.model.GridCell { kind: .Decimal, text: move txt, is_numeric: true }
+            } else {
+                sql_workbench.model.GridCell { kind: .Real, text: format_f64_compact(f), is_numeric: true }
+            }
+        }
+        .Text(bytes) => {
+            let txt = std.text.from_utf8_lossy(bytes)
+            if col_is_dec {
+                let d_opt = (try decimal.Decimal.parse(txt.trim())).ok()
+                if d_opt is .Some(d) {
+                    return sql_workbench.model.GridCell {
+                        kind: .Decimal
+                        text: format_decimal_2dp(d)
+                        is_numeric: true
+                    }
+                }
+            }
+            sql_workbench.model.GridCell { kind: .Text, text: move txt, is_numeric: false }
+        }
+        .Blob(bytes) => {
+            sql_workbench.model.GridCell {
+                kind: .Blob
+                text: "<BLOB ${bytes.len()}B>"
+                is_numeric: false
+            }
+        }
+    }
+}
+
+/// Converts a `bsqlite.RowSet` into our shared `QueryResult` with exact `pkg/decimal` summary.
+priv fn convert_rowset(rs: bsqlite.RowSet, elapsed_us: u64) -> sql_workbench.model.QueryResult {
+    let cols: Vec<str> = []
+    let col_types: Vec<str> = []
+    let col_is_dec: Vec<bool> = []
+    for c in rs.columns {
+        let dec_col = is_decimal_column(c.name, c.decl)
+        cols.push(c.name.clone())
+        let short_decl = if dec_col {
+            "DEC"
+        } else if ascii_lower(c.decl) == "integer" {
+            "INT"
+        } else if c.decl != "" {
+            c.decl.clone()
+        } else {
+            "ANY"
+        }
+        col_types.push(move short_decl)
+        col_is_dec.push(dec_col)
+    }
+
+    let rows: Vec<Vec<sql_workbench.model.GridCell>> = []
+    let ncols = cols.len()
+    for r in rs.rows {
+        let cells: Vec<sql_workbench.model.GridCell> = []
+        for ci in 0..ncols {
+            let is_d = if ci < col_is_dec.len() { col_is_dec[ci] } else { false }
+            if ci < r.vals.len() {
+                cells.push(cell_from_val(r.vals[ci], is_d))
+            } else {
+                cells.push(sql_workbench.model.GridCell { kind: .Null, text: "NULL", is_numeric: false })
+            }
+        }
+        rows.push(move cells)
+    }
+
+    // Refine column type badges from actual cell values when decl was empty.
+    for ci in 0..ncols {
+        if col_types[ci] == "ANY" && rows.len() > 0 {
+            let k = rows[0][ci].kind
+            col_types[ci] = match k {
+                .Decimal => "DEC"
+                .Int => "INT"
+                .Real => "REAL"
+                .Blob => "BLOB"
+                .Null => "NULL"
+                .Text => "TEXT"
+            }
+        }
+    }
+
+    // Compute exact pkg/decimal SUM & AVG on the primary financial column (if present).
+    let dec_col_idx: Option<u64> = .None
+    for ci in 0..ncols {
+        if col_is_dec[ci] {
+            dec_col_idx = .Some(ci)
+            if ascii_lower(cols[ci]).contains("total") || ascii_lower(cols[ci]).contains("revenue") {
+                break
+            }
+        }
+    }
+    let dec_name = ""
+    let dec_sum_lbl = ""
+    let dec_avg_lbl = ""
+    if dec_col_idx is .Some(ci) && rows.len() > 0 {
+        let vals: Vec<str> = []
+        for r in rows {
+            if ci < r.len() {
+                vals.push(r[ci].text.clone())
+            }
+        }
+        let (sum_d, cnt) = sum_decimal_strings(vals)
+        if cnt > 0 {
+            dec_name = cols[ci].clone()
+            dec_sum_lbl = format_usd_decimal(sum_d)
+            let cnt_d = decimal.Decimal.from_u64(cnt)
+            let avg_d = sum_d.div_rounded(cnt_d, 2u8, .HalfEven) ?? decimal.Decimal.ZERO
+            dec_avg_lbl = format_usd_decimal(avg_d)
+        }
+    }
+
+    let total_rows = rows.len()
+    sql_workbench.model.QueryResult {
+        columns: move cols
+        col_types: move col_types
+        rows: move rows
+        total_rows
+        changes: rs.outcome.changes
+        elapsed_us
+        plan_label: plan_label(rs.outcome.plan)
+        decimal_col_name: move dec_name
+        decimal_sum_label: move dec_sum_lbl
+        decimal_avg_label: move dec_avg_lbl
+        error: ""
+    }
+}
+
+/// Formats a `QueryResult` as RFC 4180 CSV or TSV using `pkg/csv.write_field`.
+pub fn format_result_csv(result: sql_workbench.model.QueryResult, delim: sql_workbench.model.CsvDelimiter) -> str {
+    let opts = match delim {
+        .Comma => csv.Options.rfc4180()
+        .Tab => csv.Options.tsv()
+    }
+    let sep = opts.delimiter
+    let out = std.bytes.Bytes.with_capacity(4096)
+
+    // Header row.
+    for ci in 0..result.columns.len() {
+        if ci > 0 { out.push_byte(sep) }
+        csv.write_field(mut out, std.bytes.of_str(result.columns[ci]), opts)
+    }
+    if result.columns.len() > 0 {
+        out.push_byte('\n')
+    }
+
+    // Data rows.
+    for row in result.rows {
+        for ci in 0..row.len() {
+            if ci > 0 { out.push_byte(sep) }
+            let cell = row[ci]
+            let txt = if cell.kind is .Null { "" } else { cell.text }
+            csv.write_field(mut out, std.bytes.of_str(txt), opts)
+        }
+        out.push_byte('\n')
+    }
+
+    out.to_str() ?? ""
+}
+
+/// Parses RFC 4180 CSV or TSV bytes into a 2D vector of strings using `pkg/csv.Cursor`.
+pub fn parse_csv_rows(data: [u8], delim: sql_workbench.model.CsvDelimiter) -> Vec<Vec<str>> fails { csv.Error } {
+    let opts = match delim {
+        .Comma => csv.Options.rfc4180()
+        .Tab => csv.Options.tsv()
+    }
+    let bom = csv.bom_len(data)
+    let cur = csv.Cursor.new(bom, 1)
+    let rec = csv.OwnedRecord.with_capacity(1024)
+    let out: Vec<Vec<str>> = []
+    while cur.next_record(data, opts, mut rec)? is .Some(_) {
+        let row: Vec<str> = []
+        for i in 0..rec.len() {
+            row.push(std.text.from_utf8_lossy(rec.field(i)))
+        }
+        out.push(move row)
+    }
+    out
+}
+
+/// Inspects a local `.parquet` byte buffer using `pkg/parquet` metadata and exact column statistics.
+pub fn inspect_parquet_bytes(path: str, bytes: [u8]) -> sql_workbench.model.ParquetSummary {
+    let meta_res = try { Option.Some(parquet.read_metadata_slice(bytes)?) } catch { e => {
+        return sql_workbench.model.ParquetSummary {
+            path: path.clone()
+            loaded: false
+            error: "Parquet parse error: $e"
+        }
+    } }
+    let .Some(meta) = meta_res else {
+        return sql_workbench.model.ParquetSummary { path: path.clone(), loaded: false, error: "Empty Parquet metadata" }
+    }
+
+    let cols: Vec<sql_workbench.model.ParquetColInfo> = []
+    for i in 0..meta.leaves.len() {
+        let leaf = meta.leaves[i]
+        let stats_opt = (try parquet.stats_column_slice(bytes, meta, i)).ok()
+        let count: u64 = 0
+        let nulls: u64 = 0
+        let min_lbl = "—"
+        let max_lbl = "—"
+        if stats_opt is .Some(st) {
+            count = st.count
+            nulls = st.nulls
+            if st.has_int {
+                min_lbl = "${st.min_int}"
+                max_lbl = "${st.max_int}"
+            } else if st.has_uint {
+                min_lbl = "${st.min_uint}"
+                max_lbl = "${st.max_uint}"
+            } else if st.has_float {
+                min_lbl = format_f64_compact(st.min_float)
+                max_lbl = format_f64_compact(st.max_float)
+            } else if st.has_bytes {
+                min_lbl = std.text.from_utf8_lossy(st.min_bytes)
+                max_lbl = std.text.from_utf8_lossy(st.max_bytes)
+            }
+        }
+        cols.push(sql_workbench.model.ParquetColInfo {
+            name: leaf.name.clone()
+            phys_type: leaf.phys_type.label()
+            repetition: leaf.repetition.label()
+            count
+            nulls
+            min_label: move min_lbl
+            max_label: move max_lbl
+        })
+    }
+
+    let created = match meta.created_by {
+        .Some(s) => s
+        .None => "unknown"
+    }
+    sql_workbench.model.ParquetSummary {
+        path: path.clone()
+        loaded: true
+        num_rows: meta.num_rows
+        row_groups: meta.row_groups.len()
+        created_by: move created
+        columns: move cols
+        error: ""
+    }
+}
+
+/// Seeds a rich 380-row e-commerce + telemetry SQLite 3 database with exact DECIMAL strings.
+pub fn seed_demo_database(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec("BEGIN TRANSACTION;")?
+    let _ = db.exec("""
+        CREATE TABLE IF NOT EXISTS customers (
+            id INTEGER PRIMARY KEY,
+            company TEXT NOT NULL,
+            tier TEXT NOT NULL,
+            region TEXT NOT NULL,
+            email TEXT NOT NULL,
+            lifetime_spend_dec TEXT NOT NULL
+        );
+        """)?
+    let _ = db.exec("""
+        CREATE TABLE IF NOT EXISTS products (
+            id INTEGER PRIMARY KEY,
+            sku TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            unit_price_dec TEXT NOT NULL,
+            unit_cost_dec TEXT NOT NULL,
+            stock_qty INTEGER NOT NULL
+        );
+        """)?
+    let _ = db.exec("""
+        CREATE TABLE IF NOT EXISTS orders (
+            id INTEGER PRIMARY KEY,
+            customer_id INTEGER NOT NULL,
+            product_id INTEGER NOT NULL,
+            order_month TEXT NOT NULL,
+            qty INTEGER NOT NULL,
+            unit_price_dec TEXT NOT NULL,
+            tax_dec TEXT NOT NULL,
+            total_dec TEXT NOT NULL,
+            status TEXT NOT NULL,
+            region TEXT NOT NULL
+        );
+        """)?
+    let _ = db.exec("""
+        CREATE TABLE IF NOT EXISTS telemetry_metrics (
+            id INTEGER PRIMARY KEY,
+            service TEXT NOT NULL,
+            recorded_at TEXT NOT NULL,
+            p50_ms REAL NOT NULL,
+            p99_ms REAL NOT NULL,
+            qps INTEGER NOT NULL,
+            memory_mb REAL NOT NULL
+        );
+        """)?
+    let _ = db.exec("""
+        CREATE VIEW IF NOT EXISTS v_monthly_revenue AS
+        SELECT
+            order_month,
+            COUNT(*) AS order_count,
+            ROUND(SUM(CAST(total_dec AS REAL)), 2) AS total_revenue
+        FROM orders
+        WHERE status = 'paid'
+        GROUP BY order_month;
+        """)?
+
+    // 40 customers across 5 regions and 3 tiers.
+    let prefixes: [str; 10] = [
+        "Helios", "Nordic", "Cobalt", "Aether", "Vanguard",
+        "Solstice", "Meridian", "Kestrel", "Obsidian", "Vertex"
+    ]
+    let suffixes: [str; 4] = ["Labs", "Cloud", "Systems", "Analytics"]
+    let regions: [str; 5] = ["NA", "EMEA", "APAC", "Nordics", "LATAM"]
+    let tiers: [str; 3] = ["Enterprise", "Pro", "Starter"]
+
+    for i in 0..40u64 {
+        let id = i + 1
+        let company = "${prefixes[i % 10]} ${suffixes[(i / 10) % 4]}"
+        let tier = tiers[i % 3]
+        let reg = regions[i % 5]
+        let email = "ops${id}@${ascii_lower(prefixes[i % 10])}.io"
+        let spend_cents: i64 = (145000 + ((i * 7331 + 1900) % 985000)).to_i64()
+        let spend_dec = format_cents_decimal(spend_cents)
+        let _ = db.exec("INSERT INTO customers VALUES ($id, '$company', '$tier', '$reg', '$email', '$spend_dec');")?
+    }
+
+    // 24 products across 5 categories with exact DECIMAL unit price and cost.
+    let categories: [str; 5] = ["AI/GPU", "Analytics", "Compute", "Storage", "Security"]
+    let prod_names: [str; 24] = [
+        "Metal Inference Node", "Parquet Vector Engine", "Zero-Copy SQL Cluster", "NVMe Snapshot Vault",
+        "Hardware HSM Keyring", "Neural Batch Runner", "Columnar OLAP Core", "Elastic Arm64 Worker",
+        "Cold Archive Tier", "Zero-Trust Mesh Proxy", "Tensor Sharder Pro", "Stream Join Accelerator",
+        "Dedicated Bare-Metal", "Geo-Replicated Object", "Audit Trail Ledger", "GPU Frame Synthesizer",
+        "Live Rollup Pipeline", "Edge Sandbox Runtime", "LZ4 Block Compressor", "Policy Guard Gateway",
+        "Distilled Model Host", "Federated Query Hub", "High-IOPS Local NVMe", "Mutual TLS Inspector"
+    ]
+    let prod_prices_cents: Vec<i64> = []
+    for i in 0..24u64 {
+        let id = i + 1
+        let cat = categories[i % 5]
+        let sku = "BLD-${1000 + id}"
+        let name = prod_names[i]
+        let base_c: i64 = match i % 5 {
+            0 => 129900
+            1 => 84900
+            2 => 54900
+            3 => 32900
+            _ => 47900
+        }
+        let price_c = base_c + ((i * 4175) % 45000).to_i64()
+        let cost_c = (price_c * 38) / 100
+        prod_prices_cents.push(price_c)
+        let price_dec = format_cents_decimal(price_c)
+        let cost_dec = format_cents_decimal(cost_c)
+        let stock = 14 + ((i * 29 + 7) % 180)
+        let _ = db.exec("INSERT INTO products VALUES ($id, '$sku', '$name', '$cat', '$price_dec', '$cost_dec', $stock);")?
+    }
+
+    // 220 orders across 12 months (2026-01 .. 2026-12) with exact decimal arithmetic.
+    let months: [str; 12] = [
+        "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06",
+        "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"
+    ]
+    for i in 0..220u64 {
+        let id = i + 1
+        let cust_id = (i * 7 + 3) % 40 + 1
+        let prod_idx = (i * 11 + 5) % 24
+        let prod_id = prod_idx + 1
+        // Give natural upward seasonal growth across the 12 months.
+        let m_idx = (i * 12) / 220
+        let month = months[m_idx]
+        let qty: i64 = (1 + ((i * 5 + m_idx) % 6)).to_i64()
+        let unit_c = prod_prices_cents[prod_idx]
+        let sub_c = unit_c * qty
+        let tax_c = (sub_c * 825) / 10000
+        let tot_c = sub_c + tax_c
+        let unit_dec = format_cents_decimal(unit_c)
+        let tax_dec = format_cents_decimal(tax_c)
+        let tot_dec = format_cents_decimal(tot_c)
+        let status = if i % 19 == 0 {
+            "refunded"
+        } else if i % 11 == 0 {
+            "pending"
+        } else {
+            "paid"
+        }
+        let reg = regions[(cust_id - 1) % 5]
+        let _ = db.exec("INSERT INTO orders VALUES ($id, $cust_id, $prod_id, '$month', $qty, '$unit_dec', '$tax_dec', '$tot_dec', '$status', '$reg');")?
+    }
+
+    // 96 telemetry metric samples across 4 Blood workbench services.
+    let services: [str; 4] = ["sql-engine", "parquet-scan", "csv-stream", "metal-gpu"]
+    for i in 0..96u64 {
+        let id = i + 1
+        let s_idx = i % 4
+        let svc = services[s_idx]
+        let hour = i / 4
+        let h_str = if hour < 10 { "0$hour" } else { "$hour" }
+        let ts = "2026-12-25T${h_str}:00:00Z"
+        let base_p50: f64 = match s_idx {
+            0 => 1.4
+            1 => 3.8
+            2 => 0.9
+            _ => 6.2
+        }
+        let jitter = ((i * 13 + 7) % 19).to_f64() * 0.14
+        let p50 = base_p50 + jitter * 0.4
+        let p99 = base_p50 * 2.7 + jitter * 1.5
+        let qps = match s_idx {
+            0 => 4200 + ((i * 97) % 1100)
+            1 => 1850 + ((i * 73) % 620)
+            2 => 6800 + ((i * 131) % 1900)
+            _ => 120 + ((i * 19) % 45)
+        }
+        let mem = match s_idx {
+            0 => 14.2 + jitter
+            1 => 26.5 + jitter * 1.6
+            2 => 6.8 + jitter * 0.5
+            _ => 64.0 + jitter * 2.2
+        }
+        let p50_s = format_f64_compact(p50)
+        let p99_s = format_f64_compact(p99)
+        let mem_s = format_f64_compact(mem)
+        let _ = db.exec("INSERT INTO telemetry_metrics VALUES ($id, '$svc', '$ts', $p50_s, $p99_s, $qps, $mem_s);")?
+    }
+
+    let _ = db.exec("COMMIT;")?
+}
+
+/// Introspects all user tables, views, row counts, and PRAGMA column metadata from an open `Database`.
+priv fn inspect_schema(mut db: bsqlite.Database) -> (Vec<sql_workbench.model.TableInfo>, u64) needs { std.sys.Fs } {
+    let tables: Vec<sql_workbench.model.TableInfo> = []
+    let total_rows: u64 = 0
+    let cat_res = (try db.query("SELECT name, type, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type ASC, name ASC;")).ok()
+    let .Some(cat) = cat_res else { return (tables, 0) }
+
+    for r in cat.rows {
+        if r.vals.len() < 3 { continue }
+        let tname = cell_from_val(r.vals[0], false).text
+        let tkind = cell_from_val(r.vals[1], false).text
+        let tddl = cell_from_val(r.vals[2], false).text
+
+        // Row count.
+        let rcnt: u64 = 0
+        let cnt_res = (try db.query("SELECT COUNT(*) FROM \"$tname\";")).ok()
+        if cnt_res is .Some(crs) && crs.rows.len() > 0 && crs.rows[0].vals.len() > 0 {
+            if crs.rows[0].vals[0] is .Int(n) && n > 0 {
+                rcnt = n.to_u64()
+            }
+        }
+        if tkind == "table" {
+            total_rows += rcnt
+        }
+
+        // Column definitions via PRAGMA table_info.
+        let cols: Vec<sql_workbench.model.ColumnMeta> = []
+        let pr_res = (try db.query("PRAGMA table_info(\"$tname\");")).ok()
+        if pr_res is .Some(prs) {
+            for pr in prs.rows {
+                if pr.vals.len() < 6 { continue }
+                let cname = cell_from_val(pr.vals[1], false).text
+                let ctype = cell_from_val(pr.vals[2], false).text
+                let nn = match pr.vals[3] {
+                    .Int(v) => v != 0
+                    _ => false
+                }
+                let dflt = match pr.vals[4] {
+                    .Null => ""
+                    _ => cell_from_val(pr.vals[4], false).text
+                }
+                let pk = match pr.vals[5] {
+                    .Int(v) => v != 0
+                    _ => false
+                }
+                let is_dec = is_decimal_column(cname, ctype)
+                cols.push(sql_workbench.model.ColumnMeta {
+                    name: move cname
+                    decl_type: if ctype != "" { move ctype } else { "ANY" }
+                    not_null: nn
+                    is_pk: pk
+                    default_val: move dflt
+                    is_decimal: is_dec
+                })
+            }
+        }
+
+        tables.push(sql_workbench.model.TableInfo {
+            name: move tname
+            kind: move tkind
+            row_count: rcnt
+            ddl: move tddl
+            columns: move cols
+        })
+    }
+    (move tables, total_rows)
+}
+
+/// Builds live chart series directly from the active SQLite database (or falls back gracefully for arbitrary DBs).
+priv fn build_charts(mut db: bsqlite.Database, tables: [sql_workbench.model.TableInfo]) -> (
+    sql_workbench.model.ChartSeries,
+    sql_workbench.model.ChartSeries,
+    sql_workbench.model.ChartSeries,
+) needs { std.sys.Fs } {
+    // 1. Revenue by Category (if orders + products exist, otherwise table row counts).
+    let cat_pts: Vec<sql_workbench.model.ChartPoint> = []
+    let cat_total = decimal.Decimal.ZERO
+    let cat_peak_val: f64 = 0.0
+    let cat_peak_lbl = "—"
+    let cat_q = (try db.query("""
+            SELECT p.category, ROUND(SUM(CAST(o.total_dec AS REAL)), 2), COUNT(*)
+            FROM orders o JOIN products p ON p.id = o.product_id
+            WHERE o.status = 'paid'
+            GROUP BY p.category
+            ORDER BY 2 DESC;
+            """)).ok()
+
+    if cat_q is .Some(rs) && rs.rows.len() > 0 {
+        let vals: Vec<f64> = []
+        let labels: Vec<str> = []
+        let counts: Vec<f64> = []
+        let sum_f: f64 = 0.0
+        for r in rs.rows {
+            if r.vals.len() < 3 { continue }
+            let lbl = cell_from_val(r.vals[0], false).text
+            let v: f64 = match r.vals[1] {
+                .Real(f) => f
+                .Int(n) => n.to_f64()
+                _ => 0.0
+            }
+            let cnt: f64 = match r.vals[2] {
+                .Int(n) => n.to_f64()
+                .Real(f) => f
+                _ => 0.0
+            }
+            sum_f += v
+            if v > cat_peak_val {
+                cat_peak_val = v
+                cat_peak_lbl = lbl.clone()
+            }
+            let d = decimal.Decimal.from_f64(v) ?? decimal.Decimal.ZERO
+            cat_total = cat_total.checked_add(d) ?? cat_total.saturating_add(d)
+            labels.push(move lbl)
+            vals.push(v)
+            counts.push(cnt)
+        }
+        for i in 0..labels.len() {
+            let d = decimal.Decimal.from_f64(vals[i]) ?? decimal.Decimal.ZERO
+            let share = if sum_f > 0.0 { (vals[i] / sum_f) * 100.0 } else { 0.0 }
+            cat_pts.push(sql_workbench.model.ChartPoint {
+                label: labels[i].clone()
+                value: vals[i]
+                formatted: format_usd_decimal(d)
+                secondary: counts[i]
+                share_pct: share
+            })
+        }
+    } else {
+        // Generic fallback: chart table row counts.
+        let sum_rows: f64 = 0.0
+        for t in tables { sum_rows += t.row_count.to_f64() }
+        for t in tables {
+            let v = t.row_count.to_f64()
+            if v > cat_peak_val {
+                cat_peak_val = v
+                cat_peak_lbl = t.name.clone()
+            }
+            let share = if sum_rows > 0.0 { (v / sum_rows) * 100.0 } else { 0.0 }
+            cat_pts.push(sql_workbench.model.ChartPoint {
+                label: t.name.clone()
+                value: v
+                formatted: "${t.row_count} rows"
+                secondary: t.columns.len().to_f64()
+                share_pct: share
+            })
+        }
+    }
+    let cat_avg = if cat_pts.len() > 0 {
+        let d_avg = cat_total.div_rounded(decimal.Decimal.from_u64(cat_pts.len()), 2u8, .HalfEven) ?? decimal.Decimal.ZERO
+        format_usd_decimal(d_avg)
+    } else {
+        "—"
+    }
+    let rev_by_category = sql_workbench.model.ChartSeries {
+        title: "Revenue by Product Category"
+        subtitle: "Paid orders · Exact pkg/decimal aggregation"
+        total_label: if cat_total.is_positive() { format_usd_decimal(cat_total) } else { "${cat_pts.len()} groups" }
+        avg_label: move cat_avg
+        peak_label: move cat_peak_lbl
+        points: move cat_pts
+    }
+
+    // 2. 12-Month Revenue Trend.
+    let m_pts: Vec<sql_workbench.model.ChartPoint> = []
+    let m_total = decimal.Decimal.ZERO
+    let m_peak_val: f64 = 0.0
+    let m_peak_lbl = "—"
+    let m_q = (try db.query("""
+            SELECT order_month, ROUND(SUM(CAST(total_dec AS REAL)), 2), COUNT(*)
+            FROM orders WHERE status != 'refunded'
+            GROUP BY order_month ORDER BY order_month ASC;
+            """)).ok()
+    if m_q is .Some(rs) {
+        for r in rs.rows {
+            if r.vals.len() < 3 { continue }
+            let full_m = cell_from_val(r.vals[0], false).text
+            let short_m = if full_m.len() >= 7 {
+                let sl: view str = full_m[5..7]
+                "M${sl.to_owned()}"
+            } else {
+                full_m.clone()
+            }
+            let v: f64 = match r.vals[1] {
+                .Real(f) => f
+                .Int(n) => n.to_f64()
+                _ => 0.0
+            }
+            let cnt: f64 = match r.vals[2] {
+                .Int(n) => n.to_f64()
+                _ => 0.0
+            }
+            if v > m_peak_val {
+                m_peak_val = v
+                m_peak_lbl = full_m
+            }
+            let d = decimal.Decimal.from_f64(v) ?? decimal.Decimal.ZERO
+            m_total = m_total.checked_add(d) ?? m_total.saturating_add(d)
+            m_pts.push(sql_workbench.model.ChartPoint {
+                label: move short_m
+                value: v
+                formatted: format_usd_decimal(d)
+                secondary: cnt
+                share_pct: 0.0
+            })
+        }
+    }
+    let m_avg = if m_pts.len() > 0 {
+        let d_avg = m_total.div_rounded(decimal.Decimal.from_u64(m_pts.len()), 2u8, .HalfEven) ?? decimal.Decimal.ZERO
+        format_usd_decimal(d_avg)
+    } else {
+        "—"
+    }
+    let monthly_trend = sql_workbench.model.ChartSeries {
+        title: "12-Month Gross Revenue Curve"
+        subtitle: "Smooth GPU Bézier trajectory · 2026-01 → 2026-12"
+        total_label: format_usd_decimal(m_total)
+        avg_label: move m_avg
+        peak_label: move m_peak_lbl
+        points: move m_pts
+    }
+
+    // 3. Telemetry Latency by Service.
+    let t_pts: Vec<sql_workbench.model.ChartPoint> = []
+    let t_peak_val: f64 = 0.0
+    let t_peak_lbl = "—"
+    let t_sum_qps: f64 = 0.0
+    let t_q = (try db.query("""
+            SELECT service, ROUND(AVG(p99_ms), 2), ROUND(AVG(qps), 0)
+            FROM telemetry_metrics
+            GROUP BY service ORDER BY 2 ASC;
+            """)).ok()
+    if t_q is .Some(rs) {
+        let sum_lat: f64 = 0.0
+        let tmp_lbls: Vec<str> = []
+        let tmp_lat: Vec<f64> = []
+        let tmp_qps: Vec<f64> = []
+        for r in rs.rows {
+            if r.vals.len() < 3 { continue }
+            let svc = cell_from_val(r.vals[0], false).text
+            let lat: f64 = match r.vals[1] {
+                .Real(f) => f
+                .Int(n) => n.to_f64()
+                _ => 0.0
+            }
+            let qps: f64 = match r.vals[2] {
+                .Real(f) => f
+                .Int(n) => n.to_f64()
+                _ => 0.0
+            }
+            sum_lat += lat
+            t_sum_qps += qps
+            if lat > t_peak_val {
+                t_peak_val = lat
+                t_peak_lbl = svc.clone()
+            }
+            tmp_lbls.push(move svc)
+            tmp_lat.push(lat)
+            tmp_qps.push(qps)
+        }
+        for i in 0..tmp_lbls.len() {
+            let share = if sum_lat > 0.0 { (tmp_lat[i] / sum_lat) * 100.0 } else { 0.0 }
+            t_pts.push(sql_workbench.model.ChartPoint {
+                label: tmp_lbls[i].clone()
+                value: tmp_lat[i]
+                formatted: "${format_f64_compact(tmp_lat[i])} ms"
+                secondary: tmp_qps[i]
+                share_pct: share
+            })
+        }
+    }
+    let telemetry_latency = sql_workbench.model.ChartSeries {
+        title: "Engine Telemetry — p99 Latency"
+        subtitle: "96 samples across Blood runtime services"
+        total_label: "${format_f64_compact(t_sum_qps)} QPS"
+        avg_label: "4 services"
+        peak_label: move t_peak_lbl
+        points: move t_pts
+    }
+
+    (move rev_by_category, move monthly_trend, move telemetry_latency)
+}
+
+/// Resolves the database path; when empty or `"demo"`, creates and seeds a standalone demo SQLite DB.
+priv fn resolve_db_path(start_path: str) -> (str, str, bool) {
+    if start_path == "" || start_path == "demo" {
+        ("/tmp/blood-sql-workbench-demo.db", "demo-ecommerce.db", true)
+    } else {
+        let name = basename(start_path)
+        (start_path.clone(), move name, false)
+    }
+}
+
+priv fn basename(p: str) -> str {
+    let last_slash: Option<u64> = .None
+    for i in 0..p.len() {
+        if p.byte(i) == '/' {
+            last_slash = .Some(i)
+        }
+    }
+    match last_slash {
+        .Some(idx) if idx + 1 < p.len() => {
+            let sl: view str = p[idx + 1..p.len()]
+            sl.to_owned()
+        }
+        _ => p.clone()
+    }
+}
+
+/// Runs a single SQL query against `db_path` and measures real monotonic execution time.
+pub fn run_sql_query(db_path: str, sql: str) -> sql_workbench.model.QueryResult needs { std.sys.Fs, std.sys.Clock } {
+    let trimmed = sql.trim()
+    if trimmed == "" {
+        return sql_workbench.model.QueryResult { error: "Query is empty." }
+    }
+    let db_res = try { Option.Some(bsqlite.Database.open_rw(db_path)?) } catch { e => {
+        return sql_workbench.model.QueryResult { error: "Failed to open DB: ${bsqlite.error_text(e)}" }
+    } }
+    let .Some(db) = db_res else {
+        return sql_workbench.model.QueryResult { error: "Failed to open database." }
+    }
+    defer bsqlite.Database.close(move db)
+
+    let t0 = std.sys.Clock.now()
+    let lo = ascii_lower(trimmed)
+    let is_select = lo.starts_with("select") || lo.starts_with("with") || lo.starts_with("pragma") || lo.starts_with("values")
+    if is_select {
+        let q_res = try { Option.Some(db.query(trimmed)?) } catch { e => {
+            return sql_workbench.model.QueryResult { error: bsqlite.error_text(e) }
+        } }
+        let t1 = std.sys.Clock.now()
+        let us = if t1 >= t0 { (t1 - t0) / 1000 } else { 0 }
+        match move q_res {
+            .Some(rs) => convert_rowset(rs, us)
+            .None => sql_workbench.model.QueryResult { error: "Query produced no result set." }
+        }
+    } else {
+        let ex_res = try { Option.Some(db.exec(trimmed)?) } catch { e => {
+            return sql_workbench.model.QueryResult { error: bsqlite.error_text(e) }
+        } }
+        let t1 = std.sys.Clock.now()
+        let us = if t1 >= t0 { (t1 - t0) / 1000 } else { 0 }
+        let ch: i64 = match ex_res {
+            .Some(out) => out.changes
+            .None => 0
+        }
+        sql_workbench.model.QueryResult {
+            columns: ["status", "rows_affected"]
+            col_types: ["TEXT", "INT"]
+            rows: [[
+                sql_workbench.model.GridCell { kind: .Text, text: "OK", is_numeric: false }
+                sql_workbench.model.GridCell { kind: .Int, text: "$ch", is_numeric: true }
+            ]]
+            total_rows: 1
+            changes: ch
+            elapsed_us: us
+            plan_label: "Exec"
+            error: ""
+        }
+    }
+}
+
+/// Sanitizes an identifier for safe SQLite CREATE TABLE / INSERT during CSV import.
+priv fn safe_ident(raw: str, fallback: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(raw.len())
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' {
+            b.push_byte(c)
+        } else if c == ' ' || c == '-' || c == '.' {
+            b.push_byte('_')
+        }
+    }
+    let out = b.to_str() ?? ""
+    if out.len() == 0 {
+        fallback
+    } else if out.byte(0) >= '0' && out.byte(0) <= '9' {
+        "c_$out"
+    } else {
+        out
+    }
+}
+
+priv fn escape_sql_str(s: str) -> str {
+    s.replace("'", "''")
+}
+
+/// Imports a CSV file (`pkg/csv`) into a real SQLite table via `pkg/bsqlite` in one transaction.
+pub fn import_csv_bytes_into_db(
+    db_path: str,
+    table_name: str,
+    csv_bytes: [u8],
+    delim: sql_workbench.model.CsvDelimiter,
+) -> u64 needs { std.sys.Fs } fails { bsqlite.Error, csv.Error } {
+    let parsed = parse_csv_rows(csv_bytes, delim)?
+    if parsed.len() == 0 { return 0 }
+    let tname = safe_ident(table_name, "imported_csv")
+    let header = parsed[0]
+    let ncols = header.len()
+    if ncols == 0 { return 0 }
+
+    let db = bsqlite.Database.open_rw(db_path)?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("BEGIN TRANSACTION;")?
+
+    let col_defs = std.bytes.Bytes.with_capacity(256)
+    for ci in 0..ncols {
+        if ci > 0 { col_defs.push_str(", ") }
+        let cname = safe_ident(header[ci], "col_$ci")
+        col_defs.push_str("\"$cname\" TEXT")
+    }
+    let defs_str = col_defs.to_str() ?? "col_0 TEXT"
+    let _ = db.exec("DROP TABLE IF EXISTS \"$tname\";")?
+    let _ = db.exec("CREATE TABLE \"$tname\" ($defs_str);")?
+
+    let inserted: u64 = 0
+    for ri in 1..parsed.len() {
+        let row = parsed[ri]
+        let vals = std.bytes.Bytes.with_capacity(256)
+        for ci in 0..ncols {
+            if ci > 0 { vals.push_str(", ") }
+            let cell = if ci < row.len() { row[ci] } else { "" }
+            vals.push_byte('\'')
+            vals.push_str(escape_sql_str(cell))
+            vals.push_byte('\'')
+        }
+        let vstr = vals.to_str() ?? ""
+        let _ = db.exec("INSERT INTO \"$tname\" VALUES ($vstr);")?
+        inserted += 1
+    }
+    let _ = db.exec("COMMIT;")?
+    inserted
+}
+
+/// Loads (and seeds if demo) the database, introspects schema + charts, and runs the initial preset query.
+pub fn load_database(start_path: str) -> sql_workbench.model.Msg needs { std.sys.Fs, std.sys.Clock } {
+    // Support launching directly on a `.parquet` file or `.csv` file too!
+    let parquet_summary = sql_workbench.model.ParquetSummary {}
+    let effective_start = start_path.clone()
+    let import_csv_on_open = ""
+    if start_path.ends_with(".parquet") {
+        let data_opt = (try std.sys.Fs.read(start_path)).ok()
+        if data_opt is .Some(bytes) {
+            parquet_summary = inspect_parquet_bytes(start_path, bytes)
+        } else {
+            parquet_summary = sql_workbench.model.ParquetSummary {
+                path: start_path.clone()
+                loaded: false
+                error: "Could not read Parquet file at $start_path"
+            }
+        }
+        effective_start = ""
+    } else if start_path.ends_with(".csv") || start_path.ends_with(".tsv") {
+        import_csv_on_open = start_path.clone()
+        effective_start = ""
+    }
+
+    let (db_path, db_label, is_demo) = resolve_db_path(effective_start)
+
+    // For demo DB, seed if the file doesn't exist yet or has 0 user tables.
+    let db_res = try { Option.Some(bsqlite.Database.open_rw(db_path)?) } catch { e => {
+        return .DbFailed { error: "Cannot open SQLite DB '$db_path': ${bsqlite.error_text(e)}" }
+    } }
+    let .Some(db) = db_res else {
+        return .DbFailed { error: "Cannot open SQLite DB '$db_path'." }
+    }
+
+    let (tables, total_rows) = inspect_schema(mut db)
+    if is_demo && tables.len() == 0 {
+        let seed_err = try {
+            seed_demo_database(mut db)?
+            ""
+        } catch { e => bsqlite.error_text(e) }
+        if seed_err != "" {
+            bsqlite.Database.close(move db)
+            return .DbFailed { error: "Demo seed failed: $seed_err" }
+        }
+        let (t2, r2) = inspect_schema(mut db)
+        tables = move t2
+        total_rows = r2
+    }
+
+    let (rev_by_cat, monthly_trend, telemetry_lat) = build_charts(mut db, tables)
+    bsqlite.Database.close(move db)
+
+    // If a CSV file was passed on CLI, import it right into the database.
+    if import_csv_on_open != "" {
+        let csv_opt = (try std.sys.Fs.read(import_csv_on_open)).ok()
+        if csv_opt is .Some(cbytes) {
+            let delim: sql_workbench.model.CsvDelimiter = if import_csv_on_open.ends_with(".tsv") { .Tab } else { .Comma }
+            let _ = import_csv_bytes_into_db(db_path, "csv_input", cbytes, delim) ?? 0u64
+        }
+    }
+
+    let presets = builtin_presets()
+    let initial_sql = if is_demo && presets.len() >= 2 {
+        presets[1].sql.clone()
+    } else if tables.len() > 0 {
+        "SELECT * FROM \"${tables[0].name}\" LIMIT 100;"
+    } else {
+        "SELECT sqlite_version() AS version;"
+    }
+    let initial_result = run_sql_query(db_path, initial_sql)
+
+    let snap = sql_workbench.model.DbSnapshot {
+        db_path
+        db_label
+        is_demo
+        total_rows
+        tables: move tables
+        rev_by_category: move rev_by_cat
+        monthly_trend: move monthly_trend
+        telemetry_latency: move telemetry_lat
+        parquet: move parquet_summary
+    }
+    .DbLoaded {
+        snapshot: move snap
+        initial_sql: move initial_sql
+        result: move initial_result
+    }
+}
+
+/// Executes one `AppEffect` emitted by the pure reducer.
+pub fn execute_effect(eff: sql_workbench.model.AppEffect) -> Option<sql_workbench.model.Msg> needs { std.sys.Fs, std.sys.Clock } {
+    match eff {
+        .LoadDb { path } => .Some(load_database(path))
+        .ExecuteQuery { db_path, sql } => {
+            let res = run_sql_query(db_path, sql)
+            .Some(.QueryCompleted { sql: sql.clone(), result: move res })
+        }
+        .WriteCsv { path, content, rows } => {
+            let nbytes = content.len()
+            let write_err = try {
+                std.sys.write_text(path, content)?
+                ""
+            } catch {
+                std.sys.IoError { kind, .. } => "I/O error ($kind) writing '$path'"
+            }
+            if write_err == "" {
+                .Some(.CsvExported { path: path.clone(), rows, bytes: nbytes })
+            } else {
+                .Some(.CsvExportFailed { error: move write_err })
+            }
+        }
+        .ImportCsvFile { db_path, csv_path, table_name } => {
+            let data_opt = (try std.sys.Fs.read(csv_path)).ok()
+            let .Some(bytes) = data_opt else {
+                return .Some(.CsvImportFailed { error: "Could not read file '$csv_path'" })
+            }
+            let delim: sql_workbench.model.CsvDelimiter = if csv_path.ends_with(".tsv") { .Tab } else { .Comma }
+            let imp = (try import_csv_bytes_into_db(db_path, table_name, bytes, delim)).ok()
+            match imp {
+                .Some(n) => .Some(.CsvImported { table_name: table_name.clone(), rows: n })
+                .None => .Some(.CsvImportFailed { error: "CSV parse or SQLite import failed for '$csv_path'" })
+            }
+        }
+        .InspectParquetFile { path } => {
+            let data_opt = (try std.sys.Fs.read(path)).ok()
+            match data_opt {
+                .Some(bytes) => .Some(.ParquetLoaded { summary: inspect_parquet_bytes(path, bytes) })
+                .None => .Some(.ParquetLoaded {
+                    summary: sql_workbench.model.ParquetSummary {
+                        path: path.clone()
+                        loaded: false
+                        error: "Could not read Parquet file '$path'"
+                    }
+                })
+            }
+        }
+        .Quit => .None
+    }
+}

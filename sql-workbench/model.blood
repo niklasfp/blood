@@ -1,0 +1,437 @@
+namespace sql_workbench.model
+
+/// Top-level navigation tabs shared across both GPU GUI and Terminal UI.
+@derive(Copy, Eq, Show)
+pub enum Tab {
+    Query
+    Schema
+    Charts
+    Export
+}
+
+pub fn Tab.index(t: Tab) -> u64 {
+    match t {
+        .Query => 0
+        .Schema => 1
+        .Charts => 2
+        .Export => 3
+    }
+}
+
+pub fn Tab.next(t: Tab) -> Tab {
+    match t {
+        .Query => .Schema
+        .Schema => .Charts
+        .Charts => .Export
+        .Export => .Query
+    }
+}
+
+pub fn Tab.prev(t: Tab) -> Tab {
+    match t {
+        .Query => .Export
+        .Schema => .Query
+        .Charts => .Schema
+        .Export => .Charts
+    }
+}
+
+pub fn Tab.label(t: Tab) -> str {
+    match t {
+        .Query => "Query & Grid"
+        .Schema => "Schema"
+        .Charts => "Analytics Charts"
+        .Export => "CSV Export"
+    }
+}
+
+/// Active sidebar focus section on the Query tab.
+@derive(Copy, Eq, Show)
+pub enum SidebarSection {
+    Tables
+    Presets
+}
+
+/// Delimiter mode for RFC 4180 CSV / TSV preview and export.
+@derive(Copy, Eq, Hash, Show)
+pub enum CsvDelimiter {
+    Comma
+    Tab
+}
+
+pub fn CsvDelimiter.toggle(d: CsvDelimiter) -> CsvDelimiter {
+    match d {
+        .Comma => .Tab
+        .Tab => .Comma
+    }
+}
+
+pub fn CsvDelimiter.label(d: CsvDelimiter) -> str {
+    match d {
+        .Comma => "RFC 4180 CSV (,)"
+        .Tab => "TSV (Tab)"
+    }
+}
+
+pub fn CsvDelimiter.ext(d: CsvDelimiter) -> str {
+    match d {
+        .Comma => ".csv"
+        .Tab => ".tsv"
+    }
+}
+
+/// Theme polarity synchronized across GUI and TUI frontends.
+@derive(Copy, Eq, Hash, Show)
+pub enum ThemeMode {
+    Dark
+    Light
+}
+
+pub fn ThemeMode.toggle(m: ThemeMode) -> ThemeMode {
+    match m {
+        .Dark => .Light
+        .Light => .Dark
+    }
+}
+
+pub fn ThemeMode.label(m: ThemeMode) -> str {
+    match m {
+        .Dark => "Dark"
+        .Light => "Light"
+    }
+}
+
+/// Curated accent presets synchronized across GUI and TUI frontends.
+@derive(Copy, Eq, Hash, Show)
+pub enum AccentPreset {
+    Indigo
+    Emerald
+    Crimson
+    Amber
+    Cyan
+    Rose
+}
+
+pub fn AccentPreset.next(a: AccentPreset) -> AccentPreset {
+    match a {
+        .Indigo => .Emerald
+        .Emerald => .Crimson
+        .Crimson => .Amber
+        .Amber => .Cyan
+        .Cyan => .Rose
+        .Rose => .Indigo
+    }
+}
+
+pub fn AccentPreset.label(a: AccentPreset) -> str {
+    match a {
+        .Indigo => "Electric Indigo"
+        .Emerald => "Mint Emerald"
+        .Crimson => "Blood Crimson"
+        .Amber => "Solar Amber"
+        .Cyan => "Arctic Cyan"
+        .Rose => "Neon Rose"
+    }
+}
+
+pub fn AccentPreset.hex(a: AccentPreset) -> u32 {
+    match a {
+        .Indigo => 0x7AA8FF
+        .Emerald => 0x34D399
+        .Crimson => 0xEF4444
+        .Amber => 0xF59E0B
+        .Cyan => 0x38BDF8
+        .Rose => 0xFB7185
+    }
+}
+
+/// Semantic severity for transient feedback toasts.
+@derive(Copy, Eq, Show)
+pub enum ToastLevel {
+    None
+    Info
+    Success
+    Error
+}
+
+/// Active modal dialog overlay.
+@derive(Copy, Eq, Show)
+pub enum Modal {
+    None
+    FuzzyJump
+    ThemePicker
+    ImportCsv
+    ParquetInspect
+    Help
+}
+
+/// Typed display classification for one SQL grid cell.
+@derive(Copy, Eq, Show)
+pub enum CellKind {
+    Null
+    Int
+    Real
+    Decimal
+    Text
+    Blob
+}
+
+/// One typed cell inside a SQL query result row.
+@derive(Eq, Show)
+pub struct GridCell {
+    pub kind: CellKind = .Text
+    pub text: str = ""
+    pub is_numeric: bool = false
+}
+
+/// One column entry in a table or view schema.
+@derive(Eq, Show)
+pub struct ColumnMeta {
+    pub name: str = ""
+    pub decl_type: str = ""
+    pub not_null: bool = false
+    pub is_pk: bool = false
+    pub default_val: str = ""
+    pub is_decimal: bool = false
+}
+
+/// Metadata for a SQLite table or view.
+@derive(Eq, Show)
+pub struct TableInfo {
+    pub name: str = ""
+    pub kind: str = "table"
+    pub row_count: u64 = 0
+    pub ddl: str = ""
+    pub columns: Vec<ColumnMeta> = []
+}
+
+/// Built-in or saved SQL query template.
+@derive(Eq, Show)
+pub struct SavedQuery {
+    pub name: str = ""
+    pub category: str = "Analytics"
+    pub description: str = ""
+    pub sql: str = ""
+}
+
+/// Syntax-highlighted byte span within a SQL line (`pkg/syntax`).
+@derive(Copy, Eq, Show)
+pub struct SyntaxSpan {
+    pub start: u64 = 0
+    pub end: u64 = 0
+    pub tone: syntax.Tone = .Plain
+}
+
+/// One syntax-highlighted line of SQL or DDL.
+@derive(Eq, Show)
+pub struct HighlightedLine {
+    pub line_no: u64 = 1
+    pub text: str = ""
+    pub spans: Vec<SyntaxSpan> = []
+}
+
+/// Full result of executing a SQL query against SQLite (`pkg/bsqlite` + `pkg/decimal`).
+@derive(Eq, Show)
+pub struct QueryResult {
+    pub columns: Vec<str> = []
+    pub col_types: Vec<str> = []
+    pub rows: Vec<Vec<GridCell>> = []
+    pub total_rows: u64 = 0
+    pub changes: i64 = 0
+    pub elapsed_us: u64 = 0
+    pub plan_label: str = "Scan"
+    pub decimal_col_name: str = ""
+    pub decimal_sum_label: str = ""
+    pub decimal_avg_label: str = ""
+    pub error: str = ""
+}
+
+/// Single point in an analytics chart series.
+@derive(Show)
+pub struct ChartPoint {
+    pub label: str = ""
+    pub value: f64 = 0.0
+    pub formatted: str = ""
+    pub secondary: f64 = 0.0
+    pub share_pct: f64 = 0.0
+}
+
+/// Named chart series rendered via GPU vector `v.canvas` and TUI block charts.
+@derive(Show)
+pub struct ChartSeries {
+    pub title: str = ""
+    pub subtitle: str = ""
+    pub total_label: str = ""
+    pub avg_label: str = ""
+    pub peak_label: str = ""
+    pub points: Vec<ChartPoint> = []
+}
+
+/// One column summary inspected from a Parquet file via `pkg/parquet`.
+@derive(Eq, Show)
+pub struct ParquetColInfo {
+    pub name: str = ""
+    pub phys_type: str = ""
+    pub repetition: str = ""
+    pub count: u64 = 0
+    pub nulls: u64 = 0
+    pub min_label: str = ""
+    pub max_label: str = ""
+}
+
+/// Metadata summary parsed from a local `.parquet` file (`pkg/parquet`).
+@derive(Eq, Show)
+pub struct ParquetSummary {
+    pub path: str = ""
+    pub loaded: bool = false
+    pub num_rows: i64 = 0
+    pub row_groups: u64 = 0
+    pub created_by: str = ""
+    pub columns: Vec<ParquetColInfo> = []
+    pub error: str = ""
+}
+
+/// Item category inside the global `pkg/fuzzy` Quick Jump dialog.
+@derive(Copy, Eq, Show)
+pub enum FuzzyItemKind {
+    Table
+    Column
+    Query
+}
+
+/// Ranked entry inside the Quick Jump modal.
+@derive(Eq, Show)
+pub struct FuzzyItem {
+    pub kind: FuzzyItemKind = .Table
+    pub label: str = ""
+    pub detail: str = ""
+    pub table_idx: u64 = 0
+    pub preset_idx: u64 = 0
+}
+
+/// Snapshot loaded from the SQLite database plus live analytics series.
+@derive(Show)
+pub struct DbSnapshot {
+    pub db_path: str = ""
+    pub db_label: str = "demo-ecommerce.db"
+    pub is_demo: bool = true
+    pub total_rows: u64 = 0
+    pub tables: Vec<TableInfo> = []
+    pub rev_by_category: ChartSeries = ChartSeries {}
+    pub monthly_trend: ChartSeries = ChartSeries {}
+    pub telemetry_latency: ChartSeries = ChartSeries {}
+    pub parquet: ParquetSummary = ParquetSummary {}
+}
+
+/// Complete Elm/TEA application state shared by the native GPU GUI and Terminal UI.
+@derive(Show)
+pub struct AppState {
+    pub start_path: str = ""
+    pub snapshot: DbSnapshot = DbSnapshot {}
+    pub active_tab: Tab = .Query
+    pub sidebar_section: SidebarSection = .Tables
+    pub table_sel: u64 = 0
+    pub schema_col_sel: u64 = 0
+    pub preset_sel: u64 = 0
+    pub presets: Vec<SavedQuery> = []
+    pub query_sql: str = ""
+    pub sql_lines: Vec<HighlightedLine> = []
+    pub ddl_lines: Vec<HighlightedLine> = []
+    pub result: QueryResult = QueryResult {}
+    pub row_sel: u64 = 0
+    pub row_scroll: u64 = 0
+    pub col_offset: u64 = 0
+    pub csv_delimiter: CsvDelimiter = .Comma
+    pub csv_preview: str = ""
+    pub csv_export_path: str = "export_query.csv"
+    pub import_table_name: str = "imported_csv"
+    pub import_csv_path: str = ""
+    pub parquet_input_path: str = ""
+    pub sidebar_pct: u64 = 28
+    pub editor_pct: u64 = 34
+    pub drag_sidebar_anchor: u64 = 28
+    pub drag_editor_anchor: u64 = 34
+    pub theme_mode: ThemeMode = .Dark
+    pub accent: AccentPreset = .Indigo
+    pub modal: Modal = .None
+    pub fuzzy_query: str = ""
+    pub fuzzy_results: Vec<FuzzyItem> = []
+    pub fuzzy_sel: u64 = 0
+    pub toast_level: ToastLevel = .None
+    pub toast_text: str = ""
+    pub loading: bool = false
+    pub error_text: str = ""
+    pub query_count: u64 = 0
+}
+
+/// Elm/TEA messages handled by `sql_workbench.state.reduce`.
+@derive(Show)
+pub enum Msg {
+    SelectTab { tab: Tab }
+    NextTab
+    PrevTab
+    ToggleSidebarSection
+    SelectTable { idx: u64 }
+    SelectPreset { idx: u64 }
+    MoveUp
+    MoveDown
+    PageUp
+    PageDown
+    JumpTop
+    JumpBottom
+    ScrollCols { delta: i64 }
+    SetQuerySql { sql: str }
+    RunActiveQuery
+    QueryTablePreview { table_name: str }
+    ToggleCsvDelimiter
+    SetExportPath { path: str }
+    ExportCsvNow
+    OpenImportModal
+    SetImportPath { path: str }
+    SubmitImportCsv
+    OpenParquetModal
+    SetParquetPath { path: str }
+    SubmitInspectParquet
+    StartSidebarDrag
+    DragSidebarTo { pct: u64 }
+    NudgeSidebar { delta: i64 }
+    StartEditorDrag
+    DragEditorTo { pct: u64 }
+    NudgeEditor { delta: i64 }
+    ToggleThemeMode
+    SetThemeMode { mode: ThemeMode }
+    CycleAccent
+    SetAccent { accent: AccentPreset }
+    OpenThemeModal
+    OpenFuzzyModal
+    FuzzyQueryChanged { query: str }
+    FuzzyMove { delta: i64 }
+    FuzzySelect { idx: u64 }
+    FuzzyAccept
+    OpenHelpModal
+    CloseModal
+    DismissToast
+    RefreshDb
+    Quit
+
+    // Async/engine completion messages:
+    DbLoaded { snapshot: DbSnapshot, initial_sql: str, result: QueryResult }
+    DbFailed { error: str }
+    QueryCompleted { sql: str, result: QueryResult }
+    CsvExported { path: str, rows: u64, bytes: u64 }
+    CsvExportFailed { error: str }
+    CsvImported { table_name: str, rows: u64 }
+    CsvImportFailed { error: str }
+    ParquetLoaded { summary: ParquetSummary }
+}
+
+/// Side effects emitted by the pure reducer and executed by the SQLite/CSV/Parquet engine.
+@derive(Eq, Show)
+pub enum AppEffect {
+    LoadDb { path: str }
+    ExecuteQuery { db_path: str, sql: str }
+    WriteCsv { path: str, content: str, rows: u64 }
+    ImportCsvFile { db_path: str, csv_path: str, table_name: str }
+    InspectParquetFile { path: str }
+    Quit
+}

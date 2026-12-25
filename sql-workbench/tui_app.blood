@@ -1,0 +1,803 @@
+namespace sql_workbench.tui
+
+/// TUI state wrapper holding shared Elm `AppState` plus terminal input buffers.
+pub struct TuiState {
+    pub app: sql_workbench.model.AppState
+    pub fuzzy_input: tui.TextInputState
+}
+
+pub fn TuiState.new(start_path: str) -> TuiState {
+    TuiState {
+        app: sql_workbench.state.initial_state(start_path)
+        fuzzy_input: tui.TextInputState.single_line()
+    }
+}
+
+/// 16-slot Copy truecolor palette synchronized with GUI `(ThemeMode, AccentPreset)`.
+@derive(Copy)
+priv struct TuiPalette {
+    bg: tui.Color
+    surface: tui.Color
+    raised: tui.Color
+    selected: tui.Color
+    border: tui.Color
+    accent: tui.Color
+    text: tui.Color
+    muted: tui.Color
+    purple: tui.Color
+    green: tui.Color
+    red: tui.Color
+    amber: tui.Color
+    cyan: tui.Color
+    orange: tui.Color
+}
+
+priv fn resolve_palette(mode: sql_workbench.model.ThemeMode, accent: sql_workbench.model.AccentPreset) -> TuiPalette {
+    let acc = tui.Color.hex(accent.hex())
+    match mode {
+        .Dark => TuiPalette {
+            bg: tui.Color.hex(0x0E111A)
+            surface: tui.Color.hex(0x161A26)
+            raised: tui.Color.hex(0x212638)
+            selected: tui.Color.tint(tui.Color.hex(0x161A26), acc, 62u8)
+            border: tui.Color.hex(0x323A52)
+            accent: acc
+            text: tui.Color.hex(0xE6EAF4)
+            muted: tui.Color.hex(0x828DA8)
+            purple: tui.Color.hex(0xBB9AF7)
+            green: tui.Color.hex(0x73E2A7)
+            red: tui.Color.hex(0xFF758F)
+            amber: tui.Color.hex(0xF6C177)
+            cyan: tui.Color.hex(0x7DDBFF)
+            orange: tui.Color.hex(0xFF9E64)
+        }
+        .Light => TuiPalette {
+            bg: tui.Color.hex(0xEEF2F9)
+            surface: tui.Color.hex(0xFAFBFD)
+            raised: tui.Color.hex(0xE1E7F4)
+            selected: tui.Color.tint(tui.Color.hex(0xFAFBFD), acc, 42u8)
+            border: tui.Color.hex(0xC0CAE0)
+            accent: tui.Color.tint(acc, tui.Color.hex(0x0F172A), 48u8)
+            text: tui.Color.hex(0x182034)
+            muted: tui.Color.hex(0x5A6786)
+            purple: tui.Color.hex(0x7C3AED)
+            green: tui.Color.hex(0x15803D)
+            red: tui.Color.hex(0xBE123C)
+            amber: tui.Color.hex(0xB45309)
+            cyan: tui.Color.hex(0x0369A1)
+            orange: tui.Color.hex(0xC2410C)
+        }
+    }
+}
+
+priv fn tone_color(p: TuiPalette, tone: syntax.Tone) -> tui.Color {
+    match tone {
+        .Keyword => p.purple
+        .StringLit => p.green
+        .Comment => p.muted
+        .Number | .Constant => p.orange
+        .Type => p.amber
+        .Function => p.accent
+        .Property | .Parameter => p.cyan
+        .Operator | .Punctuation => p.accent
+        .Addition => p.green
+        .Deletion => p.red
+        .Info => p.cyan
+        .Plain | .Space | .Variable => p.text
+    }
+}
+
+priv fn clean_text(s: str) -> str {
+    if terminal.has_term_hazard(s) {
+        terminal.sanitize(s)
+    } else {
+        s.clone()
+    }
+}
+
+priv fn fit_cell(s: str, width: u64) -> str {
+    let safe = clean_text(s)
+    if width == 0 { return "" }
+    if safe.len() > width {
+        if width <= 1 { return "…" }
+        let cut = safe.floor_char_boundary(width - 1)
+        let head: view str = safe[0..cut]
+        return "${head.to_owned()}…"
+    }
+    let out = std.bytes.Bytes.with_capacity(width)
+    out.push_str(safe)
+    let rem = width - safe.len()
+    for _ in 0..rem {
+        out.push_byte(' ')
+    }
+    out.to_str() ?? safe
+}
+
+priv fn pad_num2(n: u64) -> str {
+    if n < 10 { " $n" } else { "$n" }
+}
+
+priv fn window_bounds(total: u64, selected: u64, visible: u64) -> (u64, u64) {
+    if total == 0 || visible == 0 { return (0, 0) }
+    let half = visible / 2
+    let start = if selected > half { selected - half } else { 0 }
+    let end = if start + visible < total { start + visible } else { total }
+    let adj_start = if end - start < visible && end > visible { end - visible } else { start }
+    (adj_start, end)
+}
+
+priv fn panel_header(
+    mut v: tui.View<sql_workbench.model.Msg>,
+    p: TuiPalette,
+    title: str,
+    title_fg: tui.Color,
+    bg: tui.Color,
+) {
+    v.text(title, tui.TextOptions { foreground: title_fg, background: bg, bold: true })
+    v.text(
+        "────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+        tui.TextOptions { foreground: p.border, background: bg },
+    )
+}
+
+/// Renders one syntax-highlighted SQL or DDL line in the TUI using `v.rich`/`v.span`.
+priv fn draw_sql_line_tui(
+    mut v: tui.View<sql_workbench.model.Msg>,
+    p: TuiPalette,
+    line: sql_workbench.model.HighlightedLine,
+) {
+    v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+        v.span("${pad_num2(line.line_no)} │ ", tui.Style { foreground: p.muted, background: p.surface, dim: true })
+        if line.spans.len() == 0 || terminal.has_term_hazard(line.text) {
+            v.span(clean_text(line.text), tui.Style { foreground: p.text, background: p.surface })
+        } else {
+            let pos: u64 = 0
+            let len = line.text.len()
+            for sp in line.spans {
+                if sp.start > pos && sp.start <= len {
+                    let gap: view str = line.text[pos..sp.start]
+                    v.span(gap.to_owned(), tui.Style { foreground: p.text, background: p.surface })
+                }
+                if sp.end > sp.start && sp.end <= len {
+                    let tok: view str = line.text[sp.start..sp.end]
+                    v.span(tok.to_owned(), tui.Style {
+                        foreground: tone_color(p, sp.tone)
+                        background: p.surface
+                        bold: sp.tone is .Keyword
+                    })
+                    pos = sp.end
+                }
+            }
+            if pos < len {
+                let tail: view str = line.text[pos..len]
+                v.span(tail.to_owned(), tui.Style { foreground: p.text, background: p.surface })
+            }
+        }
+    }
+}
+
+priv fn draw_header(mut v: tui.View<sql_workbench.model.Msg>, p: TuiPalette, s: sql_workbench.model.AppState) {
+    v.row(tui.Box {
+        width: .Fill
+        height: .Fixed { cells: 1 }
+        background: p.raised
+        padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+    }) { mut v =>
+        v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+            v.span("◆ sql-workbench ", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+            v.span("│ ", tui.Style { foreground: p.border, background: p.raised })
+            v.span("${clean_text(s.snapshot.db_label)} ", tui.Style { foreground: p.green, background: p.raised, bold: true })
+            v.span("(${s.snapshot.total_rows} rows)  ", tui.Style { foreground: p.muted, background: p.raised })
+
+            let tab_labels: [str; 4] = ["Query", "Schema", "Charts", "Export"]
+            let active_idx = s.active_tab.index()
+            for i in 0..4u64 {
+                let active = i == active_idx
+                let num = i + 1
+                if active {
+                    v.span(" [$num:${tab_labels[i]}] ", tui.Style { foreground: p.bg, background: p.accent, bold: true })
+                } else {
+                    v.span("  $num:${tab_labels[i]}  ", tui.Style { foreground: p.muted, background: p.raised })
+                }
+            }
+            v.span(" │ ${s.theme_mode.label()}·${s.accent.label()}", tui.Style { foreground: p.amber, background: p.raised })
+        }
+    }
+}
+
+priv fn draw_footer(mut v: tui.View<sql_workbench.model.Msg>, p: TuiPalette, s: sql_workbench.model.AppState) {
+    v.row(tui.Box {
+        width: .Fill
+        height: .Fixed { cells: 1 }
+        background: p.raised
+        padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+    }) { mut v =>
+        v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+            if !(s.toast_level is .None) && s.toast_text != "" {
+                let col = match s.toast_level {
+                    .Success => p.green
+                    .Error => p.red
+                    .Info | .None => p.cyan
+                }
+                v.span("● ${clean_text(s.toast_text)}  ", tui.Style { foreground: col, background: p.raised, bold: true })
+            } else {
+                v.span("1-4", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span(" Tabs  ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("j/k", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span(" Move  ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("r", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span(" Run  ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("/", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span(" Fuzzy  ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("</>", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span(" Split(${s.sidebar_pct}%)  ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("t/T/p", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span(" Theme  ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("v/e", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span(" CSV  ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("q", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span(" Quit", tui.Style { foreground: p.muted, background: p.raised })
+            }
+        }
+    }
+}
+
+priv fn draw_query_tab_tui(mut v: tui.View<sql_workbench.model.Msg>, p: TuiPalette, s: sql_workbench.model.AppState) {
+    let left_pct = s.sidebar_pct.to_u8()
+    let right_pct = (100 - s.sidebar_pct).to_u8()
+
+    v.row(tui.Box { width: .Fill, height: .Fill, gap: 1 }) { mut v =>
+        // Left Sidebar: Tables + Presets.
+        v.col(tui.Box { width: .Percent { percent: left_pct }, height: .Fill, gap: 0 }) { mut v =>
+            v.col(tui.Box {
+                width: .Fill
+                height: .Fixed { cells: 11 }
+                border: .Rounded
+                border_color: p.accent
+                background: p.surface
+                clip: true
+                padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+            }) { mut v =>
+                panel_header(mut v, p, "Tables & Views (${s.snapshot.tables.len()})", p.accent, p.surface)
+                for i in 0..s.snapshot.tables.len() {
+                    let tbl = s.snapshot.tables[i]
+                    let sel = i == s.table_sel
+                    let bg = if sel { p.selected } else { p.surface }
+                    v.rich(tui.TextOptions { width: .Fill, background: bg }) { mut v =>
+                        let mark = if sel { "▸ " } else { "  " }
+                        let kind_col = if tbl.kind == "view" { p.cyan } else { p.accent }
+                        v.span(mark, tui.Style { foreground: p.accent, background: bg, bold: true })
+                        v.span(fit_cell(tbl.name, 19), tui.Style { foreground: if sel { p.text } else { kind_col }, background: bg, bold: sel })
+                        v.span(" ${tbl.row_count}", tui.Style { foreground: p.muted, background: bg })
+                    }
+                }
+            }
+
+            v.col(tui.Box {
+                width: .Fill
+                height: .Fill
+                border: .Rounded
+                border_color: p.border
+                background: p.surface
+                clip: true
+                padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+            }) { mut v =>
+                panel_header(mut v, p, "SQL Presets (${s.presets.len()})", p.amber, p.surface)
+                for i in 0..s.presets.len() {
+                    let pr = s.presets[i]
+                    let sel = i == s.preset_sel
+                    let bg = if sel { p.selected } else { p.surface }
+                    v.rich(tui.TextOptions { width: .Fill, background: bg }) { mut v =>
+                        let mark = if sel { "▸ " } else { "  " }
+                        v.span(mark, tui.Style { foreground: p.amber, background: bg, bold: true })
+                        v.span(fit_cell(pr.name, 24), tui.Style { foreground: p.text, background: bg, bold: sel })
+                    }
+                }
+            }
+        }
+
+        // Right Workspace: SQL Syntax Box + Result Data Grid.
+        v.col(tui.Box { width: .Percent { percent: right_pct }, height: .Fill, gap: 0 }) { mut v =>
+            let ed_title = if s.result.decimal_sum_label != "" {
+                "SQL Editor · ${s.result.plan_label} (${s.result.elapsed_us}µs) · Σ ${s.result.decimal_col_name}=${s.result.decimal_sum_label}"
+            } else {
+                "SQL Editor · ${s.result.plan_label} (${s.result.elapsed_us}µs)"
+            }
+            v.col(tui.Box {
+                width: .Fill
+                height: .Fixed { cells: 14 }
+                border: .Rounded
+                border_color: p.accent
+                background: p.surface
+                clip: true
+                padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+            }) { mut v =>
+                panel_header(mut v, p, ed_title, p.green, p.surface)
+                let lim = if s.sql_lines.len() > 10 { 10 } else { s.sql_lines.len() }
+                for i in 0..lim {
+                    draw_sql_line_tui(mut v, p, s.sql_lines[i])
+                }
+            }
+
+            v.col(tui.Box {
+                width: .Fill
+                height: .Fill
+                border: .Rounded
+                border_color: p.border
+                background: p.surface
+                clip: true
+                padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+            }) { mut v =>
+                panel_header(mut v, p, "Result Grid (${s.result.total_rows} rows · ${s.result.columns.len()} cols)", p.text, p.surface)
+                if s.result.error != "" {
+                    v.text("Error: ${clean_text(s.result.error)}", tui.TextOptions { foreground: p.red, background: p.surface })
+                } else if s.result.columns.len() == 0 {
+                    v.text("No rows returned.", tui.TextOptions { foreground: p.muted, background: p.surface })
+                } else {
+                    let ncols = s.result.columns.len()
+                    let c0 = if s.col_offset < ncols { s.col_offset } else { 0 }
+                    let c1 = if c0 + 6 < ncols { c0 + 6 } else { ncols }
+
+                    // Header row.
+                    v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+                        v.span(" # │ ", tui.Style { foreground: p.muted, background: p.raised, bold: true })
+                        for ci in c0..c1 {
+                            v.span(fit_cell(s.result.columns[ci], 12), tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                            v.span(" │ ", tui.Style { foreground: p.border, background: p.raised })
+                        }
+                    }
+
+                    let (rs, re) = window_bounds(s.result.rows.len(), s.row_sel, 15)
+                    for ri in rs..re {
+                        let is_sel = ri == s.row_sel
+                        let rbg = if is_sel { p.selected } else { p.surface }
+                        v.rich(tui.TextOptions { width: .Fill, background: rbg }) { mut v =>
+                            v.span("${pad_num2(ri + 1)} │ ", tui.Style { foreground: p.muted, background: rbg })
+                            let row = s.result.rows[ri]
+                            for ci in c0..c1 {
+                                let cell = if ci < row.len() { row[ci].clone() } else { sql_workbench.model.GridCell { kind: .Null, text: "NULL" } }
+                                let fg = match cell.kind {
+                                    .Decimal => p.green
+                                    .Int | .Real => p.orange
+                                    .Null => p.muted
+                                    .Blob => p.purple
+                                    .Text => p.text
+                                }
+                                let txt = if cell.kind is .Decimal { "$$${cell.text}" } else { cell.text }
+                                v.span(fit_cell(txt, 12), tui.Style { foreground: fg, background: rbg, bold: cell.kind is .Decimal || is_sel })
+                                v.span(" │ ", tui.Style { foreground: p.border, background: rbg })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_schema_tab_tui(mut v: tui.View<sql_workbench.model.Msg>, p: TuiPalette, s: sql_workbench.model.AppState) {
+    let left_pct = s.sidebar_pct.to_u8()
+    let right_pct = (100 - s.sidebar_pct).to_u8()
+    v.row(tui.Box { width: .Fill, height: .Fill, gap: 1 }) { mut v =>
+        v.col(tui.Box {
+            width: .Percent { percent: left_pct }
+            height: .Fill
+            border: .Rounded
+            border_color: p.accent
+            background: p.surface
+            clip: true
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            panel_header(mut v, p, "Database Schema (${s.snapshot.tables.len()})", p.accent, p.surface)
+            for i in 0..s.snapshot.tables.len() {
+                let tbl = s.snapshot.tables[i]
+                let sel = i == s.table_sel
+                let bg = if sel { p.selected } else { p.surface }
+                v.rich(tui.TextOptions { width: .Fill, background: bg }) { mut v =>
+                    v.span(if sel { "▸ " } else { "  " }, tui.Style { foreground: p.accent, background: bg, bold: true })
+                    v.span(fit_cell(tbl.name, 19), tui.Style { foreground: p.text, background: bg, bold: sel })
+                    v.span(" ${tbl.row_count}r", tui.Style { foreground: p.green, background: bg })
+                }
+            }
+        }
+
+        v.col(tui.Box { width: .Percent { percent: right_pct }, height: .Fill, gap: 0 }) { mut v =>
+            let tname = if s.snapshot.tables.len() > 0 { s.snapshot.tables[s.table_sel].name } else { "none" }
+            v.col(tui.Box {
+                width: .Fill
+                height: .Fixed { cells: 16 }
+                border: .Rounded
+                border_color: p.border
+                background: p.surface
+                clip: true
+                padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+            }) { mut v =>
+                panel_header(mut v, p, "Columns: $tname", p.text, p.surface)
+                if s.snapshot.tables.len() > 0 {
+                    let tbl = s.snapshot.tables[s.table_sel]
+                    v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+                        v.span(" # │ ", tui.Style { foreground: p.muted, background: p.raised, bold: true })
+                        v.span(fit_cell("Column", 22), tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                        v.span(" │ ", tui.Style { foreground: p.border, background: p.raised })
+                        v.span(fit_cell("Type", 12), tui.Style { foreground: p.amber, background: p.raised, bold: true })
+                        v.span(" │ Constraints", tui.Style { foreground: p.green, background: p.raised, bold: true })
+                    }
+                    for ci in 0..tbl.columns.len() {
+                        let col = tbl.columns[ci]
+                        v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                            v.span("${pad_num2(ci + 1)} │ ", tui.Style { foreground: p.muted, background: p.surface })
+                            v.span(fit_cell(col.name, 22), tui.Style { foreground: p.text, background: p.surface, bold: col.is_pk })
+                            v.span(" │ ", tui.Style { foreground: p.border, background: p.surface })
+                            v.span(fit_cell(col.decl_type, 12), tui.Style { foreground: p.amber, background: p.surface })
+                            v.span(" │ ", tui.Style { foreground: p.border, background: p.surface })
+                            if col.is_pk { v.span("[PK] ", tui.Style { foreground: p.accent, background: p.surface, bold: true }) }
+                            if col.not_null { v.span("[NOT NULL] ", tui.Style { foreground: p.muted, background: p.surface }) }
+                            if col.is_decimal { v.span("[EXACT DECIMAL]", tui.Style { foreground: p.green, background: p.surface, bold: true }) }
+                        }
+                    }
+                }
+            }
+
+            v.col(tui.Box {
+                width: .Fill
+                height: .Fill
+                border: .Rounded
+                border_color: p.border
+                background: p.surface
+                clip: true
+                padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+            }) { mut v =>
+                panel_header(mut v, p, "CREATE TABLE DDL (pkg/syntax)", p.purple, p.surface)
+                let lim = if s.ddl_lines.len() > 14 { 14 } else { s.ddl_lines.len() }
+                for i in 0..lim {
+                    draw_sql_line_tui(mut v, p, s.ddl_lines[i])
+                }
+            }
+        }
+    }
+}
+
+priv fn block_bar(ratio: f64, width: u64) -> str {
+    let clamped = if ratio < 0.0 { 0.0 } else if ratio > 1.0 { 1.0 } else { ratio }
+    let filled = (clamped * width.to_f64()).to_u64()
+    let out = std.bytes.Bytes.with_capacity(width * 3 + 4)
+    for i in 0..width {
+        if i < filled {
+            out.push_str("█")
+        } else {
+            out.push_str("░")
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn draw_charts_tab_tui(mut v: tui.View<sql_workbench.model.Msg>, p: TuiPalette, s: sql_workbench.model.AppState) {
+    v.col(tui.Box { width: .Fill, height: .Fill, gap: 0 }) { mut v =>
+        v.col(tui.Box {
+            width: .Fill
+            height: .Fixed { cells: 13 }
+            border: .Rounded
+            border_color: p.accent
+            background: p.surface
+            clip: true
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            panel_header(mut v, p, "${s.snapshot.rev_by_category.title} — Total ${s.snapshot.rev_by_category.total_label}", p.accent, p.surface)
+            let max_v: f64 = 1.0
+            for pt in s.snapshot.rev_by_category.points {
+                if pt.value > max_v { max_v = pt.value }
+            }
+            for pt in s.snapshot.rev_by_category.points {
+                let bar = block_bar(pt.value / max_v, 48)
+                v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                    v.span(fit_cell(pt.label, 12), tui.Style { foreground: p.text, background: p.surface, bold: true })
+                    v.span(" $bar ", tui.Style { foreground: p.accent, background: p.surface })
+                    v.span(fit_cell(pt.formatted, 14), tui.Style { foreground: p.green, background: p.surface, bold: true })
+                    v.span(" (${sql_workbench.engine.format_f64_compact(pt.share_pct)}%)", tui.Style { foreground: p.muted, background: p.surface })
+                }
+            }
+        }
+
+        v.col(tui.Box {
+            width: .Fill
+            height: .Fill
+            border: .Rounded
+            border_color: p.border
+            background: p.surface
+            clip: true
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            panel_header(mut v, p, "${s.snapshot.monthly_trend.title} — Peak ${s.snapshot.monthly_trend.peak_label}", p.amber, p.surface)
+            let max_m: f64 = 1.0
+            for pt in s.snapshot.monthly_trend.points {
+                if pt.value > max_m { max_m = pt.value }
+            }
+            for pt in s.snapshot.monthly_trend.points {
+                let bar = block_bar(pt.value / max_m, 44)
+                v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                    v.span(fit_cell(pt.label, 6), tui.Style { foreground: p.cyan, background: p.surface, bold: true })
+                    v.span(" $bar ", tui.Style { foreground: p.amber, background: p.surface })
+                    v.span(pt.formatted, tui.Style { foreground: p.text, background: p.surface })
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_export_tab_tui(mut v: tui.View<sql_workbench.model.Msg>, p: TuiPalette, s: sql_workbench.model.AppState) {
+    v.col(tui.Box {
+        width: .Fill
+        height: .Fill
+        border: .Rounded
+        border_color: p.green
+        background: p.surface
+        clip: true
+        padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+    }) { mut v =>
+        panel_header(mut v, p, "RFC 4180 Export (${s.csv_delimiter.label()}) → ${s.csv_export_path} [v: toggle, e: write]", p.green, p.surface)
+        let lines = s.csv_preview.lines()
+        let lim = if lines.len() > 28 { 28 } else { lines.len() }
+        for i in 0..lim {
+            v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                v.span("${pad_num2(i + 1)} │ ", tui.Style { foreground: p.muted, background: p.surface })
+                v.span(clean_text(lines[i]), tui.Style { foreground: if i == 0 { p.accent } else { p.text }, background: p.surface, bold: i == 0 })
+            }
+        }
+    }
+}
+
+priv fn draw_modal_tui(mut v: tui.View<sql_workbench.model.Msg>, p: TuiPalette, s: sql_workbench.model.AppState) {
+    if s.modal is .None { return }
+    let title = match s.modal {
+        .FuzzyJump => "Fuzzy Jump (Tables, Columns & SQL Presets)"
+        .ThemePicker => "Theme & Accent Studio [t: accent, T: dark/light, Esc: close]"
+        .Help => "sql-workbench Shortcuts [Esc: close]"
+        .ImportCsv => "Import CSV"
+        .ParquetInspect => "Parquet Inspector"
+        .None => ""
+    }
+    v.col(tui.Box {
+        width: .Fill
+        height: .Fixed { cells: 12 }
+        border: .Rounded
+        border_color: p.accent
+        background: p.raised
+        clip: true
+        padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+    }) { mut v =>
+        panel_header(mut v, p, title, p.accent, p.raised)
+        match s.modal {
+            .FuzzyJump => {
+                v.text("Filter: ${clean_text(s.fuzzy_query)}_", tui.TextOptions { foreground: p.cyan, background: p.raised, bold: true })
+                let lim = if s.fuzzy_results.len() > 7 { 7 } else { s.fuzzy_results.len() }
+                for i in 0..lim {
+                    let item = s.fuzzy_results[i]
+                    let sel = i == s.fuzzy_sel
+                    let bg = if sel { p.selected } else { p.raised }
+                    v.rich(tui.TextOptions { width: .Fill, background: bg }) { mut v =>
+                        v.span(if sel { "▸ " } else { "  " }, tui.Style { foreground: p.accent, background: bg, bold: true })
+                        v.span("[${item.detail}] ", tui.Style { foreground: p.amber, background: bg })
+                        v.span(clean_text(item.label), tui.Style { foreground: p.text, background: bg, bold: sel })
+                    }
+                }
+            }
+            .ThemePicker => {
+                v.text("Mode: ${s.theme_mode.label()} (press T)  |  Active Accent: ${s.accent.label()} (press t)", tui.TextOptions { foreground: p.text, background: p.raised, bold: true })
+                let presets: [sql_workbench.model.AccentPreset; 6] = [.Indigo, .Emerald, .Crimson, .Amber, .Cyan, .Rose]
+                for pr in presets {
+                    let active = pr == s.accent
+                    let bg = if active { p.selected } else { p.raised }
+                    v.rich(tui.TextOptions { width: .Fill, background: bg }) { mut v =>
+                        v.span(if active { "  ● " } else { "  ○ " }, tui.Style { foreground: tui.Color.hex(pr.hex()), background: bg, bold: true })
+                        v.span(pr.label(), tui.Style { foreground: p.text, background: bg, bold: active })
+                    }
+                }
+            }
+            .Help => {
+                v.text("1-4: Switch Tabs   j/k/↑/↓: Move   g/G: Top/Bottom   r: Run Query", tui.TextOptions { foreground: p.text, background: p.raised })
+                v.text("/: Fuzzy Jump      </>: Resize Sidebar   v: CSV/TSV  e: Export CSV", tui.TextOptions { foreground: p.text, background: p.raised })
+                v.text("t/T/p: Accent / Dark-Light / Theme Studio   Esc: Close   q: Quit", tui.TextOptions { foreground: p.text, background: p.raised })
+            }
+            .ImportCsv | .ParquetInspect | .None => {}
+        }
+    }
+}
+
+/// Top-level TUI declarative frame builder.
+pub fn draw(mut ts: TuiState, mut v: tui.View<sql_workbench.model.Msg>) {
+    let p = resolve_palette(ts.app.theme_mode, ts.app.accent)
+    v.col(tui.Box { width: .Fill, height: .Fill, background: p.bg }) { mut v =>
+        draw_header(mut v, p, ts.app)
+        match ts.app.active_tab {
+            .Query => draw_query_tab_tui(mut v, p, ts.app)
+            .Schema => draw_schema_tab_tui(mut v, p, ts.app)
+            .Charts => draw_charts_tab_tui(mut v, p, ts.app)
+            .Export => draw_export_tab_tui(mut v, p, ts.app)
+        }
+        draw_modal_tui(mut v, p, ts.app)
+        draw_footer(mut v, p, ts.app)
+    }
+}
+
+priv fn handle_event(mut ts: TuiState, ev: terminal.Event) -> Option<sql_workbench.model.Msg> {
+    let .Key { code, mods, kind, .. } = ev else { return .None }
+    if kind == terminal.KEY_RELEASE { return .None }
+
+    match ts.app.modal {
+        .FuzzyJump => {
+            if code == terminal.KEY_UP { return .Some(.FuzzyMove { delta: -1 }) }
+            if code == terminal.KEY_DOWN { return .Some(.FuzzyMove { delta: 1 }) }
+            let act = ts.fuzzy_input.handle_key(tui.KeyEvent { code, mods, kind })
+            match act {
+                .Cancel => return .Some(.CloseModal)
+                .Submit => return .Some(.FuzzyAccept)
+                .Changed => return .Some(.FuzzyQueryChanged { query: ts.fuzzy_input.text() })
+                .None => return .None
+            }
+        }
+        .ThemePicker => {
+            if code == terminal.KEY_ESCAPE || code == 'q' || code == 'p' { return .Some(.CloseModal) }
+            if code == 't' { return .Some(.CycleAccent) }
+            if code == 'T' { return .Some(.ToggleThemeMode) }
+            return .None
+        }
+        .Help | .ImportCsv | .ParquetInspect => {
+            if code == terminal.KEY_ESCAPE || code == '?' || code == 'q' { return .Some(.CloseModal) }
+            return .None
+        }
+        .None => {}
+    }
+
+    if code == 'q' { return .Some(.Quit) }
+    if code == '1' { return .Some(.SelectTab { tab: .Query }) }
+    if code == '2' { return .Some(.SelectTab { tab: .Schema }) }
+    if code == '3' { return .Some(.SelectTab { tab: .Charts }) }
+    if code == '4' { return .Some(.SelectTab { tab: .Export }) }
+    if code == ']' || code == terminal.KEY_TAB { return .Some(.NextTab) }
+    if code == '[' { return .Some(.PrevTab) }
+    if code == 'j' || code == terminal.KEY_DOWN { return .Some(.MoveDown) }
+    if code == 'k' || code == terminal.KEY_UP { return .Some(.MoveUp) }
+    if code == 'g' { return .Some(.JumpTop) }
+    if code == 'G' { return .Some(.JumpBottom) }
+    if code == terminal.KEY_PAGE_DOWN { return .Some(.PageDown) }
+    if code == terminal.KEY_PAGE_UP { return .Some(.PageUp) }
+    if code == 'h' || code == terminal.KEY_LEFT { return .Some(.ScrollCols { delta: -1 }) }
+    if code == 'l' || code == terminal.KEY_RIGHT { return .Some(.ScrollCols { delta: 1 }) }
+    if code == '<' { return .Some(.NudgeSidebar { delta: -4 }) }
+    if code == '>' { return .Some(.NudgeSidebar { delta: 4 }) }
+    if code == 'r' || code == terminal.KEY_ENTER { return .Some(.RunActiveQuery) }
+    if code == 'v' { return .Some(.ToggleCsvDelimiter) }
+    if code == 'e' { return .Some(.ExportCsvNow) }
+    if code == 't' { return .Some(.CycleAccent) }
+    if code == 'T' { return .Some(.ToggleThemeMode) }
+    if code == 'p' { return .Some(.OpenThemeModal) }
+    if code == '/' { return .Some(.OpenFuzzyModal) }
+    if code == '?' { return .Some(.OpenHelpModal) }
+    if code == terminal.KEY_ESCAPE { return .Some(.DismissToast) }
+    .None
+}
+
+priv fn apply_tui_msg(
+    mut ts: TuiState,
+    move msg: sql_workbench.model.Msg,
+    req_ch: std.sync.Channel<sql_workbench.model.AppEffect>,
+) -> tui.Action {
+    if msg is .OpenFuzzyModal {
+        ts.fuzzy_input.clear()
+    }
+    let effs = sql_workbench.state.reduce(mut ts.app, move msg)
+    let quit = false
+    for eff in move effs {
+        if eff is .Quit {
+            quit = true
+        } else {
+            let _ = req_ch.try_send(move eff)
+        }
+    }
+    if quit { tui.Action.Quit } else { tui.Action.Redraw }
+}
+
+priv fn db_worker(
+    req_ch: std.sync.Channel<sql_workbench.model.AppEffect>,
+    res_ch: std.sync.Channel<sql_workbench.model.Msg>,
+    waker: terminal.Waker,
+) needs { std.sys.Fs, std.sys.Clock, terminal.TermWakeSys } {
+    loop {
+        let req_opt = try { Option.Some(req_ch.recv()?) } catch { std.sync.ChannelClosed {} => .None }
+        let .Some(eff) = req_opt else { break }
+        if sql_workbench.engine.execute_effect(eff) is .Some(reply) {
+            let _ = res_ch.send(move reply)
+            let _ = waker.wake()
+        }
+    }
+}
+
+/// Captures authentic 24-bit truecolor ANSI TUI frames (`tui-query.ansi` and `tui-schema.ansi`).
+pub fn render_tui_snapshots(start_path: str, out_dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let ts = TuiState.new(start_path)
+    let loaded = sql_workbench.engine.load_database(start_path)
+    let _ = sql_workbench.state.reduce(mut ts.app, move loaded)
+
+    // 1. Query & Grid tab (Dark + Electric Indigo).
+    let app1 = tui.TestApp.new<sql_workbench.model.Msg>(128, 36)
+    let _ = app1.draw { mut v => draw(mut ts, mut v) }
+    std.sys.write_text(std.path.join(out_dir, "tui-query.ansi"), app1.ansi_str())?
+
+    // 2. Schema tab (Dark + Arctic Cyan + orders table selected).
+    let _ = sql_workbench.state.reduce(mut ts.app, .SetAccent { accent: .Cyan })
+    let _ = sql_workbench.state.reduce(mut ts.app, .SelectTab { tab: .Schema })
+    let _ = sql_workbench.state.reduce(mut ts.app, .SelectTable { idx: 1 })
+    let _ = sql_workbench.state.reduce(mut ts.app, .DismissToast)
+    let app2 = tui.TestApp.new<sql_workbench.model.Msg>(128, 36)
+    let _ = app2.draw { mut v => draw(mut ts, mut v) }
+    std.sys.write_text(std.path.join(out_dir, "tui-schema.ansi"), app2.ansi_str())?
+
+    0u8
+}
+
+/// Runs the interactive full-screen Terminal UI with a background SQLite/CSV/Parquet worker.
+pub fn run_tui(start_path: str) -> u8 needs {
+    std.sys.Host,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.tasks.Tasks,
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    terminal.TermWakeSys,
+} {
+    let config = tui.RunConfig { title: "sql-workbench", mouse: true }
+    let rt = tui.Runtime.new<sql_workbench.model.Msg>(120, 36, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+    let wake = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let waker = wake.waker()
+
+    let req_ch = std.sync.Channel.new<sql_workbench.model.AppEffect>(64)
+    defer std.sync.Channel.release(move req_ch)
+    let res_ch = std.sync.Channel.new<sql_workbench.model.Msg>(64)
+    defer std.sync.Channel.release(move res_ch)
+
+    let state = TuiState.new(start_path)
+    let _ = req_ch.try_send(.LoadDb { path: state.app.start_path.clone() })
+
+    let exit_code: i32 = 0
+    scope {
+        let worker = fork { db_worker(req_ch, res_ch, waker) }
+        exit_code = tui.run(
+            mut rt,
+            mut state,
+            config,
+            wake,
+            res_ch,
+            { mut ts, mut v => draw(mut ts, mut v) },
+            { mut ts, move msg => apply_tui_msg(mut ts, move msg, req_ch) },
+            { mut ts, ev, _ =>
+                if handle_event(mut ts, ev) is .Some(msg) {
+                    apply_tui_msg(mut ts, move msg, req_ch)
+                } else {
+                    tui.Action.None
+                }
+            },
+        )
+        std.sync.Channel.close(req_ch)
+        std.sync.Channel.close(res_ch)
+        let _ = worker.join()
+    }
+    if exit_code == 0 { 0u8 } else { 1u8 }
+}
+
+/// Standalone TUI entrypoint (`blood run sql_workbench.tui.main`).
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        std.tasks.PoolTasks,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        terminal.TermWakeSys,
+    } {
+        let args = std.os.args()
+        let path = if args.len() > 0 { args[0].clone() } else { "" }
+        run_tui(path)
+    }
+}
