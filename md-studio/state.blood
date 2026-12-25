@@ -1,0 +1,518 @@
+namespace md_studio.state
+
+/// Clamps the split-pane width percentage into `[25, 75]`.
+@budget(max_heap_allocs: 0)
+pub fn clamp_split_pct(pct: u64) -> u64
+    ensures { r => r >= 25 && r <= 75 }
+{
+    if pct < 25 {
+        25
+    } else if pct > 75 {
+        75
+    } else {
+        pct
+    }
+}
+
+/// Clamps an index into `[0, len - 1]`, or `0` when `len == 0`.
+@budget(max_heap_allocs: 0)
+pub fn clamp_index(idx: u64, len: u64) -> u64
+    ensures { r => (len == 0 && r == 0) || (len > 0 && r < len) }
+{
+    if len == 0 {
+        0
+    } else if idx >= len {
+        len - 1
+    } else {
+        idx
+    }
+}
+
+/// Computes 1-based `(line, col)` of byte offset `pos` inside `text`.
+pub fn line_and_col(text: view str, pos: u64) -> (u64, u64) {
+    let lim = if pos <= text.len() { pos } else { text.len() }
+    let line: u64 = 1
+    let col: u64 = 1
+    for i in 0..lim {
+        if text.byte(i) == '\n' {
+            line += 1
+            col = 1
+        } else {
+            col += 1
+        }
+    }
+    (line, col)
+}
+
+/// Creates initial application state loaded with built-in document 0 in Warm Editorial Paper mode.
+pub fn initial_state() -> md_studio.model.AppState {
+    let sample = md_studio.samples.builtin_doc(0)
+    let text = sample.content.clone()
+    let parsed = md_studio.parser.parse_document(text, .Light)
+    md_studio.model.AppState {
+        doc_idx: 0
+        file_path: ""
+        doc_name: sample.filename
+        doc: ui.doc.Document.new(move text, ui.doc.HistoryLimit { edits: 256, bytes: 4_194_304 })
+        caret: 0
+        anchor: 0
+        editor_focused: false
+        dirty: false
+        parsed: move parsed
+        view_mode: .Split
+        show_outline: true
+        split_pct: 46
+        drag_split_anchor: 46
+        toc_sel: 0
+        preview_scroll: 0
+        source_scroll: 0
+        theme_mode: .Light
+        accent: .Terracotta
+        modal: .None
+        toast_level: .None
+        toast_text: ""
+        watch_active: false
+        watch_reloads: 0
+        pdf_exports: 0
+        last_pdf_path: ""
+    }
+}
+
+/// Re-parses the current document buffer for the active theme and clamps scroll/TOC indices.
+pub fn reparse_state(mut s: md_studio.model.AppState) {
+    let text = s.doc.to_str()
+    s.parsed = md_studio.parser.parse_document(text, s.theme_mode)
+    s.toc_sel = clamp_index(s.toc_sel, s.parsed.toc.len())
+    s.preview_scroll = clamp_index(s.preview_scroll, s.parsed.blocks.len())
+    let lines = s.parsed.line_count
+    s.source_scroll = clamp_index(s.source_scroll, lines)
+}
+
+/// Finds the start byte offset of the line containing `pos`.
+priv fn line_start_of(text: view str, pos: u64) -> u64 {
+    let i = if pos <= text.len() { pos } else { text.len() }
+    while i > 0 {
+        if text.byte(i - 1) == '\n' {
+            return i
+        }
+        i -= 1
+    }
+    0
+}
+
+/// Finds the end byte offset (before `\n` or EOF) of the line containing `pos`.
+priv fn line_end_of(text: view str, pos: u64) -> u64 {
+    let i = if pos <= text.len() { pos } else { text.len() }
+    let n = text.len()
+    while i < n {
+        if text.byte(i) == '\n' {
+            return i
+        }
+        i += 1
+    }
+    n
+}
+
+/// Moves `pos` vertically by `delta` lines while preserving horizontal column where possible.
+priv fn move_vertical(text: view str, pos: u64, delta: i64) -> u64 {
+    let cur_start = line_start_of(text, pos)
+    let col = pos - cur_start
+    if delta < 0 {
+        if cur_start == 0 { return 0 }
+        let prev_end = cur_start - 1
+        let prev_start = line_start_of(text, prev_end)
+        let target = prev_start + col
+        let clamped = if target > prev_end { prev_end } else { target }
+        text.floor_char_boundary(clamped)
+    } else if delta > 0 {
+        let cur_end = line_end_of(text, pos)
+        if cur_end >= text.len() { return text.len() }
+        let next_start = cur_end + 1
+        let next_end = line_end_of(text, next_start)
+        let target = next_start + col
+        let clamped = if target > next_end { next_end } else { target }
+        text.floor_char_boundary(clamped)
+    } else {
+        pos
+    }
+}
+
+/// Applies one multiline editor operation to `s.doc` (supporting full undo/redo and live re-parse).
+/// Returns `true` if the document text changed.
+pub fn apply_editor_op(mut s: md_studio.model.AppState, op: md_studio.model.EditorEditOp) -> bool {
+    let len = s.doc.len()
+    let caret = if s.caret <= len { s.caret } else { len }
+    let anchor = if s.anchor <= len { s.anchor } else { len }
+    let rev = s.doc.rev()
+    let text_changed = false
+
+    match op {
+        .InsertText { text } => {
+            let sel = ui.doc.Selection { anchor, caret }
+            let ins_len = text.len()
+            let lo = if anchor <= caret { anchor } else { caret }
+            if s.doc.apply(rev, .Replace { selection: sel, text: text.clone() }) is .Some(_) {
+                s.caret = lo + ins_len
+                s.anchor = s.caret
+                s.dirty = true
+                text_changed = true
+            }
+        }
+        .Newline => {
+            let sel = ui.doc.Selection { anchor, caret }
+            let lo = if anchor <= caret { anchor } else { caret }
+            if s.doc.apply(rev, .Replace { selection: sel, text: "\n" }) is .Some(_) {
+                s.caret = lo + 1
+                s.anchor = s.caret
+                s.dirty = true
+                text_changed = true
+            }
+        }
+        .Tab => {
+            let sel = ui.doc.Selection { anchor, caret }
+            let lo = if anchor <= caret { anchor } else { caret }
+            if s.doc.apply(rev, .Replace { selection: sel, text: "    " }) is .Some(_) {
+                s.caret = lo + 4
+                s.anchor = s.caret
+                s.dirty = true
+                text_changed = true
+            }
+        }
+        .Backspace => {
+            let lo = if anchor <= caret { anchor } else { caret }
+            let hi = if anchor <= caret { caret } else { anchor }
+            if lo < hi {
+                if s.doc.apply(rev, .Replace { selection: ui.doc.Selection { anchor: lo, caret: hi }, text: "" }) is .Some(_) {
+                    s.caret = lo
+                    s.anchor = lo
+                    s.dirty = true
+                    text_changed = true
+                }
+            } else if caret > 0 {
+                let txt = s.doc.to_str()
+                let prev = ui.doc.boundary(txt, caret - 1, .Before)
+                if s.doc.apply(rev, .Replace { selection: ui.doc.Selection { anchor: prev, caret }, text: "" }) is .Some(_) {
+                    s.caret = prev
+                    s.anchor = prev
+                    s.dirty = true
+                    text_changed = true
+                }
+            }
+        }
+        .Delete => {
+            let lo = if anchor <= caret { anchor } else { caret }
+            let hi = if anchor <= caret { caret } else { anchor }
+            if lo < hi {
+                if s.doc.apply(rev, .Replace { selection: ui.doc.Selection { anchor: lo, caret: hi }, text: "" }) is .Some(_) {
+                    s.caret = lo
+                    s.anchor = lo
+                    s.dirty = true
+                    text_changed = true
+                }
+            } else if caret < len {
+                let txt = s.doc.to_str()
+                let next = ui.doc.boundary(txt, caret + 1, .After)
+                if s.doc.apply(rev, .Replace { selection: ui.doc.Selection { anchor: caret, caret: next }, text: "" }) is .Some(_) {
+                    s.caret = caret
+                    s.anchor = caret
+                    s.dirty = true
+                    text_changed = true
+                }
+            }
+        }
+        .MoveCaret { delta } => {
+            let txt = s.doc.to_str()
+            let next_pos = if delta < 0 {
+                let step = (0 - delta).to_u64()
+                let raw = if caret > step { caret - step } else { 0 }
+                ui.doc.boundary(txt, raw, .Before)
+            } else {
+                let raw = caret + delta.to_u64()
+                let cl = if raw > len { len } else { raw }
+                ui.doc.boundary(txt, cl, .After)
+            }
+            s.caret = next_pos
+            s.anchor = next_pos
+        }
+        .MoveLine { delta } => {
+            let next_pos = move_vertical(s.doc.text(), caret, delta)
+            s.caret = next_pos
+            s.anchor = next_pos
+        }
+        .LineHome => {
+            let p = line_start_of(s.doc.text(), caret)
+            s.caret = p
+            s.anchor = p
+        }
+        .LineEnd => {
+            let p = line_end_of(s.doc.text(), caret)
+            s.caret = p
+            s.anchor = p
+        }
+        .Undo => {
+            if s.doc.apply(rev, .Undo) is .Some(delta) {
+                let next_sel = ui.doc.remap_selection(ui.doc.Selection { anchor, caret }, delta)
+                let new_len = s.doc.len()
+                s.caret = if next_sel.caret <= new_len { next_sel.caret } else { new_len }
+                s.anchor = s.caret
+                s.dirty = true
+                text_changed = true
+            }
+        }
+        .Redo => {
+            if s.doc.apply(rev, .Redo) is .Some(delta) {
+                let next_sel = ui.doc.remap_selection(ui.doc.Selection { anchor, caret }, delta)
+                let new_len = s.doc.len()
+                s.caret = if next_sel.caret <= new_len { next_sel.caret } else { new_len }
+                s.anchor = s.caret
+                s.dirty = true
+                text_changed = true
+            }
+        }
+        .SelectAll => {
+            s.anchor = 0
+            s.caret = len
+        }
+        .SetCaret { pos } => {
+            let txt = s.doc.to_str()
+            let cl = if pos <= len { pos } else { len }
+            let snapped = ui.doc.boundary(txt, cl, .Before)
+            s.caret = snapped
+            s.anchor = snapped
+        }
+    }
+
+    if text_changed {
+        reparse_state(mut s)
+    }
+    // Keep source scroll synced with caret line.
+    let (cur_line, _) = line_and_col(s.doc.text(), s.caret)
+    if cur_line > 0 {
+        let zero_line = cur_line - 1
+        if zero_line < s.source_scroll {
+            s.source_scroll = zero_line
+        } else if zero_line > s.source_scroll + 26 {
+            s.source_scroll = zero_line - 26
+        }
+    }
+    text_changed
+}
+
+/// Derives a clean default PDF output path for the active document.
+pub fn default_pdf_path(s: md_studio.model.AppState) -> str {
+    if !s.file_path.is_empty() {
+        if s.file_path.ends_with(".md") && s.file_path.len() > 3 {
+            let base: view str = s.file_path[0..(s.file_path.len() - 3)]
+            return "${base}.pdf"
+        }
+        return "${s.file_path}.pdf"
+    }
+    let stem = if s.doc_name.ends_with(".md") && s.doc_name.len() > 3 {
+        let b: view str = s.doc_name[0..(s.doc_name.len() - 3)]
+        b.to_owned()
+    } else if !s.doc_name.is_empty() {
+        s.doc_name.clone()
+    } else {
+        "md-studio-export"
+    }
+    "/tmp/${stem}.pdf"
+}
+
+/// Pure Elm/TEA reducer transforming `AppState` and emitting explicit `AppEffect`s.
+pub fn reduce(mut s: md_studio.model.AppState, move msg: md_studio.model.Msg) -> Vec<md_studio.model.AppEffect> {
+    let effs: Vec<md_studio.model.AppEffect> = []
+    match move msg {
+        .SelectBuiltin { idx } => {
+            let next_idx = idx % md_studio.samples.BUILTIN_COUNT
+            let sample = md_studio.samples.builtin_doc(next_idx)
+            s.doc_idx = next_idx
+            s.file_path = ""
+            s.doc_name = sample.filename
+            s.doc = ui.doc.Document.new(move sample.content, ui.doc.HistoryLimit { edits: 256, bytes: 4_194_304 })
+            s.caret = 0
+            s.anchor = 0
+            s.dirty = false
+            s.watch_active = false
+            s.toc_sel = 0
+            s.preview_scroll = 0
+            s.source_scroll = 0
+            reparse_state(mut s)
+            effs.push(.SyncSharedDoc { full_reset: true })
+        }
+        .NextDoc => {
+            let next = (s.doc_idx + 1) % md_studio.samples.BUILTIN_COUNT
+            let sub = reduce(mut s, .SelectBuiltin { idx: next })
+            for e in move sub { effs.push(move e) }
+        }
+        .PrevDoc => {
+            let prev = if s.doc_idx == 0 { md_studio.samples.BUILTIN_COUNT - 1 } else { s.doc_idx - 1 }
+            let sub = reduce(mut s, .SelectBuiltin { idx: prev })
+            for e in move sub { effs.push(move e) }
+        }
+        .SetViewMode { mode } => {
+            s.view_mode = mode
+            if mode is .Preview {
+                s.editor_focused = false
+            }
+        }
+        .CycleViewMode => {
+            s.view_mode = s.view_mode.next()
+            if s.view_mode is .Preview {
+                s.editor_focused = false
+            }
+        }
+        .PrevViewMode => {
+            s.view_mode = s.view_mode.prev()
+            if s.view_mode is .Preview {
+                s.editor_focused = false
+            }
+        }
+        .ToggleOutline => {
+            s.show_outline = !s.show_outline
+        }
+        .SelectToc { idx } => {
+            let cl = clamp_index(idx, s.parsed.toc.len())
+            s.toc_sel = cl
+            if cl < s.parsed.toc.len() {
+                s.preview_scroll = clamp_index(s.parsed.toc[cl].block_idx, s.parsed.blocks.len())
+                let ln = s.parsed.toc[cl].source_line
+                s.source_scroll = clamp_index(if ln > 0 { ln - 1 } else { 0 }, s.parsed.line_count)
+            }
+        }
+        .SetThemeMode { mode } => {
+            if !(s.theme_mode == mode) {
+                s.theme_mode = mode
+                reparse_state(mut s)
+            }
+        }
+        .ToggleThemeMode => {
+            s.theme_mode = s.theme_mode.toggle()
+            reparse_state(mut s)
+            s.toast_level = .Info
+            s.toast_text = "Theme: ${s.theme_mode.label()} · ${s.accent.label()}"
+        }
+        .SetAccent { accent } => {
+            s.accent = accent
+            s.toast_level = .Info
+            s.toast_text = "Ink Accent: ${accent.label()}"
+        }
+        .CycleAccent => {
+            s.accent = s.accent.next()
+            s.toast_level = .Info
+            s.toast_text = "Ink Accent: ${s.accent.label()}"
+        }
+        .OpenThemeModal => {
+            s.modal = .ThemeStudio
+            s.editor_focused = false
+        }
+        .OpenHelpModal => {
+            s.modal = .Help
+            s.editor_focused = false
+        }
+        .CloseModal => {
+            s.modal = .None
+        }
+        .StartSplitDrag => {
+            s.drag_split_anchor = s.split_pct
+        }
+        .DragSplitTo { pct } => {
+            s.split_pct = clamp_split_pct(pct)
+        }
+        .NudgeSplit { delta } => {
+            let raw = s.split_pct.to_i64() + delta
+            let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+            s.split_pct = clamp_split_pct(next)
+        }
+        .ScrollPreview { delta } => {
+            let raw = s.preview_scroll.to_i64() + delta
+            let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+            s.preview_scroll = clamp_index(next, s.parsed.blocks.len())
+            // Keep active TOC highlight tracking nearest heading at or above preview_scroll.
+            let best: u64 = 0
+            for ti in 0..s.parsed.toc.len() {
+                if s.parsed.toc[ti].block_idx <= s.preview_scroll {
+                    best = ti
+                }
+            }
+            s.toc_sel = clamp_index(best, s.parsed.toc.len())
+        }
+        .ScrollPreviewTo { idx } => {
+            s.preview_scroll = clamp_index(idx, s.parsed.blocks.len())
+            let best: u64 = 0
+            for ti in 0..s.parsed.toc.len() {
+                if s.parsed.toc[ti].block_idx <= s.preview_scroll {
+                    best = ti
+                }
+            }
+            s.toc_sel = clamp_index(best, s.parsed.toc.len())
+        }
+        .ScrollSource { delta } => {
+            let raw = s.source_scroll.to_i64() + delta
+            let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+            s.source_scroll = clamp_index(next, s.parsed.line_count)
+        }
+        .ScrollSourceTo { line } => {
+            s.source_scroll = clamp_index(line, s.parsed.line_count)
+        }
+        .EditorOp { op } => {
+            let _ = apply_editor_op(mut s, op)
+            effs.push(.SyncSharedDoc { full_reset: false })
+        }
+        .EditorFocusChanged { focused } => {
+            s.editor_focused = focused
+        }
+        .LoadExternalContent { path, content, from_watch } => {
+            s.file_path = path.clone()
+            let parts = path.split("/")
+            s.doc_name = if parts.len() > 0 { parts[parts.len() - 1].clone() } else { path }
+            s.doc = ui.doc.Document.new(move content, ui.doc.HistoryLimit { edits: 256, bytes: 4_194_304 })
+            let new_len = s.doc.len()
+            if s.caret > new_len { s.caret = new_len }
+            s.anchor = s.caret
+            s.dirty = false
+            s.watch_active = true
+            reparse_state(mut s)
+            if from_watch {
+                s.watch_reloads += 1
+                s.toast_level = .Info
+                s.toast_text = "Hot-reloaded ${s.doc_name} (#${s.watch_reloads})"
+            }
+            effs.push(.SyncSharedDoc { full_reset: true })
+        }
+        .SaveFile => {
+            if !s.file_path.is_empty() {
+                effs.push(.SaveFile { path: s.file_path.clone() })
+                s.dirty = false
+                s.toast_level = .Success
+                s.toast_text = "Saved ${s.doc_name}"
+            } else {
+                s.toast_level = .Info
+                s.toast_text = "Built-in essay edited in memory (open a .md file to save)"
+            }
+        }
+        .ExportPdf => {
+            let out_path = default_pdf_path(s)
+            effs.push(.ExportPdf { out_path })
+        }
+        .PdfExportDone { path, pages, bytes } => {
+            s.pdf_exports += 1
+            s.last_pdf_path = path.clone()
+            s.toast_level = .Success
+            let kb = (bytes + 512) / 1024
+            s.toast_text = "Published ${pages}p vector PDF (${kb} KB) → ${path}"
+        }
+        .PdfExportFailed { reason } => {
+            s.toast_level = .Error
+            s.toast_text = "PDF export failed: ${reason}"
+        }
+        .PollWatch => {}
+        .DismissToast => {
+            s.toast_level = .None
+            s.toast_text = ""
+        }
+        .Quit => {
+            effs.push(.Quit)
+        }
+    }
+    move effs
+}

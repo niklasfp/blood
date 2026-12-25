@@ -1,0 +1,619 @@
+namespace md_studio.parser
+
+/// Builds a warm editorial `mermaid.Style` tuned for Paper Light or Obsidian Ink Dark mode.
+pub fn mermaid_style_for(mode: md_studio.model.ThemeMode) -> mermaid.Style {
+    match mode {
+        .Light => {
+            let st = mermaid.Style.light()
+            mermaid.Style {
+                text: color.Rgba { r: 0.016, g: 0.015, b: 0.013, a: 1.0 }
+                muted: color.Rgba { r: 0.16, g: 0.14, b: 0.12, a: 1.0 }
+                surface: color.Rgba { r: 0.94, g: 0.91, b: 0.85, a: 1.0 }
+                surface_border: color.Rgba { r: 0.72, g: 0.67, b: 0.59, a: 1.0 }
+                node_fill: color.Rgba { r: 0.97, g: 0.95, b: 0.91, a: 1.0 }
+                node_border: color.Rgba { r: 0.48, g: 0.24, b: 0.16, a: 1.0 }
+                line: color.Rgba { r: 0.22, g: 0.19, b: 0.16, a: 1.0 }
+                cluster_fill: color.Rgba { r: 0.90, g: 0.86, b: 0.79, a: 1.0 }
+                cluster_border: color.Rgba { r: 0.62, g: 0.56, b: 0.48, a: 1.0 }
+                label_bg: color.Rgba { r: 0.96, g: 0.94, b: 0.89, a: 1.0 }
+                font_pt: 12.0
+                edge_font_pt: 10.5
+                title_font_pt: 13.5
+                max_width: 640.0
+                padding: 18.0
+                ..st
+            }
+        }
+        .Dark => {
+            let st = mermaid.Style.dark()
+            mermaid.Style {
+                text: color.Rgba { r: 0.82, g: 0.78, b: 0.71, a: 1.0 }
+                muted: color.Rgba { r: 0.34, g: 0.30, b: 0.25, a: 1.0 }
+                surface: color.Rgba { r: 0.016, g: 0.015, b: 0.013, a: 1.0 }
+                surface_border: color.Rgba { r: 0.09, g: 0.08, b: 0.07, a: 1.0 }
+                node_fill: color.Rgba { r: 0.032, g: 0.029, b: 0.025, a: 1.0 }
+                node_border: color.Rgba { r: 0.64, g: 0.28, b: 0.18, a: 1.0 }
+                line: color.Rgba { r: 0.52, g: 0.47, b: 0.40, a: 1.0 }
+                cluster_fill: color.Rgba { r: 0.022, g: 0.020, b: 0.018, a: 1.0 }
+                cluster_border: color.Rgba { r: 0.18, g: 0.16, b: 0.14, a: 1.0 }
+                label_bg: color.Rgba { r: 0.024, g: 0.022, b: 0.019, a: 1.0 }
+                font_pt: 12.0
+                edge_font_pt: 10.5
+                title_font_pt: 13.5
+                max_width: 640.0
+                padding: 18.0
+                ..st
+            }
+        }
+    }
+}
+
+/// Counts words in `src` (whitespace-delimited tokens).
+pub fn count_words(src: str) -> u64 {
+    let words: u64 = 0
+    let in_word = false
+    let n = src.len()
+    for i in 0..n {
+        let b = src.byte(i)
+        let ws = b == ' ' || b == '\n' || b == '\r' || b == '\t'
+        if ws {
+            in_word = false
+        } else if !in_word {
+            in_word = true
+            words += 1
+        }
+    }
+    words
+}
+
+/// Counts 1-based lines in `src` (always at least 1).
+pub fn count_lines(src: str) -> u64 {
+    let lines: u64 = 1
+    for i in 0..src.len() {
+        if src.byte(i) == '\n' {
+            lines += 1
+        }
+    }
+    lines
+}
+
+/// Computes the 1-based line number of `byte_offset` in `src`.
+pub fn line_of_offset(src: str, byte_offset: u64) -> u64 {
+    let lim = if byte_offset < src.len() { byte_offset } else { src.len() }
+    let line: u64 = 1
+    for i in 0..lim {
+        if src.byte(i) == '\n' {
+            line += 1
+        }
+    }
+    line
+}
+
+/// Typesets a LaTeX math expression using `pkg/math.tex` (`Display` or `Inline`).
+pub fn typeset_math(expr: str, display: bool, font_size: f32) -> md_studio.model.MathLayout {
+    let trimmed = expr.trim()
+    if trimmed.is_empty() {
+        return md_studio.model.MathLayout {
+            source: trimmed
+            error: "empty math expression"
+        }
+    }
+    let mode: math.tex.DisplayMode = if display { .Display } else { .Inline }
+    let opts = math.tex.LayoutOptions { mode, font_size }
+    try {
+        let mb = math.tex.typeset(trimmed, opts)?
+        md_studio.model.MathLayout {
+            source: trimmed
+            width: mb.width
+            height: mb.height
+            depth: mb.depth
+            axis: mb.axis
+            items: move mb.items
+            text: move mb.text
+            error: ""
+        }
+    } catch {
+        e => md_studio.model.MathLayout {
+            source: trimmed
+            error: "TeX error: ${std.text.show(e)}"
+        }
+    }
+}
+
+/// Parses and lays out a Mermaid diagram via `pkg/mermaid`, emitting both vector `Scene` and standalone SVG.
+pub fn parse_mermaid_block(src: str, mode: md_studio.model.ThemeMode) -> md_studio.model.MermaidData {
+    let trimmed = src.trim()
+    if trimmed.is_empty() {
+        return md_studio.model.MermaidData {
+            source: trimmed
+            error: "empty mermaid diagram"
+        }
+    }
+    let st = mermaid_style_for(mode)
+    try {
+        let diagram = mermaid.parse(trimmed)?
+        let scene = mermaid.layout(diagram, st)?
+        let svg_str = mermaid.to_svg(scene, st)
+        let w = scene.width
+        let h = scene.height
+        let nc = scene.nodes.len()
+        let ec = scene.edges.len()
+        let labels: Vec<md_studio.model.MermaidLabel> = Vec.with_capacity(scene.labels.len())
+        for lb in scene.labels {
+            labels.push(md_studio.model.MermaidLabel {
+                text: lb.text.clone()
+                x: lb.x
+                y: lb.y
+                w: lb.w
+                h: lb.h
+                size_pt: lb.font.size_pt
+                weight: lb.font.weight
+                mono: lb.font.mono
+                align: lb.align
+                color: lb.color
+            })
+        }
+        md_studio.model.MermaidData {
+            source: trimmed
+            svg: move svg_str
+            has_scene: true
+            width: w
+            height: h
+            fills: move scene.fills
+            tris: move scene.tris
+            strokes: move scene.strokes
+            labels: move labels
+            error: ""
+            node_count: nc
+            edge_count: ec
+        }
+    } catch {
+        e => md_studio.model.MermaidData {
+            source: trimmed
+            error: "Mermaid syntax error at line ${e.line()}:${e.col()}"
+        }
+    }
+}
+
+/// Rasterizes a Mermaid SVG string into an RGBA8 `svg.Surface` via `pkg/svg`.
+pub fn rasterize_svg(svg_str: str, width: u64, height: u64, bg: svg.Rgba8) -> Result<svg.Surface, str> {
+    if svg_str.is_empty() || width == 0 || height == 0 {
+        return .Err("invalid SVG dimensions or empty SVG")
+    }
+    let raw = std.bytes.of_str(svg_str)
+    try {
+        let surf = svg.render_with_background(raw.view_of(), width, height, bg)?
+        .Ok(move surf)
+    } catch {
+        e => .Err(svg.error_message(e))
+    }
+}
+
+/// Syntax-highlights a fenced code block line-by-line via `pkg/syntax`.
+pub fn highlight_code_block(lang: str, raw: str) -> Vec<md_studio.model.CodeLine> {
+    let lex = syntax.start(lang)
+    let raw_lines = raw.lines()
+    let out: Vec<md_studio.model.CodeLine> = Vec.with_capacity(raw_lines.len())
+    let line_no: u64 = 1
+    for ln in raw_lines {
+        let spans: Vec<syntax.Span> = []
+        syntax.lex_line(mut lex, ln, mut spans)
+        out.push(md_studio.model.CodeLine {
+            line_no
+            text: ln.clone()
+            spans: move spans
+        })
+        line_no += 1
+    }
+    move out
+}
+
+/// Splits a plain text segment into plain runs and inline `$...$` LaTeX math runs.
+priv fn push_text_with_inline_math(
+    text: str,
+    base_kind: md_studio.model.InlineKind,
+    mut out: Vec<md_studio.model.InlineRun>,
+    mut math_count: u64,
+) {
+    if !(base_kind is .Plain) && !(base_kind is .Bold) && !(base_kind is .Italic) {
+        if !text.is_empty() {
+            out.push(md_studio.model.InlineRun { kind: base_kind, text: text.clone() })
+        }
+        return
+    }
+    let n = text.len()
+    let pos: u64 = 0
+    while pos < n {
+        // Look for an unescaped single `$` that is not `$$`.
+        let dollar: u64 = n
+        let i: u64 = pos
+        while i < n {
+            let b = text.byte(i)
+            if b == '\\' && i + 1 < n {
+                i += 2
+                continue
+            }
+            if b == '$' {
+                if i + 1 < n && text.byte(i + 1) == '$' {
+                    i += 2
+                    continue
+                }
+                dollar = i
+                break
+            }
+            i += 1
+        }
+        if dollar >= n {
+            let tail: view str = text[pos..n]
+            if !tail.is_empty() {
+                out.push(md_studio.model.InlineRun { kind: base_kind, text: tail.to_owned() })
+            }
+            break
+        }
+        // Find matching closing `$`.
+        let close: u64 = n
+        let j: u64 = dollar + 1
+        while j < n {
+            let b = text.byte(j)
+            if b == '\\' && j + 1 < n {
+                j += 2
+                continue
+            }
+            if b == '$' {
+                close = j
+                break
+            }
+            j += 1
+        }
+        if close >= n || close == dollar + 1 {
+            // Unclosed `$`, emit remainder verbatim.
+            let tail: view str = text[pos..n]
+            if !tail.is_empty() {
+                out.push(md_studio.model.InlineRun { kind: base_kind, text: tail.to_owned() })
+            }
+            break
+        }
+        if dollar > pos {
+            let before: view str = text[pos..dollar]
+            out.push(md_studio.model.InlineRun { kind: base_kind, text: before.to_owned() })
+        }
+        let expr_view: view str = text[(dollar + 1)..close]
+        let expr = expr_view.to_owned()
+        let laid = typeset_math(expr, false, 14.0)
+        math_count += 1
+        out.push(md_studio.model.InlineRun {
+            kind: .MathInline
+            text: expr
+            math_box: .Some(move laid)
+        })
+        pos = close + 1
+    }
+}
+
+/// Parses inline Markdown formatting + inline `$...$` LaTeX via `md.Inlines`.
+priv fn parse_inline_runs(
+    mut inlines: md.Inlines,
+    bytes: [u8],
+    mut math_count: u64,
+) -> (str, Vec<md_studio.model.InlineRun>) {
+    let runs: Vec<md_studio.model.InlineRun> = []
+    let plain = ""
+    let bold_depth: u64 = 0
+    let italic_depth: u64 = 0
+    let strike_depth: u64 = 0
+    let link_depth: u64 = 0
+    let pending_txt = ""
+    let pending_kind: md_studio.model.InlineKind = .Plain
+
+    inlines.parse(bytes) { ev =>
+        match ev {
+            .Text { text } => {
+                let s = std.text.from_utf8_lossy(text)
+                plain.push(s)
+                let k: md_studio.model.InlineKind = if link_depth > 0 {
+                    .Link
+                } else if strike_depth > 0 {
+                    .Strike
+                } else if bold_depth > 0 {
+                    .Bold
+                } else if italic_depth > 0 {
+                    .Italic
+                } else {
+                    .Plain
+                }
+                if !pending_txt.is_empty() && !(pending_kind == k) {
+                    push_text_with_inline_math(pending_txt, pending_kind, mut runs, mut math_count)
+                    pending_txt = ""
+                }
+                pending_kind = k
+                pending_txt.push(s)
+            }
+            .Code { text } => {
+                if !pending_txt.is_empty() {
+                    push_text_with_inline_math(pending_txt, pending_kind, mut runs, mut math_count)
+                    pending_txt = ""
+                }
+                let s = std.text.from_utf8_lossy(text)
+                plain.push(s)
+                runs.push(md_studio.model.InlineRun { kind: .Code, text: move s })
+            }
+            .Autolink { text, .. } => {
+                if !pending_txt.is_empty() {
+                    push_text_with_inline_math(pending_txt, pending_kind, mut runs, mut math_count)
+                    pending_txt = ""
+                }
+                let s = std.text.from_utf8_lossy(text)
+                plain.push(s)
+                runs.push(md_studio.model.InlineRun { kind: .Link, text: move s })
+            }
+            .Open { tag } => match tag {
+                .Strong => bold_depth += 1
+                .Em => italic_depth += 1
+                .Del => strike_depth += 1
+            }
+            .Close { tag } => match tag {
+                .Strong => if bold_depth > 0 { bold_depth -= 1 }
+                .Em => if italic_depth > 0 { italic_depth -= 1 }
+                .Del => if strike_depth > 0 { strike_depth -= 1 }
+            }
+            .Link { .. } => link_depth += 1
+            .EndLink => if link_depth > 0 { link_depth -= 1 }
+            .Break { .. } => {
+                plain.push(" ")
+                pending_txt.push(" ")
+            }
+            .Html { text } => {
+                let s = std.text.from_utf8_lossy(text)
+                plain.push(s)
+                pending_txt.push(s)
+            }
+            .Image { .. } | .EndImage => {}
+        }
+    }
+    if !pending_txt.is_empty() {
+        push_text_with_inline_math(pending_txt, pending_kind, mut runs, mut math_count)
+    }
+    (move plain, move runs)
+}
+
+/// Checks if a paragraph's raw text is a standalone display math block `$$ ... $$`.
+priv fn extract_display_math(raw: str) -> Option<str> {
+    let t = raw.trim()
+    if t.len() >= 4 && t.starts_with("$$") && t.ends_with("$$") {
+        let inner: view str = t[2..(t.len() - 2)]
+        let clean = inner.to_owned().trim()
+        if !clean.is_empty() {
+            return .Some(move clean)
+        }
+    }
+    .None
+}
+
+/// Normalizes a fenced code block language tag (`"blood"`, `"mermaid"`, `"math"`, etc.).
+priv fn clean_code_lang(info: str) -> str {
+    let t = info.trim()
+    if t.is_empty() { return "text" }
+    let end = t.len()
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if b == ' ' || b == '\t' || b == '{' {
+            end = i
+            break
+        }
+    }
+    let tok: view str = t[0..end]
+    tok.to_owned()
+}
+
+/// Parses a Markdown table block into headers, alignments, and body rows.
+priv fn parse_table_block(
+    mut inlines: md.Inlines,
+    table_bytes: [u8],
+    columns: [md.TableColumn],
+    layout: md.TableLayout,
+) -> md_studio.model.TableData {
+    let headers: Vec<str> = []
+    let aligns: Vec<md.Align> = []
+    let col_start = layout.start
+    let col_end = if layout.end <= columns.len() { layout.end } else { columns.len() }
+    for ci in col_start..col_end {
+        let col = columns[ci]
+        aligns.push(col.align)
+        let cell_bytes = col.cell.slice(table_bytes)
+        let cell_txt = ""
+        inlines.parse_cell(cell_bytes) { ev =>
+            match ev {
+                .Text { text } | .Code { text } | .Autolink { text, .. } => {
+                    cell_txt.push(std.text.from_utf8_lossy(text))
+                }
+                _ => {}
+            }
+        }
+        headers.push(cell_txt.trim())
+    }
+
+    let rows: Vec<Vec<str>> = []
+    let body_start = if layout.body <= table_bytes.len() { layout.body } else { table_bytes.len() }
+    let pos = body_start
+    let total = table_bytes.len()
+    while pos < total {
+        let nl = pos
+        while nl < total && table_bytes[nl] != '\n' {
+            nl += 1
+        }
+        let row_slice = table_bytes[pos..nl]
+        if row_slice.len() > 0 {
+            let cell_spans: Vec<md.Span> = []
+            md.split_table_row(row_slice, mut cell_spans)
+            if cell_spans.len() > 0 {
+                let row: Vec<str> = Vec.with_capacity(cell_spans.len())
+                for sp in cell_spans {
+                    let cb = sp.slice(row_slice)
+                    let cell_txt = ""
+                    inlines.parse_cell(cb) { ev =>
+                        match ev {
+                            .Text { text } | .Code { text } | .Autolink { text, .. } => {
+                                cell_txt.push(std.text.from_utf8_lossy(text))
+                            }
+                            _ => {}
+                        }
+                    }
+                    row.push(cell_txt.trim())
+                }
+                rows.push(move row)
+            }
+        }
+        pos = if nl < total { nl + 1 } else { total }
+    }
+
+    md_studio.model.TableData {
+        headers: move headers
+        aligns: move aligns
+        rows: move rows
+    }
+}
+
+/// Parses a complete Markdown + LaTeX + Mermaid document using `pkg/md`, `pkg/math.tex`,
+/// `pkg/mermaid`, and `pkg/syntax`.
+pub fn parse_document(src: str, mode: md_studio.model.ThemeMode) -> md_studio.model.ParsedDocument {
+    let blocks: Vec<md_studio.model.DocBlock> = []
+    let toc: Vec<md_studio.model.TocEntry> = []
+    let title = ""
+    let math_count: u64 = 0
+    let mermaid_count: u64 = 0
+    let code_block_count: u64 = 0
+
+    let quote_depth: u64 = 0
+    let list_depth: u64 = 0
+    let in_list_item = false
+    let pending_item_ordered = false
+    let pending_item_ordinal: u64 = 1
+    let pending_item_task: md.TaskState = .None
+
+    md.parse_events(src, .Gfm) { batch, mut inlines =>
+        let evs = batch.events
+        for i in 0..evs.len() {
+            let ev = evs[i]
+            let src_span = if i < batch.sources.len() { batch.sources[i] } else { md.Span { start: 0, end: 0 } }
+            match ev {
+                .Quote { count } => quote_depth += count
+                .EndQuote { count } => {
+                    quote_depth = if quote_depth > count { quote_depth - count } else { 0 }
+                }
+                .Item { kind, position, task } => {
+                    if position is .First { .. } {
+                        list_depth += 1
+                    }
+                    in_list_item = true
+                    pending_item_task = task
+                    match kind {
+                        .Bullet => {
+                            pending_item_ordered = false
+                            pending_item_ordinal = 0
+                        }
+                        .Ordered { start } => {
+                            pending_item_ordered = true
+                            pending_item_ordinal = start
+                        }
+                    }
+                }
+                .EndItem => {
+                    in_list_item = false
+                }
+                .EndList { count, .. } => {
+                    in_list_item = false
+                    list_depth = if list_depth > count { list_depth - count } else { 0 }
+                }
+                .Heading { level, text } => {
+                    let h_bytes = text.slice(batch.text)
+                    let (h_plain, _) = parse_inline_runs(mut inlines, h_bytes, mut math_count)
+                    let clean_h = h_plain.trim()
+                    let src_line = line_of_offset(src, src_span.start)
+                    let block_idx = blocks.len()
+                    if title.is_empty() && level == 1 {
+                        title = clean_h.clone()
+                    }
+                    toc.push(md_studio.model.TocEntry {
+                        title: clean_h.clone()
+                        level
+                        block_idx
+                        source_line: src_line
+                    })
+                    blocks.push(.Heading { level, title: move clean_h, source_line: src_line })
+                }
+                .Para { text, .. } => {
+                    let p_bytes = text.slice(batch.text)
+                    let raw_p = std.text.from_utf8_lossy(p_bytes)
+                    if !in_list_item && quote_depth == 0 {
+                        if extract_display_math(raw_p) is .Some(expr) {
+                            let laid = typeset_math(expr, true, 18.0)
+                            math_count += 1
+                            blocks.push(.MathBlock { source: move expr, layout: move laid })
+                            continue
+                        }
+                    }
+                    let (plain_txt, runs) = parse_inline_runs(mut inlines, p_bytes, mut math_count)
+                    if in_list_item {
+                        blocks.push(.ListItem {
+                            ordered: pending_item_ordered
+                            ordinal: pending_item_ordinal
+                            task: pending_item_task
+                            text: move plain_txt
+                            runs: move runs
+                            depth: if list_depth > 0 { list_depth - 1 } else { 0 }
+                        })
+                        in_list_item = false
+                    } else {
+                        blocks.push(.Paragraph {
+                            text: move plain_txt
+                            runs: move runs
+                            quote_depth
+                        })
+                    }
+                }
+                .Rule => {
+                    blocks.push(.Rule)
+                }
+                .Code { info, text } => {
+                    let info_str = std.text.from_utf8_lossy(info.slice(batch.text))
+                    let lang = clean_code_lang(info_str)
+                    let body = std.text.from_utf8_lossy(text.slice(batch.text))
+                    if lang == "mermaid" {
+                        let mdata = parse_mermaid_block(body, mode)
+                        mermaid_count += 1
+                        blocks.push(.MermaidBlock { data: move mdata })
+                    } else if lang == "math" || lang == "latex" || lang == "tex" {
+                        let laid = typeset_math(body, true, 18.0)
+                        math_count += 1
+                        blocks.push(.MathBlock { source: body.trim(), layout: move laid })
+                    } else {
+                        let lines = highlight_code_block(lang, body)
+                        code_block_count += 1
+                        blocks.push(.CodeBlock { lang: move lang, raw: move body, lines: move lines })
+                    }
+                }
+                .Table { text, layout } => {
+                    let t_bytes = text.slice(batch.text)
+                    let tbl = parse_table_block(mut inlines, t_bytes, batch.columns, layout)
+                    blocks.push(.Table { table: move tbl })
+                }
+                .Raw { .. } => {}
+            }
+        }
+    }
+
+    if title.is_empty() {
+        title = if toc.len() > 0 { toc[0].title.clone() } else { "Untitled Document" }
+    }
+
+    md_studio.model.ParsedDocument {
+        title: move title
+        blocks: move blocks
+        toc: move toc
+        word_count: count_words(src)
+        line_count: count_lines(src)
+        math_count
+        mermaid_count
+        code_block_count
+    }
+}
