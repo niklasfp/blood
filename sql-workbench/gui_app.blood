@@ -1,0 +1,1902 @@
+namespace sql_workbench.gui
+
+/// Dynamic GPU palette resolved from `(ThemeMode, AccentPreset)`.
+priv struct GuiPalette {
+    kit_theme: ui.tokens.Theme
+    is_light: bool
+    bg_top: ui.Color
+    bg_bot: ui.Color
+    glass_surface: ui.Color
+    glass_active: ui.Color
+    glass_bar: ui.Color
+    glass_pill: ui.Color
+    glass_modal: ui.Color
+    hover: ui.Color
+    tray_bg: ui.Color
+    input_bg: ui.Color
+    zebra_bg: ui.Color
+    selected_from: ui.Color
+    selected_to: ui.Color
+    border: ui.Color
+    border_glow: ui.Color
+    accent: ui.Color
+    accent_alt: ui.Color
+    violet: ui.Color
+    pink: ui.Color
+    emerald: ui.Color
+    emerald_bg: ui.Color
+    rose: ui.Color
+    rose_bg: ui.Color
+    amber: ui.Color
+    cyan: ui.Color
+    orange: ui.Color
+    text: ui.Color
+    muted: ui.Color
+    on_accent: ui.Color
+    backdrop: ui.Color
+}
+
+priv fn accent_pair(a: sql_workbench.model.AccentPreset) -> (ui.Color, ui.Color) {
+    match a {
+        .Indigo => (ui.Color.srgb(122, 168, 255, 1.0), ui.Color.srgb(186, 138, 255, 1.0))
+        .Emerald => (ui.Color.srgb(52, 211, 153, 1.0), ui.Color.srgb(45, 212, 191, 1.0))
+        .Crimson => (ui.Color.srgb(239, 68, 68, 1.0), ui.Color.srgb(249, 115, 22, 1.0))
+        .Amber => (ui.Color.srgb(245, 158, 11, 1.0), ui.Color.srgb(251, 146, 60, 1.0))
+        .Cyan => (ui.Color.srgb(56, 189, 248, 1.0), ui.Color.srgb(129, 140, 248, 1.0))
+        .Rose => (ui.Color.srgb(251, 113, 133, 1.0), ui.Color.srgb(232, 121, 249, 1.0))
+    }
+}
+
+priv fn resolve_palette(mode: sql_workbench.model.ThemeMode, accent: sql_workbench.model.AccentPreset) -> GuiPalette {
+    let (acc, acc_alt) = accent_pair(accent)
+    match mode {
+        .Dark => GuiPalette {
+            kit_theme: .Dark
+            is_light: false
+            bg_top: ui.Color.srgb(10, 12, 22, 1.0)
+            bg_bot: ui.Color.srgb(16, 20, 36, 1.0)
+            glass_surface: ui.Color.srgb(24, 29, 46, 0.80)
+            glass_active: ui.Color.srgb(28, 35, 56, 0.88)
+            glass_bar: ui.Color.srgb(26, 32, 52, 0.86)
+            glass_pill: ui.Color.srgb(38, 46, 74, 0.74)
+            glass_modal: ui.Color.srgb(24, 29, 48, 0.88)
+            hover: ui.Color.srgb(46, 56, 88, 0.55)
+            tray_bg: ui.Color.srgb(14, 18, 30, 0.76)
+            input_bg: ui.Color.srgb(12, 15, 26, 0.92)
+            zebra_bg: ui.Color.srgb(30, 36, 58, 0.36)
+            selected_from: acc.with_alpha(0.32)
+            selected_to: acc_alt.with_alpha(0.24)
+            border: ui.Color.srgb(112, 132, 186, 0.22)
+            border_glow: acc.with_alpha(0.70)
+            accent: acc
+            accent_alt: acc_alt
+            violet: ui.Color.srgb(192, 153, 255, 1.0)
+            pink: ui.Color.srgb(255, 122, 162, 1.0)
+            emerald: ui.Color.srgb(115, 226, 167, 1.0)
+            emerald_bg: ui.Color.srgb(24, 58, 44, 0.72)
+            rose: ui.Color.srgb(255, 117, 143, 1.0)
+            rose_bg: ui.Color.srgb(68, 26, 38, 0.72)
+            amber: ui.Color.srgb(246, 193, 119, 1.0)
+            cyan: ui.Color.srgb(125, 219, 255, 1.0)
+            orange: ui.Color.srgb(255, 158, 100, 1.0)
+            text: ui.Color.srgb(236, 240, 250, 1.0)
+            muted: ui.Color.srgb(144, 156, 188, 1.0)
+            on_accent: ui.Color.srgb(248, 250, 255, 1.0)
+            backdrop: ui.Color.srgb(5, 7, 14, 0.62)
+        }
+        .Light => GuiPalette {
+            kit_theme: .Light
+            is_light: true
+            bg_top: ui.Color.srgb(236, 241, 250, 1.0)
+            bg_bot: ui.Color.srgb(220, 228, 244, 1.0)
+            glass_surface: ui.Color.srgb(250, 252, 255, 0.86)
+            glass_active: ui.Color.srgb(255, 255, 255, 0.94)
+            glass_bar: ui.Color.srgb(248, 250, 255, 0.90)
+            glass_pill: ui.Color.srgb(232, 238, 250, 0.86)
+            glass_modal: ui.Color.srgb(252, 253, 255, 0.92)
+            hover: ui.Color.srgb(218, 226, 244, 0.65)
+            tray_bg: ui.Color.srgb(222, 230, 246, 0.82)
+            input_bg: ui.Color.srgb(255, 255, 255, 0.96)
+            zebra_bg: ui.Color.srgb(226, 234, 248, 0.55)
+            selected_from: acc.with_alpha(0.24)
+            selected_to: acc_alt.with_alpha(0.18)
+            border: ui.Color.srgb(120, 138, 178, 0.30)
+            border_glow: acc.with_alpha(0.82)
+            accent: acc
+            accent_alt: acc_alt
+            violet: ui.Color.srgb(124, 58, 237, 1.0)
+            pink: ui.Color.srgb(219, 39, 119, 1.0)
+            emerald: ui.Color.srgb(16, 138, 86, 1.0)
+            emerald_bg: ui.Color.srgb(214, 248, 228, 0.90)
+            rose: ui.Color.srgb(204, 34, 72, 1.0)
+            rose_bg: ui.Color.srgb(254, 222, 228, 0.90)
+            amber: ui.Color.srgb(180, 96, 12, 1.0)
+            cyan: ui.Color.srgb(8, 126, 184, 1.0)
+            orange: ui.Color.srgb(194, 72, 18, 1.0)
+            text: ui.Color.srgb(22, 28, 46, 1.0)
+            muted: ui.Color.srgb(86, 100, 134, 1.0)
+            on_accent: ui.Color.srgb(255, 255, 255, 1.0)
+            backdrop: ui.Color.srgb(18, 24, 40, 0.36)
+        }
+    }
+}
+
+priv fn series_color(p: GuiPalette, idx: u64) -> ui.Color {
+    match idx % 6 {
+        0 => p.accent
+        1 => p.emerald
+        2 => p.cyan
+        3 => p.violet
+        4 => p.amber
+        _ => p.rose
+    }
+}
+
+priv fn tone_color(p: GuiPalette, tone: syntax.Tone) -> ui.Color {
+    match tone {
+        .Keyword => p.violet
+        .StringLit => p.emerald
+        .Comment => p.muted
+        .Number | .Constant => p.orange
+        .Type => p.amber
+        .Function => p.accent
+        .Property | .Parameter => p.cyan
+        .Operator | .Punctuation => p.accent
+        .Addition => p.emerald
+        .Deletion => p.rose
+        .Info => p.cyan
+        .Plain | .Space | .Variable => p.text
+    }
+}
+
+priv fn font_mono(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MONO) }
+priv fn font_sans(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_REGULAR) }
+priv fn font_medium(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MEDIUM) }
+priv fn font_semibold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_SEMIBOLD) }
+priv fn font_bold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_BOLD) }
+
+priv fn sf_icon(mut v: ui.View<sql_workbench.model.Msg>, key: str, symbol: str, size: f32, color: ui.Color) {
+    v.icon(
+        key,
+        symbol,
+        ui.Size { w: size, h: size },
+        ui.IconSpec {
+            kind: .Symbol
+            weight: 1u8
+            pt_size: size
+            tint: .Color { color }
+        },
+    )
+}
+
+priv fn truncate_str(s: str, max_chars: u64) -> str {
+    if s.len() <= max_chars || max_chars < 3 {
+        return s.clone()
+    }
+    let cut = s.floor_char_boundary(max_chars - 1)
+    let head: view str = s[0..cut]
+    "${head.to_owned()}…"
+}
+
+priv fn pad_line_no(n: u64) -> str {
+    if n < 10 { return "  $n" }
+    if n < 100 { return " $n" }
+    "$n"
+}
+
+priv fn window_bounds(total: u64, selected: u64, visible: u64) -> (u64, u64) {
+    if total == 0 || visible == 0 { return (0, 0) }
+    let half = visible / 2
+    let start = if selected > half { selected - half } else { 0 }
+    let end = if start + visible < total { start + visible } else { total }
+    let adj_start = if end - start < visible && end > visible { end - visible } else { start }
+    (adj_start, end)
+}
+
+priv fn glass_card_style(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, active: bool) -> ui.StyleId {
+    let rim = if active {
+        ui.GlassRim {
+            width: 1.25
+            glow_spread: 18.0
+            glow: if p.is_light { 0.10 } else { 0.16 }
+            prism: 0.36
+            sheen: 0.65
+            corner: 0.55
+            wash: 0.04
+        }
+    } else {
+        ui.GlassRim {
+            width: 1.0
+            glow_spread: 10.0
+            glow: 0.06
+            prism: 0.14
+            sheen: 0.42
+            corner: 0.35
+            wash: 0.02
+        }
+    }
+    v.style(ui.Style {
+        bg: .Some(if active { p.glass_active } else { p.glass_surface })
+        border_w: if active { 1.25 } else { 1.0 }
+        border: .Some(if active { p.border_glow } else { p.border })
+        radius: 14.0
+        corners: .Squircle
+        glass: .Surface
+        glass_rim: .Some(rim)
+        pad: ui.Insets.all(12.0)
+        shadow_blur: if active { 22.0 } else { 14.0 }
+        shadow_dy: 6.0
+        shadow_alpha: if p.is_light { 0.12 } else if active { 0.36 } else { 0.24 }
+        clip_children: true
+        animate: true
+    })
+}
+
+priv fn list_row_style(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, selected: bool) -> ui.StyleId {
+    if selected {
+        v.style(ui.Style {
+            gradient: .Some(ui.Gradient {
+                from: p.selected_from
+                to: p.selected_to
+                vertical: false
+                rim_alpha: 0.28
+            })
+            border_w: 1.0
+            border: .Some(p.border_glow)
+            radius: 9.0
+            corners: .Squircle
+            pad: ui.Insets.xy(10.0, 6.0)
+            shadow_blur: 10.0
+            shadow_dy: 2.0
+            shadow_alpha: if p.is_light { 0.10 } else { 0.22 }
+            animate: true
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(p.hover)
+            pressed_bg: .Some(p.selected_from)
+            border_w: 1.0
+            border: .Some(ui.Color.clear())
+            hover_border: .Some(p.border)
+            radius: 9.0
+            corners: .Squircle
+            pad: ui.Insets.xy(10.0, 6.0)
+            animate: true
+        })
+    }
+}
+
+priv fn glass_pill_style(
+    mut v: ui.View<sql_workbench.model.Msg>,
+    tint: ui.Color,
+    border: ui.Color,
+    prism: f32,
+) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(tint)
+        border_w: 1.0
+        border: .Some(border)
+        corners: .Capsule
+        glass: .Pill
+        glass_rim: .Some(ui.GlassRim {
+            width: 1.0
+            glow_spread: 12.0
+            glow: 0.14
+            prism
+            sheen: 0.70
+            corner: 0.55
+            wash: 0.05
+        })
+        pad: ui.Insets.xy(10.0, 4.5)
+    })
+}
+
+priv fn glass_action_button(
+    mut v: ui.View<sql_workbench.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    symbol: str,
+    label: str,
+    from: ui.Color,
+    to: ui.Color,
+    border: ui.Color,
+    move msg: sql_workbench.model.Msg,
+) {
+    let st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from, to, vertical: false, rim_alpha: 0.35 })
+        border_w: 1.0
+        border: .Some(border)
+        corners: .Capsule
+        glass: .Pill
+        glass_rim: .Some(ui.GlassRim {
+            width: 1.0
+            glow_spread: 12.0
+            glow: 0.18
+            prism: 0.28
+            sheen: 0.72
+            corner: 0.55
+            wash: 0.05
+        })
+        pad: ui.Insets.xy(11.0, 5.5)
+        shadow_blur: 10.0
+        shadow_dy: 2.0
+        shadow_alpha: if p.is_light { 0.14 } else { 0.28 }
+        animate: true
+    })
+    let lbl_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.on_accent) })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        if symbol != "" {
+            sf_icon(mut v, "ic", symbol, 12.0, p.on_accent)
+        }
+        v.text("lbl", label, lbl_st)
+    }
+}
+
+priv fn sidebar_width_pt(v: ui.View<sql_workbench.model.Msg>, pct: u64) -> f32 {
+    let vp_w = v.vp().w
+    let usable = if vp_w > 480.0 { vp_w - 38.0 } else { 1342.0 }
+    let raw = usable * (pct.to_f64() / 100.0).to_f32()
+    if raw < 245.0 { 245.0 } else if raw > usable - 420.0 { usable - 420.0 } else { raw }
+}
+
+priv fn editor_height_pt(v: ui.View<sql_workbench.model.Msg>, pct: u64) -> f32 {
+    let vp_h = v.vp().h
+    let usable = if vp_h > 360.0 { vp_h - 108.0 } else { 752.0 }
+    let raw = usable * (pct.to_f64() / 100.0).to_f32()
+    if raw < 190.0 { 190.0 } else if raw > usable - 220.0 { usable - 220.0 } else { raw }
+}
+
+/// Draggable vertical Liquid-Glass splitter resizing sidebar vs. main workspace.
+priv fn draw_v_splitter(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, key: str, s: sql_workbench.model.AppState) {
+    let vp_w = v.vp().w
+    let usable = if vp_w > 480.0 { vp_w - 38.0 } else { 1342.0 }
+    let anchor = s.drag_sidebar_anchor
+    let track_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.accent.with_alpha(0.14))
+        pressed_bg: .Some(p.accent.with_alpha(0.24))
+        corners: .Capsule
+        animate: true
+    })
+    let grip_st = v.style(ui.Style {
+        bg: .Some(p.muted.with_alpha(0.45))
+        hover_bg: .Some(p.accent)
+        pressed_bg: .Some(p.accent_alt)
+        corners: .Capsule
+        inherit_hover: true
+        animate: true
+    })
+    v.col(key, ui.Box { w: .Fixed { pt: 10.0 }, h: .Fill, align: .Center, justify: .Center, style: track_st }) { mut v =>
+        v.on_drag { ev =>
+            match ev.kind {
+                .Start => .Some(.StartSidebarDrag)
+                .Move => {
+                    let dp = ((ev.dx / usable) * 100.0).to_i64()
+                    let raw = anchor.to_i64() + dp
+                    let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+                    .Some(.DragSidebarTo { pct: next })
+                }
+                .End | .Cancel => .None
+            }
+        }
+        v.rect("grip", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: 52.0 }, style: grip_st })
+    }
+}
+
+/// Draggable horizontal Liquid-Glass splitter resizing SQL editor vs. Result Grid.
+priv fn draw_h_splitter(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, key: str, s: sql_workbench.model.AppState) {
+    let vp_h = v.vp().h
+    let usable = if vp_h > 360.0 { vp_h - 108.0 } else { 752.0 }
+    let anchor = s.drag_editor_anchor
+    let track_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.accent.with_alpha(0.14))
+        pressed_bg: .Some(p.accent.with_alpha(0.24))
+        corners: .Capsule
+        animate: true
+    })
+    let grip_st = v.style(ui.Style {
+        bg: .Some(p.muted.with_alpha(0.45))
+        hover_bg: .Some(p.accent)
+        pressed_bg: .Some(p.accent_alt)
+        corners: .Capsule
+        inherit_hover: true
+        animate: true
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 10.0 }, align: .Center, justify: .Center, style: track_st }) { mut v =>
+        v.on_drag { ev =>
+            match ev.kind {
+                .Start => .Some(.StartEditorDrag)
+                .Move => {
+                    let dp = ((ev.dy / usable) * 100.0).to_i64()
+                    let raw = anchor.to_i64() + dp
+                    let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+                    .Some(.DragEditorTo { pct: next })
+                }
+                .End | .Cancel => .None
+            }
+        }
+        v.rect("grip", ui.Box { w: .Fixed { pt: 52.0 }, h: .Fixed { pt: 4.0 }, style: grip_st })
+    }
+}
+
+/// Animated GPU brand emblem tinted dynamically by the active accent color.
+priv fn draw_brand_emblem(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, loading: bool) {
+    let spin_speed: f32 = if loading { 5.4 } else { 1.3 }
+    let outer_c = p.accent
+    let inner_c = p.accent_alt
+    let core_c = p.emerald
+    v.canvas("brand_orb", ui.Size { w: 28.0, h: 28.0 }) { mut c, _ =>
+        let center = ui.canvas.Pt.new(14.0, 14.0)
+        c.arc(center, 11.0, 0.0, 6.283185, ui.canvas.StrokeStyle {
+            width: 2.2
+            ink: outer_c
+            s0: 0.0
+            s1: 0.64
+            tail_feather_px: 8.0
+            drift: .Spin { rad_per_s: spin_speed }
+        })
+        c.arc(center, 7.4, 1.2, 7.483185, ui.canvas.StrokeStyle {
+            width: 1.8
+            ink: inner_c
+            s0: 0.0
+            s1: 0.48
+            tail_feather_px: 6.0
+            drift: .Spin { rad_per_s: -spin_speed * 0.72 }
+        })
+        c.ring(center, 2.7, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle {
+            width: 3.0
+            ink: core_c
+            drift: .Breathe { period_ns: 2_400_000_000, low: 0.45 }
+        })
+    }
+}
+
+/// Renders one syntax-highlighted SQL or DDL line (`pkg/syntax`).
+priv fn draw_sql_line(
+    mut v: ui.View<sql_workbench.model.Msg>,
+    p: GuiPalette,
+    ix: u64,
+    line: sql_workbench.model.HighlightedLine,
+) {
+    let num_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.muted) })
+    v.row_ix(ix, ui.Box {
+        w: .Fill
+        h: .Hug
+        gap: 10.0
+        align: .Center
+        style: v.style(ui.Style { pad: ui.Insets.xy(6.0, 1.5), clip_children: true })
+    }) { mut v =>
+        v.text_box("ln", pad_line_no(line.line_no), .Fixed { pt: 30.0 }, .Hug, num_st)
+        if line.spans.len() == 0 {
+            let txt_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
+            v.text("raw", line.text, txt_st)
+        } else {
+            v.row("spans", ui.Box { w: .Fixed { pt: 1400.0 }, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
+                let pos: u64 = 0
+                let len = line.text.len()
+                let si: u64 = 0
+                for sp in line.spans {
+                    if sp.start > pos && sp.start <= len {
+                        let gap: view str = line.text[pos..sp.start]
+                        let gst = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
+                        v.text("g_$si", gap.to_owned(), gst)
+                        si += 1
+                    }
+                    if sp.end > sp.start && sp.end <= len {
+                        let tok: view str = line.text[sp.start..sp.end]
+                        let tst = v.style(ui.Style {
+                            font: if sp.tone is .Keyword { font_semibold(12.0) } else { font_mono(12.0) }
+                            color: .Some(tone_color(p, sp.tone))
+                        })
+                        v.text("t_$si", tok.to_owned(), tst)
+                        si += 1
+                        pos = sp.end
+                    }
+                }
+                if pos < len {
+                    let tail: view str = line.text[pos..len]
+                    let tst = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
+                    v.text("tail", tail.to_owned(), tst)
+                }
+            }
+        }
+    }
+}
+
+/// Renders the shared Tables + Presets sidebar for Query & Grid tab.
+priv fn draw_query_sidebar(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s: sql_workbench.model.AppState) {
+    let w_pt = sidebar_width_pt(v, s.sidebar_pct)
+    let tbl_card = glass_card_style(mut v, p, s.sidebar_section is .Tables)
+    let pre_card = glass_card_style(mut v, p, s.sidebar_section is .Presets)
+    let hdr_st = v.style(ui.Style { font: font_semibold(12.5), color: .Some(p.text) })
+    let name_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
+    let pre_st = v.style(ui.Style { font: font_medium(12.0), color: .Some(p.text) })
+    let cnt_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.muted) })
+
+    v.col("query_sidebar", ui.Box { w: .Fixed { pt: w_pt }, h: .Fill, gap: 10.0 }) { mut v =>
+        // Tables & Views card.
+        v.col("tables_card", ui.Box { w: .Fill, h: .Fixed { pt: 256.0 }, gap: 7.0, style: tbl_card }) { mut v =>
+            v.row("thdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.row("tl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    sf_icon(mut v, "tic", "cylinder.split.1x2.fill", 14.0, p.accent)
+                    v.text("tt", "Tables & Views", hdr_st)
+                }
+                ui.kit.badge(mut v, "tcnt", "${s.snapshot.tables.len()}", .Accent, p.kit_theme)
+            }
+            ui.kit.divider_h(mut v, "tdiv", p.kit_theme)
+            v.scroll("tscroll", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
+                for i in 0..s.snapshot.tables.len() {
+                    let tbl = s.snapshot.tables[i]
+                    let sel = i == s.table_sel
+                    let r_st = list_row_style(mut v, p, sel)
+                    let ic = if tbl.kind == "view" { "eye.fill" } else { "tablecells.fill" }
+                    let ic_col = if tbl.kind == "view" { p.cyan } else { p.accent }
+                    v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: r_st }) { mut v =>
+                        v.on_click(.SelectTable { idx: i })
+                        v.row("nm_g", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                            sf_icon(mut v, "ic", ic, 12.5, ic_col)
+                            v.text("nm", truncate_str(tbl.name, 22), name_st)
+                        }
+                        v.text("rc", "${tbl.row_count}", cnt_st)
+                    }
+                }
+            }
+        }
+
+        // Saved SQL Presets card.
+        v.col("presets_card", ui.Box { w: .Fill, h: .Fill, gap: 7.0, style: pre_card }) { mut v =>
+            v.row("phdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.row("pl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    sf_icon(mut v, "pic", "sparkles.rectangle.stack.fill", 14.0, p.amber)
+                    v.text("pt", "SQL Presets", hdr_st)
+                }
+                ui.kit.badge(mut v, "pcnt", "${s.presets.len()}", .Neutral, p.kit_theme)
+            }
+            ui.kit.divider_h(mut v, "pdiv", p.kit_theme)
+            v.scroll("pscroll", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
+                for i in 0..s.presets.len() {
+                    let pr = s.presets[i]
+                    let sel = i == s.preset_sel
+                    let r_st = list_row_style(mut v, p, sel)
+                    let tone: ui.kit.BadgeTone = if pr.category == "Finance" {
+                        .Ok
+                    } else if pr.category == "Ops" {
+                        .Warn
+                    } else {
+                        .Accent
+                    }
+                    v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: r_st }) { mut v =>
+                        v.on_click(.SelectPreset { idx: i })
+                        v.text_box("pn", truncate_str(pr.name, 22), .Fill, .Hug, pre_st)
+                        ui.kit.badge(mut v, "pc", pr.category, tone, p.kit_theme)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Computes a balanced column pixel width based on column name & cell type.
+priv fn col_width_pt(col_name: str, col_type: str) -> f32 {
+    if col_name == "id" || col_name == "qty" || col_name == "rootpage" {
+        return 76.0
+    }
+    if col_name == "order_id" {
+        return 96.0
+    }
+    if col_name == "month" || col_name == "sku" || col_name == "region" || col_name == "tier" || col_name == "status" {
+        return 102.0
+    }
+    if col_type == "DEC" {
+        return 118.0
+    }
+    if col_name == "customer" || col_name == "name" || col_name == "company" {
+        return 154.0
+    }
+    118.0
+}
+
+/// Tab 1: SQL Query Editor (syntax-highlighted) + Result Data Grid with exact `pkg/decimal` badge.
+priv fn draw_query_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s: sql_workbench.model.AppState) {
+    let ed_h = editor_height_pt(v, s.editor_pct)
+    let ed_card = glass_card_style(mut v, p, true)
+    let grid_card = glass_card_style(mut v, p, false)
+    let hdr_st = v.style(ui.Style { font: font_semibold(13.0), color: .Some(p.text) })
+    let muted_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
+    let err_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.rose) })
+    let dec_lbl_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.emerald) })
+
+    v.row("query_tab", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+        draw_query_sidebar(mut v, p, s)
+        draw_v_splitter(mut v, p, "q_v_split", s)
+
+        v.col("query_right", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            // Top SQL Editor Card.
+            v.col("sql_editor_card", ui.Box { w: .Fill, h: .Fixed { pt: ed_h }, gap: 8.0, style: ed_card }) { mut v =>
+                v.row("ed_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+                    v.row("ed_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "ed_ic", "chevron.left.forwardslash.chevron.right", 14.0, p.accent)
+                        v.text("ed_title", "SQL Query Editor", hdr_st)
+                        if s.result.plan_label != "" && s.result.error == "" {
+                            ui.kit.badge(mut v, "plan_b", "${s.result.plan_label} · ${s.result.elapsed_us} µs", .Accent, p.kit_theme)
+                        }
+                    }
+                    v.row("ed_r", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        if s.result.decimal_sum_label != "" {
+                            let dec_pill = glass_pill_style(mut v, p.emerald_bg, p.emerald.with_alpha(0.55), 0.25)
+                            v.row("dec_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: dec_pill }) { mut v =>
+                                sf_icon(mut v, "d_ic", "sum", 11.5, p.emerald)
+                                v.text("d_txt", "Exact ${s.result.decimal_col_name}: ${s.result.decimal_sum_label}", dec_lbl_st)
+                            }
+                        }
+                        glass_action_button(mut v, p, "run_sql_btn", "play.fill", "Run SQL", p.accent, p.accent_alt, p.border_glow, .RunActiveQuery)
+                    }
+                }
+
+                // Syntax-highlighted SQL view.
+                let code_tray = v.style(ui.Style {
+                    bg: .Some(p.input_bg)
+                    border_w: 1.0
+                    border: .Some(p.border)
+                    radius: 10.0
+                    corners: .Squircle
+                    pad: ui.Insets.xy(8.0, 6.0)
+                    clip_children: true
+                })
+                v.scroll("sql_view", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: code_tray }) { mut v =>
+                    for i in 0..s.sql_lines.len() {
+                        draw_sql_line(mut v, p, i, s.sql_lines[i])
+                    }
+                }
+
+                // Single-line quick SQL edit bar so user can edit/paste SQL live.
+                let field_st = v.style(ui.Style {
+                    bg: .Some(p.input_bg)
+                    border_w: 1.0
+                    border: .Some(p.border)
+                    radius: 8.0
+                    corners: .Squircle
+                    color: .Some(p.text)
+                    font: font_mono(11.5)
+                    pad: ui.Insets.xy(10.0, 5.0)
+                })
+                v.field("sql_quick_input", "Edit SQL query and press Run SQL...", s.query_sql, ui.FieldSpec { style: field_st }, { move sql => .SetQuerySql { sql: move sql } })
+            }
+
+            draw_h_splitter(mut v, p, "q_h_split", s)
+
+            // Bottom Result Data Grid Card.
+            v.col("result_grid_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: grid_card }) { mut v =>
+                v.row("gr_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+                    v.row("gr_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "gr_ic", "tablecells", 14.0, p.accent)
+                        v.text("gr_t", "Result Grid", hdr_st)
+                        ui.kit.badge(mut v, "gr_rows", "${s.result.total_rows} rows · ${s.result.columns.len()} cols", .Neutral, p.kit_theme)
+                        if s.result.decimal_avg_label != "" {
+                            ui.kit.badge(mut v, "gr_avg", "avg ${s.result.decimal_avg_label}", .Ok, p.kit_theme)
+                        }
+                    }
+                    v.row("gr_r", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        ui.kit.button(mut v, "exp_tab_btn", "CSV Export →", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .SelectTab { tab: .Export })
+                        ui.kit.button(mut v, "ch_tab_btn", "Charts →", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .SelectTab { tab: .Charts })
+                    }
+                }
+
+                if s.result.error != "" {
+                    v.text("q_err", "SQLite error: ${s.result.error}", err_st)
+                } else if s.result.columns.len() == 0 {
+                    v.text("q_empty", "Run a query or click a table on the left to inspect rows.", muted_st)
+                } else {
+                    let ncols = s.result.columns.len()
+                    let col_start = if s.col_offset < ncols { s.col_offset } else { 0 }
+                    let max_cols: u64 = 8
+                    let col_end = if col_start + max_cols < ncols { col_start + max_cols } else { ncols }
+
+                    // Sticky Column Header Strip.
+                    let th_bar_st = v.style(ui.Style {
+                        bg: .Some(p.tray_bg)
+                        border_w: 1.0
+                        border: .Some(p.border)
+                        radius: 8.0
+                        corners: .Squircle
+                        pad: ui.Insets.xy(10.0, 6.0)
+                    })
+                    let th_txt_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.text) })
+                    let th_type_st = v.style(ui.Style { font: font_mono(9.5), color: .Some(p.accent) })
+                    let idx_hdr_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.muted) })
+
+                    v.row("grid_th", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: th_bar_st }) { mut v =>
+                        v.text_box("th_idx", "#", .Fixed { pt: 32.0 }, .Hug, idx_hdr_st)
+                        for ci in col_start..col_end {
+                            let cname = s.result.columns[ci]
+                            let ctype = if ci < s.result.col_types.len() { s.result.col_types[ci] } else { "" }
+                            let cw = col_width_pt(cname, ctype)
+                            v.row("th_$ci", ui.Box { w: .Fixed { pt: cw }, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                v.text("cn", truncate_str(cname, 13), th_txt_st)
+                                v.text("ct", ctype, th_type_st)
+                            }
+                        }
+                    }
+
+                    // Windowed Data Rows.
+                    v.scroll("grid_rows", ui.Box {
+                        w: .Fill
+                        h: .Fill
+                        gap: 2.0
+                        style: v.style(ui.Style { overscroll: .Stretch })
+                    }) { mut v =>
+                        let (r_start, r_end) = window_bounds(s.result.rows.len(), s.row_sel, 36)
+                        for ri in r_start..r_end {
+                            let is_sel = ri == s.row_sel
+                            let row_st = if is_sel {
+                                v.style(ui.Style {
+                                    gradient: .Some(ui.Gradient {
+                                        from: p.selected_from
+                                        to: p.selected_to
+                                        vertical: false
+                                        rim_alpha: 0.24
+                                    })
+                                    border_w: 1.0
+                                    border: .Some(p.border_glow)
+                                    radius: 7.0
+                                    corners: .Squircle
+                                    pad: ui.Insets.xy(10.0, 4.5)
+                                })
+                            } else {
+                                v.style(ui.Style {
+                                    bg: .Some(if ri % 2 == 1 { p.zebra_bg } else { ui.Color.clear() })
+                                    hover_bg: .Some(p.hover)
+                                    radius: 7.0
+                                    pad: ui.Insets.xy(10.0, 4.5)
+                                })
+                            }
+                            let rn_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.muted) })
+                            v.row_ix(ri, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: row_st }) { mut v =>
+                                v.text_box("rn", "${ri + 1}", .Fixed { pt: 32.0 }, .Hug, rn_st)
+                                let row = s.result.rows[ri]
+                                for ci in col_start..col_end {
+                                    let cname = s.result.columns[ci]
+                                    let ctype = if ci < s.result.col_types.len() { s.result.col_types[ci] } else { "" }
+                                    let cw = col_width_pt(cname, ctype)
+                                    let cell = if ci < row.len() { row[ci].clone() } else { sql_workbench.model.GridCell { kind: .Null, text: "NULL" } }
+                                    let col_ink = match cell.kind {
+                                        .Decimal => p.emerald
+                                        .Int | .Real => p.orange
+                                        .Null => p.muted
+                                        .Blob => p.violet
+                                        .Text => p.text
+                                    }
+                                    let cst = v.style(ui.Style {
+                                        font: if cell.kind is .Decimal { font_semibold(11.5) } else { font_mono(11.5) }
+                                        color: .Some(col_ink)
+                                    })
+                                    let max_ch: u64 = if cw >= 145.0 { 20 } else if cw >= 110.0 { 15 } else { 11 }
+                                    let disp = if cell.kind is .Decimal {
+                                        "$$${cell.text}"
+                                    } else {
+                                        truncate_str(cell.text, max_ch)
+                                    }
+                                    v.text_box("c_$ci", disp, .Fixed { pt: cw }, .Hug, cst)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Tab 2: Schema Inspector + DDL Highlighter + Parquet Metadata Summary.
+priv fn draw_schema_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s: sql_workbench.model.AppState) {
+    let w_pt = sidebar_width_pt(v, s.sidebar_pct)
+    let left_card = glass_card_style(mut v, p, true)
+    let right_card = glass_card_style(mut v, p, false)
+    let hdr_st = v.style(ui.Style { font: font_semibold(13.0), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
+    let muted_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
+
+    v.row("schema_tab", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+        v.col("schema_left", ui.Box { w: .Fixed { pt: w_pt }, h: .Fill, gap: 10.0 }) { mut v =>
+            v.col("s_tables", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: left_card }) { mut v =>
+                v.row("shdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("sl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "sic", "list.bullet.rectangle.portrait.fill", 14.0, p.accent)
+                        v.text("st", "Database Objects", hdr_st)
+                    }
+                    ui.kit.badge(mut v, "scnt", "${s.snapshot.tables.len()}", .Accent, p.kit_theme)
+                }
+                ui.kit.divider_h(mut v, "sdiv", p.kit_theme)
+                v.scroll("sscroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                    for i in 0..s.snapshot.tables.len() {
+                        let tbl = s.snapshot.tables[i]
+                        let sel = i == s.table_sel
+                        let r_st = list_row_style(mut v, p, sel)
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: r_st }) { mut v =>
+                            v.on_click(.SelectTable { idx: i })
+                            v.col("tc", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                                v.text("tn", tbl.name, mono_st)
+                                v.text("tm", "${tbl.kind} · ${tbl.columns.len()} cols · ${tbl.row_count} rows", muted_st)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Parquet Inspector Card.
+            v.col("pq_card", ui.Box { w: .Fill, h: .Fixed { pt: 196.0 }, gap: 8.0, style: right_card }) { mut v =>
+                v.row("pqh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("pql", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "pqic", "shippingbox.fill", 14.0, p.cyan)
+                        v.text("pqt", "Parquet Inspector", hdr_st)
+                    }
+                    ui.kit.button(mut v, "pq_open", "Inspect…", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenParquetModal)
+                }
+                ui.kit.divider_h(mut v, "pqdiv", p.kit_theme)
+                if s.snapshot.parquet.loaded {
+                    v.text("pq_p", truncate_str(s.snapshot.parquet.path, 34), mono_st)
+                    v.text("pq_m", "${s.snapshot.parquet.num_rows} rows · ${s.snapshot.parquet.row_groups} row groups · ${s.snapshot.parquet.columns.len()} cols", muted_st)
+                    v.text("pq_c", "Writer: ${truncate_str(s.snapshot.parquet.created_by, 30)}", muted_st)
+                } else {
+                    v.text("pq_none", "Pure-Blood pkg/parquet engine ready.", muted_st)
+                    v.text("pq_hint", "Pass a .parquet file on CLI or click Inspect… to decode footer metadata & exact column min/max stats.", muted_st)
+                }
+            }
+        }
+
+        draw_v_splitter(mut v, p, "schema_v_split", s)
+
+        // Right Schema Columns + Syntax-Highlighted DDL.
+        v.col("schema_right", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            v.col("cols_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: right_card }) { mut v =>
+                if s.snapshot.tables.len() == 0 {
+                    v.text("no_tbl", "No tables found in database.", muted_st)
+                } else {
+                    let tbl = s.snapshot.tables[s.table_sel]
+                    v.row("chdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("cl", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            sf_icon(mut v, "cic", "tablecells.badge.ellipsis", 15.0, p.accent)
+                            v.text("ct", "Schema: ${tbl.name}", hdr_st)
+                            ui.kit.badge(mut v, "ck", tbl.kind, .Accent, p.kit_theme)
+                            ui.kit.badge(mut v, "cr", "${tbl.row_count} rows", .Ok, p.kit_theme)
+                        }
+                        glass_action_button(mut v, p, "preview_tbl_btn", "play.fill", "SELECT * LIMIT 50", p.accent, p.accent_alt, p.border_glow, .QueryTablePreview { table_name: tbl.name.clone() })
+                    }
+                    ui.kit.divider_h(mut v, "cdiv", p.kit_theme)
+
+                    let th_st = v.style(ui.Style {
+                        bg: .Some(p.tray_bg)
+                        radius: 8.0
+                        pad: ui.Insets.xy(10.0, 6.0)
+                    })
+                    let th_lbl = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.muted) })
+                    v.row("col_th", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: th_st }) { mut v =>
+                        v.text_box("h0", "#", .Fixed { pt: 34.0 }, .Hug, th_lbl)
+                        v.text_box("h1", "Column Name", .Fixed { pt: 210.0 }, .Hug, th_lbl)
+                        v.text_box("h2", "Declared Type", .Fixed { pt: 130.0 }, .Hug, th_lbl)
+                        v.text_box("h3", "Flags & Precision", .Fill, .Hug, th_lbl)
+                    }
+
+                    v.scroll("col_list", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
+                        for ci in 0..tbl.columns.len() {
+                            let col = tbl.columns[ci]
+                            let r_st = v.style(ui.Style {
+                                bg: .Some(if ci % 2 == 1 { p.zebra_bg } else { ui.Color.clear() })
+                                radius: 7.0
+                                pad: ui.Insets.xy(10.0, 5.5)
+                            })
+                            let type_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.amber) })
+                            v.row_ix(ci, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: r_st }) { mut v =>
+                                v.text_box("idx", "${ci + 1}", .Fixed { pt: 34.0 }, .Hug, muted_st)
+                                v.text_box("cn", col.name, .Fixed { pt: 210.0 }, .Hug, mono_st)
+                                v.text_box("ct", col.decl_type, .Fixed { pt: 130.0 }, .Hug, type_st)
+                                v.row("fl", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                    if col.is_pk { ui.kit.badge(mut v, "pk", "PRIMARY KEY", .Accent, p.kit_theme) }
+                                    if col.not_null { ui.kit.badge(mut v, "nn", "NOT NULL", .Neutral, p.kit_theme) }
+                                    if col.is_decimal { ui.kit.badge(mut v, "dec", "EXACT DECIMAL", .Ok, p.kit_theme) }
+                                    if col.default_val != "" {
+                                        v.text("df", "default ${col.default_val}", muted_st)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Syntax-highlighted CREATE TABLE DDL card.
+            v.col("ddl_card", ui.Box { w: .Fill, h: .Fixed { pt: 224.0 }, gap: 8.0, style: right_card }) { mut v =>
+                v.row("dhdr", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    sf_icon(mut v, "dic", "doc.text.fill", 14.0, p.violet)
+                    v.text("dt", "SQLite DDL Definition (pkg/syntax)", hdr_st)
+                }
+                let code_tray = v.style(ui.Style {
+                    bg: .Some(p.input_bg)
+                    border_w: 1.0
+                    border: .Some(p.border)
+                    radius: 10.0
+                    pad: ui.Insets.xy(8.0, 6.0)
+                    clip_children: true
+                })
+                v.scroll("ddl_scroll", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: code_tray }) { mut v =>
+                    for i in 0..s.ddl_lines.len() {
+                        draw_sql_line(mut v, p, i, s.ddl_lines[i])
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Renders one Liquid-Glass KPI summary card on the Analytics Charts tab.
+priv fn draw_kpi_card(
+    mut v: ui.View<sql_workbench.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    symbol: str,
+    icon_col: ui.Color,
+    title: str,
+    value: str,
+    subtitle: str,
+) {
+    let st = glass_card_style(mut v, p, false)
+    let ttl_st = v.style(ui.Style { font: font_medium(11.5), color: .Some(p.muted) })
+    let val_st = v.style(ui.Style { font: font_bold(20.0), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(icon_col) })
+
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: st }) { mut v =>
+        v.row("kr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("kt", title, ttl_st)
+            sf_icon(mut v, "kic", symbol, 15.0, icon_col)
+        }
+        v.text("kv", value, val_st)
+        v.text("ks", subtitle, sub_st)
+    }
+}
+
+/// GPU vector smooth Bézier area/line chart for 12-Month Gross Revenue (`v.canvas`).
+priv fn draw_monthly_revenue_canvas(
+    mut v: ui.View<sql_workbench.model.Msg>,
+    p: GuiPalette,
+    series: sql_workbench.model.ChartSeries,
+) {
+    let pts_data = series.points.clone()
+    let line_col = p.accent
+    let alt_col = p.accent_alt
+    let grid_col = p.border
+    let peak_col = p.emerald
+    let node_core = p.text
+
+    let max_v: f64 = 1.0
+    let peak_i: u64 = 0
+    for i in 0..pts_data.len() {
+        if pts_data[i].value > max_v {
+            max_v = pts_data[i].value
+            peak_i = i
+        }
+    }
+
+    let cw: f32 = 1280.0
+    let ch: f32 = 232.0
+    v.canvas("monthly_rev_canvas", ui.Size { w: cw, h: ch }) { mut c, _ =>
+        let pad_l: f32 = 24.0
+        let pad_r: f32 = 24.0
+        let pad_t: f32 = 22.0
+        let pad_b: f32 = 22.0
+        let plot_w = cw - pad_l - pad_r
+        let plot_h = ch - pad_t - pad_b
+        let base_y = pad_t + plot_h
+
+        // Horizontal subtle reference gridlines.
+        for g in 0..5u64 {
+            let gy = pad_t + (plot_h * g.to_f64().to_f32()) / 4.0
+            c.line(
+                ui.canvas.Pt.new(pad_l, gy),
+                ui.canvas.Pt.new(pad_l + plot_w, gy),
+                ui.canvas.StrokeStyle { width: 1.0, ink: grid_col },
+            )
+        }
+
+        let n = pts_data.len()
+        if n >= 2 {
+            let xs: Vec<f32> = []
+            let ys: Vec<f32> = []
+            for i in 0..n {
+                let frac_x = i.to_f64() / (n - 1).to_f64()
+                let x = pad_l + (plot_w.to_f64() * frac_x).to_f32()
+                let norm_y = (pts_data[i].value / (max_v * 1.10))
+                let y = base_y - (plot_h.to_f64() * norm_y).to_f32()
+                xs.push(x)
+                ys.push(y)
+            }
+
+            // Translucent GPU gradient area fill beneath segments via vertex-colored triangles.
+            let top_fill = line_col.with_alpha(0.30)
+            let bot_fill = alt_col.with_alpha(0.02)
+            for i in 0..(n - 1) {
+                let p0 = ui.canvas.Pt.new(xs[i], ys[i])
+                let p1 = ui.canvas.Pt.new(xs[i + 1], ys[i + 1])
+                let b0 = ui.canvas.Pt.new(xs[i], base_y)
+                let b1 = ui.canvas.Pt.new(xs[i + 1], base_y)
+                c.tri(p0, p1, b1, top_fill, top_fill, bot_fill, 0u32)
+                c.tri(p0, b1, b0, top_fill, bot_fill, bot_fill, 0u32)
+            }
+
+            // Smooth cubic Bézier curve + soft ambient glow + sliding energy pulse.
+            for i in 0..(n - 1) {
+                let p0 = ui.canvas.Pt.new(xs[i], ys[i])
+                let p1 = ui.canvas.Pt.new(xs[i + 1], ys[i + 1])
+                let mid_x = (xs[i] + xs[i + 1]) * 0.5
+                let c1 = ui.canvas.Pt.new(mid_x, ys[i])
+                let c2 = ui.canvas.Pt.new(mid_x, ys[i + 1])
+                c.cubic_bezier(p0, c1, c2, p1, ui.canvas.StrokeStyle { width: 8.5, ink: line_col.with_alpha(0.18) })
+                c.cubic_bezier(p0, c1, c2, p1, ui.canvas.StrokeStyle { width: 3.0, ink: line_col })
+                c.cubic_bezier(p0, c1, c2, p1, ui.canvas.StrokeStyle {
+                    width: 3.2
+                    ink: alt_col
+                    s0: 0.0
+                    s1: 0.36
+                    tail_feather_px: 14.0
+                    drift: .Slide { period_ns: 2_200_000_000 }
+                })
+            }
+
+            // Glowing data point rings + breathing halo on peak month.
+            for i in 0..n {
+                let pt = ui.canvas.Pt.new(xs[i], ys[i])
+                if i == peak_i {
+                    c.ring(pt, 11.5, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle {
+                        width: 2.2
+                        ink: peak_col.with_alpha(0.75)
+                        drift: .Breathe { period_ns: 2_000_000_000, low: 0.25 }
+                    })
+                }
+                c.ring(pt, 5.2, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle { width: 2.8, ink: if i == peak_i { peak_col } else { line_col } })
+                c.ring(pt, 2.0, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle { width: 2.2, ink: node_core })
+            }
+        }
+    }
+}
+
+/// GPU vector radial arc donut chart for Engine Telemetry p99 Latency (`v.canvas`).
+priv fn draw_telemetry_donut(
+    mut v: ui.View<sql_workbench.model.Msg>,
+    p: GuiPalette,
+    series: sql_workbench.model.ChartSeries,
+) {
+    let pts = series.points.clone()
+    let c0 = series_color(p, 0)
+    let c1 = series_color(p, 1)
+    let c2 = series_color(p, 2)
+    let c3 = series_color(p, 3)
+    let track = p.border
+
+    v.canvas("telemetry_donut", ui.Size { w: 176.0, h: 176.0 }) { mut c, _ =>
+        let ctr = ui.canvas.Pt.new(88.0, 88.0)
+        c.arc(ctr, 64.0, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 14.0, ink: track })
+        let a: f32 = -1.570796
+        let two_pi: f32 = 6.283185
+        for i in 0..pts.len() {
+            let sweep = (pts[i].share_pct / 100.0).to_f32() * two_pi
+            let gap: f32 = 0.08
+            let span = if sweep > gap { sweep - gap } else { 0.05 }
+            let col = match i % 4 {
+                0 => c0
+                1 => c1
+                2 => c2
+                _ => c3
+            }
+            c.arc(ctr, 64.0, a, a + span, ui.canvas.StrokeStyle { width: 16.0, ink: col.with_alpha(0.22) })
+            c.arc(ctr, 64.0, a, a + span, ui.canvas.StrokeStyle { width: 11.0, ink: col })
+            a += sweep
+        }
+        // Inner breathing core ring.
+        c.ring(ctr, 42.0, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle {
+            width: 1.8
+            ink: c0.with_alpha(0.55)
+            drift: .Breathe { period_ns: 2_600_000_000, low: 0.25 }
+        })
+    }
+}
+
+/// Tab 3: GPU Vector Analytics Charts (KPIs + 12-Month Bézier Area Curve + Category Bars + Telemetry Donut).
+priv fn draw_charts_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s: sql_workbench.model.AppState) {
+    let hero_card = glass_card_style(mut v, p, true)
+    let card = glass_card_style(mut v, p, false)
+    let hdr_st = v.style(ui.Style { font: font_semibold(13.5), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_sans(11.5), color: .Some(p.muted) })
+    let lbl_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) })
+    let val_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.emerald) })
+    let axis_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+
+    v.col("charts_tab", ui.Box { w: .Fill, h: .Fill, gap: 11.0 }) { mut v =>
+        // Top 4 KPI Liquid-Glass Cards.
+        v.row("kpi_row", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+            draw_kpi_card(mut v, p, "kpi_rev", "dollarsign.circle.fill", p.accent, "12-Month Gross Revenue", s.snapshot.monthly_trend.total_label, "Exact pkg/decimal sum")
+            draw_kpi_card(mut v, p, "kpi_avg", "chart.line.uptrend.xyaxis", p.emerald, "Average Monthly Run-Rate", s.snapshot.monthly_trend.avg_label, "Peak: ${s.snapshot.monthly_trend.peak_label}")
+            draw_kpi_card(mut v, p, "kpi_cat", "crown.fill", p.amber, "Top Product Line", s.snapshot.rev_by_category.peak_label, "${s.snapshot.rev_by_category.points.len()} active categories")
+            draw_kpi_card(mut v, p, "kpi_qps", "bolt.horizontal.circle.fill", p.cyan, "Engine Throughput", s.snapshot.telemetry_latency.total_label, "${s.snapshot.total_rows} live SQLite rows")
+        }
+
+        // Middle Hero Vector Canvas: 12-Month Revenue Trajectory.
+        v.col("trend_card", ui.Box { w: .Fill, h: .Fixed { pt: 306.0 }, gap: 6.0, style: hero_card }) { mut v =>
+            v.row("tr_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.row("tr_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    sf_icon(mut v, "tr_ic", "waveform.path.ecg", 15.0, p.accent)
+                    v.text("tr_t", s.snapshot.monthly_trend.title, hdr_st)
+                    v.text("tr_s", s.snapshot.monthly_trend.subtitle, sub_st)
+                }
+                v.row("tr_r", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui.kit.badge(mut v, "tr_pk", "Peak ${s.snapshot.monthly_trend.peak_label}", .Ok, p.kit_theme)
+                    ui.kit.badge(mut v, "tr_tot", s.snapshot.monthly_trend.total_label, .Accent, p.kit_theme)
+                }
+            }
+            draw_monthly_revenue_canvas(mut v, p, s.snapshot.monthly_trend)
+            v.row("x_axis", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                let short_months: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+                for i in 0..s.snapshot.monthly_trend.points.len() {
+                    let pt = s.snapshot.monthly_trend.points[i]
+                    let k_val = sql_workbench.engine.format_f64_compact(pt.value / 1000.0)
+                    let mlbl = if i < 12 { short_months[i] } else { pt.label }
+                    v.text("xm_$i", "$mlbl $$${k_val}k", axis_st)
+                }
+            }
+        }
+
+        // Bottom 2-Column Analytics Split: Category Bars + Telemetry Radial Donut.
+        v.row("charts_bottom", ui.Box { w: .Fill, h: .Fill, gap: 11.0 }) { mut v =>
+            // Left: Spring-Animated Category Bar Chart.
+            v.col("cat_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: card }) { mut v =>
+                v.row("chdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("cl", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "cic", "chart.bar.xaxis", 14.0, p.accent)
+                        v.text("ct", s.snapshot.rev_by_category.title, hdr_st)
+                    }
+                    ui.kit.badge(mut v, "ctot", s.snapshot.rev_by_category.total_label, .Ok, p.kit_theme)
+                }
+                ui.kit.divider_h(mut v, "cdiv", p.kit_theme)
+                let max_cat: f64 = 1.0
+                for pt in s.snapshot.rev_by_category.points {
+                    if pt.value > max_cat { max_cat = pt.value }
+                }
+                let track_st = v.style(ui.Style {
+                    bg: .Some(p.tray_bg)
+                    corners: .Capsule
+                    pad: ui.Insets.all(2.0)
+                })
+                v.col("bars_col", ui.Box { w: .Fill, h: .Fill, gap: 10.0, justify: .Center }) { mut v =>
+                    for i in 0..s.snapshot.rev_by_category.points.len() {
+                        let pt = s.snapshot.rev_by_category.points[i]
+                        let col_a = series_color(p, i)
+                        let col_b = series_color(p, i + 1)
+                        let bar_max: f32 = 340.0
+                        let bar_w: f32 = ((pt.value / max_cat) * bar_max.to_f64()).to_f32()
+                        let clamped_w: f32 = if bar_w < 18.0 { 18.0 } else { bar_w }
+                        let fill_st = v.style(ui.Style {
+                            gradient: .Some(ui.Gradient { from: col_a, to: col_b, vertical: false })
+                            corners: .Capsule
+                            animate: true
+                        })
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                            v.text_box("bl", pt.label, .Fixed { pt: 88.0 }, .Hug, lbl_st)
+                            v.row("bt", ui.Box { w: .Fixed { pt: bar_max + 6.0 }, h: .Fixed { pt: 14.0 }, align: .Center, style: track_st }) { mut v =>
+                                v.rect("bf", ui.Box { w: .Fixed { pt: clamped_w }, h: .Fixed { pt: 10.0 }, style: fill_st })
+                                v.spring_size()
+                            }
+                            v.text_box("bv", pt.formatted, .Fixed { pt: 104.0 }, .Hug, val_st)
+                            v.text("bp", "${sql_workbench.engine.format_f64_compact(pt.share_pct)}%", axis_st)
+                        }
+                    }
+                }
+            }
+
+            // Right: Engine Telemetry Radial Donut + Service Metrics.
+            v.col("tel_card", ui.Box { w: .Fixed { pt: 510.0 }, h: .Fill, gap: 8.0, style: card }) { mut v =>
+                v.row("thdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("tl", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "tic", "gauge.with.dots.needle.67percent", 14.0, p.cyan)
+                        v.text("tt", s.snapshot.telemetry_latency.title, hdr_st)
+                    }
+                    ui.kit.badge(mut v, "tqps", s.snapshot.telemetry_latency.total_label, .Accent, p.kit_theme)
+                }
+                ui.kit.divider_h(mut v, "tdiv", p.kit_theme)
+                v.row("tel_body", ui.Box { w: .Fill, h: .Fill, gap: 16.0, align: .Center }) { mut v =>
+                    draw_telemetry_donut(mut v, p, s.snapshot.telemetry_latency)
+                    v.col("tel_legend", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        for i in 0..s.snapshot.telemetry_latency.points.len() {
+                            let pt = s.snapshot.telemetry_latency.points[i]
+                            let dot_st = v.style(ui.Style { bg: .Some(series_color(p, i)), corners: .Circle })
+                            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+                                v.row("ll", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                    v.rect("d", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: dot_st })
+                                    v.text("nm", pt.label, lbl_st)
+                                }
+                                v.text("lv", "${pt.formatted} · ${sql_workbench.engine.format_f64_compact(pt.secondary)} QPS", axis_st)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Tab 4: RFC 4180 CSV / TSV Export & Import Studio.
+priv fn draw_export_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s: sql_workbench.model.AppState) {
+    let left_card = glass_card_style(mut v, p, true)
+    let right_card = glass_card_style(mut v, p, false)
+    let hdr_st = v.style(ui.Style { font: font_semibold(13.0), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) })
+    let mono_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) })
+    let header_csv_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.accent) })
+    let field_st = v.style(ui.Style {
+        bg: .Some(p.input_bg)
+        border_w: 1.0
+        border: .Some(p.border_glow)
+        radius: 9.0
+        corners: .Squircle
+        color: .Some(p.text)
+        font: font_mono(12.0)
+        pad: ui.Insets.xy(10.0, 7.0)
+    })
+
+    let delim_idx: u64 = match s.csv_delimiter {
+        .Comma => 0
+        .Tab => 1
+    }
+
+    v.row("export_tab", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.col("exp_left", ui.Box { w: .Fixed { pt: 360.0 }, h: .Fill, gap: 12.0, style: left_card }) { mut v =>
+            v.row("ehdr", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                sf_icon(mut v, "eic", "square.and.arrow.up.fill", 15.0, p.accent)
+                v.text("et", "CSV / TSV Export & Import", hdr_st)
+            }
+            ui.kit.divider_h(mut v, "ediv", p.kit_theme)
+            v.text("el1", "Output Format (pkg/csv RFC 4180):", sub_st)
+            let d_labels: [str; 2] = ["CSV (,)", "TSV (Tab)"]
+            ui.kit.segments(mut v, "delim_seg", d_labels, delim_idx, 240.0, p.kit_theme, { idx =>
+                if (idx == 0 && s.csv_delimiter is .Tab) || (idx == 1 && s.csv_delimiter is .Comma) {
+                    .ToggleCsvDelimiter
+                } else {
+                    .DismissToast
+                }
+            })
+            v.text("el2", "Destination File Path:", sub_st)
+            v.field("exp_path_field", "export_query.csv", s.csv_export_path, ui.FieldSpec { style: field_st }, { move path => .SetExportPath { path: move path } })
+            v.row("exp_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                glass_action_button(mut v, p, "write_csv_btn", "arrow.down.doc.fill", "Write Export", p.accent, p.accent_alt, p.border_glow, .ExportCsvNow)
+                ui.kit.button(mut v, "imp_csv_btn", "Import CSV…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .OpenImportModal)
+            }
+            ui.kit.divider_h(mut v, "ediv2", p.kit_theme)
+            v.text("es1", "Active Result Summary", hdr_st)
+            v.text("es2", "Rows ready: ${s.result.total_rows}", mono_st)
+            v.text("es3", "Columns: ${s.result.columns.len()}", mono_st)
+            v.text("es4", "Encoded size: ${s.csv_preview.len()} bytes", mono_st)
+            if s.result.decimal_sum_label != "" {
+                v.text("es5", "Exact Decimal (${s.result.decimal_col_name}): ${s.result.decimal_sum_label}", v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.emerald) }))
+            }
+        }
+
+        v.col("exp_right", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: right_card }) { mut v =>
+            v.row("pr_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.row("pr_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    sf_icon(mut v, "pric", "doc.plaintext.fill", 14.0, p.emerald)
+                    v.text("prt", "Live RFC 4180 Preview (${s.csv_delimiter.label()})", hdr_st)
+                }
+                ui.kit.badge(mut v, "prb", "${s.csv_preview.len()} B", .Ok, p.kit_theme)
+            }
+            ui.kit.divider_h(mut v, "pdiv", p.kit_theme)
+            let code_tray = v.style(ui.Style {
+                bg: .Some(p.input_bg)
+                border_w: 1.0
+                border: .Some(p.border)
+                radius: 10.0
+                pad: ui.Insets.xy(10.0, 8.0)
+                clip_children: true
+            })
+            v.scroll("csv_preview_scroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: code_tray }) { mut v =>
+                let lines = s.csv_preview.lines()
+                let lim = if lines.len() > 60 { 60 } else { lines.len() }
+                for i in 0..lim {
+                    v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        v.text_box("ln", pad_line_no(i + 1), .Fixed { pt: 30.0 }, .Hug, sub_st)
+                        v.text("tx", truncate_str(lines[i], 112), if i == 0 { header_csv_st } else { mono_st })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_swatch_card(
+    mut v: ui.View<sql_workbench.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    preset: sql_workbench.model.AccentPreset,
+    selected: bool,
+) {
+    let (c1, c2) = accent_pair(preset)
+    let card_st = if selected {
+        v.style(ui.Style {
+            gradient: .Some(ui.Gradient { from: c1.with_alpha(0.28), to: c2.with_alpha(0.22), vertical: false, rim_alpha: 0.35 })
+            border_w: 1.4
+            border: .Some(c1)
+            radius: 12.0
+            corners: .Squircle
+            pad: ui.Insets.xy(12.0, 9.0)
+            animate: true
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.glass_pill)
+            hover_bg: .Some(p.hover)
+            border_w: 1.0
+            border: .Some(p.border)
+            radius: 12.0
+            corners: .Squircle
+            pad: ui.Insets.xy(12.0, 9.0)
+            animate: true
+        })
+    }
+    let dot_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: c1, to: c2, vertical: false })
+        corners: .Circle
+        shadow_blur: 8.0
+        shadow_alpha: 0.45
+    })
+    let lbl_st = v.style(ui.Style { font: if selected { font_semibold(12.5) } else { font_medium(12.5) }, color: .Some(p.text) })
+
+    v.row(key, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0, style: card_st }) { mut v =>
+        v.on_click(.SetAccent { accent: preset })
+        v.row("sw_l", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            v.rect("dot", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: dot_st })
+            v.text("name", preset.label(), lbl_st)
+        }
+        if selected {
+            sf_icon(mut v, "chk", "checkmark.circle.fill", 15.0, c1)
+        }
+    }
+}
+
+/// Frosted Liquid-Glass Modal Overlay (`frost: 0.82` + chromatic prism rim).
+priv fn draw_modal_overlay(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s: sql_workbench.model.AppState) {
+    if s.modal is .None { return }
+    let backdrop_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(p.backdrop)
+        pad: ui.Insets.all(40.0)
+        fade_enter: true
+        animate: true
+    })
+    let dialog_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        frost: 0.82
+        bg: .Some(p.glass_modal)
+        border_w: 1.4
+        border: .Some(p.border_glow)
+        radius: 18.0
+        corners: .Squircle
+        glass: .Surface
+        glass_rim: .Some(ui.GlassRim {
+            width: 1.4
+            glow_spread: 24.0
+            glow: 0.22
+            prism: 0.55
+            sheen: 0.85
+            corner: 0.75
+            wash: 0.06
+        })
+        pad: ui.Insets.all(20.0)
+        shadow_blur: 36.0
+        shadow_dy: 14.0
+        shadow_alpha: if p.is_light { 0.24 } else { 0.55 }
+        fade_enter: true
+        enter_dy: 16.0
+        animate: true
+    })
+    let title_st = v.style(ui.Style { font: font_bold(15.5), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_sans(12.5), color: .Some(p.muted) })
+    let field_st = v.style(ui.Style {
+        bg: .Some(p.input_bg)
+        border_w: 1.2
+        border: .Some(p.border_glow)
+        radius: 10.0
+        corners: .Squircle
+        color: .Some(p.text)
+        font: font_mono(13.0)
+        pad: ui.Insets.xy(12.0, 8.0)
+    })
+
+    v.col("modal_backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop_st }) { mut v =>
+        match s.modal {
+            .FuzzyJump => {
+                v.col("fuzzy_dlg", ui.Box { w: .Fixed { pt: 620.0 }, h: .Fixed { pt: 430.0 }, gap: 12.0, style: dialog_st }) { mut v =>
+                    v.row("ft_row", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "ft_ic", "magnifyingglass", 17.0, p.accent)
+                        v.text("ft", "Quick Jump — Tables, Columns & SQL Presets", title_st)
+                    }
+                    v.field("fuzzy_field", "Type to fuzzy-filter...", s.fuzzy_query, ui.FieldSpec { style: field_st }, { move q => .FuzzyQueryChanged { query: move q } })
+                    v.scroll("fuzzy_list", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
+                        if s.fuzzy_results.len() == 0 {
+                            v.text("f_none", "No matching tables, columns, or queries.", sub_st)
+                        } else {
+                            let lim = if s.fuzzy_results.len() > 24 { 24 } else { s.fuzzy_results.len() }
+                            for i in 0..lim {
+                                let item = s.fuzzy_results[i]
+                                let is_sel = i == s.fuzzy_sel
+                                let r_st = list_row_style(mut v, p, is_sel)
+                                let lbl_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
+                                let tone: ui.kit.BadgeTone = match item.kind {
+                                    .Table => .Accent
+                                    .Column => .Ok
+                                    .Query => .Warn
+                                }
+                                v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: r_st }) { mut v =>
+                                    v.on_click(.FuzzySelect { idx: i })
+                                    ui.kit.badge(mut v, "fk", item.detail, tone, p.kit_theme)
+                                    v.text_box("fl", item.label, .Fill, .Hug, lbl_st)
+                                }
+                            }
+                        }
+                    }
+                    v.row("f_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                        ui.kit.button(mut v, "f_cancel", "Close (Esc)", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .CloseModal)
+                    }
+                }
+            }
+            .ThemePicker => {
+                let mode_idx: u64 = match s.theme_mode {
+                    .Dark => 0
+                    .Light => 1
+                }
+                v.col("theme_dlg", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: 14.0, style: dialog_st }) { mut v =>
+                    v.row("th_row", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("th_l", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                            sf_icon(mut v, "th_ic", "paintbrush.fill", 18.0, p.accent)
+                            v.text("tht", "Theme & Accent Studio", title_st)
+                        }
+                        let m_labels: [str; 2] = ["Dark", "Light"]
+                        ui.kit.segments(mut v, "mode_seg", m_labels, mode_idx, 160.0, p.kit_theme, { idx =>
+                            .SetThemeMode { mode: if idx == 0 { .Dark } else { .Light } }
+                        })
+                    }
+                    v.text("ths", "Choose a Liquid-Glass accent preset (or press t / T anytime):", sub_st)
+                    v.row("sw_r1", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        draw_swatch_card(mut v, p, "sw_indigo", .Indigo, s.accent is .Indigo)
+                        draw_swatch_card(mut v, p, "sw_emerald", .Emerald, s.accent is .Emerald)
+                    }
+                    v.row("sw_r2", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        draw_swatch_card(mut v, p, "sw_crimson", .Crimson, s.accent is .Crimson)
+                        draw_swatch_card(mut v, p, "sw_amber", .Amber, s.accent is .Amber)
+                    }
+                    v.row("sw_r3", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        draw_swatch_card(mut v, p, "sw_cyan", .Cyan, s.accent is .Cyan)
+                        draw_swatch_card(mut v, p, "sw_rose", .Rose, s.accent is .Rose)
+                    }
+                    v.row("th_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                        glass_action_button(mut v, p, "th_done", "", "Done (Esc)", p.accent, p.accent_alt, p.border_glow, .CloseModal)
+                    }
+                }
+            }
+            .ImportCsv => {
+                v.col("imp_dlg", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: 14.0, style: dialog_st }) { mut v =>
+                    v.row("ir", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "iic", "square.and.arrow.down.fill", 18.0, p.emerald)
+                        v.text("it", "Import Local CSV / TSV into SQLite", title_st)
+                    }
+                    v.text("is", "Enter the absolute path to a .csv or .tsv file:", sub_st)
+                    v.field("imp_field", "/path/to/data.csv", s.import_csv_path, ui.FieldSpec { style: field_st }, { move path => .SetImportPath { path: move path } })
+                    v.row("ib", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                        ui.kit.button(mut v, "ic", "Cancel", ui.kit.ButtonStyle { kind: .Secondary }, p.kit_theme, .CloseModal)
+                        glass_action_button(mut v, p, "io", "arrow.down.doc.fill", "Import Table", p.accent, p.accent_alt, p.border_glow, .SubmitImportCsv)
+                    }
+                }
+            }
+            .ParquetInspect => {
+                v.col("pq_dlg", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: 14.0, style: dialog_st }) { mut v =>
+                    v.row("pr", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "pic", "shippingbox.fill", 18.0, p.cyan)
+                        v.text("pt", "Inspect Local Parquet File (pkg/parquet)", title_st)
+                    }
+                    v.text("ps", "Enter the absolute path to a .parquet file:", sub_st)
+                    v.field("pq_field", "/path/to/dataset.parquet", s.parquet_input_path, ui.FieldSpec { style: field_st }, { move path => .SetParquetPath { path: move path } })
+                    v.row("pb", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                        ui.kit.button(mut v, "pc", "Cancel", ui.kit.ButtonStyle { kind: .Secondary }, p.kit_theme, .CloseModal)
+                        glass_action_button(mut v, p, "po", "magnifyingglass", "Decode Metadata", p.accent, p.accent_alt, p.border_glow, .SubmitInspectParquet)
+                    }
+                }
+            }
+            .Help => {
+                let mono_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
+                v.col("help_dlg", ui.Box { w: .Fixed { pt: 560.0 }, h: .Hug, gap: 9.0, style: dialog_st }) { mut v =>
+                    v.row("ht_row", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "ht_ic", "keyboard", 18.0, p.accent)
+                        v.text("ht", "sql-workbench Shortcuts", title_st)
+                    }
+                    v.text("h1", "1-4           Switch tabs (Query / Schema / Charts / Export)", mono_st)
+                    v.text("h2", "j / k / ↑ / ↓ Move row or table selection (g/G/PgUp/PgDn)", mono_st)
+                    v.text("h3", "r / ⌘Enter    Execute active SQL query", mono_st)
+                    v.text("h4", "v / e         Toggle CSV↔TSV delimiter / Write CSV export", mono_st)
+                    v.text("h5", "t / T / p     Cycle accent / Dark↔Light / Theme Studio", mono_st)
+                    v.text("h6", "⌘P or /       Fuzzy jump across tables, columns & presets", mono_st)
+                    v.text("h7", "< / > / { / } Resize sidebar / editor split (or drag handles)", mono_st)
+                    v.text("h8", "? / Esc       Toggle help / Close modal or toast", mono_st)
+                    v.row("h_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                        glass_action_button(mut v, p, "h_close", "", "Done", p.accent, p.accent_alt, p.border_glow, .CloseModal)
+                    }
+                }
+            }
+            .None => {}
+        }
+    }
+}
+
+priv fn draw_nav_tab(
+    mut v: ui.View<sql_workbench.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    symbol: str,
+    label: str,
+    active: bool,
+    tab: sql_workbench.model.Tab,
+) {
+    let tab_st = if active {
+        v.style(ui.Style {
+            gradient: .Some(ui.Gradient {
+                from: p.accent.with_alpha(0.92)
+                to: p.accent_alt.with_alpha(0.86)
+                vertical: false
+                rim_alpha: 0.42
+            })
+            border_w: 1.0
+            border: .Some(p.border_glow)
+            corners: .Capsule
+            glass: .Pill
+            glass_rim: .Some(ui.GlassRim {
+                width: 1.1
+                glow_spread: 14.0
+                glow: 0.22
+                prism: 0.45
+                sheen: 0.80
+                corner: 0.60
+                wash: 0.06
+            })
+            pad: ui.Insets.xy(11.0, 5.5)
+            shadow_blur: 12.0
+            shadow_dy: 3.0
+            shadow_alpha: if p.is_light { 0.16 } else { 0.30 }
+            animate: true
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(p.hover)
+            pressed_bg: .Some(p.selected_from)
+            corners: .Capsule
+            pad: ui.Insets.xy(11.0, 5.5)
+            animate: true
+        })
+    }
+    let ink = if active { p.on_accent } else { p.muted }
+    let lbl_st = v.style(ui.Style {
+        font: if active { font_semibold(12.0) } else { font_medium(12.0) }
+        color: .Some(ink)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: tab_st }) { mut v =>
+        v.on_click(.SelectTab { tab })
+        sf_icon(mut v, "ic", symbol, 13.0, ink)
+        v.text("lbl", label, lbl_st)
+    }
+}
+
+/// Top-level native Metal GPU GUI declarative view builder.
+pub fn draw(s: sql_workbench.model.AppState, mut v: ui.View<sql_workbench.model.Msg>) {
+    let p = resolve_palette(s.theme_mode, s.accent)
+    let root_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: p.bg_top, to: p.bg_bot, vertical: true })
+        pad: ui.Insets { left: 12.0, top: 6.0, right: 12.0, bottom: 12.0 }
+    })
+    let bar_st = v.style(ui.Style {
+        bg: .Some(p.glass_bar)
+        border_w: 1.2
+        border: .Some(p.border_glow.with_alpha(0.42))
+        radius: 16.0
+        corners: .Squircle
+        glass: .Surface
+        glass_rim: .Some(ui.GlassRim {
+            width: 1.2
+            glow_spread: 18.0
+            glow: if p.is_light { 0.10 } else { 0.14 }
+            prism: 0.42
+            sheen: 0.72
+            corner: 0.65
+            wash: 0.05
+        })
+        pad: ui.Insets { left: 78.0, top: 8.0, right: 14.0, bottom: 8.0 }
+        shadow_blur: 24.0
+        shadow_dy: 8.0
+        shadow_alpha: if p.is_light { 0.14 } else { 0.36 }
+    })
+    let brand_st = v.style(ui.Style { font: font_bold(14.0), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_medium(11.5), color: .Some(p.muted) })
+    let db_txt_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.emerald) })
+
+    v.stack("window_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 11.0, style: root_st }) { mut v =>
+            // Hero Liquid-Glass Command Deck.
+            v.row("toolbar", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0, style: bar_st }) { mut v =>
+                v.row("brand_group", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    draw_brand_emblem(mut v, p, s.loading)
+                    v.col("title_col", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
+                        v.text("app", "sql-workbench", brand_st)
+                        v.text("sub", "SQLite · Parquet · CSV · ${s.accent.label()}", sub_st)
+                    }
+                    let db_pill = glass_pill_style(mut v, p.emerald_bg, p.emerald.with_alpha(0.55), 0.28)
+                    v.row("db_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: db_pill }) { mut v =>
+                        sf_icon(mut v, "db_ic", "cylinder.fill", 11.5, p.emerald)
+                        v.text("db_lbl", "${s.snapshot.db_label} · ${s.snapshot.total_rows} rows", db_txt_st)
+                    }
+                }
+
+                // Liquid-Glass Navigation Tabs.
+                let tabs_tray = v.style(ui.Style {
+                    bg: .Some(p.tray_bg)
+                    border_w: 1.0
+                    border: .Some(p.border)
+                    corners: .Capsule
+                    pad: ui.Insets.all(3.0)
+                })
+                v.row("nav_tabs", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center, style: tabs_tray }) { mut v =>
+                    draw_nav_tab(mut v, p, "t_query", "terminal.fill", "Query & Grid", s.active_tab is .Query, .Query)
+                    draw_nav_tab(mut v, p, "t_schema", "list.bullet.rectangle.fill", "Schema", s.active_tab is .Schema, .Schema)
+                    draw_nav_tab(mut v, p, "t_charts", "chart.xyaxis.line", "Analytics", s.active_tab is .Charts, .Charts)
+                    draw_nav_tab(mut v, p, "t_export", "square.and.arrow.up.fill", "CSV Export", s.active_tab is .Export, .Export)
+                }
+
+                // Action cluster + Theme Studio pill.
+                v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    let jump_st = glass_pill_style(mut v, p.glass_pill, p.border_glow.with_alpha(0.50), 0.30)
+                    let jump_lbl = v.style(ui.Style { font: font_medium(11.5), color: .Some(p.text) })
+                    v.row("find_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: jump_st }) { mut v =>
+                        v.on_click(.OpenFuzzyModal)
+                        sf_icon(mut v, "find_ic", "magnifyingglass", 12.0, p.accent)
+                        v.text("find_lbl", "⌘P Jump", jump_lbl)
+                    }
+                    let theme_st = glass_pill_style(mut v, p.accent.with_alpha(0.18), p.border_glow, 0.36)
+                    let dot_st = v.style(ui.Style {
+                        gradient: .Some(ui.Gradient { from: p.accent, to: p.accent_alt, vertical: false })
+                        corners: .Circle
+                    })
+                    v.row("theme_pill", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: theme_st }) { mut v =>
+                        v.on_click(.OpenThemeModal)
+                        v.rect("acc_dot", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: dot_st })
+                        sf_icon(mut v, "th_sym", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 12.0, p.accent)
+                    }
+                    ui.kit.button(mut v, "help_btn", "?", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenHelpModal)
+                }
+            }
+
+            // Active Tab Body.
+            match s.active_tab {
+                .Query => draw_query_tab(mut v, p, s)
+                .Schema => draw_schema_tab(mut v, p, s)
+                .Charts => draw_charts_tab(mut v, p, s)
+                .Export => draw_export_tab(mut v, p, s)
+            }
+        }
+
+        // Floating toast banner.
+        if !(s.toast_level is .None) && s.toast_text != "" {
+            let tone: ui.kit.FeedbackTone = match s.toast_level {
+                .Success => .Ok
+                .Error => .Danger
+                .Info | .None => .Info
+            }
+            v.col("toast_wrap", ui.Box {
+                w: .Fill
+                h: .Fill
+                align: .End
+                justify: .End
+                style: v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.all(22.0) })
+            }) { mut v =>
+                ui.kit.toast(mut v, "toast_banner", tone, s.toast_text, "Dismiss", p.kit_theme, .Some(.DismissToast))
+            }
+        }
+
+        draw_modal_overlay(mut v, p, s)
+    }
+
+    // Shared keyboard shortcuts matching TUI.
+    let no_mod = ui.Mods {}
+    let cmd_mod = ui.Mods { cmd: true }
+    v.key(ui.KeyIn.Escape, no_mod, if !(s.modal is .None) { .CloseModal } else { .DismissToast })
+    v.key(ui.KeyIn.Char { ch: 'p' }, cmd_mod, .OpenFuzzyModal)
+    v.key(ui.KeyIn.Enter, cmd_mod, .RunActiveQuery)
+    if s.modal is .None {
+        v.key(ui.KeyIn.Char { ch: '1' }, no_mod, .SelectTab { tab: .Query })
+        v.key(ui.KeyIn.Char { ch: '2' }, no_mod, .SelectTab { tab: .Schema })
+        v.key(ui.KeyIn.Char { ch: '3' }, no_mod, .SelectTab { tab: .Charts })
+        v.key(ui.KeyIn.Char { ch: '4' }, no_mod, .SelectTab { tab: .Export })
+        v.key(ui.KeyIn.Char { ch: 'j' }, no_mod, .MoveDown)
+        v.key(ui.KeyIn.Char { ch: 'k' }, no_mod, .MoveUp)
+        v.key(ui.KeyIn.Down, no_mod, .MoveDown)
+        v.key(ui.KeyIn.Up, no_mod, .MoveUp)
+        v.key(ui.KeyIn.PageDown, no_mod, .PageDown)
+        v.key(ui.KeyIn.PageUp, no_mod, .PageUp)
+        v.key(ui.KeyIn.Char { ch: 'g' }, no_mod, .JumpTop)
+        v.key(ui.KeyIn.Char { ch: 'G' }, no_mod, .JumpBottom)
+        v.key(ui.KeyIn.Char { ch: '<' }, no_mod, .NudgeSidebar { delta: -4 })
+        v.key(ui.KeyIn.Char { ch: '>' }, no_mod, .NudgeSidebar { delta: 4 })
+        v.key(ui.KeyIn.Char { ch: '{' }, no_mod, .NudgeEditor { delta: -4 })
+        v.key(ui.KeyIn.Char { ch: '}' }, no_mod, .NudgeEditor { delta: 4 })
+        v.key(ui.KeyIn.Char { ch: 'r' }, no_mod, .RunActiveQuery)
+        v.key(ui.KeyIn.Char { ch: 'v' }, no_mod, .ToggleCsvDelimiter)
+        v.key(ui.KeyIn.Char { ch: 'e' }, no_mod, .ExportCsvNow)
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+        v.key(ui.KeyIn.Char { ch: 'p' }, no_mod, .OpenThemeModal)
+        v.key(ui.KeyIn.Char { ch: '/' }, no_mod, .OpenFuzzyModal)
+        v.key(ui.KeyIn.Char { ch: '?' }, no_mod, .OpenHelpModal)
+    } else if s.modal is .FuzzyJump {
+        v.key(ui.KeyIn.Down, no_mod, .FuzzyMove { delta: 1 })
+        v.key(ui.KeyIn.Up, no_mod, .FuzzyMove { delta: -1 })
+        v.key(ui.KeyIn.Enter, no_mod, .FuzzyAccept)
+    } else if s.modal is .ThemePicker {
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+    }
+}
+
+priv fn apply_gui_msg(
+    mut s: sql_workbench.model.AppState,
+    move msg: sql_workbench.model.Msg,
+    move cmds: ui.Cmds<sql_workbench.model.Msg>,
+) -> ui.Cmds<sql_workbench.model.Msg> needs { std.sys.Fs, std.sys.Clock } {
+    let effs = sql_workbench.state.reduce(mut s, move msg)
+    let pending: Vec<sql_workbench.model.AppEffect> = move effs
+    let steps: u64 = 0
+    while pending.len() > 0 && steps < 6 {
+        steps += 1
+        let batch = std.mem.take(mut pending)
+        for eff in move batch {
+            if eff is .Quit {
+                cmds.quit()
+            } else if sql_workbench.engine.execute_effect(eff) is .Some(reply) {
+                let next_effs = sql_workbench.state.reduce(mut s, move reply)
+                for ne in move next_effs {
+                    pending.push(move ne)
+                }
+            }
+        }
+    }
+    move cmds
+}
+
+priv fn bootstrap_state(start_path: str) -> sql_workbench.model.AppState needs { std.sys.Fs, std.sys.Clock } {
+    let state = sql_workbench.state.initial_state(start_path)
+    let loaded = sql_workbench.engine.load_database(start_path)
+    let _ = sql_workbench.state.reduce(mut state, move loaded)
+    state
+}
+
+/// Runs the interactive native Metal GPU desktop window.
+pub fn run_gui(start_path: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Clock } {
+    let state = bootstrap_state(start_path)
+    let title = "sql-workbench — ${state.snapshot.db_label}"
+    let mode = ui.SurfaceMode.Standard {
+        unified_toolbar: true
+        min_w_pt: 980.0
+        min_h_pt: 620.0
+    }
+    let sh = ui.Window.open(1380.0, 860.0, title, ui.tokens.Theme.Dark, mode)
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    if sh.has_cap(ui.CAP_GLASS) {
+        let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
+    }
+    let scene = ui.Scene.new<sql_workbench.model.Msg>(1380.0, 860.0)
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
+    let done = false
+    defer { if !done { drv.abort(mut scene) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                draw(state, mut scene.draft)
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
+                drv = move next_d
+                pump = move next_p
+            }
+            .On { msg } => {
+                let sink = ui.dispatch_prepare(mut scene)
+                let sink2 = apply_gui_msg(mut state, move msg, move sink)
+                ui.dispatch_commit(mut scene, move sink2)
+                pump = .Draw
+            }
+        }
+    }
+    done = true
+    0u8
+}
+
+priv fn pure_on_test(
+    mut s: sql_workbench.model.AppState,
+    move msg: sql_workbench.model.Msg,
+    move cmds: ui.Cmds<sql_workbench.model.Msg>,
+) -> ui.Cmds<sql_workbench.model.Msg> {
+    let _ = sql_workbench.state.reduce(mut s, move msg)
+    move cmds
+}
+
+priv fn capture_view_png(
+    mut sh: ui.Window,
+    state: sql_workbench.model.AppState,
+    out_path: str,
+) -> bool needs { ui.WindowHost } {
+    let scene = ui.Scene.new<sql_workbench.model.Msg>(1380.0, 860.0)
+    let k1 = scene.step_host_with(state, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k1, true)
+    let st_copy = state.clone()
+    scene.input_with(mut st_copy, .Tick { now_ns: 650_000_000u64 }, draw, pure_on_test)
+    let k2 = scene.step_host_with(st_copy, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k2, true)
+    sh.screenshot(out_path)
+}
+
+/// Renders the 4 Retina 2x Metal GPU screenshots into `out_dir`:
+/// `gui-query-dark.png`, `gui-charts-amber.png`, `gui-light-emerald.png`, `gui-theme-studio.png`.
+pub fn render_screenshots(start_path: str, out_dir: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Clock } {
+    let state = bootstrap_state(start_path)
+    let sh = ui.Window.open(1380.0, 860.0, "sql-workbench", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Retina2x })
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    if sh.has_cap(ui.CAP_GLASS) {
+        let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
+    }
+
+    // 1. Query & Grid (Dark Obsidian + Electric Indigo).
+    let _ = sql_workbench.state.reduce(mut state, .DismissToast)
+    let ok1 = capture_view_png(mut sh, state, std.path.join(out_dir, "gui-query-dark.png"))
+
+    // 2. Analytics Charts (Dark Obsidian + Solar Amber).
+    let _ = sql_workbench.state.reduce(mut state, .SetAccent { accent: .Amber })
+    let _ = sql_workbench.state.reduce(mut state, .SelectTab { tab: .Charts })
+    let _ = sql_workbench.state.reduce(mut state, .DismissToast)
+    let ok2 = capture_view_png(mut sh, state, std.path.join(out_dir, "gui-charts-amber.png"))
+
+    // 3. Light Porcelain Glass + Mint Emerald on Query & Grid (Revenue by Category preset).
+    let _ = sql_workbench.state.reduce(mut state, .SetThemeMode { mode: .Light })
+    let _ = sql_workbench.state.reduce(mut state, .SetAccent { accent: .Emerald })
+    let pre_effs = sql_workbench.state.reduce(mut state, .SelectPreset { idx: 0 })
+    for eff in move pre_effs {
+        if sql_workbench.engine.execute_effect(eff) is .Some(reply) {
+            let _ = sql_workbench.state.reduce(mut state, move reply)
+        }
+    }
+    let _ = sql_workbench.state.reduce(mut state, .DismissToast)
+    let ok3 = capture_view_png(mut sh, state, std.path.join(out_dir, "gui-light-emerald.png"))
+
+    // 4. Frosted Liquid-Glass Theme & Accent Studio modal (Dark + Blood Crimson).
+    let _ = sql_workbench.state.reduce(mut state, .SetThemeMode { mode: .Dark })
+    let _ = sql_workbench.state.reduce(mut state, .SetAccent { accent: .Crimson })
+    let _ = sql_workbench.state.reduce(mut state, .SelectTab { tab: .Query })
+    let _ = sql_workbench.state.reduce(mut state, .DismissToast)
+    let _ = sql_workbench.state.reduce(mut state, .OpenThemeModal)
+    let ok4 = capture_view_png(mut sh, state, std.path.join(out_dir, "gui-theme-studio.png"))
+
+    if ok1 && ok2 && ok3 && ok4 { 0u8 } else { 3u8 }
+}
+
+/// Standalone GUI entrypoint (`blood run sql_workbench.gui.main`).
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        let path = if args.len() > 0 { args[0].clone() } else { "" }
+        run_gui(path)
+    }
+}
