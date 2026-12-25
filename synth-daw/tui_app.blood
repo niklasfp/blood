@@ -1,9 +1,12 @@
 namespace synth_daw.tui
 
-/// TUI wrapper holding shared `AppState` plus terminal text input buffer for FLAC export path.
+/// TUI wrapper holding shared `AppState`, live audio sync counters, and export path buffer.
 pub struct TuiState {
     pub app: synth_daw.model.AppState
     pub export_input: tui.TextInputState
+    pub param_ver: u64 = 1u64
+    pub jump_seq: u64 = 0u64
+    pub last_meter_seq: u64 = 0u64
 }
 
 pub fn TuiState.new() -> TuiState {
@@ -411,6 +414,11 @@ pub fn draw(mut ts: TuiState, mut v: tui.View<synth_daw.model.Msg>) {
                 v.span(" SYNTH-DAW ", tui.Style { foreground: p.bg, background: p.accent, bold: true })
                 v.span("  ${s.preset.label()} ", tui.Style { foreground: p.text, background: p.raised, bold: true })
                 v.span(if s.playing { " [▶ PLAY] " } else { " [⏸ STOP] " }, tui.Style { foreground: if s.playing { p.green } else { p.amber }, background: p.raised, bold: true })
+                if s.audio_active && s.playing {
+                    v.span(" ● 48kHz AUDIO ", tui.Style { foreground: p.green, background: p.raised, bold: true })
+                } else if s.audio_active {
+                    v.span(" ○ AUDIO READY ", tui.Style { foreground: p.muted, background: p.raised })
+                }
                 v.span(" BPM:${s.bpm}  SWING:${s.swing_pct}%  STEP:${step_num_2(s.playhead)}/16  ", tui.Style { foreground: p.cyan, background: p.raised })
                 v.span("THEME:${s.theme_mode.label()}/${s.accent.label()}", tui.Style { foreground: p.muted, background: p.raised })
             }
@@ -588,39 +596,110 @@ pub fn render_tui_snapshots(out_dir: str) -> u8 needs { std.sys.Fs } fails { std
     0u8
 }
 
-/// Runs the interactive full-screen terminal tracker UI.
+priv fn is_jump_msg(msg: synth_daw.model.Msg) -> bool {
+    match msg {
+        .StepForward | .StepBackward | .JumpPlayhead { .. } | .LoadPreset { .. } | .NextPreset => true
+        _ => false
+    }
+}
+
+priv fn apply_tui_msg_live(
+    mut ts: TuiState,
+    move msg: synth_daw.model.Msg,
+    params_shared: view std.sync.Shared<std.sync.Mutex<synth_daw.audio_engine.AudioParams>>,
+    meters_shared: view std.sync.Shared<std.sync.Mutex<synth_daw.audio_engine.LiveMeterFrame>>,
+) -> tui.Action needs { std.sys.Fs } {
+    if msg is .AudioTick {
+        let frame = std.sync.Shared.with_mutex(meters_shared) { mut m => m.clone() }
+        if frame.seq != ts.last_meter_seq {
+            ts.last_meter_seq = frame.seq
+            synth_daw.audio_engine.apply_live_meters(mut ts.app, frame, ts.jump_seq)
+            return tui.Action.Redraw
+        }
+        return tui.Action.None
+    }
+
+    let jumped = is_jump_msg(msg)
+    let reset_step_zero = msg is .LoadPreset { .. } || msg is .NextPreset
+    let act = apply_tui_msg(mut ts, move msg)
+    if reset_step_zero {
+        ts.app.playhead = 0u64
+    }
+    if jumped {
+        ts.jump_seq += 1u64
+    }
+    ts.param_ver += 1u64
+    let next_p = synth_daw.audio_engine.params_from_state(ts.app, ts.param_ver, ts.jump_seq, ts.app.playhead)
+    std.sync.Shared.with_mutex(params_shared) { mut cur => cur = move next_p }
+    act
+}
+
+/// Runs the interactive full-screen terminal tracker UI with live macOS CoreAudio playback.
 pub fn run_tui() -> u8 needs {
     std.sys.Host,
     std.os.Libc,
     std.os.ExitCleanup,
+    std.tasks.Tasks,
     terminal.HostSys,
     terminal.TermWakeCtlSys,
     terminal.TermWakeSys,
+    synth_daw.audio_engine.CoreAudioSys,
 } {
     let config = tui.RunConfig { title: "SYNTH-DAW", mouse: true }
     let rt = tui.Runtime.new<synth_daw.model.Msg>(128, 34, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
     let wake = terminal.WakeChannel.open()
     defer terminal.WakeChannel.close(move wake)
-    let ch = std.sync.Channel.new<synth_daw.model.Msg>(16)
+    let ch = std.sync.Channel.new<synth_daw.model.Msg>(32)
     defer std.sync.Channel.release(move ch)
 
     let state = TuiState.new()
-    let exit_code = tui.run(
-        mut rt,
-        mut state,
-        config,
-        wake,
-        ch,
-        { mut ts, mut v => draw(mut ts, mut v) },
-        { mut ts, move msg => apply_tui_msg(mut ts, move msg) },
-        { mut ts, ev, _ =>
-            if handle_event(mut ts, ev) is .Some(msg) {
-                apply_tui_msg(mut ts, move msg)
-            } else {
-                tui.Action.None
-            }
-        },
-    )
+    state.app.playhead = 0u64
+
+    let init_params = synth_daw.audio_engine.params_from_state(state.app, state.param_ver, state.jump_seq, state.app.playhead)
+    let params_shared = std.sync.Shared.new_mutex(move init_params)
+    defer std.sync.Shared.release_mutex(move params_shared)
+    let meters_shared = std.sync.Shared.new_mutex(synth_daw.audio_engine.LiveMeterFrame {})
+    defer std.sync.Shared.release_mutex(move meters_shared)
+    let stop_flag = std.sync.Shared.new_atomic(false)
+    defer std.sync.Shared.release_atomic(move stop_flag)
+
+    let waker = wake.waker()
+    let exit_code: i32 = 0
+
+    scope {
+        let audio_task = fork {
+            let p_w = std.sync.Shared.share(params_shared)
+            defer std.sync.Shared.release_mutex(move p_w)
+            let m_w = std.sync.Shared.share(meters_shared)
+            defer std.sync.Shared.release_mutex(move m_w)
+            let s_w = std.sync.Shared.share(stop_flag)
+            defer std.sync.Shared.release_atomic(move s_w)
+            let sink_w = ch.sink()
+            synth_daw.audio_engine.run_audio_worker_tui(p_w, m_w, s_w, move sink_w, waker)
+        }
+        defer {
+            std.sync.Shared.with(stop_flag) { a => a.store(true, .SeqCst) }
+            let _ = std.tasks.Task.join_ok(move audio_task)
+        }
+
+        exit_code = tui.run(
+            mut rt,
+            mut state,
+            config,
+            wake,
+            ch,
+            { mut ts, mut v => draw(mut ts, mut v) },
+            { mut ts, move msg => apply_tui_msg_live(mut ts, move msg, params_shared, meters_shared) },
+            { mut ts, ev, _ =>
+                if handle_event(mut ts, ev) is .Some(msg) {
+                    apply_tui_msg_live(mut ts, move msg, params_shared, meters_shared)
+                } else {
+                    tui.Action.None
+                }
+            },
+        )
+    }
+
     if exit_code == 0 { 0u8 } else { 1u8 }
 }
 
@@ -634,6 +713,7 @@ pub fn main() -> u8 {
         terminal.HostSys,
         terminal.TermWakeCtlSys,
         terminal.TermWakeSys,
+        synth_daw.audio_engine.CoreAudioSys,
     } {
         run_tui()
     }

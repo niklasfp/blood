@@ -105,6 +105,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         terminal.TermWakeCtlSys,
         terminal.TermWakeSys,
         ui.WindowHost,
+        synth_daw.audio_engine.CoreAudioSys,
     } {
         let cfg = parse_args(std.os.args())
         match cfg.mode {

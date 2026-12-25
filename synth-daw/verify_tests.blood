@@ -467,3 +467,53 @@ test "headless GUI FakeShell renders sequencer, oscilloscope, spectrum, Theme St
     assert s.modal is .ExportFlac
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, synth_daw.gui.draw)
 }
+
+test "live audio sequencer streams finite stereo PCM, advances playhead, responds to edits, and silences on pause" {
+    let s = synth_daw.state.initial_state_fast()
+    s.playhead = 0u64
+    s.playing = true
+    let p = synth_daw.audio_engine.params_from_state(s, 1u64, 0u64, 0u64)
+    let seq = synth_daw.audio_engine.LiveSequencer.new(p, audio.SR)
+    let pcm: Vec<f32> = Vec.with_capacity<f32>(1024u64)
+
+    // Render 30 chunks (~320 ms @ 48 kHz = ~2.5 steps at 118 BPM).
+    let max_abs: f32 = 0.0
+    let meter_updates: u64 = 0u64
+    let saw_step_advance = false
+    for _ in 0..30u64 {
+        let updated = seq.render_chunk(p, 512u64, true, mut pcm)
+        assert pcm.len() == 1024u64
+        for x in pcm {
+            assert std.f32.is_finite(x) && x >= -1.0 && x <= 1.0
+            let ax = if x < 0.0 { -x } else { x }
+            if ax > max_abs { max_abs = ax }
+        }
+        if updated { meter_updates += 1u64 }
+        if seq.last_meter.playhead > 0u64 { saw_step_advance = true }
+    }
+    assert max_abs > 0.05
+    assert meter_updates >= 10u64
+    assert saw_step_advance
+    assert seq.last_meter.audio_active
+
+    // Apply live meters back to AppState cleanly.
+    synth_daw.audio_engine.apply_live_meters(mut s, seq.last_meter, 0u64)
+    assert s.audio_active
+    assert s.playhead == seq.last_meter.playhead
+
+    // Live edit: switch to Acid Techno + jump to step 8 -> sequencer acknowledges jump immediately.
+    let _ = synth_daw.state.reduce_with_opts(mut s, .LoadPreset { preset: .AcidTechno }, false)
+    s.playhead = 8u64
+    let p2 = synth_daw.audio_engine.params_from_state(s, 2u64, 1u64, 8u64)
+    let _ = seq.render_chunk(p2, 512u64, true, mut pcm)
+    assert pcm.len() == 1024u64
+    assert seq.last_meter.ack_jump_seq == 1u64
+    assert seq.last_meter.playhead == 8u64
+
+    // Pause -> immediately outputs empty buffer (silence) without advancing.
+    s.playing = false
+    let p3 = synth_daw.audio_engine.params_from_state(s, 3u64, 1u64, 8u64)
+    let updated_paused = seq.render_chunk(p3, 512u64, true, mut pcm)
+    assert !updated_paused
+    assert pcm.len() == 0u64
+}
