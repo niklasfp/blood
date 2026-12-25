@@ -5,6 +5,7 @@ pub enum LaunchMode {
     Gui
     Tui
     Screenshot
+    TuiDump
     Help
 }
 
@@ -36,6 +37,9 @@ pub fn parse_args(args: [str]) -> LaunchConfig {
             mode = .Gui
         } else if a == "--screenshot" {
             mode = .Screenshot
+            expect_dir = true
+        } else if a == "--tui-dump" {
+            mode = .TuiDump
             expect_dir = true
         } else if !saw_path {
             path = a.clone()
@@ -95,6 +99,10 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             .Screenshot => {
                 let dir = if cfg.out_dir != "" { cfg.out_dir } else { "." }
                 git_browser.gui.render_screenshots(cfg.path, dir)
+            }
+            .TuiDump => {
+                let dir = if cfg.out_dir != "" { cfg.out_dir } else { "." }
+                git_browser.tui.render_tui_snapshots(cfg.path, dir)?
             }
         }
     }

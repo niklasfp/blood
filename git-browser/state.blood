@@ -519,11 +519,34 @@ pub fn reduce(
             s.fuzzy_results = compute_fuzzy_results(s.snapshot, "")
             s.modal = .FuzzyFinder
         }
+        .OpenThemeModal => {
+            s.modal = if s.modal is .ThemePicker { .None } else { .ThemePicker }
+        }
         .OpenHelpModal => {
             s.modal = if s.modal is .Help { .None } else { .Help }
         }
         .CloseModal => {
             s.modal = .None
+        }
+        .ToggleThemeMode => {
+            s.theme_mode = s.theme_mode.toggle()
+            s.toast_level = .Info
+            s.toast_text = "Theme: ${s.theme_mode.label()} · ${s.accent.label()}"
+        }
+        .SetThemeMode { mode } => {
+            s.theme_mode = mode
+            s.toast_level = .Info
+            s.toast_text = "Theme: ${s.theme_mode.label()} · ${s.accent.label()}"
+        }
+        .SetAccent { accent } => {
+            s.accent = accent
+            s.toast_level = .Info
+            s.toast_text = "Accent: ${s.accent.label()}"
+        }
+        .CycleAccent => {
+            s.accent = s.accent.next()
+            s.toast_level = .Info
+            s.toast_text = "Accent: ${s.accent.label()}"
         }
         .SetInputText { text } => {
             s.input_text = move text
@@ -567,7 +590,7 @@ pub fn reduce(
                     let more = reduce(mut s, .ConfirmPending)
                     for e in move more { effects.push(move e) }
                 }
-                .Help | .None => {
+                .Help | .ThemePicker | .None => {
                     s.modal = .None
                 }
             }

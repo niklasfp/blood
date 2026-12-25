@@ -7,6 +7,7 @@ pub enum ModalPhase {
     Commit
     CreateBranch
     FuzzyFinder
+    ThemePicker
     ConfirmDiscard
     Help
 }
@@ -309,6 +310,7 @@ priv fn project_modal(m: git_browser.model.Modal) -> ModalPhase {
         .Commit => .Commit
         .CreateBranch => .CreateBranch
         .FuzzyFinder => .FuzzyFinder
+        .ThemePicker => .ThemePicker
         .Confirm { .. } => .ConfirmDiscard
         .Help => .Help
     }
@@ -526,7 +528,28 @@ priv fn check_zero_alloc_hot_helpers() -> bool {
         let vp = git_browser.state.clamp_status_split_pct(i * 9)
         if vp < 25 || vp > 75 { ok = false }
     }
-    ok && git_browser.state.clamp_index(99, 0) == 0
+    // Verify AccentPreset cycles through all 6 presets back to Indigo and ThemeMode toggles cleanly with 0 allocs.
+    let acc: git_browser.model.AccentPreset = .Indigo
+    for _ in 0..6u64 {
+        acc = acc.next()
+    }
+    let tm: git_browser.model.ThemeMode = .Dark
+    ok && git_browser.state.clamp_index(99, 0) == 0 && acc == .Indigo && tm.toggle().toggle() == .Dark
+}
+
+test "theme mode and accent presets cycle and update AppState cleanly" {
+    let s = git_browser.state.initial_state("/demo")
+    assert s.theme_mode is .Dark && s.accent is .Indigo
+    let _ = git_browser.state.reduce(mut s, .OpenThemeModal)
+    assert s.modal is .ThemePicker
+    let _ = git_browser.state.reduce(mut s, .SetAccent { accent: .Crimson })
+    assert s.accent is .Crimson
+    let _ = git_browser.state.reduce(mut s, .ToggleThemeMode)
+    assert s.theme_mode is .Light
+    let _ = git_browser.state.reduce(mut s, .CycleAccent)
+    assert s.accent is .Amber
+    let _ = git_browser.state.reduce(mut s, .CloseModal)
+    assert s.modal is .None
 }
 
 test "property: splitter percentages always remain clamped under arbitrary drags and nudges" {

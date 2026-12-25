@@ -75,6 +75,71 @@ pub enum ConfirmKind {
     StashPop
 }
 
+/// Theme polarity shared by both GUI and TUI frontends.
+@derive(Copy, Eq, Hash, Show)
+pub enum ThemeMode {
+    Dark
+    Light
+}
+
+pub fn ThemeMode.toggle(m: ThemeMode) -> ThemeMode {
+    match m {
+        .Dark => .Light
+        .Light => .Dark
+    }
+}
+
+pub fn ThemeMode.label(m: ThemeMode) -> str {
+    match m {
+        .Dark => "Dark"
+        .Light => "Light"
+    }
+}
+
+/// Curated accent color palettes shared by both GUI and TUI frontends.
+@derive(Copy, Eq, Hash, Show)
+pub enum AccentPreset {
+    Indigo
+    Emerald
+    Crimson
+    Amber
+    Cyan
+    Rose
+}
+
+pub fn AccentPreset.next(a: AccentPreset) -> AccentPreset {
+    match a {
+        .Indigo => .Emerald
+        .Emerald => .Crimson
+        .Crimson => .Amber
+        .Amber => .Cyan
+        .Cyan => .Rose
+        .Rose => .Indigo
+    }
+}
+
+pub fn AccentPreset.label(a: AccentPreset) -> str {
+    match a {
+        .Indigo => "Electric Indigo"
+        .Emerald => "Mint Emerald"
+        .Crimson => "Blood Crimson"
+        .Amber => "Solar Amber"
+        .Cyan => "Arctic Cyan"
+        .Rose => "Neon Rose"
+    }
+}
+
+pub fn AccentPreset.hex(a: AccentPreset) -> u32 {
+    match a {
+        .Indigo => 0x7AA8FF
+        .Emerald => 0x34D399
+        .Crimson => 0xEF4444
+        .Amber => 0xF59E0B
+        .Cyan => 0x38BDF8
+        .Rose => 0xFB7185
+    }
+}
+
 /// Active modal dialog overlay.
 @derive(Eq, Show)
 pub enum Modal {
@@ -82,6 +147,7 @@ pub enum Modal {
     Commit
     CreateBranch
     FuzzyFinder
+    ThemePicker
     Confirm { kind: ConfirmKind, title: str, detail: str }
     Help
 }
@@ -243,6 +309,8 @@ pub struct AppState {
     pub fuzzy_results: Vec<FuzzyItem> = []
     pub toast_level: ToastLevel = .None
     pub toast_text: str = ""
+    pub theme_mode: ThemeMode = .Dark
+    pub accent: AccentPreset = .Indigo
     pub sidebar_pct: u64 = 38
     pub status_top_pct: u64 = 54
     pub drag_sidebar_anchor: u64 = 38
@@ -283,8 +351,13 @@ pub enum Msg {
     OpenCommitModal
     OpenBranchModal
     OpenFuzzyModal
+    OpenThemeModal
     OpenHelpModal
     CloseModal
+    ToggleThemeMode
+    SetThemeMode { mode: ThemeMode }
+    SetAccent { accent: AccentPreset }
+    CycleAccent
     SetInputText { text: str }
     SubmitModal
     ConfirmPending
