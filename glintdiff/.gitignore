@@ -1,0 +1,5 @@
+.blood/
+glintdiff
+*.o
+*.dSYM/
+.DS_Store
