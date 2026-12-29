@@ -1,0 +1,31 @@
+Package {
+    name: "synth_daw"
+    version: "0.1.0"
+    entry: "synth_daw.main"
+    ffi: Ffi {
+        symbols: ["synth_audio_*"]
+        common: Link {
+            c_sources: ["native/coreaudio_out.c"]
+        }
+        macos: Link {
+            frameworks: ["AudioToolbox"]
+        }
+    }
+    deps: [
+        Dep { name: "audio", source: .Blood, caps: [.Fs] }
+        Dep { name: "flac", source: .Blood }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep {
+            name: "ui"
+            source: .Blood
+            allow_ffi: true
+            allow_callbacks: ["blood_ui_live_relayout_cb"]
+        }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

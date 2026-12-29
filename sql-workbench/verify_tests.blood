@@ -1,0 +1,596 @@
+namespace sql_workbench.verify_suite
+
+/// Compact abstract modal state for exhaustive BFS formal model checking.
+@derive(Copy, Eq, Hash, Show)
+pub enum ModalPhase {
+    None
+    FuzzyJump
+    ThemePicker
+    ImportCsv
+    ParquetInspect
+    Help
+}
+
+/// Finite abstract state of the `sql-workbench` UI state machine.
+@derive(Copy, Eq, Hash, Show)
+pub struct UiState {
+    pub tab: u8
+    pub modal: ModalPhase
+    pub is_tsv: bool
+    pub is_light: bool
+    pub row_sel: u8
+    pub table_sel: u8
+    pub rows_len: u8
+    pub tables_len: u8
+}
+
+/// Abstract user actions checked across 100% of reachable states.
+@derive(Copy, Eq, Hash, Show)
+pub enum UiAct {
+    NextTab
+    MoveUp
+    MoveDown
+    ToggleDelim
+    ToggleTheme
+    OpenFuzzy
+    OpenTheme
+    OpenHelp
+    CloseModal
+}
+
+/// Formal specification of `sql-workbench`'s UI state machine.
+/// When `plant_oob_row_bug` is true, MoveDown skips bounds clamping (mutation gate).
+@derive(Copy)
+pub struct WorkbenchModel {
+    pub plant_oob_row_bug: bool = false
+}
+
+impl verify.Named<UiAct> for WorkbenchModel {
+    fn action_name(_m: WorkbenchModel, a: UiAct) -> str {
+        match a {
+            .NextTab => "next_tab"
+            .MoveUp => "move_up"
+            .MoveDown => "move_down"
+            .ToggleDelim => "toggle_delim"
+            .ToggleTheme => "toggle_theme"
+            .OpenFuzzy => "open_fuzzy"
+            .OpenTheme => "open_theme"
+            .OpenHelp => "open_help"
+            .CloseModal => "close_modal"
+        }
+    }
+}
+
+impl verify.Model<UiState, UiAct> for WorkbenchModel {
+    fn init(_m: WorkbenchModel, mut out: Vec<UiState>) {
+        out.push(UiState {
+            tab: 0
+            modal: .None
+            is_tsv: false
+            is_light: false
+            row_sel: 0
+            table_sel: 0
+            rows_len: 3
+            tables_len: 2
+        })
+    }
+
+    fn actions(_m: WorkbenchModel, s: UiState, mut out: Vec<UiAct>) {
+        if !(s.modal is .None) {
+            out.push(.CloseModal)
+            return
+        }
+        out.push(.NextTab)
+        out.push(.MoveUp)
+        out.push(.MoveDown)
+        out.push(.ToggleDelim)
+        out.push(.ToggleTheme)
+        out.push(.OpenFuzzy)
+        out.push(.OpenTheme)
+        out.push(.OpenHelp)
+    }
+
+    fn step(m: WorkbenchModel, s: UiState, a: UiAct) -> Option<UiState> {
+        if !(s.modal is .None) {
+            if a is .CloseModal {
+                return .Some(UiState { modal: .None, ..s })
+            }
+            return .None
+        }
+        match a {
+            .NextTab => .Some(UiState { tab: (s.tab + 1) % 4, ..s })
+            .MoveUp => {
+                if s.tab == 0 {
+                    let next_r = if s.row_sel > 0 { s.row_sel - 1 } else { 0 }
+                    .Some(UiState { row_sel: next_r, ..s })
+                } else if s.tab == 1 {
+                    let next_t = if s.table_sel > 0 { s.table_sel - 1 } else { 0 }
+                    .Some(UiState { table_sel: next_t, ..s })
+                } else {
+                    .Some(s)
+                }
+            }
+            .MoveDown => {
+                if s.tab == 0 {
+                    if m.plant_oob_row_bug {
+                        let next_r = if s.row_sel < 4 { s.row_sel + 1 } else { s.row_sel }
+                        return .Some(UiState { row_sel: next_r, ..s })
+                    }
+                    let next_r = if s.rows_len > 0 && s.row_sel + 1 < s.rows_len { s.row_sel + 1 } else { s.row_sel }
+                    .Some(UiState { row_sel: next_r, ..s })
+                } else if s.tab == 1 {
+                    let next_t = if s.tables_len > 0 && s.table_sel + 1 < s.tables_len { s.table_sel + 1 } else { s.table_sel }
+                    .Some(UiState { table_sel: next_t, ..s })
+                } else {
+                    .Some(s)
+                }
+            }
+            .ToggleDelim => .Some(UiState { is_tsv: !s.is_tsv, ..s })
+            .ToggleTheme => .Some(UiState { is_light: !s.is_light, ..s })
+            .OpenFuzzy => .Some(UiState { modal: .FuzzyJump, ..s })
+            .OpenTheme => .Some(UiState { modal: .ThemePicker, ..s })
+            .OpenHelp => .Some(UiState { modal: .Help, ..s })
+            .CloseModal => .Some(UiState { modal: .None, ..s })
+        }
+    }
+
+    fn check(_m: WorkbenchModel, s: UiState, mut broken: Vec<verify.FailureId>) {
+        if (s.rows_len == 0 && s.row_sel != 0) || (s.rows_len > 0 && s.row_sel >= s.rows_len) {
+            broken.push(verify.FailureId.invariant("state", .Custom("row_sel_oob")))
+        }
+        if (s.tables_len == 0 && s.table_sel != 0) || (s.tables_len > 0 && s.table_sel >= s.tables_len) {
+            broken.push(verify.FailureId.invariant("state", .Custom("table_sel_oob")))
+        }
+        if s.tab >= 4 {
+            broken.push(verify.FailureId.invariant("state", .Custom("tab_oob")))
+        }
+    }
+}
+
+/// Temporal predicates and fairness laws for Tarjan SCC liveness checking.
+@derive(Copy, Eq, Hash, Show)
+pub enum UiPred {
+    ModalOpen
+    ModalClosed
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum UiLaw {
+    Dismiss
+}
+
+impl verify.Temporal<UiState, UiAct, UiPred, UiLaw> for WorkbenchModel {
+    fn holds(_m: WorkbenchModel, p: UiPred, s: UiState) -> bool {
+        match p {
+            .ModalOpen => !(s.modal is .None)
+            .ModalClosed => s.modal is .None
+        }
+    }
+
+    fn law(_m: WorkbenchModel, a: UiAct) -> Option<UiLaw> {
+        match a {
+            .CloseModal => .Some(.Dismiss)
+            _ => .None
+        }
+    }
+
+    fn law_bit(_m: WorkbenchModel, _law: UiLaw) -> u8 { 0u8 }
+
+    fn properties(_m: WorkbenchModel, mut props: Vec<verify.Property<UiPred>>, mut fair: Vec<verify.Fairness<UiLaw>>) {
+        props.push(.LeadsTo { trigger: .ModalOpen, response: .ModalClosed })
+        fair.push(.Weak { law: .Dismiss })
+    }
+}
+
+/// Concrete SUT adapter binding the REAL `sql_workbench.state.reduce` to `WorkbenchModel`.
+pub struct RealReducerSut {
+    pub app: sql_workbench.model.AppState
+}
+
+priv fn make_verify_snapshot() -> (sql_workbench.model.DbSnapshot, sql_workbench.model.QueryResult) {
+    let snap = sql_workbench.model.DbSnapshot {
+        db_path: ""
+        db_label: "verify.db"
+        is_demo: true
+        total_rows: 3
+        tables: [
+            sql_workbench.model.TableInfo {
+                name: "orders"
+                kind: "table"
+                row_count: 3
+                ddl: "CREATE TABLE orders (id INT, total_dec TEXT);"
+                columns: [
+                    sql_workbench.model.ColumnMeta { name: "id", decl_type: "INTEGER", is_pk: true, not_null: true }
+                    sql_workbench.model.ColumnMeta { name: "total_dec", decl_type: "TEXT", not_null: true, is_decimal: true }
+                ]
+            }
+            sql_workbench.model.TableInfo {
+                name: "customers"
+                kind: "table"
+                row_count: 2
+                ddl: "CREATE TABLE customers (id INT, company TEXT);"
+                columns: [
+                    sql_workbench.model.ColumnMeta { name: "id", decl_type: "INTEGER", is_pk: true, not_null: true }
+                    sql_workbench.model.ColumnMeta { name: "company", decl_type: "TEXT", not_null: true }
+                ]
+            }
+        ]
+    }
+    let res = sql_workbench.model.QueryResult {
+        columns: ["id", "total_dec"]
+        col_types: ["INT", "DEC"]
+        rows: [
+            [
+                sql_workbench.model.GridCell { kind: .Int, text: "1", is_numeric: true }
+                sql_workbench.model.GridCell { kind: .Decimal, text: "100.50", is_numeric: true }
+            ]
+            [
+                sql_workbench.model.GridCell { kind: .Int, text: "2", is_numeric: true }
+                sql_workbench.model.GridCell { kind: .Decimal, text: "249.95", is_numeric: true }
+            ]
+            [
+                sql_workbench.model.GridCell { kind: .Int, text: "3", is_numeric: true }
+                sql_workbench.model.GridCell { kind: .Decimal, text: "512.00", is_numeric: true }
+            ]
+        ]
+        total_rows: 3
+        plan_label: "TableScan"
+        decimal_col_name: "total_dec"
+        decimal_sum_label: "$862.45"
+    }
+    (move snap, move res)
+}
+
+priv fn project_modal(m: sql_workbench.model.Modal) -> ModalPhase {
+    match m {
+        .None => .None
+        .FuzzyJump => .FuzzyJump
+        .ThemePicker => .ThemePicker
+        .ImportCsv => .ImportCsv
+        .ParquetInspect => .ParquetInspect
+        .Help => .Help
+    }
+}
+
+impl verify.Sut<UiState, UiAct> for RealReducerSut {
+    fn reset(mut sut: RealReducerSut) {
+        let app = sql_workbench.state.initial_state("")
+        let (snap, res) = make_verify_snapshot()
+        let _ = sql_workbench.state.reduce(mut app, .DbLoaded {
+            snapshot: move snap
+            initial_sql: "SELECT id, total_dec FROM orders;"
+            result: move res
+        })
+        sut.app = move app
+    }
+
+    fn apply(mut sut: RealReducerSut, a: UiAct) fails { verify.Refused } {
+        if !(sut.app.modal is .None) {
+            if a is .CloseModal {
+                let _ = sql_workbench.state.reduce(mut sut.app, .CloseModal)
+                return
+            }
+            fail verify.Refused {}
+        }
+        match a {
+            .NextTab => { let _ = sql_workbench.state.reduce(mut sut.app, .NextTab) }
+            .MoveUp => { let _ = sql_workbench.state.reduce(mut sut.app, .MoveUp) }
+            .MoveDown => { let _ = sql_workbench.state.reduce(mut sut.app, .MoveDown) }
+            .ToggleDelim => { let _ = sql_workbench.state.reduce(mut sut.app, .ToggleCsvDelimiter) }
+            .ToggleTheme => { let _ = sql_workbench.state.reduce(mut sut.app, .ToggleThemeMode) }
+            .OpenFuzzy => { let _ = sql_workbench.state.reduce(mut sut.app, .OpenFuzzyModal) }
+            .OpenTheme => { let _ = sql_workbench.state.reduce(mut sut.app, .OpenThemeModal) }
+            .OpenHelp => { let _ = sql_workbench.state.reduce(mut sut.app, .OpenHelpModal) }
+            .CloseModal => { let _ = sql_workbench.state.reduce(mut sut.app, .CloseModal) }
+        }
+    }
+
+    fn observe(sut: RealReducerSut) -> UiState {
+        UiState {
+            tab: sut.app.active_tab.index().to_u8()
+            modal: project_modal(sut.app.modal)
+            is_tsv: sut.app.csv_delimiter is .Tab
+            is_light: sut.app.theme_mode is .Light
+            row_sel: sut.app.row_sel.to_u8()
+            table_sel: sut.app.table_sel.to_u8()
+            rows_len: sut.app.result.rows.len().to_u8()
+            tables_len: sut.app.snapshot.tables.len().to_u8()
+        }
+    }
+}
+
+test "formal model check proves safety, deadlock freedom, liveness, and reducer conformance" {
+    let sp = verify.spec<WorkbenchModel, UiState, UiAct>(WorkbenchModel {})
+
+    // 1. Exhaustive BFS exploration over 100% of reachable abstract states.
+    let space = sp.explore(verify.ExploreOptions { name: "sql_workbench_ui", deadlock: true })
+    assert space.states_len() >= 100
+
+    // 2. Tarjan SCC temporal liveness: every open modal eventually closes under weak fairness.
+    sp.liveness(space, verify.LivenessOptions { name: "sql_workbench_modal_liveness" })
+
+    // 3. Formal conformance replay against the REAL `sql_workbench.state.reduce`.
+    let sut = RealReducerSut { app: sql_workbench.state.initial_state("") }
+    sp.conform(space, mut sut, verify.ConformOptions { name: "sql_workbench_reducer_conform" })
+}
+
+test "mutation gate confirms formal spec catches planted out-of-bounds row bug" {
+    let mutant = verify.spec<WorkbenchModel, UiState, UiAct>(WorkbenchModel { plant_oob_row_bug: true })
+    let explored = mutant.try_explore(verify.ExploreOptions { name: "sql_workbench_mutant", deadlock: true })
+    verify.assert_all_break([
+        verify.breaks(
+            "allow_row_sel_oob",
+            explored.verdict,
+            verify.BreakOptions {
+                op: .Some("state")
+                kind: .Some(.Custom("row_sel_oob"))
+            },
+        )
+    ])
+}
+
+test "property: RFC 4180 CSV write and parse round-trips arbitrary special fields" {
+    verify.property(verify.TrialOptions { seed: 2026, trials: 120, name: "csv_rfc4180_roundtrip" }) { mut t =>
+        let vocab: [str; 8] = [
+            "Helios Labs"
+            "AI/GPU, Compute"
+            "quote \"exact\" test"
+            "249.95"
+            "Nordics"
+            "plain_value"
+            "  leading space  "
+            "a,b,c"
+        ]
+        let nrows = t.uint_span(1, 8)
+        let rows: Vec<Vec<sql_workbench.model.GridCell>> = []
+        for _ in 0..nrows {
+            let r: Vec<sql_workbench.model.GridCell> = [
+                sql_workbench.model.GridCell { kind: .Text, text: vocab[t.pick(8)].clone() }
+                sql_workbench.model.GridCell { kind: .Text, text: vocab[t.pick(8)].clone() }
+                sql_workbench.model.GridCell { kind: .Decimal, text: "19.95", is_numeric: true }
+            ]
+            rows.push(move r)
+        }
+        let res = sql_workbench.model.QueryResult {
+            columns: ["col_a", "col_b", "price"]
+            col_types: ["TEXT", "TEXT", "DEC"]
+            rows: move rows
+            total_rows: nrows
+        }
+        let encoded = sql_workbench.engine.format_result_csv(res, .Comma)
+        let decoded = sql_workbench.engine.parse_csv_rows(std.bytes.of_str(encoded), .Comma) ?? []
+
+        let ok = decoded.len() == nrows + 1
+        if ok {
+            for ri in 0..nrows {
+                let drow = decoded[ri + 1]
+                if drow.len() != 3 { ok = false }
+                else if drow[0] != res.rows[ri][0].text || drow[1] != res.rows[ri][1].text || drow[2] != "19.95" {
+                    ok = false
+                }
+            }
+        }
+        ok
+    }
+}
+
+test "property: exact pkg/decimal summation has zero penny drift vs integer cents" {
+    verify.property(verify.TrialOptions { seed: 4242, trials: 150, name: "decimal_exact_sum" }) { mut t =>
+        let n = t.uint_span(1, 20)
+        let strs: Vec<str> = []
+        let exact_cents: i64 = 0
+        for _ in 0..n {
+            let cents = t.int_span(1, 250_000)
+            exact_cents += cents
+            strs.push(sql_workbench.engine.format_cents_decimal(cents))
+        }
+        let (sum_d, cnt) = sql_workbench.engine.sum_decimal_strings(strs)
+        let expected = sql_workbench.engine.format_cents_decimal(exact_cents)
+        cnt == n && sql_workbench.engine.format_decimal_2dp(sum_d) == expected
+    }
+}
+
+test "property: sidebar and editor splitters remain strictly clamped under arbitrary drags" {
+    verify.property(verify.TrialOptions { seed: 31415, trials: 150, name: "splitter_bounds" }) { mut t =>
+        let s = sql_workbench.state.initial_state("")
+        let steps = t.uint_span(1, 25)
+        let ok = true
+        for _ in 0..steps {
+            let pick = t.pick(4)
+            if pick == 0 {
+                let _ = sql_workbench.state.reduce(mut s, .DragSidebarTo { pct: t.uint_span(0, 140) })
+            } else if pick == 1 {
+                let _ = sql_workbench.state.reduce(mut s, .NudgeSidebar { delta: t.int_span(-80, 80) })
+            } else if pick == 2 {
+                let _ = sql_workbench.state.reduce(mut s, .DragEditorTo { pct: t.uint_span(0, 140) })
+            } else {
+                let _ = sql_workbench.state.reduce(mut s, .NudgeEditor { delta: t.int_span(-80, 80) })
+            }
+            if s.sidebar_pct < 20 || s.sidebar_pct > 65 { ok = false }
+            if s.editor_pct < 20 || s.editor_pct > 60 { ok = false }
+        }
+        ok
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn check_zero_alloc_hot_helpers() -> bool {
+    let tab: sql_workbench.model.Tab = .Query
+    let ok = true
+    for i in 0..16u64 {
+        let next = tab.next()
+        if !(next.prev() == tab) { ok = false }
+        tab = next
+        if sql_workbench.state.clamp_index(i * 9, 5) >= 5 { ok = false }
+        let sp = sql_workbench.state.clamp_sidebar_pct(i * 11)
+        if sp < 20 || sp > 65 { ok = false }
+        let ep = sql_workbench.state.clamp_editor_pct(i * 11)
+        if ep < 20 || ep > 60 { ok = false }
+    }
+    let acc: sql_workbench.model.AccentPreset = .Indigo
+    for _ in 0..6u64 {
+        acc = acc.next()
+    }
+    let tm: sql_workbench.model.ThemeMode = .Dark
+    let dl: sql_workbench.model.CsvDelimiter = .Comma
+    ok
+        && sql_workbench.state.clamp_index(77, 0) == 0
+        && acc == .Indigo
+        && tm.toggle().toggle() == .Dark
+        && dl.toggle().toggle() == .Comma
+}
+
+test "zero-allocation budget contract holds on Tab, Theme, Delimiter, and splitter hot helpers" {
+    assert check_zero_alloc_hot_helpers()
+}
+
+test "E2E real temporary SQLite DB seeding, SQL queries, exact decimal sum, CSV import/export, and Parquet guard" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("blood_sql_wb_e2e_")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("test_workbench.db")?
+
+        // 1. Seed real 380-row SQLite 3 database via pkg/bsqlite.
+        {
+            let db = bsqlite.Database.open_rw(db_path)?
+            defer bsqlite.Database.close(move db)
+            sql_workbench.engine.seed_demo_database(mut db)?
+        }
+
+        // 2. Load database via full workbench loader & verify 4 tables + 1 view + 380 rows.
+        let loaded = sql_workbench.engine.load_database(db_path)
+        let s = sql_workbench.state.initial_state(db_path)
+        let _ = sql_workbench.state.reduce(mut s, move loaded)
+        assert s.error_text == ""
+        assert s.snapshot.tables.len() == 5
+        assert s.snapshot.total_rows == 380
+        assert s.snapshot.monthly_trend.points.len() == 12
+        assert s.snapshot.rev_by_category.points.len() == 5
+        assert s.snapshot.telemetry_latency.points.len() == 4
+
+        // 3. Run real JOIN + GROUP BY analytical query with exact decimal summary.
+        let q = sql_workbench.engine.run_sql_query(db_path, s.presets[0].sql)
+        assert q.error == ""
+        assert q.rows.len() == 5
+        assert q.decimal_sum_label.starts_with("$")
+
+        // 4. Round-trip CSV export to disk and CSV import back into a brand-new SQLite table.
+        let csv_path = tmp.join("exported.csv")?
+        let csv_txt = sql_workbench.engine.format_result_csv(q, .Comma)
+        std.sys.write_text(csv_path, csv_txt)?
+        let read_back = std.sys.Fs.read(csv_path)?
+        let imported_n = sql_workbench.engine.import_csv_bytes_into_db(db_path, "cat_reimport", read_back, .Comma)?
+        assert imported_n == 5
+        let check_imp = sql_workbench.engine.run_sql_query(db_path, "SELECT COUNT(*) FROM cat_reimport;")
+        assert check_imp.rows.len() == 1 && check_imp.rows[0][0].text == "5"
+
+        // 5. Verify pkg/parquet rejects invalid magic bytes cleanly without trapping.
+        let bad_pq = sql_workbench.engine.inspect_parquet_bytes("corrupt.parquet", std.bytes.of_str("NOT_PARQUET"))
+        assert !bad_pq.loaded && bad_pq.error != ""
+    }
+}
+
+test "headless GUI (ui.FakeShell) and TUI (tui.TestApp) render all 4 tabs, Fuzzy Jump, and Theme Studio" {
+    let (snap, res) = make_verify_snapshot()
+    let s = sql_workbench.state.initial_state("")
+    let _ = sql_workbench.state.reduce(mut s, .DbLoaded {
+        snapshot: move snap
+        initial_sql: "SELECT id, total_dec FROM orders;"
+        result: move res
+    })
+
+    // Headless GUI rendering across all 4 tabs + Theme Studio + Light Mode.
+    let w = ui.Scene.open<sql_workbench.model.Msg>(2048, 1380.0, 860.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, sql_workbench.gui.draw)
+
+    let _ = sql_workbench.state.reduce(mut s, .SelectTab { tab: .Schema })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, sql_workbench.gui.draw)
+    let _ = sql_workbench.state.reduce(mut s, .SelectTab { tab: .Charts })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, sql_workbench.gui.draw)
+    let _ = sql_workbench.state.reduce(mut s, .SelectTab { tab: .Export })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, sql_workbench.gui.draw)
+    let _ = sql_workbench.state.reduce(mut s, .SetThemeMode { mode: .Light })
+    let _ = sql_workbench.state.reduce(mut s, .SetAccent { accent: .Emerald })
+    let _ = sql_workbench.state.reduce(mut s, .OpenThemeModal)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, sql_workbench.gui.draw)
+    let _ = sql_workbench.state.reduce(mut s, .CloseModal)
+
+    // Headless TUI rendering across Query, Schema, Charts, Export, Fuzzy, and Theme Studio.
+    let ts = sql_workbench.tui.TuiState.new("")
+    ts.app = move s
+    let _ = sql_workbench.state.reduce(mut ts.app, .SelectTab { tab: .Query })
+    let tapp = tui.TestApp.new<sql_workbench.model.Msg>(128, 36)
+    let _ = tapp.draw { mut v => sql_workbench.tui.draw(mut ts, mut v) }
+    assert tapp.contains("verify.db")
+    assert tapp.contains("total_dec")
+
+    let _ = sql_workbench.state.reduce(mut ts.app, .SelectTab { tab: .Schema })
+    let _ = tapp.draw { mut v => sql_workbench.tui.draw(mut ts, mut v) }
+    assert tapp.contains("CREATE TABLE orders")
+
+    let _ = sql_workbench.state.reduce(mut ts.app, .OpenFuzzyModal)
+    let _ = sql_workbench.state.reduce(mut ts.app, .FuzzyQueryChanged { query: "ord" })
+    let _ = tapp.draw { mut v => sql_workbench.tui.draw(mut ts, mut v) }
+    assert tapp.contains("Fuzzy Jump")
+    assert tapp.contains("orders")
+
+    let _ = sql_workbench.state.reduce(mut ts.app, .OpenThemeModal)
+    let _ = tapp.draw { mut v => sql_workbench.tui.draw(mut ts, mut v) }
+    assert tapp.contains("Theme & Accent Studio")
+}
+
+test "live multiline SQL editor edits, cursor navigation, and executes custom SQLite queries" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("blood_sql_ed")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("live_ed.db")?
+        {
+            let db = bsqlite.Database.open_rw(db_path)?
+            defer bsqlite.Database.close(move db)
+            sql_workbench.engine.seed_demo_database(mut db)?
+        }
+
+        let s = sql_workbench.state.initial_state(db_path)
+        let loaded = sql_workbench.engine.load_database(db_path)
+        let _ = sql_workbench.state.reduce(mut s, move loaded)
+
+        // Focus editor, clear, type a custom 2-line SQL query via SqlInsert + Backspace + cursor moves.
+        let _ = sql_workbench.state.reduce(mut s, .FocusSqlEditor)
+        assert s.sql_editor_focused
+        let _ = sql_workbench.state.reduce(mut s, .SetQuerySql { sql: "SELECT COUNT(*) AS nX" })
+        let _ = sql_workbench.state.reduce(mut s, .SqlBackspace)
+        let _ = sql_workbench.state.reduce(mut s, .SqlInsert { text: "\nFROM orders;" })
+        assert s.query_sql == "SELECT COUNT(*) AS n\nFROM orders;"
+        assert s.sql_lines.len() == 2
+
+        let (ln, col) = sql_workbench.state.cursor_line_col(s.query_sql, s.sql_cursor)
+        assert ln == 1 && col == 12
+        let _ = sql_workbench.state.reduce(mut s, .SqlMoveLine { delta: -1 })
+        let (ln2, _) = sql_workbench.state.cursor_line_col(s.query_sql, s.sql_cursor)
+        assert ln2 == 0
+        let _ = sql_workbench.state.reduce(mut s, .SqlLineHome)
+        let (_, col0) = sql_workbench.state.cursor_line_col(s.query_sql, s.sql_cursor)
+        assert col0 == 0
+        let _ = sql_workbench.state.reduce(mut s, .SqlLineEnd)
+
+        // Execute the live edited SQL query against the real SQLite database!
+        let effs = sql_workbench.state.reduce(mut s, .RunActiveQuery)
+        assert effs.len() == 1
+        let reply = sql_workbench.engine.execute_effect(effs[0].clone())
+        assert reply is .Some(_)
+        if reply is .Some(msg) {
+            let _ = sql_workbench.state.reduce(mut s, move msg)
+        }
+        assert s.result.error == ""
+        assert s.result.columns.len() == 1 && s.result.columns[0] == "n"
+        assert s.result.rows.len() == 1 && s.result.rows[0][0].text == "220"
+
+        // Verify live cursor renders cleanly in headless GUI.
+        let w = ui.Scene.open<sql_workbench.model.Msg>(2048, 1380.0, 860.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, sql_workbench.gui.draw)
+        let _ = sql_workbench.state.reduce(mut s, .BlurSqlEditor)
+        assert !s.sql_editor_focused
+    }
+}

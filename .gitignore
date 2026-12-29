@@ -1,0 +1,21 @@
+# Blood compiler stores, caches, and build artifacts
+.blood/
+.blood-db/
+target/
+*.o
+*.a
+*.so
+*.dylib
+*.wasm
+*.dSYM/
+*.db
+*.db-*
+
+# OS, editor, and environment files
+.DS_Store
+._*
+.env
+.env.*
+__pycache__/
+/scratch/
+.worktrees/

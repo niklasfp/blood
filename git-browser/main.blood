@@ -1,0 +1,123 @@
+namespace git_browser
+
+@derive(Copy, Eq, Show)
+pub enum LaunchMode {
+    Gui
+    Tui
+    Screenshot
+    TuiDump
+    Help
+}
+
+@derive(Eq, Show)
+pub struct LaunchConfig {
+    pub mode: LaunchMode = .Gui
+    pub path: str = "."
+    pub out_dir: str = ""
+}
+
+/// Parses CLI arguments (`[--gui | --tui | --screenshot DIR | --help] [REPO_PATH]`).
+pub fn parse_args(args: [str]) -> LaunchConfig {
+    let mode: LaunchMode = .Gui
+    let path = "."
+    let out_dir = ""
+    let saw_path = false
+    let expect_dir = false
+    for a in args {
+        if expect_dir {
+            out_dir = a.clone()
+            expect_dir = false
+            continue
+        }
+        if a == "-h" || a == "--help" {
+            return LaunchConfig { mode: .Help, path: "." }
+        } else if a == "--tui" || a == "-t" {
+            mode = .Tui
+        } else if a == "--gui" || a == "-g" {
+            mode = .Gui
+        } else if a == "--screenshot" {
+            mode = .Screenshot
+            expect_dir = true
+        } else if a == "--tui-dump" {
+            mode = .TuiDump
+            expect_dir = true
+        } else if !saw_path {
+            path = a.clone()
+            saw_path = true
+        }
+    }
+    LaunchConfig { mode, path: move path, out_dir: move out_dir }
+}
+
+priv fn usage_text() -> str {
+    """
+    git-browser — Dual native GPU GUI & Terminal UI Git repository browser in Blood
+
+    Usage:
+      blood run -- [--gui | --tui] [REPO_PATH]
+      blood run git_browser.gui.main -- [REPO_PATH]
+      blood run git_browser.tui.main -- [REPO_PATH]
+
+    Options:
+      --gui, -g      Launch native GPU desktop window (default)
+      --tui, -t      Launch full-screen terminal UI
+      --help, -h     Show this help message
+
+    Keybindings (shared across GUI and TUI):
+      1-4            Switch tabs (Status, Log, Branches, Files)
+      j / k / ↑ / ↓  Move selection
+      Tab            Toggle Unstaged ↔ Staged pane
+      s / a / x      Stage or unstage / Stage all / Discard
+      c / b          Commit staged changes / Create new branch
+      v              Toggle Unified ↔ Side-by-side Split diff
+      / or ⌘P        Fuzzy finder across files, branches, commits
+      S / P          Stash push / Stash pop
+      r / ? / q      Refresh / Help / Quit
+    """
+}
+
+/// Unified entrypoint dispatching to either the native GUI or TUI frontend.
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        std.tasks.PoolTasks,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        terminal.TermWakeSys,
+        ui.WindowHost,
+    } {
+        let cfg = parse_args(std.os.args())
+        match cfg.mode {
+            .Help => {
+                std.sys.Stdio.write_out(usage_text())?
+                0u8
+            }
+            .Tui => git_browser.tui.run_tui(cfg.path)
+            .Gui => git_browser.gui.run_gui(cfg.path)
+            .Screenshot => {
+                let dir = if cfg.out_dir != "" { cfg.out_dir } else { "." }
+                git_browser.gui.render_screenshots(cfg.path, dir)
+            }
+            .TuiDump => {
+                let dir = if cfg.out_dir != "" { cfg.out_dir } else { "." }
+                git_browser.tui.render_tui_snapshots(cfg.path, dir)?
+            }
+        }
+    }
+}
+
+test "parse_args handles gui, tui, help, and repo path" {
+    let c1 = parse_args([])
+    assert c1.mode is .Gui && c1.path == "."
+
+    let c2 = parse_args(["--tui", "/tmp/repo"])
+    assert c2.mode is .Tui && c2.path == "/tmp/repo"
+
+    let c3 = parse_args(["/tmp/other", "--gui"])
+    assert c3.mode is .Gui && c3.path == "/tmp/other"
+
+    let c4 = parse_args(["--help"])
+    assert c4.mode is .Help
+}

@@ -1,0 +1,438 @@
+namespace md_studio.verify_suite
+
+/// Compact abstract state for exhaustive BFS model checking of `md-studio`.
+@derive(Copy, Eq, Hash, Show)
+pub struct StudioState {
+    pub view_mode: u8
+    pub show_outline: bool
+    pub modal: md_studio.model.Modal
+    pub theme_mode: md_studio.model.ThemeMode
+    pub split_pct: u8
+}
+
+/// Abstract actions explored across every reachable state.
+@derive(Copy, Eq, Hash, Show)
+pub enum StudioAct {
+    CycleView
+    PrevView
+    ToggleOutline
+    ToggleTheme
+    OpenTheme
+    OpenHelp
+    CloseModal
+    NudgeLeft
+    NudgeRight
+}
+
+/// Formal specification of `md-studio`'s workspace state machine.
+/// When `plant_unclamped_split_bug` is true, permits `split_pct` to drift below 25 (mutation gate).
+@derive(Copy)
+pub struct StudioModel {
+    pub plant_unclamped_split_bug: bool = false
+}
+
+impl verify.Named<StudioAct> for StudioModel {
+    fn action_name(_m: StudioModel, a: StudioAct) -> str {
+        match a {
+            .CycleView => "cycle_view"
+            .PrevView => "prev_view"
+            .ToggleOutline => "toggle_outline"
+            .ToggleTheme => "toggle_theme"
+            .OpenTheme => "open_theme"
+            .OpenHelp => "open_help"
+            .CloseModal => "close_modal"
+            .NudgeLeft => "nudge_left"
+            .NudgeRight => "nudge_right"
+        }
+    }
+}
+
+impl verify.Model<StudioState, StudioAct> for StudioModel {
+    fn init(_m: StudioModel, mut out: Vec<StudioState>) {
+        out.push(StudioState {
+            view_mode: 0u8
+            show_outline: true
+            modal: .None
+            theme_mode: .Light
+            split_pct: 50u8
+        })
+    }
+
+    fn actions(_m: StudioModel, s: StudioState, mut out: Vec<StudioAct>) {
+        if !(s.modal is .None) {
+            out.push(.CloseModal)
+            if s.modal is .ThemeStudio {
+                out.push(.ToggleTheme)
+            }
+            return
+        }
+        out.push(.CycleView)
+        out.push(.PrevView)
+        out.push(.ToggleOutline)
+        out.push(.ToggleTheme)
+        out.push(.OpenTheme)
+        out.push(.OpenHelp)
+        out.push(.NudgeLeft)
+        out.push(.NudgeRight)
+    }
+
+    fn step(m: StudioModel, s: StudioState, a: StudioAct) -> Option<StudioState> {
+        if !(s.modal is .None) {
+            match a {
+                .CloseModal => return .Some(StudioState { modal: .None, ..s })
+                .ToggleTheme if s.modal is .ThemeStudio => return .Some(StudioState { theme_mode: s.theme_mode.toggle(), ..s })
+                _ => return .None
+            }
+        }
+        match a {
+            .CycleView => .Some(StudioState { view_mode: (s.view_mode + 1u8) % 3u8, ..s })
+            .PrevView => .Some(StudioState { view_mode: if s.view_mode == 0u8 { 2u8 } else { s.view_mode - 1u8 }, ..s })
+            .ToggleOutline => .Some(StudioState { show_outline: !s.show_outline, ..s })
+            .ToggleTheme => .Some(StudioState { theme_mode: s.theme_mode.toggle(), ..s })
+            .OpenTheme => .Some(StudioState { modal: .ThemeStudio, ..s })
+            .OpenHelp => .Some(StudioState { modal: .Help, ..s })
+            .CloseModal => .Some(StudioState { modal: .None, ..s })
+            .NudgeLeft => {
+                let next: u8 = if m.plant_unclamped_split_bug {
+                    if s.split_pct >= 30u8 { s.split_pct - 30u8 } else { 0u8 }
+                } else {
+                    let raw = s.split_pct.to_i64() - 25
+                    let nonneg = if raw < 0 { 0u64 } else { raw.to_u64() }
+                    md_studio.state.clamp_split_pct(nonneg).to_u8()
+                }
+                .Some(StudioState { split_pct: next, ..s })
+            }
+            .NudgeRight => {
+                let next = md_studio.state.clamp_split_pct(s.split_pct.to_u64() + 25).to_u8()
+                .Some(StudioState { split_pct: next, ..s })
+            }
+        }
+    }
+
+    fn check(_m: StudioModel, s: StudioState, mut broken: Vec<verify.FailureId>) {
+        if s.view_mode >= 3u8 {
+            broken.push(verify.FailureId.invariant("state", .Custom("view_mode_oob")))
+        }
+        if s.split_pct < 25u8 || s.split_pct > 75u8 {
+            broken.push(verify.FailureId.invariant("state", .Custom("split_pct_oob")))
+        }
+    }
+}
+
+/// Temporal predicates & fairness law for Tarjan SCC liveness checking.
+@derive(Copy, Eq, Hash, Show)
+pub enum StudioPred {
+    ModalOpen
+    ModalClosed
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum StudioLaw {
+    Dismiss
+}
+
+impl verify.Temporal<StudioState, StudioAct, StudioPred, StudioLaw> for StudioModel {
+    fn holds(_m: StudioModel, p: StudioPred, s: StudioState) -> bool {
+        match p {
+            .ModalOpen => !(s.modal is .None)
+            .ModalClosed => s.modal is .None
+        }
+    }
+
+    fn law(_m: StudioModel, a: StudioAct) -> Option<StudioLaw> {
+        match a {
+            .CloseModal => .Some(.Dismiss)
+            _ => .None
+        }
+    }
+
+    fn law_bit(_m: StudioModel, _law: StudioLaw) -> u8 { 0u8 }
+
+    fn properties(_m: StudioModel, mut props: Vec<verify.Property<StudioPred>>, mut fair: Vec<verify.Fairness<StudioLaw>>) {
+        props.push(.LeadsTo { trigger: .ModalOpen, response: .ModalClosed })
+        fair.push(.Weak { law: .Dismiss })
+    }
+}
+
+/// Real-reducer SUT adapter binding `md_studio.state.reduce` directly to `StudioModel`.
+pub struct RealStudioSut {
+    pub app: md_studio.model.AppState
+}
+
+priv fn compact_verify_state() -> md_studio.model.AppState {
+    let app = md_studio.state.initial_state()
+    let _ = md_studio.state.reduce(mut app, .LoadExternalContent {
+        path: "verify.md"
+        content: "# Verify\n\nCompact body for fast reducer conformance."
+        from_watch: false
+    })
+    let _ = md_studio.state.reduce(mut app, .DragSplitTo { pct: 50 })
+    move app
+}
+
+impl verify.Sut<StudioState, StudioAct> for RealStudioSut {
+    fn reset(mut sut: RealStudioSut) {
+        sut.app = compact_verify_state()
+    }
+
+    fn apply(mut sut: RealStudioSut, a: StudioAct) fails { verify.Refused } {
+        if !(sut.app.modal is .None) {
+            match a {
+                .CloseModal => { let _ = md_studio.state.reduce(mut sut.app, .CloseModal) }
+                .ToggleTheme if sut.app.modal is .ThemeStudio => { let _ = md_studio.state.reduce(mut sut.app, .ToggleThemeMode) }
+                _ => fail verify.Refused {}
+            }
+            return
+        }
+        match a {
+            .CycleView => { let _ = md_studio.state.reduce(mut sut.app, .CycleViewMode) }
+            .PrevView => { let _ = md_studio.state.reduce(mut sut.app, .PrevViewMode) }
+            .ToggleOutline => { let _ = md_studio.state.reduce(mut sut.app, .ToggleOutline) }
+            .ToggleTheme => { let _ = md_studio.state.reduce(mut sut.app, .ToggleThemeMode) }
+            .OpenTheme => { let _ = md_studio.state.reduce(mut sut.app, .OpenThemeModal) }
+            .OpenHelp => { let _ = md_studio.state.reduce(mut sut.app, .OpenHelpModal) }
+            .CloseModal => { let _ = md_studio.state.reduce(mut sut.app, .CloseModal) }
+            .NudgeLeft => { let _ = md_studio.state.reduce(mut sut.app, .NudgeSplit { delta: -25 }) }
+            .NudgeRight => { let _ = md_studio.state.reduce(mut sut.app, .NudgeSplit { delta: 25 }) }
+        }
+    }
+
+    fn observe(sut: RealStudioSut) -> StudioState {
+        StudioState {
+            view_mode: sut.app.view_mode.index().to_u8()
+            show_outline: sut.app.show_outline
+            modal: sut.app.modal
+            theme_mode: sut.app.theme_mode
+            split_pct: sut.app.split_pct.to_u8()
+        }
+    }
+}
+
+test "formal model check proves BFS safety, deadlock freedom, Tarjan liveness, and real-reducer conformance" {
+    let sp = verify.spec<StudioModel, StudioState, StudioAct>(StudioModel {})
+
+    // 1. Exhaustive BFS exploration over 100% of reachable states (3 view modes × 2 outline × 3 modals × 2 themes × 3 splits = 108 states).
+    let space = sp.explore(verify.ExploreOptions { name: "md_studio_ui", deadlock: true })
+    assert space.states_len() == 108
+
+    // 2. Tarjan SCC temporal liveness proof: every open modal eventually closes.
+    sp.liveness(space, verify.LivenessOptions { name: "md_studio_modal_liveness" })
+
+    // 3. Formal conformance proof: replay EVERY reachable edge against REAL `md_studio.state.reduce`.
+    let sut = RealStudioSut { app: compact_verify_state() }
+    sp.conform(space, mut sut, verify.ConformOptions { name: "md_studio_reducer_conform" })
+}
+
+test "mutation gate confirms formal spec catches unclamped split-pane bug" {
+    let mutant = verify.spec<StudioModel, StudioState, StudioAct>(StudioModel { plant_unclamped_split_bug: true })
+    let explored = mutant.try_explore(verify.ExploreOptions { name: "md_studio_mutant", deadlock: true })
+    verify.assert_all_break([
+        verify.breaks(
+            "unclamped_split_pct",
+            explored.verdict,
+            verify.BreakOptions {
+                op: .Some("state")
+                kind: .Some(.Custom("split_pct_oob"))
+            },
+        )
+    ])
+}
+
+test "property: randomized Markdown + LaTeX + Mermaid documents parse without trapping and preserve TOC invariants" {
+    verify.property(verify.TrialOptions { seed: 2026, trials: 80, name: "markdown_tex_mermaid_pbt" }) { mut t =>
+        let headings_vocab: [str; 4] = [
+            "# Overview"
+            "## Derivation"
+            "### Architecture Notes"
+            "## Summary"
+        ]
+        let math_vocab: [str; 4] = [
+            "$$\n\\frac{a + b}{c^2 + 1}\n$$"
+            "$$\n\\int_0^1 x^2 \\, dx = \\frac{1}{3}\n$$"
+            "$$\n\\sqrt{\\alpha^2 + \\beta^2}\n$$"
+            "$$\n\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}\n$$"
+        ]
+        let mermaid_vocab: [str; 3] = [
+            "```mermaid\nflowchart LR\n  A[Source] --> B[Preview]\n```"
+            "```mermaid\nsequenceDiagram\n  A->>B: Ping\n  B-->>A: Pong\n```"
+            "```mermaid\nstateDiagram-v2\n  [*] --> Ready\n  Ready --> Done\n```"
+        ]
+        let para_vocab: [str; 3] = [
+            r"Editorial prose with **bold**, *italic*, and inline $E = mc^2$."
+            "> A calm quote on paper and ink."
+            "- [x] Verified item with `code`"
+        ]
+
+        let doc = ""
+        let expected_headings: u64 = 0
+        let n_parts = t.uint_span(2, 7)
+        for _ in 0..n_parts {
+            let kind = t.pick(4)
+            if kind == 0 {
+                doc.push(headings_vocab[t.pick(4)])
+                expected_headings += 1
+            } else if kind == 1 {
+                doc.push(math_vocab[t.pick(4)])
+            } else if kind == 2 {
+                doc.push(mermaid_vocab[t.pick(3)])
+            } else {
+                doc.push(para_vocab[t.pick(3)])
+            }
+            doc.push("\n\n")
+        }
+
+        let mode: md_studio.model.ThemeMode = if t.bool() { .Light } else { .Dark }
+        let parsed = md_studio.parser.parse_document(doc, mode)
+        let ok = parsed.toc.len() == expected_headings && parsed.line_count >= 1
+        for entry in parsed.toc {
+            if entry.block_idx >= parsed.blocks.len() { ok = false }
+            if entry.level < 1 || entry.level > 6 { ok = false }
+        }
+        ok
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn check_zero_alloc_hot_helpers() -> bool {
+    let vm: md_studio.model.ViewMode = .Split
+    let ok = true
+    for i in 0..12u64 {
+        let next = vm.next()
+        if !(next.prev() == vm) { ok = false }
+        vm = next
+        let sp = md_studio.state.clamp_split_pct(i * 11)
+        if sp < 25 || sp > 75 { ok = false }
+        let idx = md_studio.state.clamp_index(i * 7, 5)
+        if idx >= 5 { ok = false }
+    }
+    let acc: md_studio.model.AccentPreset = .Terracotta
+    for _ in 0..6u64 {
+        acc = acc.next()
+    }
+    let tm: md_studio.model.ThemeMode = .Light
+    ok && md_studio.state.clamp_index(42, 0) == 0 && acc == .Terracotta && tm.toggle().toggle() == .Light
+}
+
+test "zero-allocation budget contract holds on ViewMode, ThemeMode, AccentPreset, and clamp helpers" {
+    assert check_zero_alloc_hot_helpers()
+}
+
+test "multi-page vector PDF export produces valid %PDF- / %%EOF verified by pkg/pdf" {
+    let sample = md_studio.samples.builtin_doc(0)
+    let long_md = "${sample.content}\n\n${md_studio.samples.builtin_doc(1).content}\n"
+    let parsed = md_studio.parser.parse_document(long_md, .Light)
+    assert parsed.math_count >= 4
+    assert parsed.mermaid_count >= 3
+
+    let rep_res: Result<md_studio.pdf_export.PdfExportReport, str> = try {
+        .Ok(md_studio.pdf_export.build_vector_pdf(parsed)?)
+    } catch {
+        e => .Err(pdf.format_pdf_error(e))
+    }
+    assert rep_res.is_ok()
+    let .Ok(rep) = move rep_res else { return }
+    let raw = rep.bytes.view_of()
+    assert raw.len() > 2048
+    assert rep.page_count >= 2
+
+    // Verify `%PDF-` header and `%%EOF` trailer bytes explicitly.
+    let head_s = std.text.from_utf8_lossy(raw[0..5])
+    assert head_s == "%PDF-"
+    let tail_s = std.text.from_utf8_lossy(raw[(raw.len() - 6)..raw.len()])
+    assert tail_s.contains("%%EOF")
+
+    // Re-parse with `pkg/pdf` and verify extracted text contains our document titles.
+    let extracted_res: Result<bool, str> = try {
+        let pdoc = pdf.parse_doc(raw)?
+        let pages = pdf.collect_pages(raw, mut pdoc)?
+        assert pages.len() == rep.page_count
+        let extracted = std.bytes.Bytes.new()
+        pdf.extract_all_text(raw, mut pdoc, pages.view_of(), mut extracted)?
+        let txt = std.text.from_utf8_lossy(extracted.view_of())
+        .Ok(txt.contains("Variational Calculus") && txt.contains("Raft Consensus"))
+    } catch {
+        e => .Err(pdf.format_pdf_error(e))
+    }
+    assert extracted_res is .Ok(true)
+}
+
+test "mermaid SVG rasterizes cleanly via pkg/svg into RGBA8 surface" {
+    let mdata = md_studio.parser.parse_mermaid_block("flowchart LR\n  A[Edit] --> B[Publish]", .Light)
+    assert mdata.error.is_empty()
+    assert mdata.svg.contains("<svg")
+    let surf_res = md_studio.parser.rasterize_svg(mdata.svg, 320, 140, svg.rgba(250, 248, 243, 255))
+    assert surf_res.is_ok()
+    if surf_res is .Ok(surf) {
+        assert surf.width == 320 && surf.height == 140
+        assert surf.pixels.len() == 320 * 140 * 4
+    }
+}
+
+priv fn pure_on_test(
+    mut ls: md_studio.gui.LiveStudio,
+    move msg: md_studio.model.Msg,
+    move cmds: ui.Cmds<md_studio.model.Msg>,
+) -> ui.Cmds<md_studio.model.Msg> {
+    let effs = md_studio.state.reduce(mut ls.state, move msg)
+    for eff in move effs {
+        if eff is .SyncSharedDoc { .. } {
+            md_studio.gui.sync_shared_editor(mut ls, 1u64)
+        }
+    }
+    move cmds
+}
+
+test "headless FakeShell GUI renders SharedDocument editor, live typing updates preview, and Theme Studio toggles" {
+    let s = md_studio.state.initial_state()
+    let ed_opt = md_studio.gui.make_shared_editor(s.doc.to_str(), 1u64)
+    assert ed_opt is .Some(_)
+    let .Some((sdoc, owner)) = ed_opt else { return }
+    let ls = md_studio.gui.LiveStudio { state: move s, shared_doc: move sdoc, pane_owner: owner }
+
+    let w = ui.Scene.open<md_studio.model.Msg>(4096, 1380.0, 860.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(ls, mut sh, ui.OutlineText {}, md_studio.gui.draw_live)
+
+    // Simulate live editing inside the multiline SharedDocument buffer and verify preview updates.
+    let before_headings = ls.state.parsed.toc.len()
+    let effs = md_studio.state.reduce(mut ls.state, .EditorOp { op: .InsertText { text: "# Live Edited Heading\n\n" } })
+    assert effs.len() > 0
+    md_studio.gui.sync_shared_editor(mut ls, 1u64)
+    assert ls.state.parsed.toc.len() == before_headings + 1
+    assert ls.state.parsed.title == "Live Edited Heading"
+    let _ = w.step_with(ls, mut sh, ui.OutlineText {}, md_studio.gui.draw_live)
+
+    // Undo restores previous heading count cleanly.
+    let _ = md_studio.state.reduce(mut ls.state, .EditorOp { op: .Undo })
+    md_studio.gui.sync_shared_editor(mut ls, 1u64)
+    assert ls.state.parsed.toc.len() == before_headings
+
+    // Keyboard shortcuts: 'v' cycles ViewMode, 'p' opens Theme Studio, 'T' toggles Ink Dark, 't' cycles accent.
+    w.input_with(mut ls, .Key { key: ui.KeyIn.Char { ch: 'v' }, mods: ui.Mods {} }, md_studio.gui.draw_live, pure_on_test)
+    assert ls.state.view_mode is .Preview
+    w.input_with(mut ls, .Key { key: ui.KeyIn.Char { ch: 'p' }, mods: ui.Mods {} }, md_studio.gui.draw_live, pure_on_test)
+    assert ls.state.modal is .ThemeStudio
+    w.input_with(mut ls, .Key { key: ui.KeyIn.Char { ch: 'T' }, mods: ui.Mods {} }, md_studio.gui.draw_live, pure_on_test)
+    assert ls.state.theme_mode is .Dark
+    w.input_with(mut ls, .Key { key: ui.KeyIn.Char { ch: 't' }, mods: ui.Mods {} }, md_studio.gui.draw_live, pure_on_test)
+    assert ls.state.accent is .Cobalt
+    let _ = w.step_with(ls, mut sh, ui.OutlineText {}, md_studio.gui.draw_live)
+}
+
+test "pkg/watch attaches to a live TempDir markdown workspace and closes cleanly" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.r#test.TempDir.with_prefix("md-studio-watch-")?
+        defer {
+            let _ = try { dir.close()?; true } catch { std.sys.IoError { .. } => false }
+        }
+        let doc_path = std.path.join(dir.path(), "draft.md")
+        std.sys.write_text(doc_path, "# Draft\n\nInitial version.\n")?
+        let w = watch.Watch.open(watch.Config.new())?
+        defer w.close()
+        let root_id = w.attach(dir.path())
+        assert root_id is .Some(_)
+        std.sys.write_text(doc_path, "# Draft\n\nUpdated live.\n")?
+        let evs: Vec<watch.Event> = []
+        let _ = w.next_batch(mut evs, 50u64)?
+    }
+}

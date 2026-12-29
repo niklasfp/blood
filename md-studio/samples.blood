@@ -1,0 +1,242 @@
+namespace md_studio.samples
+
+/// Number of built-in editorial showcase documents.
+pub const BUILTIN_COUNT: u64 = 3u64
+
+/// Returns built-in document `idx` (clamped into `0..BUILTIN_COUNT`).
+pub fn builtin_doc(idx: u64) -> md_studio.model.BuiltinDoc {
+    match idx % BUILTIN_COUNT {
+        0u64 => doc_variational_systems()
+        1u64 => doc_consensus_architecture()
+        _ => doc_optical_brdf()
+    }
+}
+
+/// Returns metadata titles for the 3 built-in showcase documents.
+pub fn builtin_filename(idx: u64) -> str {
+    match idx % BUILTIN_COUNT {
+        0u64 => "01-typesetting-calculus.md"
+        1u64 => "02-raft-consensus.md"
+        _ => "03-microfacet-brdf.md"
+    }
+}
+
+priv fn doc_variational_systems() -> md_studio.model.BuiltinDoc {
+    let body = """
+# Zero-Copy Systems & Variational Calculus
+
+> Typography is what language looks like when thought slows down enough to become architecture.
+
+Modern native tools should feel like **fine ink on cotton paper** — instant on the first keystroke, crisp at Retina scale, and quiet enough to let equations, diagrams, and prose speak for themselves.
+
+## 1. The Euler–Lagrange Stationary Action
+
+For a smooth action functional $$S[q] = \\int_{t_0}^{t_1} L(q, \\dot{q}, t)\\,dt$$, stationary trajectories satisfy the classic second-order differential equation:
+
+$$$$
+\\frac{d}{dt}\\left(\\frac{\\partial L}{\\partial \\dot{q}_i}\\right) - \\frac{\\partial L}{\\partial q_i} = 0
+$$$$
+
+When coupled with the continuous Fourier kernel and Gaussian normalization, energy conservation emerges directly from time-translation symmetry:
+
+$$$$
+\\hat{f}(\\xi) = \\int_{-\\infty}^{\\infty} f(x)\\, e^{-2\\pi i x \\xi}\\, dx, \\qquad \\int_{-\\infty}^{\\infty} e^{-\\alpha x^2}\\, dx = \\sqrt{\\frac{\\pi}{\\alpha}}
+$$$$
+
+## 2. Native Publishing Pipeline
+
+Every keystroke flows through four pure-Blood engines without spawning external subprocesses or browser runtimes:
+
+```mermaid
+flowchart LR
+    A[Markdown Buffer] --> B[pkg/md GFM]
+    B --> C[pkg/math.tex]
+    B --> D[pkg/mermaid]
+    B --> E[pkg/syntax]
+    C --> F[Metal Preview]
+    D --> F
+    E --> F
+    F --> G[Vector PDF 1.7]
+```
+
+## 3. Engine Architecture Summary
+
+| Subsystem | Package | Complexity | Output Target |
+| :--- | :--- | :---: | ---: |
+| Markdown AST | `pkg/md` | Linear O(n) | Block & Inline Events |
+| Math Typesetter | `pkg/math.tex` | Box Layout | Positioned TeX Glyphs |
+| Diagram Solver | `pkg/mermaid` | Sugiyama DAG | Vector Scene & SVG |
+| PDF Publisher | `pkg/pdf` | Streaming | Verified Vector PDF |
+
+## 4. Zero-Allocation Hot-Path Kernel
+
+```blood
+@budget(max_heap_allocs: 0)
+pub fn clamp_split_pct(pct: u64) -> u64
+    ensures { r => r >= 25 && r <= 75 }
+{
+    if pct < 25 { 25 } else if pct > 75 { 75 } else { pct }
+}
+```
+
+### Editorial Checklist
+
+- [x] Real multiline `ui.SharedDocument` source editor with live preview
+- [x] Native Knuth-style TeX box layout for fractions, integrals, and roots
+- [x] Vector Mermaid flowcharts, sequence diagrams, and state machines
+- [x] Multi-page vector PDF 1.7 publisher verified by `pkg/pdf`
+"""
+    md_studio.model.BuiltinDoc {
+        id: 0
+        filename: "01-typesetting-calculus.md"
+        title: "Zero-Copy Systems & Variational Calculus"
+        subtitle: "Editorial prose, TeX equations, pipeline flowchart & Blood code"
+        content: move body
+    }
+}
+
+priv fn doc_consensus_architecture() -> md_studio.model.BuiltinDoc {
+    let body = """
+# Raft Consensus & State Machine Replication
+
+> Distributed consensus reduces failure recovery to a single question: which log prefix has crossed a strict majority quorum?
+
+In a replicated cluster of N = 2f + 1 nodes, any two quorums Q1, Q2 of majority size share at least one overlapping member.
+
+## 1. Quorum Intersection & Commit Latency
+
+The intersection invariant guarantees that an elected leader always observes every previously committed entry:
+
+$$$$
+|Q_1 \\cap Q_2| = |Q_1| + |Q_2| - |Q_1 \\cup Q_2| \\ge 2\\left(\\left\\lfloor \\frac{N}{2} \\right\\rfloor + 1\\right) - N \\ge 1
+$$$$
+
+Under exponential network tail latency with rate lambda, the expected quorum commit time scales with the harmonic sum over the faster half of replicas:
+
+$$$$
+\\mathbb{E}[T_{\\text{commit}}] = \\frac{1}{\\lambda} \\sum_{k=f+1}^{2f+1} \\frac{1}{k}
+$$$$
+
+## 2. Leader Replication Sequence
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant L as Leader
+    participant F1 as Follower A
+    participant F2 as Follower B
+    C->>L: Propose(cmd)
+    L->>F1: AppendEntries(term, prevIdx)
+    L->>F2: AppendEntries(term, prevIdx)
+    F1-->>L: Match(term, ok)
+    F2-->>L: Match(term, ok)
+    L-->>C: Committed(index)
+```
+
+## 3. Server Role Transitions
+
+```mermaid
+stateDiagram-v2
+    [*] --> Follower
+    Follower --> Candidate: Election timeout
+    Candidate --> Leader: Majority votes
+    Candidate --> Follower: Higher term seen
+    Leader --> Follower: Step down
+```
+
+## 4. Formal Model Specification
+
+```blood
+impl verify.Model<NodeState, Action> for RaftSpec {
+    fn check(_m: RaftSpec, s: NodeState, mut broken: Vec<verify.FailureId>) {
+        if s.leaders_in_term > 1 {
+            broken.push(verify.FailureId.invariant("election", .Custom("two_leaders")))
+        }
+    }
+}
+```
+
+## 5. Quorum Capacity Table
+
+| Cluster Size | Fault Tolerance | Quorum | Read Availability |
+| :---: | :---: | :---: | ---: |
+| 3 nodes | 1 crash | 2 | 66.7% |
+| 5 nodes | 2 crashes | 3 | 60.0% |
+| 7 nodes | 3 crashes | 4 | 57.1% |
+"""
+    md_studio.model.BuiltinDoc {
+        id: 1
+        filename: "02-raft-consensus.md"
+        title: "Raft Consensus & State Machine Replication"
+        subtitle: "Mermaid sequence & state diagrams with quorum mathematics"
+        content: move body
+    }
+}
+
+priv fn doc_optical_brdf() -> md_studio.model.BuiltinDoc {
+    let body = """
+# Physically Based Rendering & Microfacet BRDFs
+
+> Light transport becomes tractable once surfaces are modeled as statistical distributions of microscopic mirrors.
+
+Every physically plausible reflectance model obeys two laws: **Helmholtz reciprocity** and **energy conservation** across the upper hemisphere.
+
+## 1. The Rendering Equation
+
+Radiance leaving a surface point along view direction integrates emitted light with reflected incident radiance:
+
+$$$$
+L_o(\\mathbf{x}, \\omega_o) = L_e(\\mathbf{x}, \\omega_o) + \\int_{\\Omega} f_r(\\mathbf{x}, \\omega_i, \\omega_o)\\, L_i(\\mathbf{x}, \\omega_i)\\, (\\mathbf{n} \\cdot \\omega_i)\\, d\\omega_i
+$$$$
+
+## 2. Cook–Torrance Specular Microfacet Term
+
+Using the GGX normal distribution D(h), Smith geometry masking G, and Schlick Fresnel approximation F:
+
+$$$$
+f_{\\text{spec}}(\\omega_i, \\omega_o) = \\frac{D(\\mathbf{h})\\, F(\\omega_o, \\mathbf{h})\\, G(\\omega_i, \\omega_o)}{4\\, (\\mathbf{n} \\cdot \\omega_i)\\, (\\mathbf{n} \\cdot \\omega_o)}
+$$$$
+
+$$$$
+F_{\\text{Schlick}}(\\theta) = F_0 + (1 - F_0)(1 - \\cos\\theta)^5
+$$$$
+
+## 3. Metal Frame Graph
+
+```mermaid
+flowchart TD
+    G[G-Buffer Pass] --> S[Shadow Atlas]
+    G --> L[GGX Lighting Pass]
+    S --> L
+    L --> B[Bloom & Tonemap]
+    B --> P[Retina Present]
+```
+
+## 4. Material Presets
+
+| Material | Base F0 | Roughness | Metallic |
+| :--- | :---: | :---: | ---: |
+| Cotton Paper | `0.04` | `0.86` | `0.00` |
+| Brushed Brass | `0.91` | `0.24` | `1.00` |
+| Wet Slate | `0.06` | `0.18` | `0.00` |
+| Optical Glass | `0.04` | `0.02` | `0.00` |
+
+## 5. GGX Distribution Kernel
+
+```rust
+fn distribution_ggx(n_dot_h: f32, roughness: f32) -> f32 {
+    let a = roughness * roughness;
+    let a2 = a * a;
+    let denom = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
+    a2 / (3.14159265 * denom * denom)
+}
+```
+"""
+    md_studio.model.BuiltinDoc {
+        id: 2
+        filename: "03-microfacet-brdf.md"
+        title: "Physically Based Rendering & Microfacet BRDFs"
+        subtitle: "Rendering equation, Cook-Torrance BRDF, frame graph & shader"
+        content: move body
+    }
+}

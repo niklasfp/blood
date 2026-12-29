@@ -1,0 +1,241 @@
+namespace ui_gallery.gui_twin
+
+/// One coalesced horizontal styled text run captured directly from a real `terminal.Grid`.
+pub struct TwinRun {
+    pub text: str
+    pub fg: ui.Color
+    pub bg: ui.Color
+    pub bold: bool
+    pub dim: bool
+}
+
+/// Captured live terminal frame from `pkg/tui` + `pkg/terminal` for rendering inside `pkg/ui`.
+pub struct TwinSnapshot {
+    pub cols: u64
+    pub rows: u64
+    pub node_count: u64
+    pub ansi_bytes: u64
+    pub default_bg: ui.Color
+    pub lines: Vec<Vec<TwinRun>>
+}
+
+priv fn term_color_to_ui(c: terminal.Color, fallback: ui.Color) -> ui.Color {
+    match c {
+        .Default => fallback
+        .Rgb { r, g, b } => ui.Color.srgb(r, g, b, 1.0)
+        .Ansi { idx } => ansi16_to_ui(idx)
+        .Palette { idx } => {
+            if idx < 16u8 {
+                ansi16_to_ui(idx)
+            } else if idx >= 232u8 {
+                let v = (8u64 + (idx - 232u8).to_u64() * 10u64).to_u8()
+                ui.Color.srgb(v, v, v, 1.0)
+            } else {
+                let n = (idx - 16u8).to_u64()
+                let r = (n / 36u64) * 51u64
+                let g = ((n / 6u64) % 6u64) * 51u64
+                let b = (n % 6u64) * 51u64
+                ui.Color.srgb(r.to_u8(), g.to_u8(), b.to_u8(), 1.0)
+            }
+        }
+    }
+}
+
+priv fn ansi16_to_ui(idx: u8) -> ui.Color {
+    match idx % 16u8 {
+        0u8 => ui.Color.srgb(24u8, 24u8, 28u8, 1.0)
+        1u8 => ui.Color.srgb(220u8, 72u8, 72u8, 1.0)
+        2u8 => ui.Color.srgb(60u8, 185u8, 108u8, 1.0)
+        3u8 => ui.Color.srgb(228u8, 175u8, 60u8, 1.0)
+        4u8 => ui.Color.srgb(76u8, 141u8, 255u8, 1.0)
+        5u8 => ui.Color.srgb(180u8, 118u8, 240u8, 1.0)
+        6u8 => ui.Color.srgb(56u8, 189u8, 248u8, 1.0)
+        7u8 => ui.Color.srgb(212u8, 216u8, 224u8, 1.0)
+        8u8 => ui.Color.srgb(112u8, 118u8, 134u8, 1.0)
+        9u8 => ui.Color.srgb(248u8, 113u8, 113u8, 1.0)
+        10u8 => ui.Color.srgb(74u8, 222u8, 128u8, 1.0)
+        11u8 => ui.Color.srgb(251u8, 191u8, 36u8, 1.0)
+        12u8 => ui.Color.srgb(96u8, 165u8, 250u8, 1.0)
+        13u8 => ui.Color.srgb(192u8, 132u8, 252u8, 1.0)
+        14u8 => ui.Color.srgb(103u8, 232u8, 249u8, 1.0)
+        _ => ui.Color.srgb(248u8, 250u8, 252u8, 1.0)
+    }
+}
+
+/// Encodes a Unicode scalar (`u32`) as UTF-8 bytes into `out`.
+priv fn push_scalar_utf8(mut out: std.bytes.Bytes, cp: u32) {
+    if cp == 0u32 {
+        out.push_byte(32u8)
+    } else if cp < 0x80u32 {
+        out.push_byte(cp.to_u8())
+    } else if cp < 0x800u32 {
+        out.push_byte((0xC0u32 | (cp >> 6)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else if cp < 0x10000u32 {
+        out.push_byte((0xE0u32 | (cp >> 12)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else if cp <= 0x10FFFFu32 {
+        out.push_byte((0xF0u32 | (cp >> 18)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 12) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else {
+        out.push_byte(63u8)
+    }
+}
+
+/// Runs the real `pkg/tui` engine off-screen for the active story & environment and captures
+/// its exact cell grid (glyphs + quantized colors + SGR attributes) for Duet Twin rendering.
+pub fn capture_live_twin(s: ui_gallery.model.AppState, cols: u16, rows: u16) -> TwinSnapshot {
+    let ui_th = ui_gallery.gui_theme.to_ui_theme(s.env.theme)
+    let tp = ui_gallery.tui_stories.resolve_palette(s.env.theme, s.env.accent, s.env.tui_depth)
+    let caps = terminal.Caps {
+        color: ui_gallery.tui_stories.to_term_depth(s.env.tui_depth)
+        glyphs: ui_gallery.tui_stories.to_term_glyphs(s.env.tui_glyphs)
+        glyph_override: true
+        osc8: s.env.tui_osc8
+    }
+    let cfg = tui.RunConfig { title: "Twin", mouse: false }
+    let rt = tui.Runtime.new<ui_gallery.model.Msg>(cols, rows, ui_th, caps, cfg)
+
+    let default_st = tui.to_term_style(tp.text, tp.bg, 0u16)
+    let default_bg = term_color_to_ui(default_st.bg, ui.Color.srgb(16u8, 18u8, 24u8, 1.0))
+    let default_fg = term_color_to_ui(default_st.fg, ui.Color.srgb(235u8, 238u8, 245u8, 1.0))
+    let lines: Vec<Vec<TwinRun>> = []
+
+    let bytes = rt.render_with_canvas(
+        0u64,
+        { mut v =>
+            v.col(tui.Box { width: .Fill, height: .Fill, background: tp.bg, padding: tui.Insets.xy(1u8, 0u8) }) { mut v =>
+                ui_gallery.tui_stories.draw_story_stage(mut v, s, tp, true)
+            }
+        },
+        { d, l, mut g =>
+            ui_gallery.tui_stories.paint_subcell_canvases(d, l, mut g, s, tp)
+            let gc = g.cols
+            let gr = g.rows
+            for ry in 0u64..gr {
+                let row_runs: Vec<TwinRun> = []
+                let has_run = false
+                let run_buf = std.bytes.Bytes.new()
+                let cur_fg = default_fg
+                let cur_bg = default_bg
+                let cur_bold = false
+                let cur_dim = false
+
+                for cx in 0u64..gc {
+                    let idx = ry * gc + cx
+                    let a = g.next_a[idx]
+                    let b = g.next_b[idx]
+                    let w = terminal.unpack_width(a)
+                    if w == 0u8 { continue }
+                    let glyph = terminal.unpack_glyph(a)
+                    let attr = terminal.unpack_attr(a)
+                    let rev = terminal.attr_has(attr, terminal.ATTR_REVERSE)
+                    let bold = terminal.attr_has(attr, terminal.ATTR_BOLD)
+                    let dim = terminal.attr_has(attr, terminal.ATTR_DIM)
+                    let raw_fg = term_color_to_ui(terminal.unpack_fg(b), default_fg)
+                    let raw_bg = term_color_to_ui(terminal.unpack_bg(b), default_bg)
+                    let fg = if rev { raw_bg } else { raw_fg }
+                    let bg = if rev { raw_fg } else { raw_bg }
+
+                    let same_style = has_run && fg.r == cur_fg.r && fg.g == cur_fg.g && fg.b == cur_fg.b && bg.r == cur_bg.r && bg.g == cur_bg.g && bg.b == cur_bg.b && bold == cur_bold && dim == cur_dim
+                    if !same_style {
+                        if has_run && !run_buf.is_empty() {
+                            let txt = run_buf.to_str() catch { std.Malformed { .. } => "?" }
+                            row_runs.push(TwinRun { text: move txt, fg: cur_fg, bg: cur_bg, bold: cur_bold, dim: cur_dim })
+                            run_buf.clear()
+                        }
+                        cur_fg = fg
+                        cur_bg = bg
+                        cur_bold = bold
+                        cur_dim = dim
+                        has_run = true
+                    }
+                    if terminal.is_pooled_glyph(glyph) {
+                        run_buf.push_byte(32u8)
+                    } else {
+                        push_scalar_utf8(mut run_buf, glyph)
+                    }
+                }
+                if has_run && !run_buf.is_empty() {
+                    let txt = run_buf.to_str() catch { std.Malformed { .. } => "?" }
+                    row_runs.push(TwinRun { text: move txt, fg: cur_fg, bg: cur_bg, bold: cur_bold, dim: cur_dim })
+                }
+                lines.push(move row_runs)
+            }
+        },
+    )
+
+    TwinSnapshot {
+        cols: cols.to_u64()
+        rows: rows.to_u64()
+        node_count: rt.node_count()
+        ansi_bytes: bytes
+        default_bg
+        lines: move lines
+    }
+}
+
+/// Renders the live captured TUI cell grid inside a sleek terminal bezel inside `pkg/ui`.
+pub fn draw_twin_terminal_bezel(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+    snap: TwinSnapshot,
+) {
+    let bezel_st = v.style(ui.Style {
+        bg: .Some(snap.default_bg)
+        border_w: 1.0
+        border: .Some(p.border_strong)
+        corners: .Squircle
+        radius: 10.0
+        clip_children: true
+        shadow_blur: 14.0
+        shadow_dy: 4.0
+        shadow_alpha: if p.is_light { 0.14 } else { 0.34 }
+    })
+    let hdr_st = v.style(ui.Style {
+        bg: .Some(p.raised)
+        border_w: 1.0
+        border: .Some(p.border)
+        pad: ui.Insets.xy(10.0, 6.0)
+    })
+    let title_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(11.0), color: .Some(p.text) })
+    let meta_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_tabular(10.5), color: .Some(p.muted) })
+    let body_st = v.style(ui.Style { bg: .Some(snap.default_bg), pad: ui.Insets.all(8.0) })
+
+    v.col("twin_bezel", ui.Box { w: .Fill, h: .Hug, style: bezel_st }) { mut v =>
+        v.row("twin_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, style: hdr_st }) { mut v =>
+            v.row("twin_hdr_l", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                ui_gallery.gui_theme.sf_icon(mut v, "twin_ic", "terminal", 12.0, p.accent)
+                v.text("twin_ttl", "Live pkg/tui Runtime (${snap.cols}x${snap.rows})", title_st)
+            }
+            v.row("twin_hdr_r", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                ui_gallery.gui_theme.draw_pill(mut v, p, "tw_depth", s.env.tui_depth.name(), true, .CycleTuiDepth)
+                ui_gallery.gui_theme.draw_pill(mut v, p, "tw_glyph", s.env.tui_glyphs.name(), false, .CycleTuiGlyphs)
+                v.text("twin_stat", "${snap.node_count} nodes · ${snap.ansi_bytes} B", meta_st)
+            }
+        }
+        v.col("twin_grid", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: body_st }) { mut v =>
+            let font_norm = ui.Font { size_pt: 11.0, face: ui.FACE_MONO, line_height: 15.0 }
+            for r in 0u64..snap.lines.len() {
+                v.row_ix(r, ui.Box { w: .Hug, h: .Fixed { pt: 15.0 }, gap: 0.0, align: .Center }) { mut v =>
+                    let row = snap.lines[r]
+                    for ci in 0u64..row.len() {
+                        let run = row[ci]
+                        let fg = if run.dim { run.fg.with_alpha(0.62) } else { run.fg }
+                        let rst = v.style(ui.Style {
+                            bg: .Some(run.bg)
+                            color: .Some(fg)
+                            font: font_norm
+                            skip_text_measure: false
+                        })
+                        v.text("r_${r}_c_${ci}", run.text, rst)
+                    }
+                }
+            }
+        }
+    }
+}

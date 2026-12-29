@@ -1,0 +1,622 @@
+namespace pdf_viewer
+
+/// Prints CLI usage instructions.
+priv fn usage_text() -> str {
+    """
+    Blood Native PDF Viewer, Editor & Converter (Darkline C ABI + reader-ops PDF/A + Blood pkg/pdf)
+
+    Usage:
+      pdf-viewer [FILE.{pdf,md,html}]                   Open native GUI (built-in 4-page PDF if omitted)
+      pdf-viewer --inspect [FILE.pdf]                   Print pkg/pdf + Darkline + PDF/A inspection report
+      pdf-viewer --search QUERY [FILE.pdf]              Search PDF text using Darkline reader_search()
+      pdf-viewer --to-md OUT.md [IN.pdf]                Export PDF -> CommonMark + GFM Markdown
+      pdf-viewer --to-html OUT.html [IN.pdf]            Export PDF -> standalone styled HTML5
+      pdf-viewer --from-md IN.md [-o OUT.pdf]           Convert Markdown -> multi-page PDF (or view in GUI)
+      pdf-viewer --from-html IN.html [-o OUT.pdf]       Convert semantic HTML -> multi-page PDF (or view)
+      pdf-viewer --html-to-md IN.html -o OUT.md         Convert semantic HTML -> GFM Markdown
+      pdf-viewer --merge A.pdf B.pdf [...] -o OUT.pdf   Merge multiple PDFs into one PDF
+      pdf-viewer --split RANGE -o OUT.pdf [IN.pdf]      Extract pages (e.g. "1-2,4") to a new PDF
+      pdf-viewer --rotate DEG [--pages RANGE] -o OUT.pdf [IN.pdf]
+                                                        Rotate pages clockwise by multiple of 90 deg
+      pdf-viewer --compress [lossless|balanced|smallest] [--target-kb N] -o OUT.pdf [IN.pdf]
+                                                        Compress / reduce PDF file size
+      pdf-viewer --to-pdfa OUT.pdf [IN.pdf]             Convert PDF -> PDF/A-2b archival copy
+      pdf-viewer --pdfa-check [IN.pdf]                  Run Darkline PDF/A & PDF/UA standards audit
+      pdf-viewer --audit OUT_DIR [FILE.pdf]             Render 7-shot Retina 2x headless visual audit
+      pdf-viewer --list-scenes                          List named headless scenes for --snap
+      pdf-viewer --snap OUT.png --scene S [--pdf FILE.{pdf,md,html}] [--size WxH]
+    """
+}
+
+/// Ensures an input PDF path exists on disk, staging the built-in sample PDF when `path == ""`.
+priv fn resolve_or_stage_pdf(path: str) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    if path != "" {
+        return path.clone()
+    }
+    let base = match std.sys.Env.var("TMPDIR") {
+        .Some(d) => if d != "" { d } else { "/tmp" }
+        .None => "/tmp"
+    }
+    let sp = std.path.join(base, "blood-pdf-viewer-sample-v1.pdf")
+    std.sys.Fs.write(sp, pdf_viewer.sample_pdf.generate_sample_pdf())?
+    sp
+}
+
+/// Runs a non-GUI CLI inspection combining Darkline C ABI, `pkg/pdf`, and PDF/A standards check.
+priv fn run_cli_inspect(path: str) -> u8 needs {
+    std.sys.Fs,
+    std.sys.Env,
+    std.sys.Stdio,
+    pdf_viewer.darkline.DarklineSys,
+    pdf_viewer.darkline.PdfaSys,
+    std.Unsafe,
+} {
+    let sess = pdf_viewer.gui.ViewerSession {}
+    defer pdf_viewer.gui.close_session(mut sess)
+    if !pdf_viewer.gui.load_document(mut sess, path, path == "") {
+        std.sys.Stdio.write_out("error: ${sess.state.toast}\n") catch {
+            std.sys.IoError { .. } => return 1u8
+        }
+        return 1u8
+    }
+    let report = pdf_viewer.inspector.format_cli_report(sess.state.doc_title, sess.state.dossier)
+    try {
+        std.sys.Stdio.write_out(report)?
+        std.sys.Stdio.write_out("\n=== Darkline C ABI (libreader) ===\n")?
+        std.sys.Stdio.write_out("ABI Ver  : ${sess.state.darkline_abi}\n")?
+        std.sys.Stdio.write_out("Pages    : ${sess.state.page_count}\n")?
+        std.sys.Stdio.write_out("Outline  : ${sess.state.outline.len()} bookmarks\n")?
+        if sess.state.pdfa.checked {
+            std.sys.Stdio.write_out("\n")?
+            std.sys.Stdio.write_out(pdf_viewer.ops.format_pdfa_cli_report(sess.state.doc_title, sess.state.pdfa))?
+        }
+    } catch {
+        std.sys.IoError { .. } => return 1u8
+    }
+    0u8
+}
+
+/// Runs a CLI full-document search using Darkline's `reader_search`.
+priv fn run_cli_search(path: str, query: str) -> u8 needs {
+    std.sys.Fs,
+    std.sys.Env,
+    std.sys.Stdio,
+    pdf_viewer.darkline.DarklineSys,
+    pdf_viewer.darkline.PdfaSys,
+    std.Unsafe,
+} {
+    let sess = pdf_viewer.gui.ViewerSession {}
+    defer pdf_viewer.gui.close_session(mut sess)
+    if !pdf_viewer.gui.load_document(mut sess, path, path == "") {
+        std.sys.Stdio.write_out("error: ${sess.state.toast}\n") catch {
+            std.sys.IoError { .. } => return 1u8
+        }
+        return 1u8
+    }
+    let .Some(doc) = sess.doc else { return 1u8 }
+    let hits = doc.search_text(query, 256u32) catch {
+        e => {
+            std.sys.Stdio.write_out("search error: $e\n") catch {
+                std.sys.IoError { .. } => return 1u8
+            }
+            return 1u8
+        }
+    }
+    try {
+        std.sys.Stdio.write_out("Search \"$query\" in ${sess.state.doc_title}: ${hits.len()} hit(s)\n")?
+        for h in hits {
+            std.sys.Stdio.write_out("  page ${h.page + 1u32}  chars ${h.start}..${h.end}\n")?
+        }
+    } catch {
+        std.sys.IoError { .. } => return 1u8
+    }
+    0u8
+}
+
+/// CLI helper: exports a PDF (or built-in sample) to Markdown or HTML5.
+priv fn run_cli_export(in_pdf: str, out_path: str, to_html: bool) -> u8 needs {
+    std.sys.Fs,
+    std.sys.Env,
+    std.sys.Stdio,
+    pdf_viewer.darkline.DarklineSys,
+    pdf_viewer.darkline.PdfaSys,
+    std.Unsafe,
+} {
+    let sess = pdf_viewer.gui.ViewerSession {}
+    defer pdf_viewer.gui.close_session(mut sess)
+    if !pdf_viewer.gui.load_document(mut sess, in_pdf, in_pdf == "") {
+        std.sys.Stdio.write_out("error: ${sess.state.toast}\n") catch {
+            std.sys.IoError { .. } => return 1u8
+        }
+        return 1u8
+    }
+    let .Some(doc) = sess.doc else { return 1u8 }
+    let res = try {
+        if to_html {
+            pdf_viewer.convert.export_pdf_to_html(doc, sess.state.doc_title, out_path)?
+        } else {
+            pdf_viewer.convert.export_pdf_to_markdown(doc, out_path)?
+        }
+    } catch {
+        pdf_viewer.darkline.DarklineError.Status { message, .. } => {
+            std.sys.Stdio.write_out("export error: $message\n") catch { std.sys.IoError { .. } => return 1u8 }
+            return 1u8
+        }
+        pdf_viewer.darkline.DarklineError.InvalidPath { message } => {
+            std.sys.Stdio.write_out("export error: $message\n") catch { std.sys.IoError { .. } => return 1u8 }
+            return 1u8
+        }
+        pdf_viewer.darkline.DarklineError.EmptyDocument => {
+            std.sys.Stdio.write_out("export error: empty document\n") catch { std.sys.IoError { .. } => return 1u8 }
+            return 1u8
+        }
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.write_out("export error: failed writing $out_path\n") catch { std.sys.IoError { .. } => return 1u8 }
+            return 1u8
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.write_out("export error: non-utf8 output\n") catch { std.sys.IoError { .. } => return 1u8 }
+            return 1u8
+        }
+    }
+    let (content, rep) = res
+    let kind_lbl = if to_html { "HTML5" } else { "Markdown" }
+    std.sys.Stdio.write_out(
+        "Exported $kind_lbl -> $out_path (${rep.pages} pages, ${rep.headings} headings, ${rep.tables} tables, ${content.len()} bytes)\n",
+    ) catch {
+        std.sys.IoError { .. } => return 1u8
+    }
+    0u8
+}
+
+/// CLI helper: converts a Markdown or HTML file to a multi-page PDF on disk.
+priv fn run_cli_to_pdf(in_path: str, out_pdf: str, is_html: bool) -> u8 needs {
+    std.sys.Fs,
+    std.sys.Stdio,
+} {
+    let src = std.sys.Fs.read_text(in_path) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.write_out("error: could not read $in_path\n") catch { std.sys.IoError { .. } => return 1u8 }
+            return 1u8
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.write_out("error: $in_path is not valid UTF-8\n") catch { std.sys.IoError { .. } => return 1u8 }
+            return 1u8
+        }
+    }
+    let pdf_bytes = if is_html {
+        pdf_viewer.convert.html_to_pdf_bytes(in_path, src)
+    } else {
+        pdf_viewer.convert.markdown_to_pdf_bytes(in_path, src)
+    }
+    let dossier = pdf_viewer.inspector.inspect_pdf_bytes(pdf_bytes.view_of())
+    std.sys.Fs.write(out_pdf, pdf_bytes) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.write_out("error: could not write $out_pdf\n") catch { std.sys.IoError { .. } => return 1u8 }
+            return 1u8
+        }
+    }
+    let src_lbl = if is_html { "HTML" } else { "Markdown" }
+    std.sys.Stdio.write_out(
+        "Converted $src_lbl ($in_path) -> $out_pdf (${dossier.page_count} pages, ${dossier.file_bytes} bytes, pkg/pdf ok=${dossier.ok})\n",
+    ) catch {
+        std.sys.IoError { .. } => return 1u8
+    }
+    0u8
+}
+
+/// CLI helper: converts semantic HTML directly to GFM Markdown.
+priv fn run_cli_html_to_md(in_html: str, out_md: str) -> u8 needs {
+    std.sys.Fs,
+    std.sys.Stdio,
+} {
+    let src = std.sys.Fs.read_text(in_html) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.write_out("error: could not read $in_html\n") catch { std.sys.IoError { .. } => return 1u8 }
+            return 1u8
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.write_out("error: $in_html is not valid UTF-8\n") catch { std.sys.IoError { .. } => return 1u8 }
+            return 1u8
+        }
+    }
+    let (title, md_text) = pdf_viewer.convert.html_to_markdown(src)
+    std.sys.write_text(out_md, md_text) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.write_out("error: could not write $out_md\n") catch { std.sys.IoError { .. } => return 1u8 }
+            return 1u8
+        }
+    }
+    std.sys.Stdio.write_out(
+        "Converted HTML ($in_html, title=\"$title\") -> $out_md (${md_text.len()} bytes)\n",
+    ) catch {
+        std.sys.IoError { .. } => return 1u8
+    }
+    0u8
+}
+
+/// CLI helper: merges multiple PDFs into `out_pdf`.
+priv fn run_cli_merge(inputs: [str], out_pdf: str) -> u8 needs {
+    std.sys.Stdio,
+    pdf_viewer.darkline.DarklineSys,
+} {
+    let res = try { pdf_viewer.ops.merge_pdfs_to_file(inputs, out_pdf)? }
+    match res {
+        .Ok(pair) => {
+            let (pages, bytes) = pair
+            std.sys.Stdio.write_out("Merged ${inputs.len()} PDF(s) -> $out_pdf ($pages pages, $bytes bytes)\n") catch {
+                std.sys.IoError { .. } => return 1u8
+            }
+            0u8
+        }
+        .Err(e) => {
+            std.sys.Stdio.write_out("merge error: $e\n") catch { std.sys.IoError { .. } => return 1u8 }
+            1u8
+        }
+    }
+}
+
+/// CLI helper: splits / extracts page range `spec` from `in_pdf` into `out_pdf`.
+priv fn run_cli_split(in_pdf: str, spec: str, out_pdf: str) -> u8 needs {
+    std.sys.Fs,
+    std.sys.Env,
+    std.sys.Stdio,
+    pdf_viewer.darkline.DarklineSys,
+} {
+    let src = resolve_or_stage_pdf(in_pdf) catch {
+        std.sys.IoError { .. } => return 1u8
+    }
+    let res = try { pdf_viewer.ops.split_pdf_ranges(src, spec, out_pdf)? }
+    match res {
+        .Ok(n) => {
+            std.sys.Stdio.write_out("Extracted $n page(s) (range \"$spec\") -> $out_pdf\n") catch {
+                std.sys.IoError { .. } => return 1u8
+            }
+            0u8
+        }
+        .Err(e) => {
+            std.sys.Stdio.write_out("split error: $e\n") catch { std.sys.IoError { .. } => return 1u8 }
+            1u8
+        }
+    }
+}
+
+/// CLI helper: rotates pages `spec` by `degrees` clockwise and saves to `out_pdf`.
+priv fn run_cli_rotate(in_pdf: str, spec: str, degrees: i32, out_pdf: str) -> u8 needs {
+    std.sys.Fs,
+    std.sys.Env,
+    std.sys.Stdio,
+    pdf_viewer.darkline.DarklineSys,
+} {
+    let src = resolve_or_stage_pdf(in_pdf) catch {
+        std.sys.IoError { .. } => return 1u8
+    }
+    let res = try { pdf_viewer.ops.rotate_pdf_file(src, spec, degrees, out_pdf)? }
+    match res {
+        .Ok(pair) => {
+            let (n, bytes) = pair
+            std.sys.Stdio.write_out("Rotated $n page(s) by $degrees deg -> $out_pdf ($bytes bytes)\n") catch {
+                std.sys.IoError { .. } => return 1u8
+            }
+            0u8
+        }
+        .Err(e) => {
+            std.sys.Stdio.write_out("rotate error: $e\n") catch { std.sys.IoError { .. } => return 1u8 }
+            1u8
+        }
+    }
+}
+
+/// CLI helper: compresses `in_pdf` into `out_pdf` via Darkline's `reader_edit_reduce`.
+priv fn run_cli_compress(in_pdf: str, level: str, target_kb: u64, out_pdf: str) -> u8 needs {
+    std.sys.Fs,
+    std.sys.Env,
+    std.sys.Stdio,
+    pdf_viewer.darkline.DarklineSys,
+} {
+    let src = resolve_or_stage_pdf(in_pdf) catch {
+        std.sys.IoError { .. } => return 1u8
+    }
+    let res = try { pdf_viewer.ops.compress_pdf_file(src, level, target_kb, out_pdf)? }
+    match res {
+        .Ok(triple) => {
+            let (before, after, smaller) = triple
+            std.sys.Stdio.write_out("Compressed ($level) -> $out_pdf ($before B -> $after B, smaller=$smaller)\n") catch {
+                std.sys.IoError { .. } => return 1u8
+            }
+            0u8
+        }
+        .Err(e) => {
+            std.sys.Stdio.write_out("compress error: $e\n") catch { std.sys.IoError { .. } => return 1u8 }
+            1u8
+        }
+    }
+}
+
+/// CLI helper: converts `in_pdf` to PDF/A-2b archival copy at `out_pdf` and prints warnings.
+priv fn run_cli_to_pdfa(in_pdf: str, out_pdf: str) -> u8 needs {
+    std.sys.Fs,
+    std.sys.Env,
+    std.sys.Stdio,
+    pdf_viewer.darkline.PdfaSys,
+} {
+    let src = resolve_or_stage_pdf(in_pdf) catch {
+        std.sys.IoError { .. } => return 1u8
+    }
+    let res = try { pdf_viewer.darkline.convert_to_pdfa_2b(src, out_pdf)? }
+    match res {
+        .Ok(warnings) => {
+            try {
+                std.sys.Stdio.write_out("Saved PDF/A-2b -> $out_pdf (${warnings.len()} warning(s))\n")?
+                for w in warnings {
+                    std.sys.Stdio.write_out("  note: $w\n")?
+                }
+            } catch {
+                std.sys.IoError { .. } => return 1u8
+            }
+            0u8
+        }
+        .Err(e) => {
+            std.sys.Stdio.write_out("pdf/a error: $e\n") catch { std.sys.IoError { .. } => return 1u8 }
+            1u8
+        }
+    }
+}
+
+/// CLI helper: runs Darkline's PDF/A & PDF/UA standards compliance report.
+priv fn run_cli_pdfa_check(in_pdf: str) -> u8 needs {
+    std.sys.Fs,
+    std.sys.Env,
+    std.sys.Stdio,
+    pdf_viewer.darkline.PdfaSys,
+} {
+    let src = resolve_or_stage_pdf(in_pdf) catch {
+        std.sys.IoError { .. } => return 1u8
+    }
+    let res = try { pdf_viewer.darkline.check_pdfa_standards(src)? }
+    match res {
+        .Ok(rep) => {
+            let label = if in_pdf != "" { in_pdf } else { "Built-in Sample PDF" }
+            std.sys.Stdio.write_out(pdf_viewer.ops.format_pdfa_cli_report(label, rep)) catch {
+                std.sys.IoError { .. } => return 1u8
+            }
+            0u8
+        }
+        .Err(e) => {
+            std.sys.Stdio.write_out("pdf/a check error: $e\n") catch { std.sys.IoError { .. } => return 1u8 }
+            1u8
+        }
+    }
+}
+
+/// Entrypoint for the standalone Blood Native PDF Viewer, Editor & Converter.
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        ui.WindowHost,
+        ui.desktop.Host.Live,
+        pdf_viewer.darkline.DarklineSys,
+        pdf_viewer.darkline.PdfaSys,
+        std.Unsafe,
+    } {
+        let args = std.os.args()
+        let file_path = ""
+        let positional: Vec<str> = []
+        let out_path = ""
+        let to_md_out = ""
+        let to_html_out = ""
+        let from_md_in = ""
+        let from_html_in = ""
+        let html_to_md_in = ""
+        let want_merge = false
+        let split_range = ""
+        let rotate_deg: i32 = 0i32
+        let want_rotate = false
+        let pages_spec = "all"
+        let want_compress = false
+        let compress_level = "balanced"
+        let target_kb: u64 = 0u64
+        let to_pdfa_out = ""
+        let want_pdfa_check = false
+        let audit_dir = ""
+        let snap_png = ""
+        let snap_scene = "matte-dark"
+        let snap_w: f32 = 1440.0
+        let snap_h: f32 = 900.0
+        let want_list_scenes = false
+        let want_inspect = false
+        let search_query = ""
+        let want_help = false
+
+        let i: u64 = 0u64
+        while i < args.len() {
+            let a = args[i]
+            if a == "-h" || a == "--help" {
+                want_help = true
+                i += 1u64
+            } else if a == "--list-scenes" {
+                want_list_scenes = true
+                i += 1u64
+            } else if a == "--inspect" {
+                want_inspect = true
+                i += 1u64
+            } else if a == "--search" && i + 1u64 < args.len() {
+                search_query = args[i + 1u64].clone()
+                i += 2u64
+            } else if a == "--to-md" && i + 1u64 < args.len() {
+                to_md_out = args[i + 1u64].clone()
+                i += 2u64
+            } else if a == "--to-html" && i + 1u64 < args.len() {
+                to_html_out = args[i + 1u64].clone()
+                i += 2u64
+            } else if a == "--from-md" && i + 1u64 < args.len() {
+                from_md_in = args[i + 1u64].clone()
+                i += 2u64
+            } else if a == "--from-html" && i + 1u64 < args.len() {
+                from_html_in = args[i + 1u64].clone()
+                i += 2u64
+            } else if a == "--html-to-md" && i + 1u64 < args.len() {
+                html_to_md_in = args[i + 1u64].clone()
+                i += 2u64
+            } else if a == "--merge" {
+                want_merge = true
+                i += 1u64
+            } else if a == "--split" && i + 1u64 < args.len() {
+                split_range = args[i + 1u64].clone()
+                i += 2u64
+            } else if a == "--rotate" && i + 1u64 < args.len() {
+                want_rotate = true
+                let deg_i64: i64 = try {
+                    std.num.parse_i64(args[i + 1u64])?
+                } catch {
+                    std.Malformed { .. } => 90i64
+                    std.Overflow { .. } => 90i64
+                }
+                rotate_deg = deg_i64.to_i32()
+                i += 2u64
+            } else if a == "--pages" && i + 1u64 < args.len() {
+                pages_spec = args[i + 1u64].clone()
+                i += 2u64
+            } else if a == "--compress" {
+                want_compress = true
+                if i + 1u64 < args.len() && (args[i + 1u64] == "lossless" || args[i + 1u64] == "balanced" || args[i + 1u64] == "smallest") {
+                    compress_level = args[i + 1u64].clone()
+                    i += 2u64
+                } else {
+                    i += 1u64
+                }
+            } else if a == "--target-kb" && i + 1u64 < args.len() {
+                target_kb = try {
+                    std.num.parse_u64(args[i + 1u64])?
+                } catch {
+                    std.Malformed { .. } => 0u64
+                    std.Overflow { .. } => 0u64
+                }
+                i += 2u64
+            } else if a == "--to-pdfa" && i + 1u64 < args.len() {
+                to_pdfa_out = args[i + 1u64].clone()
+                i += 2u64
+            } else if a == "--pdfa-check" {
+                want_pdfa_check = true
+                i += 1u64
+            } else if (a == "-o" || a == "--out") && i + 1u64 < args.len() {
+                out_path = args[i + 1u64].clone()
+                i += 2u64
+            } else if a == "--audit" && i + 1u64 < args.len() {
+                audit_dir = args[i + 1u64].clone()
+                i += 2u64
+            } else if a == "--snap" && i + 1u64 < args.len() {
+                snap_png = args[i + 1u64].clone()
+                i += 2u64
+            } else if a == "--scene" && i + 1u64 < args.len() {
+                snap_scene = args[i + 1u64].clone()
+                i += 2u64
+            } else if a == "--pdf" && i + 1u64 < args.len() {
+                file_path = args[i + 1u64].clone()
+                i += 2u64
+            } else if a == "--size" && i + 1u64 < args.len() {
+                let sz = args[i + 1u64]
+                for k in 0u64..sz.len() {
+                    if sz.byte(k) == 'x' || sz.byte(k) == 'X' {
+                        let wv: view str = sz[0u64..k]
+                        let hv: view str = sz[(k + 1u64)..sz.len()]
+                        let wp: u64 = try {
+                            std.num.parse_u64(wv.to_owned())?
+                        } catch {
+                            std.Malformed { .. } => 0u64
+                            std.Overflow { .. } => 0u64
+                        }
+                        let hp: u64 = try {
+                            std.num.parse_u64(hv.to_owned())?
+                        } catch {
+                            std.Malformed { .. } => 0u64
+                            std.Overflow { .. } => 0u64
+                        }
+                        if wp >= 480u64 { snap_w = wp.to_f32() }
+                        if hp >= 360u64 { snap_h = hp.to_f32() }
+                        break
+                    }
+                }
+                i += 2u64
+            } else if !a.starts_with("--") {
+                positional.push(a.clone())
+                if file_path == "" {
+                    file_path = a.clone()
+                }
+                i += 1u64
+            } else {
+                i += 1u64
+            }
+        }
+
+        if want_help {
+            std.sys.Stdio.write_out(usage_text()) catch {
+                std.sys.IoError { .. } => return 1u8
+            }
+            return 0u8
+        }
+        if want_list_scenes {
+            std.sys.Stdio.write_out(pdf_viewer.gui.list_scenes()) catch {
+                std.sys.IoError { .. } => return 1u8
+            }
+            return 0u8
+        }
+        if want_inspect {
+            return run_cli_inspect(file_path)
+        }
+        if want_pdfa_check {
+            return run_cli_pdfa_check(file_path)
+        }
+        if to_pdfa_out != "" {
+            return run_cli_to_pdfa(file_path, to_pdfa_out)
+        }
+        if want_merge {
+            let dst = if out_path != "" { out_path } else { "merged.pdf" }
+            return run_cli_merge(positional.view_of(), dst)
+        }
+        if split_range != "" {
+            let dst = if out_path != "" { out_path } else { "split.pdf" }
+            return run_cli_split(file_path, split_range, dst)
+        }
+        if want_rotate {
+            let dst = if out_path != "" { out_path } else { "rotated.pdf" }
+            return run_cli_rotate(file_path, pages_spec, rotate_deg, dst)
+        }
+        if want_compress {
+            let dst = if out_path != "" { out_path } else { "compressed.pdf" }
+            return run_cli_compress(file_path, compress_level, target_kb, dst)
+        }
+        if search_query != "" {
+            return run_cli_search(file_path, search_query)
+        }
+        if to_md_out != "" {
+            return run_cli_export(file_path, to_md_out, false)
+        }
+        if to_html_out != "" {
+            return run_cli_export(file_path, to_html_out, true)
+        }
+        if html_to_md_in != "" {
+            let dst = if out_path != "" { out_path } else { "converted.md" }
+            return run_cli_html_to_md(html_to_md_in, dst)
+        }
+        if from_md_in != "" {
+            if out_path != "" {
+                return run_cli_to_pdf(from_md_in, out_path, false)
+            }
+            return pdf_viewer.gui.run_live(from_md_in)
+        }
+        if from_html_in != "" {
+            if out_path != "" {
+                return run_cli_to_pdf(from_html_in, out_path, true)
+            }
+            return pdf_viewer.gui.run_live(from_html_in)
+        }
+        if audit_dir != "" {
+            return pdf_viewer.gui.run_audit(audit_dir, file_path)
+        }
+        if snap_png != "" {
+            return pdf_viewer.gui.render_single_scene(snap_png, snap_scene, file_path, snap_w, snap_h)
+        }
+        pdf_viewer.gui.run_live(file_path)
+    }
+}

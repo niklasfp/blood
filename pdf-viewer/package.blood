@@ -1,0 +1,70 @@
+Package {
+    name: "pdf_viewer"
+    version: "0.1.0"
+    entry: "pdf_viewer.main"
+    ffi: Ffi {
+        symbols: [
+            "reader_abi_version",
+            "reader_last_error",
+            "reader_open_path",
+            "reader_close",
+            "reader_page_count",
+            "reader_page_sizes",
+            "reader_render",
+            "reader_thumbnail",
+            "reader_text_open",
+            "reader_text_utf8",
+            "reader_text_free",
+            "reader_outline_open",
+            "reader_outline_items",
+            "reader_outline_strings",
+            "reader_outline_free",
+            "reader_search",
+            "reader_search_hits",
+            "reader_search_free",
+            "reader_export",
+            "reader_edit_begin",
+            "reader_edit_end",
+            "reader_edit_document",
+            "reader_edit_undo",
+            "reader_edit_redo",
+            "reader_edit_rotate_pages",
+            "reader_edit_set_pages",
+            "reader_edit_insert_blank_page",
+            "reader_edit_insert_file",
+            "reader_edit_extract_pages",
+            "reader_edit_reduce",
+            "reader_edit_reduce_to_target",
+            "reader_edit_save_as",
+            "reader_edit_write_copy",
+            "reader_set_memory_budget",
+            "darkline_pdfa_convert",
+            "darkline_pdfa_check",
+            "darkline_pdfa_last_error",
+        ]
+        macos: Link {
+            lib_dirs: ["vendor/lib"]
+            libs: ["reader", "darkline_pdfa"]
+        }
+        linux: Link {
+            lib_dirs: ["vendor/lib"]
+            libs: ["reader", "darkline_pdfa"]
+        }
+    }
+    deps: [
+        Dep { name: "pdf", source: .Blood }
+        Dep { name: "md", source: .Blood }
+        Dep { name: "html", source: .Blood }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep {
+            name: "ui"
+            source: .Blood
+            allow_ffi: true
+            allow_callbacks: ["blood_ui_live_relayout_cb"]
+        }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

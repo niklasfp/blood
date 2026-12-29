@@ -1,0 +1,1678 @@
+namespace ui_gallery.pkg_term_web
+
+// =============================================================================
+// Shared Pure Helpers (0 ambient needs)
+// =============================================================================
+
+priv fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+priv fn clamp_lanes(raw: u64) -> u64 {
+    if raw <= 1u64 { 1u64 } else if raw >= 3u64 { 3u64 } else { 2u64 }
+}
+
+priv fn bytes_to_str(b: std.bytes.Bytes) -> str {
+    b.to_str() catch {
+        std.Malformed { at } => "utf8-error@$at"
+    }
+}
+
+priv fn slice_to_str(bs: [u8]) -> str {
+    std.text.from_utf8_slice(bs) catch {
+        std.Malformed { at } => "utf8-error@$at"
+    }
+}
+
+priv fn push_scalar_utf8(mut out: std.bytes.Bytes, cp: u32) {
+    if cp < 0x80u32 {
+        out.push_byte(cp.to_u8())
+    } else if cp < 0x800u32 {
+        out.push_byte((0xC0u32 | (cp >> 6u32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else if cp < 0x10000u32 {
+        out.push_byte((0xE0u32 | (cp >> 12u32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else if cp <= 0x10FFFFu32 {
+        out.push_byte((0xF0u32 | (cp >> 18u32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 12u32) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else {
+        out.push_byte(0x3Fu8)
+    }
+}
+
+priv fn hex_nibble(n: u8) -> u8 {
+    if n < 10u8 { 0x30u8 + n } else { 0x41u8 + (n - 10u8) }
+}
+
+priv fn hex_preview(bs: [u8], max_bytes: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let lim = if bs.len() < max_bytes { bs.len() } else { max_bytes }
+    for i in 0u64..lim {
+        if i > 0u64 {
+            out.push_byte(0x20u8)
+        }
+        let b = bs[i]
+        out.push_byte(hex_nibble((b >> 4u8) & 0x0Fu8))
+        out.push_byte(hex_nibble(b & 0x0Fu8))
+    }
+    if bs.len() > max_bytes {
+        out.push_str(" ...")
+    }
+    bytes_to_str(out)
+}
+
+priv fn savings_pct(base_len: u64, comp_len: u64) -> i64 {
+    if base_len == 0u64 {
+        return 0
+    }
+    let diff = base_len.to_i64() - comp_len.to_i64()
+    (diff * 100) / base_len.to_i64()
+}
+
+// =============================================================================
+// Part 1: Multi-Lane pkg/vt Terminal Emulator + pkg/ansi Escape Parser
+// =============================================================================
+
+priv struct VtSegment {
+    text: str
+    fg_r: u8
+    fg_g: u8
+    fg_b: u8
+    has_bg: bool
+    bg_r: u8
+    bg_g: u8
+    bg_b: u8
+    bold: bool
+    dim: bool
+    is_cursor: bool
+}
+
+priv struct VtRow {
+    segments: Vec<VtSegment>
+}
+
+priv struct VtPaneResult {
+    lane_idx: u64
+    title: str
+    cols: u64
+    rows: u64
+    cursor_row: u64
+    cursor_col: u64
+    raw_bytes: u64
+    screen_rows: Vec<VtRow>
+}
+
+priv struct AnsiSample {
+    kind: str
+    detail: str
+}
+
+priv struct AnsiBreakdown {
+    total_bytes: u64
+    stripped_bytes: u64
+    escape_bytes: u64
+    csi_tokens: u64
+    sgr_tokens: u64
+    csi_other: u64
+    osc_tokens: u64
+    esc_other: u64
+    text_tokens: u64
+    samples: Vec<AnsiSample>
+}
+
+priv fn vt_preset_name(idx: u64) -> str {
+    match idx % 4u64 {
+        0u64 => "Truecolor Diagnostics"
+        1u64 => "Process Lanes"
+        2u64 => "SGR Color Matrix"
+        _ => "OSC + Box Art"
+    }
+}
+
+priv fn vt_lane_stream(preset: u64, lane: u64) -> str {
+    let esc = "\x1b"
+    let st = "${esc}\\"
+    let p = preset % 4u64
+    let l = lane % 3u64
+    let s = ""
+    if p == 0u64 {
+        if l == 0u64 {
+            s.push("${esc}]0;lane-1 · blood test${st}")
+            s.push("${esc}[38;2;74;222;128m➜${esc}[0m ${esc}[1;38;2;96;165;250mblood${esc}[0m test --all\r\n")
+            s.push("${esc}[2m  pkg/vt · caps: [] · 0 alloc${esc}[0m\r\n")
+            s.push(" ${esc}[1;38;2;74;222;128mPASS${esc}[0m sgr_24bit_rgb   ${esc}[2m0.4ms${esc}[0m\r\n")
+            s.push(" ${esc}[1;38;2;74;222;128mPASS${esc}[0m osc_title_utf8  ${esc}[2m0.2ms${esc}[0m\r\n")
+            s.push(" ${esc}[1;38;2;251;191;36mWARN${esc}[0m alt_screen_opt  ${esc}[2m1.1ms${esc}[0m\r\n")
+            s.push(" ${esc}[1;38;2;74;222;128mPASS${esc}[0m reflow_ring_buf ${esc}[2m0.6ms${esc}[0m\r\n")
+            s.push("${esc}[1;38;2;255;255;255;48;2;22;163;74m OK ${esc}[0m 4 passed · 0 failed\r\n")
+            s.push("${esc}[38;2;74;222;128m➜${esc}[0m ")
+        } else if l == 1u64 {
+            s.push("${esc}]0;lane-2 · metal-gpu${st}")
+            s.push("${esc}[1;38;2;192;132;252mMETAL${esc}[0m Retina 2x · 120Hz\r\n")
+            s.push("${esc}[2m  retained slab pipeline${esc}[0m\r\n")
+            s.push(" Frame  ${esc}[38;2;96;165;250m#1482${esc}[0m  ${esc}[38;2;74;222;128m0.31 ms${esc}[0m\r\n")
+            s.push(" Quads  ${esc}[38;2;251;191;36m342${esc}[0m    ${esc}[2mglass rim${esc}[0m\r\n")
+            s.push(" Glyphs ${esc}[38;2;56;189;248m1184${esc}[0m   ${esc}[2mmono atlas${esc}[0m\r\n")
+            s.push(" Heap   ${esc}[1;38;2;74;222;128m0 B/f${esc}[0m  ${esc}[2mzero-rc${esc}[0m\r\n")
+            s.push("${esc}[1;38;2;15;23;42;48;2;56;189;248m SYNC ${esc}[0m vsync locked\r\n")
+            s.push("${esc}[38;2;192;132;252m›${esc}[0m ")
+        } else {
+            s.push("${esc}]0;lane-3 · verify-bfs${st}")
+            s.push("${esc}[1;38;2;56;189;248mVERIFY${esc}[0m Formal Model Check\r\n")
+            s.push("${esc}[2m  BFS + Tarjan SCC liveness${esc}[0m\r\n")
+            s.push(" States ${esc}[38;2;74;222;128m1,280${esc}[0m  visited\r\n")
+            s.push(" Edges  ${esc}[38;2;96;165;250m5,120${esc}[0m  checked\r\n")
+            s.push(" Deadlk ${esc}[1;38;2;74;222;128m0${esc}[0m      proven\r\n")
+            s.push(" Mutate ${esc}[38;2;251;191;36m12/12${esc}[0m  killed\r\n")
+            s.push("${esc}[1;38;2;255;255;255;48;2;76;141;255m QED ${esc}[0m invariants hold\r\n")
+            s.push("${esc}[38;2;56;189;248m✓${esc}[0m ")
+        }
+    } else if p == 1u64 {
+        if l == 0u64 {
+            s.push("${esc}]0;htop · cpu/mem${st}")
+            s.push("${esc}[1;38;2;56;189;248mCPU0${esc}[0m [${esc}[38;2;74;222;128m||||||${esc}[38;2;251;191;36m|||${esc}[2m.....${esc}[0m 62%]\r\n")
+            s.push("${esc}[1;38;2;56;189;248mCPU1${esc}[0m [${esc}[38;2;74;222;128m||||${esc}[2m..........${esc}[0m 28%]\r\n")
+            s.push("${esc}[1;38;2;192;132;252mMEM ${esc}[0m [${esc}[38;2;96;165;250m||||||||${esc}[2m......${esc}[0m 11G]\r\n")
+            s.push("${esc}[1;38;2;255;255;255;48;2;16;140;98m PID  CPU%  RES   CMD      ${esc}[0m\r\n")
+            s.push(" ${esc}[38;2;74;222;128m4821${esc}[0m ${esc}[38;2;251;191;36m14.2${esc}[0m  42M  ui_gallery\r\n")
+            s.push(" 4824  2.1   8M  pkg/vt\r\n")
+            s.push(" 4830  1.4   6M  pkg/ansi\r\n")
+            s.push("${esc}[2mF1Help F9Kill F10Quit${esc}[0m")
+        } else if l == 1u64 {
+            s.push("${esc}]0;rpc · trace${st}")
+            s.push("${esc}[1;38;2;96;165;250mJSON-RPC 2.0${esc}[0m Live Stream\r\n")
+            s.push("${esc}[38;2;74;222;128m200${esc}[0m gpu.stats    ${esc}[2m 312us${esc}[0m\r\n")
+            s.push("${esc}[38;2;74;222;128m200${esc}[0m vt.snapshot  ${esc}[2m 118us${esc}[0m\r\n")
+            s.push("${esc}[38;2;56;189;248m206${esc}[0m cbor.batch   ${esc}[2m  84us${esc}[0m\r\n")
+            s.push("${esc}[38;2;251;191;36m429${esc}[0m rate.burst   ${esc}[2m  19us${esc}[0m\r\n")
+            s.push("${esc}[38;2;74;222;128m200${esc}[0m msgpack.enc  ${esc}[2m  62us${esc}[0m\r\n")
+            s.push("${esc}[38;2;248;113;113m503${esc}[0m retry.hedge  ${esc}[2m 410us${esc}[0m\r\n")
+            s.push("${esc}[2mp99: 410us · 0 drops${esc}[0m")
+        } else {
+            s.push("${esc}]0;git · log --graph${st}")
+            s.push("${esc}[38;2;248;113;113m*${esc}[0m ${esc}[38;2;251;191;36m9a4e1c${esc}[0m (${esc}[38;2;74;222;128mHEAD${esc}[0m) pkg/vt panes\r\n")
+            s.push("${esc}[38;2;248;113;113m*${esc}[0m ${esc}[38;2;251;191;36m7c12b0${esc}[0m pkg/ansi scanner\r\n")
+            s.push("${esc}[38;2;248;113;113m|${esc}[38;2;56;189;248m\\${esc}[0m\r\n")
+            s.push("${esc}[38;2;248;113;113m|${esc}[0m ${esc}[38;2;56;189;248m*${esc}[0m ${esc}[38;2;251;191;36m5d80f2${esc}[0m (${esc}[38;2;192;132;252mmain${esc}[0m) html5\r\n")
+            s.push("${esc}[38;2;248;113;113m|${esc}[0m ${esc}[38;2;56;189;248m*${esc}[0m ${esc}[38;2;251;191;36m2f91a4${esc}[0m xml scanner\r\n")
+            s.push("${esc}[38;2;248;113;113m|${esc}[38;2;56;189;248m/${esc}[0m\r\n")
+            s.push("${esc}[38;2;248;113;113m*${esc}[0m ${esc}[38;2;251;191;36m10b7e9${esc}[0m cbor+msgpack\r\n")
+            s.push("${esc}[2mclean working tree${esc}[0m")
+        }
+    } else if p == 2u64 {
+        if l == 0u64 {
+            s.push("${esc}]0;sgr · ansi-16${st}")
+            s.push("${esc}[1mANSI-16 Foreground:${esc}[0m\r\n")
+            s.push("${esc}[31mRED ${esc}[32mGRN ${esc}[33mYLW ${esc}[34mBLU ${esc}[35mMAG ${esc}[36mCYN${esc}[0m\r\n")
+            s.push("${esc}[91mB-R ${esc}[92mB-G ${esc}[93mB-Y ${esc}[94mB-B ${esc}[95mB-M ${esc}[96mB-C${esc}[0m\r\n")
+            s.push("${esc}[1mBackground Swatches:${esc}[0m\r\n")
+            s.push("${esc}[41m  ${esc}[42m  ${esc}[43m  ${esc}[44m  ${esc}[45m  ${esc}[46m  ${esc}[47m  ${esc}[0m\r\n")
+            s.push("${esc}[1mBOLD${esc}[0m ${esc}[2mDIM${esc}[0m ${esc}[7mREVERSE${esc}[0m\r\n")
+            s.push("SGR reset: ${esc}[0mnormal\r\n")
+            s.push("${esc}[2mvt.DEFAULT_ANSI_COLORS${esc}[0m")
+        } else if l == 1u64 {
+            s.push("${esc}]0;sgr · xterm-256${st}")
+            s.push("${esc}[1m256-Color Cube (38;5;N):${esc}[0m\r\n")
+            s.push("${esc}[48;5;196m  ${esc}[48;5;202m  ${esc}[48;5;208m  ${esc}[48;5;214m  ${esc}[48;5;220m  ${esc}[48;5;226m  ${esc}[48;5;190m  ${esc}[48;5;154m  ${esc}[48;5;118m  ${esc}[48;5;82m  ${esc}[0m\r\n")
+            s.push("${esc}[48;5;46m  ${esc}[48;5;47m  ${esc}[48;5;48m  ${esc}[48;5;49m  ${esc}[48;5;50m  ${esc}[48;5;51m  ${esc}[48;5;45m  ${esc}[48;5;39m  ${esc}[48;5;33m  ${esc}[48;5;27m  ${esc}[0m\r\n")
+            s.push("${esc}[48;5;21m  ${esc}[48;5;57m  ${esc}[48;5;93m  ${esc}[48;5;129m  ${esc}[48;5;165m  ${esc}[48;5;201m  ${esc}[48;5;200m  ${esc}[48;5;199m  ${esc}[48;5;198m  ${esc}[48;5;197m  ${esc}[0m\r\n")
+            s.push("${esc}[1mGrayscale 232..255:${esc}[0m\r\n")
+            s.push("${esc}[48;5;234m  ${esc}[48;5;237m  ${esc}[48;5;240m  ${esc}[48;5;243m  ${esc}[48;5;246m  ${esc}[48;5;249m  ${esc}[48;5;252m  ${esc}[48;5;255m  ${esc}[0m\r\n")
+            s.push("${esc}[38;5;39m#39 ${esc}[38;5;82m#82 ${esc}[38;5;214m#214 ${esc}[38;5;201m#201${esc}[0m\r\n")
+            s.push("${esc}[2m6x6x6 cube + 24 gray${esc}[0m")
+        } else {
+            s.push("${esc}]0;sgr · 24-bit rgb${st}")
+            s.push("${esc}[1mTruecolor Ramp (48;2):${esc}[0m\r\n")
+            s.push("${esc}[48;2;76;141;255m  ${esc}[48;2;96;130;250m  ${esc}[48;2;124;92;255m  ${esc}[48;2;162;78;240m  ${esc}[48;2;198;68;210m  ${esc}[48;2;229;72;148m  ${esc}[48;2;244;92;104m  ${esc}[48;2;249;130;68m  ${esc}[0m\r\n")
+            s.push("${esc}[48;2;14;165;233m  ${esc}[48;2;20;184;166m  ${esc}[48;2;34;197;120m  ${esc}[48;2;74;222;128m  ${esc}[48;2;163;230;53m  ${esc}[48;2;250;204;21m  ${esc}[48;2;245;158;11m  ${esc}[48;2;239;68;68m  ${esc}[0m\r\n")
+            s.push("${esc}[38;2;76;141;255mCobalt ${esc}[38;2;48;164;108mEmerald${esc}[0m\r\n")
+            s.push("${esc}[38;2;245;165;36mAmber  ${esc}[38;2;229;72;77mBlood${esc}[0m\r\n")
+            s.push("${esc}[38;2;142;78;198mViolet ${esc}[38;2;14;165;233mCyan${esc}[0m\r\n")
+            s.push("${esc}[2m16.7M RGB cell fidelity${esc}[0m")
+        }
+    } else {
+        if l == 0u64 {
+            s.push("${esc}]2;vt100 · box-frame${st}")
+            s.push("${esc}[38;2;96;165;250m╭──────────────────────╮${esc}[0m\r\n")
+            s.push("${esc}[38;2;96;165;250m│${esc}[0m ${esc}[1;38;2;74;222;128m● BLOOD VT ENGINE   ${esc}[38;2;96;165;250m│${esc}[0m\r\n")
+            s.push("${esc}[38;2;96;165;250m├──────────────────────┤${esc}[0m\r\n")
+            s.push("${esc}[38;2;96;165;250m│${esc}[0m OSC Title: ${esc}[38;2;251;191;36mDecoded  ${esc}[38;2;96;165;250m│${esc}[0m\r\n")
+            s.push("${esc}[38;2;96;165;250m│${esc}[0m CSI SGR:   ${esc}[38;2;74;222;128m24-bit   ${esc}[38;2;96;165;250m│${esc}[0m\r\n")
+            s.push("${esc}[38;2;96;165;250m│${esc}[0m Caps:      ${esc}[38;2;192;132;252m[] pure  ${esc}[38;2;96;165;250m│${esc}[0m\r\n")
+            s.push("${esc}[38;2;96;165;250m╰──────────────────────╯${esc}[0m\r\n")
+            s.push("${esc}[2mOSC 2 window title active${esc}[0m")
+        } else if l == 1u64 {
+            s.push("${esc}]0;osc · metrics-box${st}")
+            s.push("${esc}[38;2;192;132;252m┌───────────┬──────────┐${esc}[0m\r\n")
+            s.push("${esc}[38;2;192;132;252m│${esc}[0m ${esc}[1mMetric    ${esc}[38;2;192;132;252m│${esc}[0m ${esc}[1mValue    ${esc}[38;2;192;132;252m│${esc}[0m\r\n")
+            s.push("${esc}[38;2;192;132;252m├───────────┼──────────┤${esc}[0m\r\n")
+            s.push("${esc}[38;2;192;132;252m│${esc}[0m Scrollbk  ${esc}[38;2;192;132;252m│${esc}[0m ${esc}[38;2;74;222;128mZstd Pgs ${esc}[38;2;192;132;252m│${esc}[0m\r\n")
+            s.push("${esc}[38;2;192;132;252m│${esc}[0m Cell Size ${esc}[38;2;192;132;252m│${esc}[0m ${esc}[38;2;56;189;248m8 bytes  ${esc}[38;2;192;132;252m│${esc}[0m\r\n")
+            s.push("${esc}[38;2;192;132;252m│${esc}[0m Protocol  ${esc}[38;2;192;132;252m│${esc}[0m ${esc}[38;2;251;191;36mVT500    ${esc}[38;2;192;132;252m│${esc}[0m\r\n")
+            s.push("${esc}[38;2;192;132;252m└───────────┴──────────┘${esc}[0m\r\n")
+            s.push("${esc}[2mUnicode box drawing${esc}[0m")
+        } else {
+            s.push("${esc}]0;vt · cursor-cup${st}")
+            s.push("${esc}[1;1H${esc}[38;2;74;222;128m╔══════════════════════╗${esc}[0m")
+            s.push("${esc}[2;1H${esc}[38;2;74;222;128m║${esc}[0m ${esc}[1;38;2;251;191;36mCSI CUP Positioning  ${esc}[38;2;74;222;128m║${esc}[0m")
+            s.push("${esc}[3;1H${esc}[38;2;74;222;128m╚══════════════════════╝${esc}[0m")
+            s.push("${esc}[5;2H${esc}[38;2;96;165;250mESC[5;2H${esc}[0m -> Row 5 Col 2")
+            s.push("${esc}[6;4H${esc}[7m Reverse Block ${esc}[0m")
+            s.push("${esc}[7;2H${esc}[38;2;192;132;252mESC[7;2H${esc}[0m -> Cursor Here:")
+            s.push("${esc}[7;25H")
+        }
+    }
+    move s
+}
+
+priv fn resolve_vt_color(c: vt.Color, fallback: vt.Rgb) -> vt.Rgb {
+    match c {
+        .Default => fallback
+        .Indexed(idx) => vt.default_palette_rgb(vt.DEFAULT_ANSI_COLORS, idx)
+        .Rgb { r, g, b } => vt.Rgb { r, g, b }
+    }
+}
+
+priv fn cell_is_visible(cell: vt.Cell, st: vt.Style, is_cursor: bool) -> bool {
+    if is_cursor { return true }
+    if !(st.bg() is .Default) || st.has_attr(vt.ATTR_REVERSE) { return true }
+    match cell.content() {
+        .Empty => false
+        .Scalar(cp) => cp != 0u32 && cp != 0x20u32
+        .Grapheme(_) => true
+        .BgPalette(_) | .BgRgb { .. } => true
+    }
+}
+
+priv fn run_vt_lane(preset: u64, lane: u64, rows: u64, cols: u64) -> VtPaneResult {
+    let stream = vt_lane_stream(preset, lane)
+    let raw_bytes = stream.len()
+    let term = vt.Terminal.new(rows, cols)
+    term.feed_str(stream)
+    let raw_title = term.title()
+    let title = if raw_title.is_empty() { "vt-lane-${lane + 1u64}" } else { move raw_title }
+    let cur = term.cursor()
+
+    let default_fg = vt.Rgb { r: 230u8, g: 237u8, b: 245u8 }
+    let default_bg = vt.Rgb { r: 12u8, g: 15u8, b: 22u8 }
+    let cursor_bg = vt.Rgb { r: 96u8, g: 165u8, b: 250u8 }
+
+    let screen_rows: Vec<VtRow> = Vec.with_capacity(rows)
+    for r in 0u64..rows {
+        let last_col: u64 = 0u64
+        let any_vis = false
+        for c in 0u64..cols {
+            let cell = term.cell(r, c)
+            let st = vt.resolve_cell_style(cell, term.style_at(r, c))
+            let is_cur = cur.visible && r == cur.row && c == cur.col
+            if cell_is_visible(cell, st, is_cur) {
+                last_col = c
+                any_vis = true
+            }
+        }
+        let end_col = if any_vis { last_col + 1u64 } else { 1u64 }
+        let segs: Vec<VtSegment> = []
+        let has_cur = false
+        let run_buf = std.bytes.Bytes.new()
+        let cur_fg_r: u8 = default_fg.r
+        let cur_fg_g: u8 = default_fg.g
+        let cur_fg_b: u8 = default_fg.b
+        let cur_has_bg = false
+        let cur_bg_r: u8 = default_bg.r
+        let cur_bg_g: u8 = default_bg.g
+        let cur_bg_b: u8 = default_bg.b
+        let cur_bold = false
+        let cur_dim = false
+        let cur_is_cursor = false
+
+        for c in 0u64..end_col {
+            let cell = term.cell(r, c)
+            if cell.width() is .WideTail {
+                continue
+            }
+            let st = vt.resolve_cell_style(cell, term.style_at(r, c))
+            let is_cur_cell = cur.visible && r == cur.row && c == cur.col
+            let rev = st.has_attr(vt.ATTR_REVERSE)
+            let bold = st.has_attr(vt.ATTR_BOLD)
+            let dim = st.has_attr(vt.ATTR_DIM)
+
+            let fg_base = resolve_vt_color(st.fg(), default_fg)
+            let bg_raw = st.bg()
+            let bg_base = resolve_vt_color(bg_raw, default_bg)
+
+            let eff_fg = if is_cur_cell {
+                default_bg
+            } else if rev {
+                bg_base
+            } else {
+                fg_base
+            }
+            let eff_has_bg = is_cur_cell || rev || !(bg_raw is .Default)
+            let eff_bg = if is_cur_cell {
+                cursor_bg
+            } else if rev {
+                fg_base
+            } else {
+                bg_base
+            }
+
+            let same_style = has_cur
+                && cur_fg_r == eff_fg.r
+                && cur_fg_g == eff_fg.g
+                && cur_fg_b == eff_fg.b
+                && cur_has_bg == eff_has_bg
+                && cur_bg_r == eff_bg.r
+                && cur_bg_g == eff_bg.g
+                && cur_bg_b == eff_bg.b
+                && cur_bold == bold
+                && cur_dim == dim
+                && cur_is_cursor == is_cur_cell
+
+            if !same_style {
+                if has_cur && !run_buf.is_empty() {
+                    let txt = bytes_to_str(run_buf)
+                    segs.push(VtSegment {
+                        text: move txt
+                        fg_r: cur_fg_r
+                        fg_g: cur_fg_g
+                        fg_b: cur_fg_b
+                        has_bg: cur_has_bg
+                        bg_r: cur_bg_r
+                        bg_g: cur_bg_g
+                        bg_b: cur_bg_b
+                        bold: cur_bold
+                        dim: cur_dim
+                        is_cursor: cur_is_cursor
+                    })
+                    run_buf.clear()
+                }
+                has_cur = true
+                cur_fg_r = eff_fg.r
+                cur_fg_g = eff_fg.g
+                cur_fg_b = eff_fg.b
+                cur_has_bg = eff_has_bg
+                cur_bg_r = eff_bg.r
+                cur_bg_g = eff_bg.g
+                cur_bg_b = eff_bg.b
+                cur_bold = bold
+                cur_dim = dim
+                cur_is_cursor = is_cur_cell
+            }
+
+            match cell.content() {
+                .Scalar(cp) => {
+                    if cp == 0u32 {
+                        run_buf.push_byte(0x20u8)
+                    } else {
+                        push_scalar_utf8(mut run_buf, cp)
+                    }
+                }
+                .Grapheme(_) => {
+                    let g = term.grapheme_at(r, c)
+                    if g.is_empty() {
+                        run_buf.push_byte(0x20u8)
+                    } else {
+                        run_buf.push_str(g)
+                    }
+                }
+                .Empty | .BgPalette(_) | .BgRgb { .. } => {
+                    run_buf.push_byte(0x20u8)
+                }
+            }
+        }
+        if has_cur && !run_buf.is_empty() {
+            let txt = bytes_to_str(run_buf)
+            segs.push(VtSegment {
+                text: move txt
+                fg_r: cur_fg_r
+                fg_g: cur_fg_g
+                fg_b: cur_fg_b
+                has_bg: cur_has_bg
+                bg_r: cur_bg_r
+                bg_g: cur_bg_g
+                bg_b: cur_bg_b
+                bold: cur_bold
+                dim: cur_dim
+                is_cursor: cur_is_cursor
+            })
+        }
+        screen_rows.push(VtRow { segments: move segs })
+    }
+
+    VtPaneResult {
+        lane_idx: lane
+        title
+        cols
+        rows
+        cursor_row: cur.row
+        cursor_col: cur.col
+        raw_bytes
+        screen_rows: move screen_rows
+    }
+}
+
+priv fn format_escape_sample(seq: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    let lim = if seq.len() < 26u64 { seq.len() } else { 26u64 }
+    for i in 0u64..lim {
+        let b = seq[i]
+        if b == 0x1Bu8 {
+            out.push_str("ESC")
+        } else if b == 0x07u8 {
+            out.push_str("<BEL>")
+        } else if b >= 0x20u8 && b <= 0x7Eu8 {
+            out.push_byte(b)
+        } else {
+            out.push_byte(0x2Eu8)
+        }
+    }
+    if seq.len() > lim {
+        out.push_str("..")
+    }
+    bytes_to_str(out)
+}
+
+priv fn analyze_ansi_streams(preset: u64, lanes: u64) -> AnsiBreakdown {
+    let combined = std.bytes.Bytes.new()
+    for li in 0u64..lanes {
+        combined.push_str(vt_lane_stream(preset, li))
+    }
+    let raw = combined.view_of()
+    let n = raw.len()
+    let pos: u64 = 0u64
+    let csi_tokens: u64 = 0u64
+    let sgr_tokens: u64 = 0u64
+    let csi_other: u64 = 0u64
+    let osc_tokens: u64 = 0u64
+    let esc_other: u64 = 0u64
+    let text_tokens: u64 = 0u64
+    let escape_bytes: u64 = 0u64
+    let samples: Vec<AnsiSample> = []
+
+    while pos < n {
+        let ctrl = ansi.find_control(raw, pos, n)
+        if ctrl > pos {
+            text_tokens += 1u64
+        }
+        if ctrl >= n {
+            break
+        }
+        let end = ansi.sequence_end(raw, ctrl)
+        let next_pos = if end > ctrl { end } else { ctrl + 1u64 }
+        escape_bytes += next_pos - ctrl
+
+        let kind = "ESC"
+        if raw[ctrl] == 0x1Bu8 && next_pos > ctrl + 1u64 {
+            let b1 = raw[ctrl + 1u64]
+            if b1 == 0x5Bu8 {
+                csi_tokens += 1u64
+                if raw[next_pos - 1u64] == 0x6Du8 {
+                    sgr_tokens += 1u64
+                    kind = "SGR"
+                } else {
+                    csi_other += 1u64
+                    kind = "CSI"
+                }
+            } else if b1 == 0x5Du8 {
+                osc_tokens += 1u64
+                kind = "OSC"
+            } else {
+                esc_other += 1u64
+                kind = "ESC"
+            }
+        } else {
+            esc_other += 1u64
+            kind = "C1"
+        }
+
+        if samples.len() < 6u64 {
+            let detail = format_escape_sample(raw[ctrl..next_pos])
+            samples.push(AnsiSample { kind, detail })
+        }
+        pos = next_pos
+    }
+
+    let pending = ansi.Pending.None
+    let stripped = std.bytes.Bytes.new()
+    ansi.strip_into(raw, mut pending, ansi.Strip.All, mut stripped)
+
+    AnsiBreakdown {
+        total_bytes: n
+        stripped_bytes: stripped.len()
+        escape_bytes
+        csi_tokens
+        sgr_tokens
+        csi_other
+        osc_tokens
+        esc_other
+        text_tokens
+        samples: move samples
+    }
+}
+
+// =============================================================================
+// Part 2: pkg/html + pkg/md, pkg/xml, pkg/jsonrpc + pkg/cbor + pkg/msgpack
+// =============================================================================
+
+priv struct HtmlRun {
+    preset_name: str
+    badge: str
+    input_label: str
+    output_label: str
+    raw_input: str
+    primary_output: str
+    secondary_label: str
+    secondary_output: str
+    safe_url_ok: bool
+    unsafe_url_ok: bool
+}
+
+priv fn run_html_preset(idx: u64) -> HtmlRun {
+    match idx % 3u64 {
+        0u64 => {
+            let raw = "&lt;Blood&gt; &copy; 2026 &mdash; 100&percnt; Zero-RC &hearts; &#x26A1; &#8594; &euro;19.95 &amp; &quot;fast&quot;"
+            let decoded = html.decode_entities(raw)
+            let attr_raw = "href?a=1&copy=2&copy;3&amp;ok=1"
+            let attr_dec = html.decode_entities_in(attr_raw, .Attribute)
+            HtmlRun {
+                preset_name: "HTML5 Entities"
+                badge: "WHATWG §13.2.5"
+                input_label: "RAW HTML5 CHARACTER REFERENCES"
+                output_label: "html.decode_entities (DATA CONTEXT)"
+                raw_input: raw
+                primary_output: move decoded
+                secondary_label: "Attribute Context (preserves &copy=2, decodes &copy;3)"
+                secondary_output: move attr_dec
+                safe_url_ok: true
+                unsafe_url_ok: false
+            }
+        }
+        1u64 => {
+            let raw = "<img src=x onerror=\"alert('xss')\"><script>steal('&')</script>"
+            let esc_txt = html.escape_text(raw)
+            let esc_att = html.escape_attr(raw)
+            let safe_ok = html.is_safe_url("https://bloodlang.org/docs")
+            let bad_ok = html.is_safe_url("javascript:alert(1)")
+            HtmlRun {
+                preset_name: "XSS Escape"
+                badge: "Context Escaper"
+                input_label: "UNTRUSTED XSS PAYLOAD"
+                output_label: "html.escape_text (SAFE TEXT NODE)"
+                raw_input: raw
+                primary_output: move esc_txt
+                secondary_label: "html.escape_attr (QUOTED ATTRIBUTE)"
+                secondary_output: move esc_att
+                safe_url_ok: safe_ok
+                unsafe_url_ok: bad_ok
+            }
+        }
+        _ => {
+            let raw = "## Blood `pkg/md` -> HTML5\n- **Zero-RC** *GFM* streaming parser\n- [Blood Lang](https://bloodlang.org) — `0` C deps\n"
+            let rendered = md.to_html_with(raw, md.Options.gfm())
+            let esc_preview = html.escape_text(rendered)
+            HtmlRun {
+                preset_name: "Markdown -> HTML"
+                badge: "GFM -> HTML5"
+                input_label: "MARKDOWN SOURCE (pkg/md)"
+                output_label: "md.to_html_with (COMPILED HTML)"
+                raw_input: raw
+                primary_output: move rendered
+                secondary_label: "html.escape_text(html) · Safe Source Preview"
+                secondary_output: move esc_preview
+                safe_url_ok: true
+                unsafe_url_ok: false
+            }
+        }
+    }
+}
+
+priv struct XmlElemSummary {
+    tag: str
+    attrs: str
+    text: str
+}
+
+priv struct XmlRun {
+    ok: bool
+    status: str
+    source: str
+    start_tags: u64
+    empty_tags: u64
+    end_tags: u64
+    attr_count: u64
+    text_nodes: u64
+    comments: u64
+    pis: u64
+    elements: Vec<XmlElemSummary>
+}
+
+priv fn sample_xml_manifest() -> str {
+    """
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Blood standalone package manifest -->
+<manifest name="ui_gallery" version="0.1.0" zero_rc="true">
+  <dep name="vt" caps="none" engine="vt500"/>
+  <dep name="html" mode="strict" entities="html5"/>
+  <dep name="xml" mode="streaming"/>
+  <summary>Zero-RC &amp; &lt;fast&gt; XML 1.0 scanner</summary>
+</manifest>
+"""
+}
+
+priv fn run_xml_scan() -> XmlRun {
+    let source = sample_xml_manifest()
+    let raw_vec = std.bytes.of_str(source)
+    let scanner = xml.Scanner.with_options(xml.Options.standard())
+    scanner.push(raw_vec.view_of())
+    scanner.finish()
+
+    let start_tags: u64 = 0u64
+    let empty_tags: u64 = 0u64
+    let end_tags: u64 = 0u64
+    let attr_count: u64 = 0u64
+    let text_nodes: u64 = 0u64
+    let comments: u64 = 0u64
+    let pis: u64 = 0u64
+    let elements: Vec<XmlElemSummary> = []
+    let last_open_idx: Option<u64> = .None
+
+    try {
+        while true {
+            let step = scanner.next()?
+            match step {
+                .Token { token } => {
+                    let buf = scanner.buffer()
+                    match token.kind {
+                        .StartTag => {
+                            start_tags += 1u64
+                            attr_count += token.attr_count
+                            let tag_name = slice_to_str(token.qualified(buf))
+                            let ab = std.bytes.Bytes.new()
+                            let it = token.attrs(buf)
+                            let ai: u64 = 0u64
+                            while it.next(buf) is .Some(a) {
+                                if ai > 0u64 { ab.push_str(", ") }
+                                ab.push_str(slice_to_str(a.qualified(buf)))
+                                ab.push_str("=\"")
+                                ab.push_str(a.value(buf))
+                                ab.push_byte(0x22u8)
+                                ai += 1u64
+                            }
+                            last_open_idx = .Some(elements.len())
+                            elements.push(XmlElemSummary {
+                                tag: "<$tag_name>"
+                                attrs: bytes_to_str(ab)
+                                text: ""
+                            })
+                        }
+                        .EmptyTag => {
+                            empty_tags += 1u64
+                            attr_count += token.attr_count
+                            let tag_name = slice_to_str(token.qualified(buf))
+                            let ab = std.bytes.Bytes.new()
+                            let it = token.attrs(buf)
+                            let ai: u64 = 0u64
+                            while it.next(buf) is .Some(a) {
+                                if ai > 0u64 { ab.push_str(", ") }
+                                ab.push_str(slice_to_str(a.qualified(buf)))
+                                ab.push_str("=\"")
+                                ab.push_str(a.value(buf))
+                                ab.push_byte(0x22u8)
+                                ai += 1u64
+                            }
+                            last_open_idx = .None
+                            elements.push(XmlElemSummary {
+                                tag: "<$tag_name/>"
+                                attrs: bytes_to_str(ab)
+                                text: ""
+                            })
+                        }
+                        .EndTag => {
+                            end_tags += 1u64
+                            last_open_idx = .None
+                        }
+                        .Text => {
+                            let decoded = xml.decode(token.content(buf))
+                            let trimmed = decoded.trim()
+                            if !trimmed.is_empty() {
+                                text_nodes += 1u64
+                                if last_open_idx is .Some(idx) {
+                                    if idx < elements.len() {
+                                        elements[idx].text = move trimmed
+                                    }
+                                }
+                            }
+                        }
+                        .Comment => comments += 1u64
+                        .Pi => pis += 1u64
+                        .Cdata | .Declaration => {}
+                    }
+                }
+                .NeedMore | .Eof => break
+            }
+        }
+        XmlRun {
+            ok: true
+            status: "XML 1.0 valid · ${scanner.examined_bytes()} B scanned"
+            source
+            start_tags
+            empty_tags
+            end_tags
+            attr_count
+            text_nodes
+            comments
+            pis
+            elements: move elements
+        }
+    } catch {
+        xml.Error.Malformed { at, fault } => XmlRun {
+            ok: false, status: "Malformed at $at: $fault", source
+            start_tags, empty_tags, end_tags, attr_count, text_nodes, comments, pis, elements: []
+        }
+        xml.Error.Truncated { at } => XmlRun {
+            ok: false, status: "Truncated XML at byte $at", source
+            start_tags, empty_tags, end_tags, attr_count, text_nodes, comments, pis, elements: []
+        }
+        xml.Error.TooLarge { at, cap } => XmlRun {
+            ok: false, status: "Token too large at $at (cap $cap)", source
+            start_tags, empty_tags, end_tags, attr_count, text_nodes, comments, pis, elements: []
+        }
+        xml.Error.TooManyAttributes { at, cap } => XmlRun {
+            ok: false, status: "Too many attrs at $at (cap $cap)", source
+            start_tags, empty_tags, end_tags, attr_count, text_nodes, comments, pis, elements: []
+        }
+        xml.Error.WrongState { at } => XmlRun {
+            ok: false, status: "Scanner wrong state at $at", source
+            start_tags, empty_tags, end_tags, attr_count, text_nodes, comments, pis, elements: []
+        }
+    }
+}
+
+priv struct WireSpec {
+    preset_name: str
+    id: i64
+    method: str
+    target: str
+    count: u64
+    latency_us: i64
+    ok_flag: bool
+    tags: Vec<str>
+    params_json: str
+}
+
+priv struct WireResult {
+    preset_name: str
+    method: str
+    id: i64
+    jsonrpc_wire: str
+    jsonrpc_bytes: u64
+    jsonrpc_rt_ok: bool
+    cbor_bytes: u64
+    cbor_nodes: u64
+    cbor_rt_ok: bool
+    cbor_hex: str
+    cbor_saved_pct: i64
+    msgpack_bytes: u64
+    msgpack_nodes: u64
+    msgpack_rt_ok: bool
+    msgpack_hex: str
+    msgpack_saved_pct: i64
+    err_msg: str
+}
+
+priv fn wire_preset_spec(idx: u64) -> WireSpec {
+    match idx % 3u64 {
+        0u64 => WireSpec {
+            preset_name: "RPC Telemetry"
+            id: 42
+            method: "gpu.frameStats"
+            target: "metal-retina"
+            count: 144u64
+            latency_us: 312
+            ok_flag: true
+            tags: ["zero-rc", "120hz", "glass"]
+            params_json: "{\"target\":\"metal-retina\",\"count\":144,\"latency_us\":312,\"ok\":true,\"tags\":[\"zero-rc\",\"120hz\",\"glass\"]}"
+        }
+        1u64 => WireSpec {
+            preset_name: "Build Artifact"
+            id: 108
+            method: "pkg.publish"
+            target: "ui_gallery"
+            count: 29u64
+            latency_us: 1840
+            ok_flag: true
+            tags: ["arm64", "macos", "release"]
+            params_json: "{\"target\":\"ui_gallery\",\"count\":29,\"latency_us\":1840,\"ok\":true,\"tags\":[\"arm64\",\"macos\",\"release\"]}"
+        }
+        _ => WireSpec {
+            preset_name: "VT Pane Sync"
+            id: 9001
+            method: "vt.paneSync"
+            target: "term-lane-3"
+            count: 4096u64
+            latency_us: 64
+            ok_flag: false
+            tags: ["ansi", "sgr24", "osc0"]
+            params_json: "{\"target\":\"term-lane-3\",\"count\":4096,\"latency_us\":64,\"ok\":false,\"tags\":[\"ansi\",\"sgr24\",\"osc0\"]}"
+        }
+    }
+}
+
+priv fn encode_cbor_rpc(spec: WireSpec) -> (Vec<u8>, u64, bool) fails { cbor.Error } {
+    let enc = cbor.Encoder.new()
+    enc.map(4u64)
+    enc.text("jsonrpc")
+    enc.text("2.0")
+    enc.text("id")
+    enc.i64(spec.id)
+    enc.text("method")
+    enc.text(spec.method)
+    enc.text("params")
+    enc.map(5u64)
+    enc.text("target")
+    enc.text(spec.target)
+    enc.text("count")
+    enc.u64(spec.count)
+    enc.text("latency_us")
+    enc.i64(spec.latency_us)
+    enc.text("ok")
+    enc.bool(spec.ok_flag)
+    enc.text("tags")
+    enc.array(spec.tags.len())
+    for ti in 0u64..spec.tags.len() {
+        enc.text(spec.tags[ti])
+    }
+    let bytes = enc.finish()
+    let (nodes, rt_ok) = {
+        let data = bytes.view_of()
+        let doc = cbor.Doc.parse(data)?
+        let root = doc.root()
+        let m_ok = if doc.get_text(root, data, "method") is .Some(mn) {
+            if doc.as_str(mn, data) is .Some(ms) { ms == spec.method } else { false }
+        } else {
+            false
+        }
+        let id_ok = if doc.get_text(root, data, "id") is .Some(idn) {
+            if doc.as_i64(idn) is .Some(v) { v == spec.id } else { false }
+        } else {
+            false
+        }
+        (doc.node_count(), m_ok && id_ok)
+    }
+    (move bytes, nodes, rt_ok)
+}
+
+priv fn encode_msgpack_rpc(spec: WireSpec) -> (Vec<u8>, u64, bool) fails { msgpack.Error } {
+    let w = msgpack.Writer.new()
+    w.write_map_len(4u32)
+    w.write_str("jsonrpc")?
+    w.write_str("2.0")?
+    w.write_str("id")?
+    w.write_int64(spec.id)
+    w.write_str("method")?
+    w.write_str(spec.method)?
+    w.write_str("params")?
+    w.write_map_len(5u32)
+    w.write_str("target")?
+    w.write_str(spec.target)?
+    w.write_str("count")?
+    w.write_uint64(spec.count)
+    w.write_str("latency_us")?
+    w.write_int64(spec.latency_us)
+    w.write_str("ok")?
+    w.write_bool(spec.ok_flag)
+    w.write_str("tags")?
+    w.write_array_len(spec.tags.len().to_u32())
+    for ti in 0u64..spec.tags.len() {
+        w.write_str(spec.tags[ti])?
+    }
+    let bytes = w.finish()
+    let (nodes, rt_ok) = {
+        let doc = msgpack.Doc.decode(bytes.view_of())?
+        let root = doc.root()
+        let m_ok = if doc.get(root, "method") is .Some(mn) {
+            if doc.as_str(mn) is .Some(ms) { ms == spec.method } else { false }
+        } else {
+            false
+        }
+        let id_ok = if doc.get(root, "id") is .Some(idn) {
+            if doc.as_int64(idn) is .Some(v) { v == spec.id } else { false }
+        } else {
+            false
+        }
+        (doc.node_count(), m_ok && id_ok)
+    }
+    (move bytes, nodes, rt_ok)
+}
+
+priv fn run_wire_comparison(idx: u64) -> WireResult {
+    let spec = wire_preset_spec(idx)
+    let err_msg = "ok"
+
+    let (json_wire, json_rt_ok) = try {
+        let req = jsonrpc.Request.with_params_raw(
+            jsonrpc.Id.int(spec.id),
+            spec.method.clone(),
+            spec.params_json.clone(),
+        )?
+        let wire = jsonrpc.encode_request(req)?
+        let parsed = jsonrpc.parse_message(wire)?
+        let ok = match parsed {
+            .Request { request } => request.method == spec.method && request.id == jsonrpc.Id.int(spec.id)
+            .Notification { .. } | .Response { .. } => false
+        }
+        (move wire, ok)
+    } catch {
+        jsonrpc.Error { message, .. } => {
+            err_msg = "jsonrpc error: $message"
+            ("{}", false)
+        }
+    }
+
+    let (cbor_vec, cbor_nodes, cbor_rt_ok) = try {
+        encode_cbor_rpc(spec)?
+    } catch {
+        cbor.Error { at, fault } => {
+            err_msg = "cbor error@$at: $fault"
+            let empty_c: Vec<u8> = []
+            (move empty_c, 0u64, false)
+        }
+    }
+
+    let (mp_vec, mp_nodes, mp_rt_ok) = try {
+        encode_msgpack_rpc(spec)?
+    } catch {
+        msgpack.Error { at, fault } => {
+            err_msg = "msgpack error@$at: $fault"
+            let empty_m: Vec<u8> = []
+            (move empty_m, 0u64, false)
+        }
+    }
+
+    let j_len = json_wire.len()
+    let c_len = cbor_vec.len()
+    let m_len = mp_vec.len()
+    let WireSpec { preset_name, method, id, .. } = move spec
+
+    WireResult {
+        preset_name
+        method
+        id
+        jsonrpc_wire: move json_wire
+        jsonrpc_bytes: j_len
+        jsonrpc_rt_ok: json_rt_ok
+        cbor_bytes: c_len
+        cbor_nodes
+        cbor_rt_ok
+        cbor_hex: hex_preview(cbor_vec.view_of(), 20u64)
+        cbor_saved_pct: savings_pct(j_len, c_len)
+        msgpack_bytes: m_len
+        msgpack_nodes: mp_nodes
+        msgpack_rt_ok: mp_rt_ok
+        msgpack_hex: hex_preview(mp_vec.view_of(), 20u64)
+        msgpack_saved_pct: savings_pct(j_len, m_len)
+        err_msg
+    }
+}
+
+// =============================================================================
+// Public GUI Story 1: PkgTerminalPane (Multi-Lane pkg/vt + pkg/ansi Parser)
+// =============================================================================
+
+priv fn draw_gui_vt_bezel(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    pane: VtPaneResult,
+    lane_count: u64,
+) {
+    let li = pane.lane_idx
+    let bezel_st = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x0C0F16u32, 1.0))
+        border_w: 1.0
+        border: .Some(if li == 0u64 { p.accent.with_alpha(0.55) } else { ui.Color.from_rgb(0xFFFFFFu32, 0.14) })
+        corners: .Rounded
+        radius: 10.0
+        clip_children: true
+        shadow_blur: 10.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.28
+    })
+    let chrome_st = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x161B26u32, 1.0))
+        border_w: 0.0
+        pad: ui.Insets.xy(10.0, 6.0)
+    })
+    let body_st = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x0C0F16u32, 1.0))
+        pad: ui.Insets.xy(10.0, 8.0)
+        clip_children: true
+    })
+    let dot_r = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFF5F56u32, 1.0)), corners: .Circle })
+    let dot_y = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFFBD2Eu32, 1.0)), corners: .Circle })
+    let dot_g = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x27C93Fu32, 1.0)), corners: .Circle })
+    let title_st = v.style(ui.Style {
+        font: ui_gallery.gui_theme.font_mono(10.5)
+        color: .Some(ui.Color.from_rgb(0xD8E1F0u32, 1.0))
+    })
+    let meta_st = v.style(ui.Style {
+        font: ui_gallery.gui_theme.font_tabular(9.5)
+        color: .Some(ui.Color.from_rgb(0x7E8BA3u32, 1.0))
+    })
+    let font_pt: f32 = if lane_count >= 3u64 { 10.0 } else if lane_count == 2u64 { 10.8 } else { 11.5 }
+
+    v.col("vt_lane_$li", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: bezel_st }) { mut v =>
+        // Authentic dark terminal titlebar with traffic-light dots + OSC title + cursor coords
+        v.row("vt_chr_$li", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, justify: .SpaceBetween, style: chrome_st }) { mut v =>
+            v.row("vt_chl_$li", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.row("vt_dots_$li", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    v.spacer_styled("vt_dr_$li", .Fixed { pt: 8.0 }, .Fixed { pt: 8.0 }, dot_r)
+                    v.spacer_styled("vt_dy_$li", .Fixed { pt: 8.0 }, .Fixed { pt: 8.0 }, dot_y)
+                    v.spacer_styled("vt_dg_$li", .Fixed { pt: 8.0 }, .Fixed { pt: 8.0 }, dot_g)
+                }
+                v.text("vt_tit_$li", pane.title, title_st)
+            }
+            v.text(
+                "vt_cur_$li",
+                "Ln ${pane.cursor_row + 1u64}:${pane.cursor_col + 1u64} · ${pane.cols}x${pane.rows} · ${pane.raw_bytes}B",
+                meta_st,
+            )
+        }
+
+        // Terminal screen rows extracted directly from vt.Terminal cells
+        v.col("vt_scr_$li", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: body_st }) { mut v =>
+            let ri: u64 = 0u64
+            for row in pane.screen_rows {
+                v.row("vt_l${li}_r${ri}", ui.Box { w: .Fill, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
+                    let si: u64 = 0u64
+                    for seg in row.segments {
+                        let alpha: f32 = if seg.dim { 0.58 } else { 1.0 }
+                        let fg_col = ui.Color.srgb(seg.fg_r, seg.fg_g, seg.fg_b, alpha)
+                        let bg_opt: Option<ui.Color> = if seg.has_bg {
+                            .Some(ui.Color.srgb(seg.bg_r, seg.bg_g, seg.bg_b, 1.0))
+                        } else {
+                            .None
+                        }
+                        let seg_st = v.style(ui.Style {
+                            font: ui_gallery.gui_theme.font_mono(font_pt)
+                            color: .Some(fg_col)
+                            bg: bg_opt
+                            corners: .Sharp
+                            radius: if seg.is_cursor { 2.0 } else { 0.0 }
+                        })
+                        v.text("vt_l${li}_r${ri}_s${si}", seg.text, seg_st)
+                        si += 1u64
+                    }
+                }
+                ri += 1u64
+            }
+        }
+    }
+}
+
+/// Interactive GUI showcase for `StoryId.PkgTerminalPane` (Multi-Lane `pkg/vt` + `pkg/ansi`).
+pub fn draw_gui_terminal_pane(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+) {
+    let th = p.ui_theme
+    let lanes = clamp_lanes(s.knobs.vt_lanes)
+    let preset = s.knobs.vt_preset % 4u64
+    let cols: u64 = if lanes == 1u64 { 46u64 } else if lanes == 2u64 { 34u64 } else { 28u64 }
+    let rows: u64 = 8u64
+
+    let stage_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Squircle
+        radius: 12.0
+        pad: ui.Insets.all(14.0)
+        direction: if s.env.rtl { ui.Direction.RightToLeft } else { ui.Direction.LeftToRight }
+    })
+    let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(12.0))
+    let box_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Rounded
+        radius: 8.0
+        pad: ui.Insets.all(10.0)
+    })
+    let lbl_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(11.0), color: .Some(p.muted) })
+    let mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.0), color: .Some(p.text_secondary) })
+    let tab_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_tabular(12.0), color: .Some(p.accent) })
+
+    v.col("pkg_vt_stage", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: stage_st }) { mut v =>
+        // ---------------------------------------------------------------------
+        // 1. Multi-Lane pkg/vt Terminal Panes Card
+        // ---------------------------------------------------------------------
+        v.col("pkg_vt_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+            v.row("pkg_vt_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg_vt_t", "MULTI-LANE PKG/VT TERMINAL EMULATOR · ${vt_preset_name(preset)}", lbl_st)
+                v.row("pkg_vt_bgs", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui.kit.badge(mut v, "vt_bg_lanes", "$lanes split lane(s)", .Accent, th)
+                    ui.kit.badge(mut v, "vt_bg_caps", "caps: [] · VT500", .Ok, th)
+                }
+            }
+
+            // Controls bar: Lane Count pills (1/2/3) + Stream Preset pills (0..3)
+            v.row("pkg_vt_ctrl", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.row("pkg_vt_lbtns", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("vt_llbl", "Lanes:", lbl_st)
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "vt_ln1", "1 Pane", lanes == 1u64, .SetVtLanes { lanes: 1u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "vt_ln2", "2 Split", lanes == 2u64, .SetVtLanes { lanes: 2u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "vt_ln3", "3 Split", lanes == 3u64, .SetVtLanes { lanes: 3u64 })
+                }
+                v.row("pkg_vt_pbtns", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "vt_p0", "Truecolor Diag", preset == 0u64, .SetVtPreset { idx: 0u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "vt_p1", "Process Lanes", preset == 1u64, .SetVtPreset { idx: 1u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "vt_p2", "SGR Matrix", preset == 2u64, .SetVtPreset { idx: 2u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "vt_p3", "OSC + Box Art", preset == 3u64, .SetVtPreset { idx: 3u64 })
+                }
+            }
+
+            // Side-by-side split terminal panes rendered in a v.row
+            v.row("vt_lanes_row", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Start }) { mut v =>
+                for li in 0u64..lanes {
+                    let pane = run_vt_lane(preset, li, rows, cols)
+                    draw_gui_vt_bezel(mut v, p, pane, lanes)
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 2. Real pkg/ansi Escape-Sequence Parser Breakdown Card
+        // ---------------------------------------------------------------------
+        let ab = analyze_ansi_streams(preset, lanes)
+        let esc_pct: u64 = if ab.total_bytes > 0u64 { (ab.escape_bytes * 100u64) / ab.total_bytes } else { 0u64 }
+        v.col("pkg_ansi_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+            v.row("pkg_ansi_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg_ansi_t", "LIVE PKG/ANSI ESCAPE PARSER · STREAM TOKEN BREAKDOWN", lbl_st)
+                v.row("pkg_ansi_bgs", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui.kit.badge(mut v, "ansi_raw_b", "${ab.total_bytes} B raw", .Neutral, th)
+                    ui.kit.badge(mut v, "ansi_str_b", "${ab.stripped_bytes} B stripped", .Ok, th)
+                    ui.kit.badge(mut v, "ansi_ov_b", "$esc_pct% escape bytes", .Accent, th)
+                }
+            }
+
+            // Token count chips
+            let cols5: [ui.GridTrack; 5] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+            v.grid("pkg_ansi_counts", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, cols5) { mut v =>
+                v.col("ansi_c_csi", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: box_st }) { mut v =>
+                    v.text("ansi_l_csi", "CSI TOTAL", lbl_st)
+                    v.text("ansi_v_csi", "${ab.csi_tokens}", tab_st)
+                }
+                v.col("ansi_c_sgr", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: box_st }) { mut v =>
+                    v.text("ansi_l_sgr", "SGR (m)", lbl_st)
+                    v.text("ansi_v_sgr", "${ab.sgr_tokens}", tab_st)
+                }
+                v.col("ansi_c_osc", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: box_st }) { mut v =>
+                    v.text("ansi_l_osc", "OSC (Title)", lbl_st)
+                    v.text("ansi_v_osc", "${ab.osc_tokens}", tab_st)
+                }
+                v.col("ansi_c_oth", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: box_st }) { mut v =>
+                    v.text("ansi_l_oth", "CSI/ESC OTHER", lbl_st)
+                    v.text("ansi_v_oth", "${ab.csi_other + ab.esc_other}", tab_st)
+                }
+                v.col("ansi_c_txt", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: box_st }) { mut v =>
+                    v.text("ansi_l_txt", "TEXT SPANS", lbl_st)
+                    v.text("ansi_v_txt", "${ab.text_tokens}", tab_st)
+                }
+            }
+
+            // Sample scanned sequences from ansi.find_control + ansi.sequence_end
+            v.col("pkg_ansi_samp", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: box_st }) { mut v =>
+                v.text("pkg_ansi_sl", "FIRST ${ab.samples.len()} PARSED CONTROL SEQUENCES (ansi.find_control + ansi.sequence_end)", lbl_st)
+                let si: u64 = 0u64
+                for sm in ab.samples {
+                    let tone: ui.kit.BadgeTone = if sm.kind == "OSC" {
+                        .Warn
+                    } else if sm.kind == "SGR" {
+                        .Accent
+                    } else {
+                        .Link
+                    }
+                    v.row("ansi_sm_$si", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        ui.kit.badge(mut v, "ansi_sb_$si", sm.kind, tone, th)
+                        v.text("ansi_st_$si", sm.detail, mono_st)
+                    }
+                    si += 1u64
+                }
+            }
+        }
+    }
+}
+
+// =============================================================================
+// Public GUI Story 2: PkgWebHtml (html + md + xml + jsonrpc + cbor + msgpack)
+// =============================================================================
+
+/// Interactive GUI showcase for `StoryId.PkgWebHtml`.
+pub fn draw_gui_web_html(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+) {
+    let th = p.ui_theme
+    let html_idx = s.knobs.html_preset % 3u64
+    let wire_idx = s.knobs.wire_preset % 3u64
+    let h_run = run_html_preset(html_idx)
+    let x_run = run_xml_scan()
+    let w_run = run_wire_comparison(wire_idx)
+
+    let stage_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Squircle
+        radius: 12.0
+        pad: ui.Insets.all(14.0)
+        direction: if s.env.rtl { ui.Direction.RightToLeft } else { ui.Direction.LeftToRight }
+    })
+    let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(12.0))
+    let box_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Rounded
+        radius: 8.0
+        pad: ui.Insets.all(10.0)
+    })
+    let lbl_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(11.0), color: .Some(p.muted) })
+    let body_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(12.0), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.0), color: .Some(p.text_secondary) })
+    let mono_ok_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.0), color: .Some(p.ok) })
+    let key_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.0), color: .Some(p.accent) })
+    let tab_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_tabular(12.0), color: .Some(p.text) })
+
+    v.col("pkg_web_stage", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: stage_st }) { mut v =>
+        // ---------------------------------------------------------------------
+        // 1. HTML5 Entities, XSS Escaping & Markdown -> HTML (pkg/html + pkg/md)
+        // ---------------------------------------------------------------------
+        v.col("pkg_html_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+            v.row("pkg_html_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg_html_t", "PKG/HTML + PKG/MD · ${h_run.preset_name}", lbl_st)
+                v.row("pkg_html_bgs", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui.kit.badge(mut v, "html_bg_m", h_run.badge, .Accent, th)
+                    ui.kit.badge(mut v, "html_bg_b", "${h_run.primary_output.len()} B out", .Ok, th)
+                }
+            }
+            v.row("pkg_html_pre", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                ui_gallery.gui_theme.draw_pill(mut v, p, "htm_p0", "HTML5 Entities", html_idx == 0u64, .SetHtmlPreset { idx: 0u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "htm_p1", "XSS Escape", html_idx == 1u64, .SetHtmlPreset { idx: 1u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "htm_p2", "Markdown -> HTML", html_idx == 2u64, .SetHtmlPreset { idx: 2u64 })
+            }
+            let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
+            v.grid("pkg_html_io", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }, cols2) { mut v =>
+                v.col("pkg_html_in", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: box_st }) { mut v =>
+                    v.text("pkg_html_il", h_run.input_label, lbl_st)
+                    let ilines = h_run.raw_input.lines()
+                    for i in 0u64..ilines.len() {
+                        v.text("pkg_html_in_$i", ilines[i], mono_st)
+                    }
+                }
+                v.col("pkg_html_out", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: box_st }) { mut v =>
+                    v.text("pkg_html_ol", h_run.output_label, lbl_st)
+                    let olines = h_run.primary_output.lines()
+                    for i in 0u64..olines.len() {
+                        v.text("pkg_html_out_$i", olines[i], mono_ok_st)
+                    }
+                }
+            }
+            v.row("pkg_html_sec", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween, style: box_st }) { mut v =>
+                v.col("pkg_html_sc", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    v.text("pkg_html_sl", h_run.secondary_label, lbl_st)
+                    v.text("pkg_html_sv", h_run.secondary_output, mono_st)
+                }
+                if html_idx == 1u64 {
+                    v.row("pkg_html_url", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        ui.kit.badge(mut v, "url_https", if h_run.safe_url_ok { "https: SAFE" } else { "https: BLOCKED" }, .Ok, th)
+                        ui.kit.badge(mut v, "url_js", if h_run.unsafe_url_ok { "javascript: ALLOW" } else { "javascript: BLOCKED" }, .Danger, th)
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 2. Streaming XML 1.0 Scanner (pkg/xml)
+        // ---------------------------------------------------------------------
+        v.col("pkg_xml_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+            v.row("pkg_xml_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg_xml_t", "STREAMING XML 1.0 SCANNER · PKG/XML", lbl_st)
+                v.row("pkg_xml_bgs", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui.kit.badge(mut v, "xml_bg_st", x_run.status, if x_run.ok { .Ok } else { .Danger }, th)
+                    ui.kit.badge(mut v, "xml_bg_tc", "${x_run.start_tags + x_run.empty_tags} tags (${x_run.end_tags} end) · ${x_run.attr_count} attrs · ${x_run.text_nodes} text", .Accent, th)
+                }
+            }
+            let xcols: [ui.GridTrack; 2] = [.Fr { n: 1.05 }, .Fr { n: 1.0 }]
+            v.grid("pkg_xml_grid", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }, xcols) { mut v =>
+                v.col("pkg_xml_src", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: box_st }) { mut v =>
+                    v.text("pkg_xml_sl", "XML 1.0 MANIFEST INPUT", lbl_st)
+                    let xlines = x_run.source.lines()
+                    for xi in 0u64..xlines.len() {
+                        v.text("pkg_xml_s_$xi", xlines[xi], mono_st)
+                    }
+                }
+                v.col("pkg_xml_out", ui.Box { w: .Fill, h: .Hug, gap: 5.0, style: box_st }) { mut v =>
+                    v.text("pkg_xml_ol", "SCANNED ELEMENTS (${x_run.elements.len()}) · PI:${x_run.pis} CMT:${x_run.comments}", lbl_st)
+                    let ei: u64 = 0u64
+                    for el in x_run.elements {
+                        v.row("pkg_xml_e_$ei", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                            v.text("pkg_xml_et_$ei", el.tag, key_st)
+                            let detail = if !el.attrs.is_empty() { el.attrs.clone() } else { el.text.clone() }
+                            v.text("pkg_xml_ed_$ei", detail, body_st)
+                        }
+                        ei += 1u64
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 3. JSON-RPC 2.0 + Binary Wire (pkg/jsonrpc, pkg/cbor, pkg/msgpack)
+        // ---------------------------------------------------------------------
+        v.col("pkg_wire_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+            v.row("pkg_wire_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg_wire_t", "JSON-RPC 2.0 + CBOR + MSGPACK · ${w_run.preset_name}", lbl_st)
+                let all_rt = w_run.jsonrpc_rt_ok && w_run.cbor_rt_ok && w_run.msgpack_rt_ok
+                ui.kit.badge(mut v, "wire_rt_bg", if all_rt { "3/3 Round-Trip Verified" } else { w_run.err_msg }, if all_rt { .Ok } else { .Danger }, th)
+            }
+            v.row("pkg_wire_pre", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                ui_gallery.gui_theme.draw_pill(mut v, p, "wire_p0", "RPC Telemetry", wire_idx == 0u64, .SetWirePreset { idx: 0u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "wire_p1", "Build Artifact", wire_idx == 1u64, .SetWirePreset { idx: 1u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "wire_p2", "VT Pane Sync", wire_idx == 2u64, .SetWirePreset { idx: 2u64 })
+            }
+
+            let max_b: f32 = if w_run.jsonrpc_bytes > 0u64 { w_run.jsonrpc_bytes.to_f32() } else { 1.0 }
+            let cbor_ratio = clamp_f32(w_run.cbor_bytes.to_f32() / max_b, 0.08, 1.0)
+            let mp_ratio = clamp_f32(w_run.msgpack_bytes.to_f32() / max_b, 0.08, 1.0)
+
+            let cols3: [ui.GridTrack; 3] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+            v.grid("pkg_wire_grid", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, cols3) { mut v =>
+                v.col("wire_j_b", ui.Box { w: .Fill, h: .Hug, gap: 5.0, style: box_st }) { mut v =>
+                    v.row("wire_jh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("wire_jl", "JSON-RPC 2.0", lbl_st)
+                        ui.kit.badge(mut v, "wire_jrt", if w_run.jsonrpc_rt_ok { "RT OK" } else { "ERR" }, if w_run.jsonrpc_rt_ok { .Ok } else { .Danger }, th)
+                    }
+                    v.text("wire_jb", "${w_run.jsonrpc_bytes} bytes (baseline)", tab_st)
+                    ui.kit.progress_bar(mut v, "wire_jpb", 1.0, 140.0, th)
+                    v.text("wire_jm", "id=${w_run.id} · ${w_run.method}", mono_st)
+                }
+                v.col("wire_c_b", ui.Box { w: .Fill, h: .Hug, gap: 5.0, style: box_st }) { mut v =>
+                    v.row("wire_ch", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("wire_cl", "CBOR (RFC 8949)", lbl_st)
+                        ui.kit.badge(mut v, "wire_crt", "-${w_run.cbor_saved_pct}% · ${w_run.cbor_nodes} nodes", if w_run.cbor_rt_ok { .Accent } else { .Danger }, th)
+                    }
+                    v.text("wire_cb", "${w_run.cbor_bytes} bytes", tab_st)
+                    ui.kit.progress_bar(mut v, "wire_cpb", cbor_ratio, 140.0, th)
+                    v.text("wire_chx", w_run.cbor_hex, mono_st)
+                }
+                v.col("wire_m_b", ui.Box { w: .Fill, h: .Hug, gap: 5.0, style: box_st }) { mut v =>
+                    v.row("wire_mh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("wire_ml", "MessagePack", lbl_st)
+                        ui.kit.badge(mut v, "wire_mrt", "-${w_run.msgpack_saved_pct}% · ${w_run.msgpack_nodes} nodes", if w_run.msgpack_rt_ok { .Ok } else { .Danger }, th)
+                    }
+                    v.text("wire_mb", "${w_run.msgpack_bytes} bytes", tab_st)
+                    ui.kit.progress_bar(mut v, "wire_mpb", mp_ratio, 140.0, th)
+                    v.text("wire_mhx", w_run.msgpack_hex, mono_st)
+                }
+            }
+
+            v.col("wire_raw_box", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: box_st }) { mut v =>
+                v.text("wire_raw_l", "ENCODED JSON-RPC 2.0 FRAME (pkg/jsonrpc)", lbl_st)
+                v.text("wire_raw_v", w_run.jsonrpc_wire, mono_st)
+            }
+        }
+    }
+}
+
+// =============================================================================
+// Public TUI Story 1: PkgTerminalPane (Multi-Lane pkg/vt + pkg/ansi)
+// =============================================================================
+
+/// Live TUI multi-lane `pkg/vt` rendered output + `pkg/ansi` token counts.
+pub fn draw_tui_terminal_pane(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    p: ui_gallery.tui_stories.TuiPalette,
+    compact: bool,
+) {
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    let lanes = clamp_lanes(s.knobs.vt_lanes)
+    let preset = s.knobs.vt_preset % 4u64
+    let shown_lanes = if compact && lanes > 2u64 { 2u64 } else { lanes }
+    let cols: u64 = if shown_lanes == 1u64 { 42u64 } else if shown_lanes == 2u64 { 30u64 } else { 24u64 }
+    let rows: u64 = if compact { 6u64 } else { 8u64 }
+
+    v.text("TERMINAL PANES · pkg/vt ($lanes lane(s)) · pkg/ansi", tui.TextOptions { foreground: p.accent, bold: true })
+
+    // Controls row
+    v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+        v.button("tvt_l1", "1L", .SetVtLanes { lanes: 1u64 }, tui.ButtonOptions {
+            foreground: if lanes == 1u64 { p.on_accent } else { p.text }
+            background: if lanes == 1u64 { p.accent } else { p.raised }
+        })
+        v.button("tvt_l2", "2L", .SetVtLanes { lanes: 2u64 }, tui.ButtonOptions {
+            foreground: if lanes == 2u64 { p.on_accent } else { p.text }
+            background: if lanes == 2u64 { p.accent } else { p.raised }
+        })
+        v.button("tvt_l3", "3L", .SetVtLanes { lanes: 3u64 }, tui.ButtonOptions {
+            foreground: if lanes == 3u64 { p.on_accent } else { p.text }
+            background: if lanes == 3u64 { p.accent } else { p.raised }
+        })
+        v.button("tvt_p0", "Diag", .SetVtPreset { idx: 0u64 }, tui.ButtonOptions {
+            foreground: if preset == 0u64 { p.on_accent } else { p.text }
+            background: if preset == 0u64 { p.accent } else { p.raised }
+        })
+        v.button("tvt_p1", "Proc", .SetVtPreset { idx: 1u64 }, tui.ButtonOptions {
+            foreground: if preset == 1u64 { p.on_accent } else { p.text }
+            background: if preset == 1u64 { p.accent } else { p.raised }
+        })
+        v.button("tvt_p2", "SGR", .SetVtPreset { idx: 2u64 }, tui.ButtonOptions {
+            foreground: if preset == 2u64 { p.on_accent } else { p.text }
+            background: if preset == 2u64 { p.accent } else { p.raised }
+        })
+        v.button("tvt_p3", "Box", .SetVtPreset { idx: 3u64 }, tui.ButtonOptions {
+            foreground: if preset == 3u64 { p.on_accent } else { p.text }
+            background: if preset == 3u64 { p.accent } else { p.raised }
+        })
+    }
+
+    // Parallel split VT lanes rendered live in TUI
+    v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+        for li in 0u64..shown_lanes {
+            let pane = run_vt_lane(preset, li, rows, cols)
+            v.col(tui.Box {
+                width: .Fill
+                height: .Hug
+                border: bdr
+                border_color: if li == 0u64 { p.accent } else { p.border }
+                background: p.bg
+                padding: tui.Insets.xy(1u8, 0u8)
+                gap: 0u8
+            }) { mut v =>
+                v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+                    v.text(pane.title, tui.TextOptions { foreground: p.accent, bold: true })
+                    v.text("${pane.cursor_row + 1u64}:${pane.cursor_col + 1u64}", tui.TextOptions { foreground: p.muted })
+                }
+                for row in pane.screen_rows {
+                    v.rich(tui.TextOptions {}) { mut v =>
+                        for seg in row.segments {
+                            let fg = ui.tokens.PackedColor.rgb(seg.fg_r, seg.fg_g, seg.fg_b)
+                            let bg = if seg.has_bg { ui.tokens.PackedColor.rgb(seg.bg_r, seg.bg_g, seg.bg_b) } else { ui.tokens.PackedColor.default() }
+                            v.span(seg.text, tui.Style {
+                                foreground: fg
+                                background: bg
+                                bold: seg.bold
+                                dim: seg.dim
+                            })
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // pkg/ansi breakdown panel
+    let ab = analyze_ansi_streams(preset, lanes)
+    v.col(tui.Box {
+        width: .Fill
+        height: .Hug
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.text("pkg/ansi · Escape Token Breakdown", tui.TextOptions { foreground: p.text, bold: true })
+            v.text("${ab.total_bytes}B raw -> ${ab.stripped_bytes}B plain", tui.TextOptions { foreground: p.ok })
+        }
+        v.rich(tui.TextOptions {}) { mut v =>
+            v.span("CSI:${ab.csi_tokens} ", tui.Style { foreground: p.accent, bold: true })
+            v.span("SGR:${ab.sgr_tokens} ", tui.Style { foreground: p.ok, bold: true })
+            v.span("OSC:${ab.osc_tokens} ", tui.Style { foreground: p.warn, bold: true })
+            v.span("Other:${ab.csi_other + ab.esc_other} ", tui.Style { foreground: p.purple })
+            v.span("Text:${ab.text_tokens}", tui.Style { foreground: p.text })
+        }
+    }
+}
+
+// =============================================================================
+// Public TUI Story 2: PkgWebHtml (html + xml + jsonrpc + cbor vs msgpack)
+// =============================================================================
+
+/// Live TUI `pkg/html` + `pkg/xml` + `pkg/jsonrpc` + `pkg/cbor` vs `pkg/msgpack` byte comparison.
+pub fn draw_tui_web_html(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    p: ui_gallery.tui_stories.TuiPalette,
+    compact: bool,
+) {
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    let html_idx = s.knobs.html_preset % 3u64
+    let wire_idx = s.knobs.wire_preset % 3u64
+    let h_run = run_html_preset(html_idx)
+    let x_run = run_xml_scan()
+    let w_run = run_wire_comparison(wire_idx)
+
+    v.text("WEB & WIRE · html · xml · jsonrpc · cbor · msgpack", tui.TextOptions { foreground: p.accent, bold: true })
+
+    // 1. pkg/html + pkg/md panel
+    v.col(tui.Box {
+        width: .Fill
+        height: .Hug
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.row(tui.Box { gap: 1u8 }) { mut v =>
+                v.button("thtm_0", "Entities", .SetHtmlPreset { idx: 0u64 }, tui.ButtonOptions {
+                    foreground: if html_idx == 0u64 { p.on_accent } else { p.text }
+                    background: if html_idx == 0u64 { p.accent } else { p.raised }
+                })
+                v.button("thtm_1", "XSS", .SetHtmlPreset { idx: 1u64 }, tui.ButtonOptions {
+                    foreground: if html_idx == 1u64 { p.on_accent } else { p.text }
+                    background: if html_idx == 1u64 { p.accent } else { p.raised }
+                })
+                v.button("thtm_2", "MD->HTML", .SetHtmlPreset { idx: 2u64 }, tui.ButtonOptions {
+                    foreground: if html_idx == 2u64 { p.on_accent } else { p.text }
+                    background: if html_idx == 2u64 { p.accent } else { p.raised }
+                })
+            }
+            v.badge(h_run.badge, tui.Style { foreground: p.ok, background: p.raised, bold: true })
+        }
+        let in_lines = h_run.raw_input.lines()
+        let out_lines = h_run.primary_output.lines()
+        let in_first = if in_lines.len() > 0u64 { in_lines[0].clone() } else { h_run.raw_input.clone() }
+        let out_first = if out_lines.len() > 0u64 { out_lines[0].clone() } else { h_run.primary_output.clone() }
+        v.text("In:  $in_first", tui.TextOptions { foreground: p.muted })
+        v.text("Out: $out_first", tui.TextOptions { foreground: p.ok })
+    }
+
+    // 2. pkg/xml panel
+    v.col(tui.Box {
+        width: .Fill
+        height: .Hug
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.text("pkg/xml · Streaming XML 1.0", tui.TextOptions { foreground: p.text, bold: true })
+            v.text(x_run.status, tui.TextOptions { foreground: if x_run.ok { p.ok } else { p.danger } })
+        }
+        v.rich(tui.TextOptions {}) { mut v =>
+            v.span("Tags:${x_run.start_tags + x_run.empty_tags} ", tui.Style { foreground: p.accent, bold: true })
+            v.span("Attrs:${x_run.attr_count} ", tui.Style { foreground: p.link, bold: true })
+            v.span("Text:${x_run.text_nodes} ", tui.Style { foreground: p.ok })
+            v.span("PI:${x_run.pis} Cmt:${x_run.comments}", tui.Style { foreground: p.muted })
+        }
+        if !compact {
+            let ei: u64 = 0u64
+            for el in x_run.elements {
+                if ei >= 4u64 { break }
+                let detail = if !el.attrs.is_empty() { el.attrs.clone() } else { el.text.clone() }
+                v.rich(tui.TextOptions {}) { mut v =>
+                    v.span("${el.tag} ", tui.Style { foreground: p.accent, bold: true })
+                    v.span(detail, tui.Style { foreground: p.muted })
+                }
+                ei += 1u64
+            }
+        }
+    }
+
+    // 3. pkg/jsonrpc + pkg/cbor vs pkg/msgpack byte comparison panel
+    v.col(tui.Box {
+        width: .Fill
+        height: .Hug
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.row(tui.Box { gap: 1u8 }) { mut v =>
+                v.button("twir_0", "Telemetry", .SetWirePreset { idx: 0u64 }, tui.ButtonOptions {
+                    foreground: if wire_idx == 0u64 { p.on_accent } else { p.text }
+                    background: if wire_idx == 0u64 { p.accent } else { p.raised }
+                })
+                v.button("twir_1", "Artifact", .SetWirePreset { idx: 1u64 }, tui.ButtonOptions {
+                    foreground: if wire_idx == 1u64 { p.on_accent } else { p.text }
+                    background: if wire_idx == 1u64 { p.accent } else { p.raised }
+                })
+                v.button("twir_2", "VT Sync", .SetWirePreset { idx: 2u64 }, tui.ButtonOptions {
+                    foreground: if wire_idx == 2u64 { p.on_accent } else { p.text }
+                    background: if wire_idx == 2u64 { p.accent } else { p.raised }
+                })
+            }
+            let rt_all = w_run.jsonrpc_rt_ok && w_run.cbor_rt_ok && w_run.msgpack_rt_ok
+            v.badge(if rt_all { "3/3 RT OK" } else { "ERR" }, tui.Style { foreground: if rt_all { p.ok } else { p.danger }, background: p.raised, bold: true })
+        }
+        let max_b: u64 = if w_run.jsonrpc_bytes > 0u64 { w_run.jsonrpc_bytes } else { 1u64 }
+        let cbor_raw_pm = (w_run.cbor_bytes * 1000u64) / max_b
+        let mp_raw_pm = (w_run.msgpack_bytes * 1000u64) / max_b
+        let cbor_pm: u16 = if cbor_raw_pm > 1000u64 { 1000u16 } else { cbor_raw_pm.to_u16() }
+        let mp_pm: u16 = if mp_raw_pm > 1000u64 { 1000u16 } else { mp_raw_pm.to_u16() }
+        v.text("JSON-RPC 2.0 : ${w_run.jsonrpc_bytes} B  (id=${w_run.id} ${w_run.method})", tui.TextOptions { foreground: p.text })
+        v.progress(tui.ProgressOptions { foreground: p.muted, background: p.raised, width: .Fill, permille: 1000u16 })
+        v.text("CBOR         : ${w_run.cbor_bytes} B  (-${w_run.cbor_saved_pct}% · ${w_run.cbor_nodes} nodes)", tui.TextOptions { foreground: p.accent, bold: true })
+        v.progress(tui.ProgressOptions { foreground: p.accent, background: p.raised, width: .Fill, permille: cbor_pm })
+        v.text("MessagePack  : ${w_run.msgpack_bytes} B  (-${w_run.msgpack_saved_pct}% · ${w_run.msgpack_nodes} nodes)", tui.TextOptions { foreground: p.ok, bold: true })
+        v.progress(tui.ProgressOptions { foreground: p.ok, background: p.raised, width: .Fill, permille: mp_pm })
+        if !compact {
+            v.text("CBOR hex: ${w_run.cbor_hex}", tui.TextOptions { foreground: p.muted })
+        }
+    }
+}

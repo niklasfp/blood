@@ -1,0 +1,578 @@
+namespace synth_daw.state
+
+/// Clamps tempo BPM strictly to `[60, 200]`.
+pub fn clamp_bpm(bpm: i64) -> u64
+    ensures { r => r >= synth_daw.model.MIN_BPM && r <= synth_daw.model.MAX_BPM }
+{
+    if bpm < 60 {
+        60u64
+    } else if bpm > 200 {
+        200u64
+    } else {
+        bpm.to_u64()
+    }
+}
+
+/// Clamps MPC swing percentage strictly to `[50, 72]`.
+pub fn clamp_swing(sw: i64) -> u64
+    ensures { r => r >= synth_daw.model.MIN_SWING && r <= synth_daw.model.MAX_SWING }
+{
+    if sw < 50 {
+        50u64
+    } else if sw > 72 {
+        72u64
+    } else {
+        sw.to_u64()
+    }
+}
+
+/// Clamps master filter cutoff frequency strictly to `[180, 14000]` Hz.
+pub fn clamp_cutoff(hz: i64) -> u64
+    ensures { r => r >= synth_daw.model.MIN_CUTOFF_HZ && r <= synth_daw.model.MAX_CUTOFF_HZ }
+{
+    if hz < 180 {
+        180u64
+    } else if hz > 14000 {
+        14000u64
+    } else {
+        hz.to_u64()
+    }
+}
+
+/// Clamps a generic percentage strictly to `[0, max_v]`.
+pub fn clamp_pct(v: i64, max_v: u64) -> u64
+    ensures { r => r <= max_v }
+{
+    if v < 0 {
+        0u64
+    } else if v.to_u64() > max_v {
+        max_v
+    } else {
+        v.to_u64()
+    }
+}
+
+/// Clamps sequencer-vs-analyzer horizontal splitter ratio strictly to `[42, 68]`.
+pub fn clamp_split_pct(pct: u64) -> u64
+    ensures { r => r >= synth_daw.model.MIN_SPLIT_PCT && r <= synth_daw.model.MAX_SPLIT_PCT }
+{
+    if pct < 42 {
+        42u64
+    } else if pct > 68 {
+        68u64
+    } else {
+        pct
+    }
+}
+
+priv fn build_synthwave_tracks() -> [synth_daw.model.TrackState; 8] {
+    [
+        // 0: Kick (four-on-the-floor driving pulse)
+        synth_daw.model.TrackState {
+            role: .Kick
+            steps: [true, false, false, false, true, false, false, false, true, false, false, false, true, false, false, true]
+            velocities: [127, 96, 96, 96, 122, 96, 96, 96, 127, 96, 96, 96, 122, 96, 96, 98]
+            notes: [36; 16]
+            gain_pct: 92
+            pan_pct: 0
+        }
+        // 1: Snare (80s gated backbeat on 4 & 12)
+        synth_daw.model.TrackState {
+            role: .Snare
+            steps: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false]
+            velocities: [100, 100, 100, 100, 124, 100, 100, 100, 100, 100, 100, 100, 126, 100, 100, 100]
+            notes: [38; 16]
+            gain_pct: 84
+            pan_pct: -4
+        }
+        // 2: Hi-Hat (driving 16th pattern with open accent)
+        synth_daw.model.TrackState {
+            role: .HiHat
+            steps: [true, false, true, true, true, false, true, false, true, false, true, true, true, false, true, true]
+            velocities: [92, 80, 118, 76, 90, 80, 118, 80, 94, 80, 118, 78, 92, 80, 124, 84]
+            notes: [42; 16]
+            gain_pct: 74
+            pan_pct: 14
+        }
+        // 3: Clap (layered on beat 2 & 4 + syncopated tail)
+        synth_daw.model.TrackState {
+            role: .Clap
+            steps: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, true, false]
+            velocities: [96, 96, 96, 96, 112, 96, 96, 96, 96, 96, 96, 96, 118, 96, 86, 96]
+            notes: [39; 16]
+            gain_pct: 72
+            pan_pct: -12
+        }
+        // 4: Acid Bass (D minor driving rolling 16th/8th bassline: D2, D2, F2, G2, A2, C3)
+        synth_daw.model.TrackState {
+            role: .AcidBass
+            steps: [true, false, true, false, true, false, true, true, true, false, true, false, true, true, false, true]
+            velocities: [122, 90, 104, 90, 116, 90, 110, 94, 124, 90, 108, 90, 118, 102, 90, 112]
+            notes: [38, 38, 38, 38, 41, 41, 43, 41, 38, 38, 45, 45, 48, 45, 43, 41]
+            gain_pct: 88
+            pan_pct: 0
+        }
+        // 5: Lead (soaring synthwave D-minor hook)
+        synth_daw.model.TrackState {
+            role: .Lead
+            steps: [true, false, false, true, true, false, false, false, false, false, true, false, true, false, true, false]
+            velocities: [118, 96, 96, 108, 124, 96, 96, 96, 96, 96, 114, 96, 120, 96, 108, 96]
+            notes: [62, 62, 62, 65, 69, 69, 69, 69, 67, 67, 65, 65, 67, 67, 64, 62]
+            gain_pct: 82
+            pan_pct: -10
+        }
+        // 6: Pad (wide lush D-minor / Bb-major chord wash)
+        synth_daw.model.TrackState {
+            role: .Pad
+            steps: [true, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false]
+            velocities: [106, 96, 96, 96, 96, 96, 96, 96, 102, 96, 96, 96, 96, 96, 96, 96]
+            notes: [50, 50, 50, 50, 50, 50, 50, 50, 46, 46, 46, 46, 46, 46, 46, 46]
+            gain_pct: 76
+            pan_pct: 6
+        }
+        // 7: Arp (sparkling 16th D-minor neon arpeggio)
+        synth_daw.model.TrackState {
+            role: .Arp
+            steps: [true, true, false, true, true, false, true, true, true, true, false, true, true, false, true, true]
+            velocities: [108, 86, 86, 102, 114, 86, 96, 90, 108, 86, 86, 104, 116, 86, 100, 92]
+            notes: [62, 65, 69, 74, 69, 65, 62, 69, 65, 69, 72, 77, 74, 72, 69, 65]
+            gain_pct: 74
+            pan_pct: 18
+        }
+    ]
+}
+
+priv fn build_acid_techno_tracks() -> [synth_daw.model.TrackState; 8] {
+    [
+        // 0: Heavy 909 Kick
+        synth_daw.model.TrackState {
+            role: .Kick
+            steps: [true, false, false, false, true, false, false, false, true, false, false, false, true, false, true, false]
+            velocities: [127, 96, 96, 96, 127, 96, 96, 96, 127, 96, 96, 96, 127, 96, 106, 96]
+            notes: [34; 16]
+            gain_pct: 96
+            pan_pct: 0
+        }
+        // 1: Punchy Techno Snare
+        synth_daw.model.TrackState {
+            role: .Snare
+            steps: [false, false, false, false, true, false, false, true, false, false, false, false, true, false, false, true]
+            velocities: [96, 96, 96, 96, 118, 96, 96, 82, 96, 96, 96, 96, 122, 96, 96, 88]
+            notes: [38; 16]
+            gain_pct: 80
+            pan_pct: 0
+        }
+        // 2: Off-beat Open/Closed 909 Hats
+        synth_daw.model.TrackState {
+            role: .HiHat
+            steps: [false, true, true, true, false, true, true, true, false, true, true, true, false, true, true, true]
+            velocities: [80, 74, 124, 78, 80, 74, 124, 80, 80, 74, 124, 82, 80, 76, 126, 88]
+            notes: [42; 16]
+            gain_pct: 82
+            pan_pct: 12
+        }
+        // 3: Warehouse Clap
+        synth_daw.model.TrackState {
+            role: .Clap
+            steps: [false, false, false, false, true, false, false, false, false, false, false, true, true, false, false, false]
+            velocities: [96, 96, 96, 96, 124, 96, 96, 96, 96, 96, 96, 96, 124, 96, 96, 96]
+            notes: [39; 16]
+            gain_pct: 84
+            pan_pct: -8
+        }
+        // 4: TB-303 Squelching Acid Line (F minor with octave jumps & accents)
+        synth_daw.model.TrackState {
+            role: .AcidBass
+            steps: [true, true, false, true, true, false, true, true, true, false, true, true, false, true, true, true]
+            velocities: [127, 94, 90, 124, 102, 90, 126, 96, 127, 90, 118, 96, 90, 124, 104, 122]
+            notes: [41, 53, 41, 44, 41, 41, 48, 53, 41, 41, 46, 58, 48, 53, 44, 48]
+            gain_pct: 94
+            pan_pct: 0
+        }
+        // 5: Acid Techno Stab Lead
+        synth_daw.model.TrackState {
+            role: .Lead
+            steps: [false, false, true, false, false, false, false, false, true, false, false, true, false, false, true, false]
+            velocities: [96, 96, 116, 96, 96, 96, 96, 96, 124, 96, 96, 110, 96, 96, 118, 96]
+            notes: [65, 65, 68, 68, 65, 65, 65, 65, 72, 72, 72, 68, 65, 65, 70, 65]
+            gain_pct: 76
+            pan_pct: -16
+        }
+        // 6: Dark Drone Pad
+        synth_daw.model.TrackState {
+            role: .Pad
+            steps: [true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false]
+            velocities: [94; 16]
+            notes: [53; 16]
+            gain_pct: 58
+            pan_pct: 0
+        }
+        // 7: Hypnotic 16th Techno Sequence
+        synth_daw.model.TrackState {
+            role: .Arp
+            steps: [true, false, true, true, false, true, false, true, true, false, true, false, true, true, false, true]
+            velocities: [110, 86, 102, 114, 86, 98, 86, 108, 116, 86, 104, 86, 112, 100, 86, 118]
+            notes: [65, 65, 72, 68, 65, 70, 65, 75, 77, 72, 68, 65, 72, 75, 70, 77]
+            gain_pct: 72
+            pan_pct: 16
+        }
+    ]
+}
+
+priv fn build_ambient_glass_tracks() -> [synth_daw.model.TrackState; 8] {
+    [
+        // 0: Soft Heartbeat Sub Kick
+        synth_daw.model.TrackState {
+            role: .Kick
+            steps: [true, false, false, false, false, false, false, false, false, false, true, false, false, false, false, false]
+            velocities: [104, 90, 90, 90, 90, 90, 90, 90, 90, 90, 92, 90, 90, 90, 90, 90]
+            notes: [36; 16]
+            gain_pct: 74
+            pan_pct: 0
+        }
+        // 1: Minimal Brushed Rim/Snare
+        synth_daw.model.TrackState {
+            role: .Snare
+            steps: [false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false]
+            velocities: [84; 16]
+            notes: [38; 16]
+            gain_pct: 52
+            pan_pct: -10
+        }
+        // 2: Shimmering Micro-Hat Pulse
+        synth_daw.model.TrackState {
+            role: .HiHat
+            steps: [false, false, true, false, false, false, true, false, false, false, true, false, false, false, true, false]
+            velocities: [76, 76, 88, 76, 76, 76, 82, 76, 76, 76, 90, 76, 76, 76, 84, 76]
+            notes: [42; 16]
+            gain_pct: 48
+            pan_pct: 20
+        }
+        // 3: Soft Distant Clap Accent
+        synth_daw.model.TrackState {
+            role: .Clap
+            steps: [false, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false]
+            velocities: [78; 16]
+            notes: [39; 16]
+            gain_pct: 44
+            pan_pct: -18
+        }
+        // 4: Warm Lydian Bass Drone (C2 -> G2 -> A2)
+        synth_daw.model.TrackState {
+            role: .AcidBass
+            steps: [true, false, false, false, false, false, true, false, true, false, false, false, true, false, false, false]
+            velocities: [96, 84, 84, 84, 84, 84, 88, 84, 94, 84, 84, 84, 98, 84, 84, 84]
+            notes: [36, 36, 36, 36, 36, 36, 43, 43, 45, 45, 45, 45, 40, 40, 40, 40]
+            gain_pct: 72
+            pan_pct: 0
+        }
+        // 5: Glass Bell Melody
+        synth_daw.model.TrackState {
+            role: .Lead
+            steps: [true, false, false, false, true, false, false, true, false, false, false, false, true, false, false, false]
+            velocities: [104, 88, 88, 88, 108, 88, 88, 96, 88, 88, 88, 88, 114, 88, 88, 88]
+            notes: [72, 72, 72, 72, 76, 76, 76, 78, 76, 76, 76, 76, 79, 79, 76, 72]
+            gain_pct: 78
+            pan_pct: -14
+        }
+        // 6: Crystalline Shimmer Pad (C Lydian)
+        synth_daw.model.TrackState {
+            role: .Pad
+            steps: [true, false, false, false, false, false, false, false, true, false, false, false, true, false, false, false]
+            velocities: [116, 96, 96, 96, 96, 96, 96, 96, 112, 96, 96, 96, 118, 96, 96, 96]
+            notes: [60, 60, 60, 60, 60, 60, 60, 60, 62, 62, 62, 62, 64, 64, 64, 64]
+            gain_pct: 92
+            pan_pct: 0
+        }
+        // 7: Crystalline Pentatonic Glass Arp
+        synth_daw.model.TrackState {
+            role: .Arp
+            steps: [true, false, true, true, false, true, true, false, true, false, true, true, true, false, true, true]
+            velocities: [98, 84, 92, 104, 84, 96, 100, 84, 102, 84, 94, 108, 116, 84, 102, 96]
+            notes: [72, 74, 76, 79, 83, 79, 76, 74, 72, 76, 78, 83, 84, 83, 79, 76]
+            gain_pct: 84
+            pan_pct: 22
+        }
+    ]
+}
+
+/// Applies a preset's pattern and synth parameters to `s`.
+pub fn apply_preset_only(mut s: synth_daw.model.AppState, preset: synth_daw.model.PresetId) {
+    s.preset = preset
+    match preset {
+        .SynthwaveDrive => {
+            s.bpm = 118u64
+            s.swing_pct = 54u64
+            s.cutoff_hz = 4200u64
+            s.resonance_pct = 34u64
+            s.reverb_pct = 38u64
+            s.drive_pct = 24u64
+            s.tracks = build_synthwave_tracks()
+        }
+        .AcidTechno => {
+            s.bpm = 134u64
+            s.swing_pct = 58u64
+            s.cutoff_hz = 1650u64
+            s.resonance_pct = 76u64
+            s.reverb_pct = 22u64
+            s.drive_pct = 58u64
+            s.tracks = build_acid_techno_tracks()
+        }
+        .AmbientGlass => {
+            s.bpm = 86u64
+            s.swing_pct = 52u64
+            s.cutoff_hz = 2800u64
+            s.resonance_pct = 24u64
+            s.reverb_pct = 72u64
+            s.drive_pct = 12u64
+            s.tracks = build_ambient_glass_tracks()
+        }
+    }
+}
+
+/// Creates the initial state loaded with `Synthwave Drive` and live DSP telemetry.
+pub fn initial_state() -> synth_daw.model.AppState {
+    let s = initial_state_fast()
+    synth_daw.dsp.refresh_telemetry(mut s)
+    s
+}
+
+/// Creates a lightweight initial state without triggering full DSP analysis.
+pub fn initial_state_fast() -> synth_daw.model.AppState {
+    let s = synth_daw.model.AppState {}
+    apply_preset_only(mut s, .SynthwaveDrive)
+    s
+}
+
+/// Pure Elm/TEA state reducer shared identically across GUI, TUI, and formal conformance checks.
+/// When `update_dsp` is true, refreshes live oscilloscope, FFT spectrum, and VU meters.
+pub fn reduce_with_opts(
+    mut s: synth_daw.model.AppState,
+    move msg: synth_daw.model.Msg,
+    update_dsp: bool,
+) -> Vec<synth_daw.model.AppEffect> {
+    let effects: Vec<synth_daw.model.AppEffect> = []
+    let dirty_dsp = false
+    match move msg {
+        .TogglePlay => {
+            s.playing = !s.playing
+        }
+        .StepForward => {
+            s.playhead = (s.playhead + 1) % synth_daw.model.NUM_STEPS
+            dirty_dsp = true
+        }
+        .StepBackward => {
+            s.playhead = (s.playhead + synth_daw.model.NUM_STEPS - 1) % synth_daw.model.NUM_STEPS
+            dirty_dsp = true
+        }
+        .JumpPlayhead { step } => {
+            s.playhead = step % synth_daw.model.NUM_STEPS
+            dirty_dsp = true
+        }
+        .LoadPreset { preset } => {
+            apply_preset_only(mut s, preset)
+            s.toast_level = .Info
+            s.toast_text = "Loaded preset: ${preset.label()} (${s.bpm} BPM)"
+            dirty_dsp = true
+        }
+        .NextPreset => {
+            let next_p = s.preset.next()
+            apply_preset_only(mut s, next_p)
+            s.toast_level = .Info
+            s.toast_text = "Loaded preset: ${next_p.label()} (${s.bpm} BPM)"
+            dirty_dsp = true
+        }
+        .ClearTrack { track } => {
+            if track < synth_daw.model.NUM_TRACKS {
+                s.tracks[track].steps = [false; 16]
+                dirty_dsp = true
+            }
+        }
+        .ClearAll => {
+            for ti in 0..synth_daw.model.NUM_TRACKS {
+                s.tracks[ti].steps = [false; 16]
+            }
+            s.toast_level = .Info
+            s.toast_text = "Cleared all 8 track patterns"
+            dirty_dsp = true
+        }
+        .ToggleStep { track, step } => {
+            if track < synth_daw.model.NUM_TRACKS && step < synth_daw.model.NUM_STEPS {
+                s.tracks[track].steps[step] = !s.tracks[track].steps[step]
+                s.selected_track = track
+                s.selected_step = step
+                dirty_dsp = true
+            }
+        }
+        .ToggleSelectedStep => {
+            let t = s.selected_track % synth_daw.model.NUM_TRACKS
+            let st = s.selected_step % synth_daw.model.NUM_STEPS
+            s.tracks[t].steps[st] = !s.tracks[t].steps[st]
+            dirty_dsp = true
+        }
+        .SelectCell { track, step } => {
+            s.selected_track = track % synth_daw.model.NUM_TRACKS
+            s.selected_step = step % synth_daw.model.NUM_STEPS
+        }
+        .MoveCursor { d_track, d_step } => {
+            let nt = (s.selected_track.to_i64() + d_track + 8) % 8
+            let ns = (s.selected_step.to_i64() + d_step + 16) % 16
+            s.selected_track = nt.to_u64()
+            s.selected_step = ns.to_u64()
+        }
+        .ToggleMute { track } => {
+            if track < synth_daw.model.NUM_TRACKS {
+                s.tracks[track].muted = !s.tracks[track].muted
+                dirty_dsp = true
+            }
+        }
+        .ToggleSolo { track } => {
+            if track < synth_daw.model.NUM_TRACKS {
+                s.tracks[track].solo = !s.tracks[track].solo
+                dirty_dsp = true
+            }
+        }
+        .ToggleSelectedMute => {
+            let t = s.selected_track % synth_daw.model.NUM_TRACKS
+            s.tracks[t].muted = !s.tracks[t].muted
+            dirty_dsp = true
+        }
+        .ToggleSelectedSolo => {
+            let t = s.selected_track % synth_daw.model.NUM_TRACKS
+            s.tracks[t].solo = !s.tracks[t].solo
+            dirty_dsp = true
+        }
+        .AdjustTrackGain { track, delta } => {
+            if track < synth_daw.model.NUM_TRACKS {
+                let raw = s.tracks[track].gain_pct.to_i64() + delta
+                s.tracks[track].gain_pct = clamp_pct(raw, 100)
+                dirty_dsp = true
+            }
+        }
+        .NudgeBpm { delta } => {
+            s.bpm = clamp_bpm(s.bpm.to_i64() + delta)
+            dirty_dsp = true
+        }
+        .NudgeSwing { delta } => {
+            s.swing_pct = clamp_swing(s.swing_pct.to_i64() + delta)
+            dirty_dsp = true
+        }
+        .NudgeCutoff { delta } => {
+            s.cutoff_hz = clamp_cutoff(s.cutoff_hz.to_i64() + delta)
+            dirty_dsp = true
+        }
+        .NudgeResonance { delta } => {
+            s.resonance_pct = clamp_pct(s.resonance_pct.to_i64() + delta, synth_daw.model.MAX_RESONANCE)
+            dirty_dsp = true
+        }
+        .NudgeReverb { delta } => {
+            s.reverb_pct = clamp_pct(s.reverb_pct.to_i64() + delta, synth_daw.model.MAX_REVERB)
+            dirty_dsp = true
+        }
+        .NudgeDrive { delta } => {
+            s.drive_pct = clamp_pct(s.drive_pct.to_i64() + delta, 100)
+            dirty_dsp = true
+        }
+        .StartSplitDrag => {
+            s.drag_split_anchor = s.split_pct
+        }
+        .DragSplitTo { pct } => {
+            s.split_pct = clamp_split_pct(pct)
+        }
+        .NudgeSplit { delta } => {
+            let raw = s.split_pct.to_i64() + delta
+            let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+            s.split_pct = clamp_split_pct(next)
+        }
+        .SetThemeMode { mode } => {
+            s.theme_mode = mode
+        }
+        .ToggleThemeMode => {
+            s.theme_mode = s.theme_mode.toggle()
+        }
+        .SetAccent { accent } => {
+            s.accent = accent
+        }
+        .CycleAccent => {
+            s.accent = s.accent.next()
+        }
+        .OpenThemeModal => {
+            s.modal = .ThemePicker
+        }
+        .OpenExportModal => {
+            s.modal = .ExportFlac
+        }
+        .SetExportPath { path } => {
+            s.export_path = move path
+        }
+        .ConfirmExportFlac => {
+            let trimmed = s.export_path.trim()
+            if trimmed == "" {
+                s.toast_level = .Error
+                s.toast_text = "Enter a valid .flac output path"
+            } else {
+                s.modal = .None
+                effects.push(.ExportFlac { path: move trimmed })
+            }
+        }
+        .ExportCompleted { path, flac_bytes, raw_bytes } => {
+            s.last_export_path = path.clone()
+            s.last_export_bytes = flac_bytes
+            s.last_export_raw_bytes = raw_bytes
+            let kb = flac_bytes / 1024
+            let ratio = if raw_bytes > 0 { (flac_bytes * 100) / raw_bytes } else { 100 }
+            s.toast_level = .Success
+            s.toast_text = "Exported lossless FLAC: $path ($kb KiB, $ratio% of raw PCM)"
+        }
+        .ExportFailed { reason } => {
+            s.toast_level = .Error
+            s.toast_text = "FLAC export failed: $reason"
+        }
+        .OpenHelpModal => {
+            s.modal = .Help
+        }
+        .CloseModal => {
+            s.modal = .None
+        }
+        .DismissToast => {
+            s.toast_level = .None
+            s.toast_text = ""
+        }
+        .AudioTick => {}
+        .Quit => {
+            s.quit_requested = true
+            effects.push(.Quit)
+        }
+    }
+    if dirty_dsp && update_dsp {
+        synth_daw.dsp.refresh_telemetry(mut s)
+    }
+    effects
+}
+
+/// Standard Elm/TEA reducer with automatic live DSP telemetry refresh.
+pub fn reduce(
+    mut s: synth_daw.model.AppState,
+    move msg: synth_daw.model.Msg,
+) -> Vec<synth_daw.model.AppEffect> {
+    reduce_with_opts(mut s, move msg, true)
+}
+
+/// Counts total active steps across all 8 tracks.
+pub fn active_step_count(s: synth_daw.model.AppState) -> u64 {
+    let n: u64 = 0
+    for ti in 0..8u64 {
+        for si in 0..16u64 {
+            if s.tracks[ti].steps[si] { n += 1 }
+        }
+    }
+    n
+}
+
+/// Returns whether any track currently has Solo enabled.
+pub fn any_track_solo(s: synth_daw.model.AppState) -> bool {
+    for ti in 0..8u64 {
+        if s.tracks[ti].solo { return true }
+    }
+    false
+}

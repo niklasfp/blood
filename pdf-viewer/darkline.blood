@@ -1,0 +1,1007 @@
+namespace pdf_viewer.darkline
+
+/// Darkline C ABI render flag: opaque RGBX (alpha = 255, paper past edge).
+pub const RENDER_RGBX: u32 = 2u32
+
+/// Darkline C ABI render flag: draw light text on dark paper for comfortable reading.
+pub const RENDER_DARK_PAGES: u32 = 16u32
+
+/// Darkline C ABI page-sizes flag: read every page's exact dimensions.
+pub const PAGE_SIZES_EXACT: u32 = 1u32
+
+/// Darkline C ABI status code: success.
+pub const STATUS_OK: i32 = 0i32
+
+/// Darkline C ABI export format: CommonMark + GFM tables and footnotes.
+pub const EXPORT_MARKDOWN: u32 = 0u32
+
+/// Darkline C ABI export format: plain UTF-8 text.
+pub const EXPORT_TEXT: u32 = 1u32
+
+/// Darkline C ABI export format: Word (.docx).
+pub const EXPORT_DOCX: u32 = 2u32
+
+/// Darkline C ABI export format: Excel (.xlsx).
+pub const EXPORT_XLSX: u32 = 3u32
+
+/// Darkline C ABI compression level: lossless rewrite (no image downsampling).
+pub const REDUCE_LOSSLESS: u32 = 0u32
+
+/// Darkline C ABI compression level: balanced (images > 150 dpi re-encoded as JPEG q75).
+pub const REDUCE_BALANCED: u32 = 1u32
+
+/// Darkline C ABI compression level: smallest (images > 72 dpi re-encoded as JPEG q60).
+pub const REDUCE_SMALLEST: u32 = 2u32
+
+/// Edit session status returned after each mutation, matching `struct ReaderEditState`.
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct CEditState {
+    pub revision: u64 = 0u64
+    pub page_count: u32 = 0u32
+    pub pages_moved: u32 = 0u32
+    pub can_undo: u32 = 0u32
+    pub can_redo: u32 = 0u32
+    pub unsaved: u32 = 0u32
+    pub journaled: u32 = 0u32
+}
+
+/// Report returned by `reader_edit_save_as` / `reader_edit_write_copy`, matching `struct ReaderSaveReport`.
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct CSaveReport {
+    pub incremental: u32 = 0u32
+    pub bytes: u64 = 0u64
+    pub kept_text: u32 = 0u32
+}
+
+/// Report returned by `reader_edit_reduce`, matching `struct ReaderReduceReport`.
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct CReduceReport {
+    pub before: u64 = 0u64
+    pub after: u64 = 0u64
+    pub smaller: u32 = 0u32
+    pub images: u32 = 0u32
+}
+
+/// Report returned by `reader_edit_reduce_to_target`, matching `struct ReaderReduceTargetReport`.
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct CReduceTargetReport {
+    pub before: u64 = 0u64
+    pub after: u64 = 0u64
+    pub target_bytes: u64 = 0u64
+    pub smaller: u32 = 0u32
+    pub images: u32 = 0u32
+    pub met: u32 = 0u32
+    pub dpi: f32 = 0.0
+    pub quality: u32 = 0u32
+}
+
+/// Summary counts written by `reader_export`, matching `struct ReaderExportReport`.
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct CExportReport {
+    pub pages: u32 = 0u32
+    pub tables: u32 = 0u32
+    pub headings: u32 = 0u32
+    pub paragraphs: u32 = 0u32
+    pub lists: u32 = 0u32
+    pub figures: u32 = 0u32
+    pub footnotes: u32 = 0u32
+    pub images: u32 = 0u32
+    pub chars: u64 = 0u64
+}
+
+/// Page dimensions in PDF points (1/72 inch), matching `struct ReaderSize`.
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct ReaderSize {
+    pub width: f32 = 612.0
+    pub height: f32 = 792.0
+}
+
+/// Depth-first outline bookmark entry, matching `struct ReaderOutlineItem`.
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct COutlineItem {
+    pub title_offset: u32 = 0u32
+    pub title_len: u32 = 0u32
+    pub page: i32 = -1i32
+    pub top: f32 = 0.0
+    pub depth: u32 = 0u32
+    pub open: u32 = 0u32
+    pub action_offset: u32 = 0u32
+    pub action_len: u32 = 0u32
+}
+
+/// Search match record, matching `struct ReaderHit`.
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct CSearchHit {
+    pub page: u32 = 0u32
+    pub start: u32 = 0u32
+    pub end: u32 = 0u32
+    pub first_rect: u32 = 0u32
+    pub rect_count: u32 = 0u32
+}
+
+/// Direct FFI service binding to Anomaly's Darkline `libreader` C ABI (`crates/ffi`).
+pub extern service DarklineSys {
+    fn abi_version() -> u32 = "reader_abi_version"
+    fn last_error() -> Option<std.ffi.CStr> = "reader_last_error"
+    fn open_path(
+        path: std.ffi.CStr,
+        password: Option<std.ffi.Ptr<u8>>,
+        password_len: std.ffi.CSize,
+        mut out_doc: std.ffi.MutPtr<u8>,
+    ) -> i32 = "reader_open_path"
+    fn close(doc: std.ffi.MutPtr<u8>) = "reader_close"
+    fn page_count(doc: std.ffi.Ptr<u8>) -> u32 = "reader_page_count"
+    fn page_sizes(
+        doc: std.ffi.Ptr<u8>,
+        flags: u32,
+        exact_pages: Option<std.ffi.Ptr<u32>>,
+        exact_count: std.ffi.CSize,
+        @ptr mut sizes: [ReaderSize],
+        capacity: std.ffi.CSize,
+        mut exact: u32,
+    ) -> i32 = "reader_page_sizes"
+    fn render(
+        doc: std.ffi.Ptr<u8>,
+        page: u32,
+        scale: f32,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        @ptr mut pixels: [u8],
+        stride: std.ffi.CSize,
+        capacity: std.ffi.CSize,
+        cancel: Option<std.ffi.Ptr<u8>>,
+        flags: u32,
+        mut rendered: u32,
+    ) -> i32 = "reader_render"
+    fn thumbnail(
+        doc: std.ffi.Ptr<u8>,
+        page: u32,
+        max_width: u32,
+        max_height: u32,
+        @ptr mut pixels: [u8],
+        stride: std.ffi.CSize,
+        capacity: std.ffi.CSize,
+        cancel: Option<std.ffi.Ptr<u8>>,
+        mut out_width: u32,
+        mut out_height: u32,
+    ) -> i32 = "reader_thumbnail"
+    fn text_open(
+        doc: std.ffi.Ptr<u8>,
+        page: u32,
+        mut out_text: std.ffi.MutPtr<u8>,
+    ) -> i32 = "reader_text_open"
+    fn text_utf8(
+        text: std.ffi.Ptr<u8>,
+        mut out_len: std.ffi.CSize,
+    ) -> Option<std.ffi.Ptr<u8>> = "reader_text_utf8"
+    fn text_free(text: std.ffi.MutPtr<u8>) = "reader_text_free"
+    fn outline_open(
+        doc: std.ffi.Ptr<u8>,
+        mut out_outline: std.ffi.MutPtr<u8>,
+    ) -> i32 = "reader_outline_open"
+    fn outline_items(
+        outline: std.ffi.Ptr<u8>,
+        mut out_count: std.ffi.CSize,
+    ) -> Option<std.ffi.Ptr<COutlineItem>> = "reader_outline_items"
+    fn outline_strings(
+        outline: std.ffi.Ptr<u8>,
+        mut out_len: std.ffi.CSize,
+    ) -> Option<std.ffi.Ptr<u8>> = "reader_outline_strings"
+    fn outline_free(outline: std.ffi.MutPtr<u8>) = "reader_outline_free"
+    fn search(
+        doc: std.ffi.Ptr<u8>,
+        query: std.ffi.CStr,
+        flags: u32,
+        first_page: u32,
+        page_count: u32,
+        max_hits: u32,
+        cancel: Option<std.ffi.Ptr<u8>>,
+        mut out_search: std.ffi.MutPtr<u8>,
+    ) -> i32 = "reader_search"
+    fn search_hits(
+        search: std.ffi.Ptr<u8>,
+        mut out_count: std.ffi.CSize,
+    ) -> Option<std.ffi.Ptr<CSearchHit>> = "reader_search_hits"
+    fn search_free(search: std.ffi.MutPtr<u8>) = "reader_search_free"
+    fn export_fd(
+        doc: std.ffi.Ptr<u8>,
+        format: u32,
+        fd: i32,
+        cancel: Option<std.ffi.Ptr<u8>>,
+        mut report: CExportReport,
+    ) -> i32 = "reader_export"
+    fn edit_begin(
+        doc: std.ffi.Ptr<u8>,
+        password: Option<std.ffi.Ptr<u8>>,
+        password_len: std.ffi.CSize,
+        journal_dir: Option<std.ffi.CStr>,
+        key: Option<std.ffi.CStr>,
+        mut out_edit: std.ffi.MutPtr<u8>,
+    ) -> i32 = "reader_edit_begin"
+    fn edit_end(edit: std.ffi.MutPtr<u8>) = "reader_edit_end"
+    fn edit_document(
+        edit: std.ffi.Ptr<u8>,
+        mut out_doc: std.ffi.MutPtr<u8>,
+    ) -> i32 = "reader_edit_document"
+    fn edit_undo(
+        edit: std.ffi.MutPtr<u8>,
+        mut state: CEditState,
+    ) -> i32 = "reader_edit_undo"
+    fn edit_redo(
+        edit: std.ffi.MutPtr<u8>,
+        mut state: CEditState,
+    ) -> i32 = "reader_edit_redo"
+    fn edit_rotate_pages(
+        edit: std.ffi.MutPtr<u8>,
+        @ptr pages: [u32],
+        count: std.ffi.CSize,
+        degrees: i32,
+        mut state: CEditState,
+    ) -> i32 = "reader_edit_rotate_pages"
+    fn edit_set_pages(
+        edit: std.ffi.MutPtr<u8>,
+        @ptr order: [u32],
+        count: std.ffi.CSize,
+        mut state: CEditState,
+    ) -> i32 = "reader_edit_set_pages"
+    fn edit_insert_blank_page(
+        edit: std.ffi.MutPtr<u8>,
+        after: i32,
+        width: f32,
+        height: f32,
+        mut state: CEditState,
+    ) -> i32 = "reader_edit_insert_blank_page"
+    fn edit_insert_file(
+        edit: std.ffi.MutPtr<u8>,
+        path: std.ffi.CStr,
+        fd: i32,
+        password: Option<std.ffi.Ptr<u8>>,
+        password_len: std.ffi.CSize,
+        at: u32,
+        mut state: CEditState,
+    ) -> i32 = "reader_edit_insert_file"
+    fn edit_extract_pages(
+        edit: std.ffi.Ptr<u8>,
+        @ptr pages: [u32],
+        count: std.ffi.CSize,
+        path: std.ffi.CStr,
+        fd: i32,
+    ) -> i32 = "reader_edit_extract_pages"
+    fn edit_reduce(
+        edit: std.ffi.Ptr<u8>,
+        level: u32,
+        path: std.ffi.CStr,
+        fd: i32,
+        cancel: Option<std.ffi.Ptr<u8>>,
+        mut report: CReduceReport,
+    ) -> i32 = "reader_edit_reduce"
+    fn edit_reduce_to_target(
+        edit: std.ffi.Ptr<u8>,
+        max_bytes: u64,
+        path: std.ffi.CStr,
+        fd: i32,
+        cancel: Option<std.ffi.Ptr<u8>>,
+        mut report: CReduceTargetReport,
+    ) -> i32 = "reader_edit_reduce_to_target"
+    fn edit_save_as(
+        edit: std.ffi.MutPtr<u8>,
+        path: std.ffi.CStr,
+        fd: i32,
+        key: Option<std.ffi.CStr>,
+        mut report: CSaveReport,
+        mut state: CEditState,
+    ) -> i32 = "reader_edit_save_as"
+    fn edit_write_copy(
+        edit: std.ffi.Ptr<u8>,
+        path: std.ffi.CStr,
+        fd: i32,
+        mut report: CSaveReport,
+    ) -> i32 = "reader_edit_write_copy"
+    fn set_memory_budget(bytes: std.ffi.CSize) = "reader_set_memory_budget"
+}
+
+/// FFI service binding to our tiny `libdarkline_pdfa` shim over Darkline `reader-ops`.
+pub extern service PdfaSys {
+    fn convert(
+        in_path: std.ffi.CStr,
+        out_path: std.ffi.CStr,
+        @ptr mut warn_buf: [u8],
+        warn_cap: std.ffi.CSize,
+        mut warn_len: std.ffi.CSize,
+    ) -> i32 = "darkline_pdfa_convert"
+    fn check(
+        in_path: std.ffi.CStr,
+        @ptr mut out_buf: [u8],
+        out_cap: std.ffi.CSize,
+        mut out_len: std.ffi.CSize,
+    ) -> i32 = "darkline_pdfa_check"
+    fn last_error(
+        @ptr mut out_buf: [u8],
+        out_cap: std.ffi.CSize,
+    ) -> std.ffi.CSize = "darkline_pdfa_last_error"
+}
+
+/// Errors returned by Darkline FFI calls.
+@derive(Eq, Show)
+pub enum DarklineError {
+    Status { code: i32, message: str }
+    InvalidPath { message: str }
+    EmptyDocument
+}
+
+/// A rendered RGBA8 bitmap ready for Metal texture upload via `ui.Window.upload_image`.
+pub struct RenderedBitmap {
+    pub width: u32 = 0u32
+    pub height: u32 = 0u32
+    pub rgba: Vec<u8> = []
+    pub solid: bool = false
+    pub truncated: bool = false
+}
+
+/// A decoded document outline bookmark entry.
+@derive(Eq, Show)
+pub struct OutlineEntry {
+    pub title: str = ""
+    pub page: i32 = -1i32
+    pub depth: u32 = 0u32
+}
+
+/// A decoded search hit summary.
+@derive(Copy, Eq, Show)
+pub struct SearchHit {
+    pub page: u32 = 0u32
+    pub start: u32 = 0u32
+    pub end: u32 = 0u32
+}
+
+/// Safe handle owning an open Darkline `ReaderDocument *`. Call `close()` when done.
+pub struct ReaderDoc {
+    priv ptr: std.ffi.MutPtr<u8>
+}
+
+/// Formats a Darkline error status code together with the thread-local error message.
+priv fn status_error(code: i32) -> DarklineError needs { DarklineSys } {
+    let msg = match DarklineSys.last_error() {
+        .Some(cs) => cs.to_str() catch { std.Malformed { .. } => "darkline error (non-utf8)" }
+        .None => "darkline error"
+    }
+    let fallback = if msg == "" { "darkline status $code" } else { msg }
+    DarklineError.Status { code, message: fallback }
+}
+
+/// Returns the Darkline C ABI version reported by the loaded `libreader` library.
+pub fn abi_version() -> u32 needs { DarklineSys } {
+    DarklineSys.abi_version()
+}
+
+/// Sets Darkline's internal page-display-list and glyph cache memory budget in bytes.
+pub fn set_memory_budget(bytes: u64) needs { DarklineSys } {
+    DarklineSys.set_memory_budget(std.ffi.CSize.from_u64(bytes))
+}
+
+/// Opens a PDF file on disk using Darkline (`reader_open_path`).
+pub fn ReaderDoc.open_path(path: str) -> ReaderDoc needs { DarklineSys } fails { DarklineError } {
+    let raw = std.ffi.MutPtr.null<u8>()
+    let status: i32 = provide { std.mem.Arena } {
+        let cpath = std.ffi.CStr.from_str(path) catch {
+            std.Malformed { .. } => fail DarklineError.InvalidPath { message: "path contains interior NUL byte" }
+        }
+        DarklineSys.open_path(cpath, .None, std.ffi.CSize.from_u64(0u64), mut raw)
+    }
+    if status != STATUS_OK || raw.is_null() {
+        fail status_error(status)
+    }
+    ReaderDoc { ptr: raw }
+}
+
+/// Returns true if the document handle is currently open.
+pub fn ReaderDoc.is_open(doc: ReaderDoc) -> bool {
+    !doc.ptr.is_null()
+}
+
+/// Closes the underlying Darkline `ReaderDocument *` handle (idempotent).
+pub fn ReaderDoc.close(mut doc: ReaderDoc) needs { DarklineSys } {
+    if !doc.ptr.is_null() {
+        DarklineSys.close(doc.ptr)
+        doc.ptr = std.ffi.MutPtr.null<u8>()
+    }
+}
+
+/// Returns the number of pages in the open document.
+pub fn ReaderDoc.page_count(doc: ReaderDoc) -> u32 needs { DarklineSys } {
+    if doc.ptr.is_null() {
+        return 0u32
+    }
+    DarklineSys.page_count(std.ffi.Ptr.as_const(doc.ptr))
+}
+
+/// Returns exact page sizes (in PDF points) for every page in the document.
+pub fn ReaderDoc.page_sizes(doc: ReaderDoc) -> Vec<ReaderSize> needs { DarklineSys } fails { DarklineError } {
+    let n = doc.page_count()
+    if n == 0u32 {
+        return []
+    }
+    let count = n.to_u64()
+    let sizes = Vec.filled<ReaderSize>(count, ReaderSize {})
+    let exact: u32 = 0u32
+    let status = DarklineSys.page_sizes(
+        std.ffi.Ptr.as_const(doc.ptr),
+        PAGE_SIZES_EXACT,
+        .None,
+        std.ffi.CSize.from_u64(0u64),
+        mut sizes.items.slice_mut(0u64, count),
+        std.ffi.CSize.from_u64(count),
+        mut exact,
+    )
+    if status != STATUS_OK {
+        fail status_error(status)
+    }
+    move sizes
+}
+
+/// Renders a full page into a tight RGBA8 buffer (`stride = width * 4`) at `scale` pixels per point.
+/// When `dark_pages` is true, passes `READER_RENDER_DARK_PAGES` so Darkline renders light text on dark paper.
+pub fn ReaderDoc.render_page(
+    doc: ReaderDoc,
+    page: u32,
+    scale: f32,
+    page_w_pt: f32,
+    page_h_pt: f32,
+    dark_pages: bool,
+) -> RenderedBitmap needs { DarklineSys } fails { DarklineError } {
+    let safe_scale = if scale < 0.25 { 0.25f32 } else if scale > 4.0 { 4.0f32 } else { scale }
+    let raw_w = (page_w_pt * safe_scale + 0.5).to_i64()
+    let raw_h = (page_h_pt * safe_scale + 0.5).to_i64()
+    let pw_u64 = std.num.clamp(if raw_w < 1i64 { 1u64 } else { raw_w.to_u64() }, 1u64, 4096u64)
+    let ph_u64 = std.num.clamp(if raw_h < 1i64 { 1u64 } else { raw_h.to_u64() }, 1u64, 4096u64)
+    let pw = pw_u64.to_u32()
+    let ph = ph_u64.to_u32()
+    let stride = pw_u64 * 4u64
+    let capacity = stride * ph_u64
+    let bg_byte: u8 = if dark_pages { 24u8 } else { 255u8 }
+    let pixels = Vec.filled<u8>(capacity, bg_byte)
+    let flags = if dark_pages { RENDER_RGBX | RENDER_DARK_PAGES } else { RENDER_RGBX }
+    let rendered_flags: u32 = 0u32
+    let status = DarklineSys.render(
+        std.ffi.Ptr.as_const(doc.ptr),
+        page,
+        safe_scale,
+        0u32,
+        0u32,
+        pw,
+        ph,
+        mut pixels.items.slice_mut(0u64, capacity),
+        std.ffi.CSize.from_u64(stride),
+        std.ffi.CSize.from_u64(capacity),
+        .None,
+        flags,
+        mut rendered_flags,
+    )
+    if status != STATUS_OK {
+        fail status_error(status)
+    }
+    RenderedBitmap {
+        width: pw
+        height: ph
+        rgba: move pixels
+        solid: (rendered_flags & 2u32) != 0u32
+        truncated: (rendered_flags & 1u32) != 0u32
+    }
+}
+
+/// Renders a crisp thumbnail for `page` fitting inside `max_w x max_h` pixels (respecting `dark_pages`).
+pub fn ReaderDoc.render_thumbnail(
+    doc: ReaderDoc,
+    page: u32,
+    page_w_pt: f32,
+    page_h_pt: f32,
+    max_w: u32,
+    max_h: u32,
+    dark_pages: bool,
+) -> RenderedBitmap needs { DarklineSys } fails { DarklineError } {
+    let pw = if page_w_pt > 1.0 { page_w_pt } else { 612.0 }
+    let ph = if page_h_pt > 1.0 { page_h_pt } else { 792.0 }
+    let sx = max_w.to_f32() / pw
+    let sy = max_h.to_f32() / ph
+    let scale = if sx < sy { sx } else { sy }
+    doc.render_page(page, scale, pw, ph, dark_pages)?
+}
+
+/// Extracts UTF-8 text from `page` via Darkline's `reader_text_open` / `reader_text_utf8`.
+pub fn ReaderDoc.extract_page_text(doc: ReaderDoc, page: u32) -> str needs { DarklineSys, std.Unsafe } fails { DarklineError } {
+    let txt_handle = std.ffi.MutPtr.null<u8>()
+    let status = DarklineSys.text_open(std.ffi.Ptr.as_const(doc.ptr), page, mut txt_handle)
+    if status != STATUS_OK || txt_handle.is_null() {
+        fail status_error(status)
+    }
+    defer DarklineSys.text_free(txt_handle)
+
+    let byte_len = std.ffi.CSize.from_u64(0u64)
+    let raw_ptr = DarklineSys.text_utf8(std.ffi.Ptr.as_const(txt_handle), mut byte_len)
+    let n = byte_len.to_u64()
+    if n == 0u64 {
+        return ""
+    }
+    let .Some(p) = raw_ptr else { return "" }
+    let buf = Vec.with_capacity<u8>(n)
+    for i in 0u64..n {
+        buf.push(p.read_at(i))
+    }
+    std.text.from_utf8(buf) catch { std.Malformed { .. } => "(non-utf8 text)" }
+}
+
+/// Reads the PDF's outline (bookmarks) depth-first via Darkline's `reader_outline_open`.
+pub fn ReaderDoc.read_outline(doc: ReaderDoc) -> Vec<OutlineEntry> needs { DarklineSys, std.Unsafe } fails { DarklineError } {
+    let out_handle = std.ffi.MutPtr.null<u8>()
+    let status = DarklineSys.outline_open(std.ffi.Ptr.as_const(doc.ptr), mut out_handle)
+    if status != STATUS_OK || out_handle.is_null() {
+        fail status_error(status)
+    }
+    defer DarklineSys.outline_free(out_handle)
+
+    let item_count_c = std.ffi.CSize.from_u64(0u64)
+    let items_opt = DarklineSys.outline_items(std.ffi.Ptr.as_const(out_handle), mut item_count_c)
+    let item_count = item_count_c.to_u64()
+    if item_count == 0u64 {
+        return []
+    }
+    let .Some(items_ptr) = items_opt else { return [] }
+
+    let str_len_c = std.ffi.CSize.from_u64(0u64)
+    let str_opt = DarklineSys.outline_strings(std.ffi.Ptr.as_const(out_handle), mut str_len_c)
+    let str_len = str_len_c.to_u64()
+
+    let out: Vec<OutlineEntry> = Vec.with_capacity(item_count)
+    for i in 0u64..item_count {
+        let item = items_ptr.read_at(i)
+        let title = if str_opt is .Some(sp) && item.title_len > 0u32 {
+            let off = item.title_offset.to_u64()
+            let tlen = item.title_len.to_u64()
+            if off <= str_len && tlen <= str_len - off {
+                let bytes = Vec.with_capacity<u8>(tlen)
+                for j in 0u64..tlen {
+                    bytes.push(sp.read_at(off + j))
+                }
+                std.text.from_utf8(bytes) catch { std.Malformed { .. } => "(untitled)" }
+            } else {
+                ""
+            }
+        } else {
+            ""
+        }
+        out.push(OutlineEntry {
+            title: move title
+            page: item.page
+            depth: item.depth
+        })
+    }
+    move out
+}
+
+/// Searches the document for `query` using Darkline's `reader_search`.
+pub fn ReaderDoc.search_text(doc: ReaderDoc, query: str, max_hits: u32) -> Vec<SearchHit> needs { DarklineSys, std.Unsafe } fails { DarklineError } {
+    if query == "" {
+        return []
+    }
+    let pages = doc.page_count()
+    if pages == 0u32 {
+        return []
+    }
+    let search_handle = std.ffi.MutPtr.null<u8>()
+    let status: i32 = provide { std.mem.Arena } {
+        let cq = std.ffi.CStr.from_str(query) catch {
+            std.Malformed { .. } => fail DarklineError.InvalidPath { message: "query contains NUL" }
+        }
+        DarklineSys.search(
+            std.ffi.Ptr.as_const(doc.ptr),
+            cq,
+            0u32,
+            0u32,
+            pages,
+            max_hits,
+            .None,
+            mut search_handle,
+        )
+    }
+    if status != STATUS_OK || search_handle.is_null() {
+        fail status_error(status)
+    }
+    defer DarklineSys.search_free(search_handle)
+
+    let hit_count_c = std.ffi.CSize.from_u64(0u64)
+    let hits_opt = DarklineSys.search_hits(std.ffi.Ptr.as_const(search_handle), mut hit_count_c)
+    let hit_count = hit_count_c.to_u64()
+    if hit_count == 0u64 {
+        return []
+    }
+    let .Some(hits_ptr) = hits_opt else { return [] }
+    let hits: Vec<SearchHit> = Vec.with_capacity(hit_count)
+    for i in 0u64..hit_count {
+        let h = hits_ptr.read_at(i)
+        hits.push(SearchHit { page: h.page, start: h.start, end: h.end })
+    }
+    move hits
+}
+
+/// Exports the open PDF to `out_path` using Darkline's `reader_export` (`EXPORT_MARKDOWN`,
+/// `EXPORT_TEXT`, `EXPORT_DOCX`, or `EXPORT_XLSX`) and returns the structural export report.
+pub fn ReaderDoc.export_to_path(
+    doc: ReaderDoc,
+    format: u32,
+    out_path: str,
+) -> CExportReport needs { DarklineSys, std.sys.Fs } fails { DarklineError, std.sys.IoError } {
+    if doc.ptr.is_null() {
+        fail DarklineError.EmptyDocument
+    }
+    let fd = std.sys.Fs.open(out_path, .Truncate)?
+    let raw_fd = fd.borrow().raw_fd()
+    let report = CExportReport {}
+    let status = DarklineSys.export_fd(
+        std.ffi.Ptr.as_const(doc.ptr),
+        format,
+        raw_fd,
+        .None,
+        mut report,
+    )
+    std.sys.Fs.close(move fd)?
+    if status != STATUS_OK {
+        fail status_error(status)
+    }
+    report
+}
+
+/// Safe handle owning an active Darkline `ReaderEdit *` session (undo/redo, page ops, compress, save).
+pub struct EditSession {
+    priv ptr: std.ffi.MutPtr<u8>
+}
+
+/// Begins a Darkline edit session on an open `ReaderDoc`.
+pub fn EditSession.begin(doc: ReaderDoc) -> EditSession needs { DarklineSys } fails { DarklineError } {
+    if doc.ptr.is_null() {
+        fail DarklineError.EmptyDocument
+    }
+    let raw = std.ffi.MutPtr.null<u8>()
+    let status = DarklineSys.edit_begin(
+        std.ffi.Ptr.as_const(doc.ptr),
+        .None,
+        std.ffi.CSize.from_u64(0u64),
+        .None,
+        .None,
+        mut raw,
+    )
+    if status != STATUS_OK || raw.is_null() {
+        fail status_error(status)
+    }
+    EditSession { ptr: raw }
+}
+
+/// Ends the Darkline edit session (idempotent).
+pub fn EditSession.close(mut ed: EditSession) needs { DarklineSys } {
+    if !ed.ptr.is_null() {
+        DarklineSys.edit_end(ed.ptr)
+        ed.ptr = std.ffi.MutPtr.null<u8>()
+    }
+}
+
+/// Returns a fresh `ReaderDoc` reflecting all unsaved edits in the session (caller must `.close()` it).
+pub fn EditSession.live_document(ed: EditSession) -> ReaderDoc needs { DarklineSys } fails { DarklineError } {
+    if ed.ptr.is_null() {
+        fail DarklineError.EmptyDocument
+    }
+    let raw = std.ffi.MutPtr.null<u8>()
+    let status = DarklineSys.edit_document(std.ffi.Ptr.as_const(ed.ptr), mut raw)
+    if status != STATUS_OK || raw.is_null() {
+        fail status_error(status)
+    }
+    ReaderDoc { ptr: raw }
+}
+
+/// Undoes the last edit operation.
+pub fn EditSession.undo(ed: EditSession) -> CEditState needs { DarklineSys } fails { DarklineError } {
+    let st = CEditState {}
+    let status = DarklineSys.edit_undo(ed.ptr, mut st)
+    if status != STATUS_OK {
+        fail status_error(status)
+    }
+    st
+}
+
+/// Redoes the last undone edit operation.
+pub fn EditSession.redo(ed: EditSession) -> CEditState needs { DarklineSys } fails { DarklineError } {
+    let st = CEditState {}
+    let status = DarklineSys.edit_redo(ed.ptr, mut st)
+    if status != STATUS_OK {
+        fail status_error(status)
+    }
+    st
+}
+
+/// Rotates `pages` (0-based indices) clockwise by `degrees` (multiple of 90).
+pub fn EditSession.rotate_pages(ed: EditSession, pages: [u32], degrees: i32) -> CEditState needs { DarklineSys } fails { DarklineError } {
+    let st = CEditState {}
+    let status = DarklineSys.edit_rotate_pages(
+        ed.ptr,
+        pages,
+        std.ffi.CSize.from_u64(pages.len()),
+        degrees,
+        mut st,
+    )
+    if status != STATUS_OK {
+        fail status_error(status)
+    }
+    st
+}
+
+/// Reorders, deletes, or duplicates pages by supplying the desired 0-based page order.
+pub fn EditSession.set_pages(ed: EditSession, order: [u32]) -> CEditState needs { DarklineSys } fails { DarklineError } {
+    let st = CEditState {}
+    let status = DarklineSys.edit_set_pages(
+        ed.ptr,
+        order,
+        std.ffi.CSize.from_u64(order.len()),
+        mut st,
+    )
+    if status != STATUS_OK {
+        fail status_error(status)
+    }
+    st
+}
+
+/// Inserts a blank page after `after_idx` (`-1` inserts before page 0; `0.0 x 0.0` copies neighbor size).
+pub fn EditSession.insert_blank_after(
+    ed: EditSession,
+    after_idx: i32,
+    width: f32,
+    height: f32,
+) -> CEditState needs { DarklineSys } fails { DarklineError } {
+    let st = CEditState {}
+    let status = DarklineSys.edit_insert_blank_page(ed.ptr, after_idx, width, height, mut st)
+    if status != STATUS_OK {
+        fail status_error(status)
+    }
+    st
+}
+
+/// Merges all pages from another PDF at `other_path` before 0-based page index `at`.
+pub fn EditSession.insert_file_at(ed: EditSession, other_path: str, at: u32) -> CEditState needs { DarklineSys } fails { DarklineError } {
+    let st = CEditState {}
+    let status: i32 = provide { std.mem.Arena } {
+        let cp = std.ffi.CStr.from_str(other_path) catch {
+            std.Malformed { .. } => fail DarklineError.InvalidPath { message: "path contains interior NUL" }
+        }
+        DarklineSys.edit_insert_file(ed.ptr, cp, -1i32, .None, std.ffi.CSize.from_u64(0u64), at, mut st)
+    }
+    if status != STATUS_OK {
+        fail status_error(status)
+    }
+    st
+}
+
+/// Splits / extracts `pages` (0-based indices) into a brand-new standalone PDF at `out_path`.
+pub fn EditSession.extract_pages(ed: EditSession, pages: [u32], out_path: str) needs { DarklineSys } fails { DarklineError } {
+    let status: i32 = provide { std.mem.Arena } {
+        let cp = std.ffi.CStr.from_str(out_path) catch {
+            std.Malformed { .. } => fail DarklineError.InvalidPath { message: "path contains interior NUL" }
+        }
+        DarklineSys.edit_extract_pages(
+            std.ffi.Ptr.as_const(ed.ptr),
+            pages,
+            std.ffi.CSize.from_u64(pages.len()),
+            cp,
+            -1i32,
+        )
+    }
+    if status != STATUS_OK {
+        fail status_error(status)
+    }
+}
+
+/// Writes a compressed copy of the edited document at `level` (`REDUCE_LOSSLESS` / `BALANCED` / `SMALLEST`).
+pub fn EditSession.reduce(ed: EditSession, level: u32, out_path: str) -> CReduceReport needs { DarklineSys } fails { DarklineError } {
+    let rep = CReduceReport {}
+    let status: i32 = provide { std.mem.Arena } {
+        let cp = std.ffi.CStr.from_str(out_path) catch {
+            std.Malformed { .. } => fail DarklineError.InvalidPath { message: "path contains interior NUL" }
+        }
+        DarklineSys.edit_reduce(std.ffi.Ptr.as_const(ed.ptr), level, cp, -1i32, .None, mut rep)
+    }
+    if status != STATUS_OK {
+        fail status_error(status)
+    }
+    rep
+}
+
+/// Writes a compressed copy targeting `max_bytes` using Darkline's adaptive DPI/JPEG solver.
+pub fn EditSession.reduce_to_target(
+    ed: EditSession,
+    max_bytes: u64,
+    out_path: str,
+) -> CReduceTargetReport needs { DarklineSys } fails { DarklineError } {
+    let rep = CReduceTargetReport {}
+    let status: i32 = provide { std.mem.Arena } {
+        let cp = std.ffi.CStr.from_str(out_path) catch {
+            std.Malformed { .. } => fail DarklineError.InvalidPath { message: "path contains interior NUL" }
+        }
+        DarklineSys.edit_reduce_to_target(std.ffi.Ptr.as_const(ed.ptr), max_bytes, cp, -1i32, .None, mut rep)
+    }
+    if status != STATUS_OK {
+        fail status_error(status)
+    }
+    rep
+}
+
+/// Saves the edited document to `out_path` and continues the session from that saved file.
+pub fn EditSession.save_as(ed: EditSession, out_path: str) -> (CSaveReport, CEditState) needs { DarklineSys } fails { DarklineError } {
+    let rep = CSaveReport {}
+    let st = CEditState {}
+    let status: i32 = provide { std.mem.Arena } {
+        let cp = std.ffi.CStr.from_str(out_path) catch {
+            std.Malformed { .. } => fail DarklineError.InvalidPath { message: "path contains interior NUL" }
+        }
+        DarklineSys.edit_save_as(ed.ptr, cp, -1i32, .None, mut rep, mut st)
+    }
+    if status != STATUS_OK {
+        fail status_error(status)
+    }
+    (rep, st)
+}
+
+/// Writes a clean copy of the edited document to `out_path` without disturbing undo history.
+pub fn EditSession.write_copy(ed: EditSession, out_path: str) -> CSaveReport needs { DarklineSys } fails { DarklineError } {
+    let rep = CSaveReport {}
+    let status: i32 = provide { std.mem.Arena } {
+        let cp = std.ffi.CStr.from_str(out_path) catch {
+            std.Malformed { .. } => fail DarklineError.InvalidPath { message: "path contains interior NUL" }
+        }
+        DarklineSys.edit_write_copy(std.ffi.Ptr.as_const(ed.ptr), cp, -1i32, mut rep)
+    }
+    if status != STATUS_OK {
+        fail status_error(status)
+    }
+    rep
+}
+
+/// Decoded PDF/A & PDF/UA standards audit produced by Darkline's `reader-ops` inspector.
+pub struct PdfaReport {
+    pub checked: bool = false
+    pub pdfa_claim: str = "none"
+    pub pdfua_claim: str = "none"
+    pub xmp_present: bool = false
+    pub output_intent: str = "none"
+    pub pass_count: u64 = 0u64
+    pub fail_count: u64 = 0u64
+    pub warn_count: u64 = 0u64
+    pub unembedded_fonts: u64 = 0u64
+    pub total_fonts: u64 = 0u64
+    pub scripts_count: u64 = 0u64
+    pub attachments_count: u64 = 0u64
+    pub encrypted: bool = false
+    pub signed: bool = false
+    pub issues: Vec<str> = []
+}
+
+/// Reads the thread-local error message from `libdarkline_pdfa`.
+priv fn pdfa_last_err_str() -> str needs { PdfaSys } {
+    let buf = Vec.filled<u8>(1024u64, 0u8)
+    let len = PdfaSys.last_error(mut buf.items.slice_mut(0u64, 1024u64), std.ffi.CSize.from_u64(1024u64)).to_u64()
+    let n = if len > 1024u64 { 1024u64 } else { len }
+    if n == 0u64 {
+        return "pdfa shim error"
+    }
+    std.text.from_utf8_slice(buf.view_of()[0u64..n]) catch { std.Malformed { .. } => "pdfa shim error (non-utf8)" }
+}
+
+/// Parses unsigned integer helper for `key=value` shim output.
+priv fn parse_u64_default(s: str) -> u64 {
+    try {
+        std.num.parse_u64(s)?
+    } catch {
+        std.Malformed { .. } => 0u64
+        std.Overflow { .. } => 0u64
+    }
+}
+
+/// Converts `in_path` to a PDF/A-2b archival copy at `out_path` via Darkline `reader-ops`,
+/// returning any preflight/conversion warnings (e.g. unembedded fonts or stripped scripts).
+pub fn convert_to_pdfa_2b(in_path: str, out_path: str) -> Vec<str> needs { PdfaSys } fails { DarklineError } {
+    let cap: u64 = 16384u64
+    let buf = Vec.filled<u8>(cap, 0u8)
+    let out_len = std.ffi.CSize.from_u64(0u64)
+    let status: i32 = provide { std.mem.Arena } {
+        let cin = std.ffi.CStr.from_str(in_path) catch {
+            std.Malformed { .. } => fail DarklineError.InvalidPath { message: "in_path contains NUL" }
+        }
+        let cout = std.ffi.CStr.from_str(out_path) catch {
+            std.Malformed { .. } => fail DarklineError.InvalidPath { message: "out_path contains NUL" }
+        }
+        PdfaSys.convert(cin, cout, mut buf.items.slice_mut(0u64, cap), std.ffi.CSize.from_u64(cap), mut out_len)
+    }
+    if status != STATUS_OK {
+        fail DarklineError.Status { code: status, message: pdfa_last_err_str() }
+    }
+    let n = out_len.to_u64()
+    let used = if n > cap { cap } else { n }
+    if used == 0u64 {
+        return []
+    }
+    let raw = std.text.from_utf8_slice(buf.view_of()[0u64..used]) catch {
+        std.Malformed { .. } => return []
+    }
+    let warnings: Vec<str> = []
+    for ln in raw.lines() {
+        let t = ln.trim()
+        if t != "" {
+            warnings.push(move t)
+        }
+    }
+    move warnings
+}
+
+/// Runs Darkline `reader-ops`'s PDF/A & PDF/UA standards inspector and preflight check on `in_path`.
+pub fn check_pdfa_standards(in_path: str) -> PdfaReport needs { PdfaSys } fails { DarklineError } {
+    let cap: u64 = 32768u64
+    let buf = Vec.filled<u8>(cap, 0u8)
+    let out_len = std.ffi.CSize.from_u64(0u64)
+    let status: i32 = provide { std.mem.Arena } {
+        let cin = std.ffi.CStr.from_str(in_path) catch {
+            std.Malformed { .. } => fail DarklineError.InvalidPath { message: "in_path contains NUL" }
+        }
+        PdfaSys.check(cin, mut buf.items.slice_mut(0u64, cap), std.ffi.CSize.from_u64(cap), mut out_len)
+    }
+    if status != STATUS_OK {
+        fail DarklineError.Status { code: status, message: pdfa_last_err_str() }
+    }
+    let n = out_len.to_u64()
+    let used = if n > cap { cap } else { n }
+    let raw = std.text.from_utf8_slice(buf.view_of()[0u64..used]) catch {
+        std.Malformed { .. } => "(non-utf8 standards report)"
+    }
+    let rep = PdfaReport { checked: true }
+    for ln in raw.lines() {
+        let eq = ln.find("=") catch { std.NotFound { .. } => continue }
+        let kv: view str = ln[0u64..eq]
+        let vv: view str = ln[(eq + 1u64)..ln.len()]
+        let k = kv.to_owned()
+        let v = vv.to_owned()
+        if k == "pdfa_claim" {
+            rep.pdfa_claim = move v
+        } else if k == "pdfua_claim" {
+            rep.pdfua_claim = move v
+        } else if k == "xmp_present" {
+            rep.xmp_present = v == "1"
+        } else if k == "output_intent" {
+            rep.output_intent = move v
+        } else if k == "pass" {
+            rep.pass_count = parse_u64_default(v)
+        } else if k == "fail" {
+            rep.fail_count = parse_u64_default(v)
+        } else if k == "warn" {
+            rep.warn_count = parse_u64_default(v)
+        } else if k == "unembedded_fonts" {
+            rep.unembedded_fonts = parse_u64_default(v)
+        } else if k == "total_fonts" {
+            rep.total_fonts = parse_u64_default(v)
+        } else if k == "scripts" {
+            rep.scripts_count = parse_u64_default(v)
+        } else if k == "attachments" {
+            rep.attachments_count = parse_u64_default(v)
+        } else if k == "encrypted" {
+            rep.encrypted = v == "1"
+        } else if k == "signed" {
+            rep.signed = v == "1"
+        } else if k == "issue" {
+            rep.issues.push(move v)
+        }
+    }
+    move rep
+}

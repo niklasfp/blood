@@ -1,0 +1,1320 @@
+namespace ui_gallery.pkg_systems
+
+// ---------------------------------------------------------------------------
+// Shared Pure Computation Helpers (0 ambient `needs` — safe inside draw closures)
+// ---------------------------------------------------------------------------
+
+@derive(Copy)
+priv struct GraphEdge {
+    a: u64
+    b: u64
+    w: u64
+}
+
+priv struct GraphDemo {
+    dst: u64
+    cost: u64
+    reachable: bool
+    path: Vec<u64>
+    path_text: str
+    node_count: u64
+    edge_count: u64
+}
+
+priv struct SketchDemo {
+    inserted: u64
+    bloom_bits: u64
+    bloom_bytes: u64
+    bloom_hashes: u32
+    bloom_popcount: u64
+    bloom_est: u64
+    hit_present: bool
+    hit_absent: bool
+    hll_est: u64
+    hll_regs: u64
+    hll_bytes: u64
+    error_text: str
+}
+
+priv struct RateDemo {
+    burst_cap: u64
+    rate_per_sec: u64
+    sent: u64
+    allowed: u64
+    throttled: u64
+    remaining: u64
+    retry_ms: u64
+    outcomes: Vec<bool>
+}
+
+priv struct KmeansDemo {
+    k: u64
+    points_x: Vec<f64>
+    points_y: Vec<f64>
+    labels: Vec<u32>
+    centroids_x: Vec<f64>
+    centroids_y: Vec<f64>
+    counts: Vec<u64>
+    inertia_text: str
+    iterations: u64
+    error_text: str
+}
+
+priv struct LuaDemo {
+    preset: u64
+    title: str
+    source: str
+    lines: Vec<str>
+    ret_text: str
+    ok: bool
+    error_text: str
+}
+
+priv struct SqlDemo {
+    preset: u64
+    title: str
+    sql: str
+    columns: Vec<str>
+    rows: Vec<Vec<str>>
+    plan_text: str
+    error_text: str
+}
+
+priv struct Lz4Demo {
+    preset: u64
+    title: str
+    preview: str
+    raw_bytes: u64
+    compressed_bytes: u64
+    ratio_pct: u64
+    saved_pct: i64
+    roundtrip_ok: bool
+    xxh32: u32
+    brotli_bytes: u64
+    brotli_ratio_pct: u64
+    brotli_saved_pct: i64
+    brotli_ok: bool
+    error_text: str
+}
+
+priv fn format_f64_2dp(x: f64) -> str {
+    let neg = x < 0.0
+    let ax = if neg { -x } else { x }
+    let hundredths = (ax * 100.0 + 0.5).to_i64()
+    let whole = hundredths / 100
+    let frac = hundredths % 100
+    let frac_s = if frac < 10 { "0$frac" } else { "$frac" }
+    if neg { "-$whole.$frac_s" } else { "$whole.$frac_s" }
+}
+
+priv fn bytes_equal(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0u64..a.len() {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn graph_node_label(idx: u64) -> str {
+    match idx {
+        0u64 => "N0·In"
+        1u64 => "N1·Cache"
+        2u64 => "N2·Auth"
+        3u64 => "N3·API"
+        4u64 => "N4·Work"
+        _ => "N5·DB"
+    }
+}
+
+priv fn graph_edges_spec() -> [GraphEdge; 9] {
+    [
+        GraphEdge { a: 0u64, b: 1u64, w: 4u64 }
+        GraphEdge { a: 0u64, b: 2u64, w: 2u64 }
+        GraphEdge { a: 1u64, b: 2u64, w: 1u64 }
+        GraphEdge { a: 1u64, b: 3u64, w: 5u64 }
+        GraphEdge { a: 2u64, b: 4u64, w: 3u64 }
+        GraphEdge { a: 2u64, b: 3u64, w: 8u64 }
+        GraphEdge { a: 3u64, b: 4u64, w: 2u64 }
+        GraphEdge { a: 3u64, b: 5u64, w: 6u64 }
+        GraphEdge { a: 4u64, b: 5u64, w: 3u64 }
+    ]
+}
+
+priv fn graph_node_pts() -> [ui.canvas.Pt; 6] {
+    [
+        ui.canvas.Pt.new(26.0, 58.0)
+        ui.canvas.Pt.new(96.0, 20.0)
+        ui.canvas.Pt.new(96.0, 96.0)
+        ui.canvas.Pt.new(178.0, 20.0)
+        ui.canvas.Pt.new(178.0, 96.0)
+        ui.canvas.Pt.new(248.0, 58.0)
+    ]
+}
+
+priv fn is_path_edge(path: [u64], a: u64, b: u64) -> bool {
+    if path.len() < 2u64 {
+        return false
+    }
+    for i in 0u64..(path.len() - 1u64) {
+        let u = path[i]
+        let v = path[i + 1u64]
+        if (u == a && v == b) || (u == b && v == a) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn is_path_node(path: [u64], n: u64) -> bool {
+    for i in 0u64..path.len() {
+        if path[i] == n {
+            return true
+        }
+    }
+    false
+}
+
+/// Runs live `pkg/graph` Dijkstra shortest path from `N0` to `dst` (`1..=5`).
+priv fn run_graph_demo(dst_raw: u64) -> GraphDemo {
+    let dst = if dst_raw < 1u64 { 1u64 } else if dst_raw > 5u64 { 5u64 } else { dst_raw }
+    let edges = graph_edges_spec()
+    try {
+        let g = graph.UnGraph.new<str, u64>()
+        let nodes: Vec<graph.NodeId> = []
+        for i in 0u64..6u64 {
+            let nid = g.add_node(graph_node_label(i))?
+            nodes.push(nid)
+        }
+        for i in 0u64..9u64 {
+            let e = edges[i]
+            let _ = g.add_edge(nodes[e.a], nodes[e.b], e.w)?
+        }
+        let path_opt = g.dijkstra_u64_to(nodes[0], nodes[dst])?
+        match move path_opt {
+            .Some(res) => {
+                let ids: Vec<u64> = []
+                let parts: Vec<str> = []
+                for nid in res.nodes {
+                    let ix = nid.index()
+                    ids.push(ix)
+                    parts.push("N$ix")
+                }
+                GraphDemo {
+                    dst
+                    cost: res.cost
+                    reachable: true
+                    path: move ids
+                    path_text: std.text.join(parts, " → ")
+                    node_count: g.node_count()
+                    edge_count: g.edge_count()
+                }
+            }
+            .None => GraphDemo {
+                dst
+                cost: 0u64
+                reachable: false
+                path: []
+                path_text: "Unreachable"
+                node_count: g.node_count()
+                edge_count: g.edge_count()
+            }
+        }
+    } catch {
+        e => GraphDemo {
+            dst
+            cost: 0u64
+            reachable: false
+            path: []
+            path_text: "Graph error: $e"
+            node_count: 6u64
+            edge_count: 9u64
+        }
+    }
+}
+
+/// Runs live `pkg/sketch` Bloom Filter + HyperLogLog over `items` distinct keys.
+priv fn run_sketch_demo(items_raw: u64) -> SketchDemo {
+    let items = if items_raw < 1u64 { 1u64 } else if items_raw > 512u64 { 512u64 } else { items_raw }
+    try {
+        let bloom = sketch.Bloom.with_fpr(256u64, 0.01, 0xB100Du64)?
+        let hll = sketch.HyperLogLog.new(10u8, 0xB100Du64)?
+        for i in 0u64..items {
+            let key = std.bytes.of_str("blood.pkg.item.$i")
+            bloom.insert_bytes(key)
+            hll.add_bytes(key)
+        }
+        let present_key = std.bytes.of_str("blood.pkg.item.0")
+        let absent_key = std.bytes.of_str("blood.pkg.missing.99999")
+        let hit_present = bloom.contains_bytes(present_key)
+        let hit_absent = bloom.contains_bytes(absent_key)
+        let b_est_f = bloom.estimate_count()
+        let h_est_f = hll.estimate()
+        let bloom_est = if b_est_f < 0.0 { 0u64 } else { (b_est_f + 0.5).to_u64() }
+        let hll_est = if h_est_f < 0.0 { 0u64 } else { (h_est_f + 0.5).to_u64() }
+        SketchDemo {
+            inserted: items
+            bloom_bits: bloom.bit_count()
+            bloom_bytes: bloom.memory_bytes()
+            bloom_hashes: bloom.num_hashes()
+            bloom_popcount: bloom.popcount()
+            bloom_est
+            hit_present
+            hit_absent
+            hll_est
+            hll_regs: hll.register_count()
+            hll_bytes: hll.memory_bytes()
+            error_text: ""
+        }
+    } catch {
+        e => SketchDemo {
+            inserted: items
+            bloom_bits: 0u64
+            bloom_bytes: 0u64
+            bloom_hashes: 0u32
+            bloom_popcount: 0u64
+            bloom_est: 0u64
+            hit_present: false
+            hit_absent: false
+            hll_est: 0u64
+            hll_regs: 0u64
+            hll_bytes: 0u64
+            error_text: "Sketch error: $e"
+        }
+    }
+}
+
+/// Runs live `pkg/ratelimit` token-bucket simulation for `burst_req` rapid requests.
+priv fn run_ratelimit_demo(burst_raw: u64) -> RateDemo {
+    let sent = if burst_raw < 1u64 { 1u64 } else if burst_raw > 10u64 { 10u64 } else { burst_raw }
+    let burst_cap = 3u64
+    let rate_per_sec = 2u64
+    let cfg = ratelimit.Config.per_second(rate_per_sec, burst_cap)
+    let lim = ratelimit.Limiter.new(cfg)
+    let allowed = 0u64
+    let throttled = 0u64
+    let retry_ms = 0u64
+    let outcomes: Vec<bool> = []
+    let base_ns = 1_000_000_000u64
+    let last_ns = base_ns
+    for i in 0u64..sent {
+        let now_ns = base_ns + i * 25_000_000u64
+        last_ns = now_ns
+        match lim.check(now_ns) {
+            .Allowed => {
+                allowed += 1u64
+                outcomes.push(true)
+            }
+            .Denied { retry_after_ns } => {
+                throttled += 1u64
+                outcomes.push(false)
+                if retry_ms == 0u64 {
+                    retry_ms = (retry_after_ns + 999_999u64) / 1_000_000u64
+                }
+            }
+            .ExceedsBurst => {
+                throttled += 1u64
+                outcomes.push(false)
+            }
+        }
+    }
+    let remaining = lim.available_tokens(last_ns)
+    RateDemo {
+        burst_cap
+        rate_per_sec
+        sent
+        allowed
+        throttled
+        remaining
+        retry_ms
+        outcomes: move outcomes
+    }
+}
+
+/// Runs live `pkg/kmeans` 2D clustering under pure `std.tasks.Tasks.Deterministic`.
+priv fn run_kmeans_demo(k_raw: u64) -> KmeansDemo {
+    let k = if k_raw < 2u64 { 2u64 } else if k_raw > 5u64 { 5u64 } else { k_raw }
+    let raw_pts: [(f64, f64); 20] = [
+        (0.16, 0.20)
+        (0.24, 0.16)
+        (0.13, 0.29)
+        (0.26, 0.27)
+        (0.19, 0.35)
+        (0.75, 0.17)
+        (0.84, 0.23)
+        (0.71, 0.28)
+        (0.82, 0.33)
+        (0.78, 0.13)
+        (0.45, 0.76)
+        (0.55, 0.80)
+        (0.41, 0.85)
+        (0.59, 0.73)
+        (0.50, 0.88)
+        (0.47, 0.43)
+        (0.54, 0.47)
+        (0.43, 0.52)
+        (0.80, 0.78)
+        (0.19, 0.79)
+    ]
+    let px: Vec<f64> = []
+    let py: Vec<f64> = []
+    let flat: Vec<f64> = []
+    for i in 0u64..20u64 {
+        let pt = raw_pts[i]
+        px.push(pt.0)
+        py.push(pt.1)
+        flat.push(pt.0)
+        flat.push(pt.1)
+    }
+    let (k_out, labels, cx, cy, counts, inertia_text, iterations, error_text) = provide { std.tasks.Tasks.Deterministic } {
+        try {
+            let opts = kmeans.Options {
+                k
+                seed: 42u64
+                threads: 1u64
+            }
+            let model = kmeans.fit(flat, 2u64, opts)?
+            let cxs: Vec<f64> = []
+            let cys: Vec<f64> = []
+            for ci in 0u64..model.k {
+                let idx = ci * 2u64
+                if idx + 1u64 < model.centroids.len() {
+                    cxs.push(model.centroids[idx])
+                    cys.push(model.centroids[idx + 1u64])
+                }
+            }
+            (model.k, move model.labels, move cxs, move cys, move model.counts, format_f64_2dp(model.inertia), model.iterations, "")
+        } catch {
+            e => {
+                let empty_lbl: Vec<u32> = []
+                let empty_cx: Vec<f64> = []
+                let empty_cy: Vec<f64> = []
+                let empty_cnt: Vec<u64> = []
+                (k, move empty_lbl, move empty_cx, move empty_cy, move empty_cnt, "0.00", 0u64, "K-Means error: $e")
+            }
+        }
+    }
+    KmeansDemo {
+        k: k_out
+        points_x: move px
+        points_y: move py
+        labels: move labels
+        centroids_x: move cx
+        centroids_y: move cy
+        counts: move counts
+        inertia_text: move inertia_text
+        iterations
+        error_text: move error_text
+    }
+}
+
+priv fn lua_preset_info(idx: u64) -> (str, str) {
+    match idx % 3u64 {
+        0u64 => (
+            "Fibonacci",
+            "local a, b = 0, 1\nlocal seq = {}\nfor i = 0, 10 do\n  seq[#seq + 1] = tostring(a)\n  a, b = b, a + b\nend\nprint(\"fib(0..10): \" .. table.concat(seq, \", \"))\nreturn b - a",
+        )
+        1u64 => (
+            "Prime Sieve",
+            "local n, mark, out = 40, {}, {}\nfor p = 2, n do\n  if not mark[p] then\n    out[#out + 1] = tostring(p)\n    for m = p * p, n, p do mark[m] = true end\n  end\nend\nprint(\"primes<=40 (\" .. #out .. \"): \" .. table.concat(out, \" \"))\nreturn #out",
+        )
+        _ => (
+            "Table Stats",
+            "local xs = {14, 29, 7, 42, 18, 35}\nlocal sum, lo, hi = 0, xs[1], xs[1]\nfor _, v in ipairs(xs) do\n  sum = sum + v\n  if v < lo then lo = v end\n  if v > hi then hi = v end\nend\nprint(string.format(\"n=%d sum=%d min=%d max=%d\", #xs, sum, lo, hi))\nreturn sum / #xs",
+        )
+    }
+}
+
+priv fn format_lua_val(v: lua.Value) -> str {
+    match v {
+        .Nil => "nil"
+        .Bool(b) => if b { "true" } else { "false" }
+        .Num(n) => {
+            let ni = n.to_i64()
+            let diff = ni.to_f64() - n
+            let adiff = if diff < 0.0 { -diff } else { diff }
+            if adiff < 0.0001 {
+                "$ni"
+            } else {
+                format_f64_2dp(n)
+            }
+        }
+        .Str(bs) => std.text.from_utf8_lossy(bs)
+        .Table(es) => "table(${es.len()} entries)"
+        .Function => "<function>"
+    }
+}
+
+/// Runs live sandboxed `pkg/lua` 5.1 (`caps: []`, zero OS capabilities).
+priv fn run_lua_demo(preset: u64) -> LuaDemo {
+    let idx = preset % 3u64
+    let (title, source) = lua_preset_info(idx)
+    let (lines, ret_text, ok, error_text) = try {
+        let vm = lua.Vm.with_limits(lua.Limits.standard())?
+        let src_bytes = std.bytes.of_str(source)
+        let val = vm.eval(src_bytes)?
+        let out_lines = vm.take_output()
+        (move out_lines, format_lua_val(val), true, "")
+    } catch {
+        e => {
+            let empty_out: Vec<str> = []
+            (move empty_out, "", false, e.message)
+        }
+    }
+    LuaDemo {
+        preset: idx
+        title: move title
+        source: move source
+        lines: move lines
+        ret_text: move ret_text
+        ok
+        error_text: move error_text
+    }
+}
+
+priv fn sql_preset_info(idx: u64) -> (str, str) {
+    match idx % 3u64 {
+        0u64 => (
+            "Pure Packages",
+            "SELECT name, layer, caps FROM blood_pkgs WHERE zero_c = 1 ORDER BY name",
+        )
+        1u64 => (
+            "Group By Layer",
+            "SELECT layer, COUNT(*) AS pkgs, SUM(zero_c) AS pure_cnt FROM blood_pkgs GROUP BY layer ORDER BY pkgs DESC, layer ASC",
+        )
+        _ => (
+            "Zero-Cap Audit",
+            "SELECT name, layer, caps FROM blood_pkgs WHERE caps IN ('pure', 'none') ORDER BY caps, name",
+        )
+    }
+}
+
+priv fn format_sql_val(v: bsqlite.OwnedVal) -> str {
+    match v {
+        .Null => "NULL"
+        .Int(n) => "$n"
+        .Real(f) => format_f64_2dp(f)
+        .Text(bs) => std.text.from_utf8_lossy(bs)
+        .Blob(bs) => "<BLOB ${bs.len()}B>"
+    }
+}
+
+/// Runs live in-memory `pkg/bsqlite` SQLite 3 query under pure `std.sys.MemFs`.
+priv fn run_sql_demo(preset: u64) -> SqlDemo {
+    let idx = preset % 3u64
+    let (title, sql) = sql_preset_info(idx)
+    let (columns, rows, plan_text, error_text) = provide { std.sys.MemFs } {
+        try {
+            let db = bsqlite.Database.open_memory_rw()?
+            defer bsqlite.Database.close(move db)
+            let _ = db.exec("CREATE TABLE blood_pkgs (name TEXT PRIMARY KEY, layer TEXT, zero_c INTEGER, caps TEXT)")?
+            let _ = db.exec("INSERT INTO blood_pkgs VALUES ('pkg/ui', 'GPU', 0, 'ffi')")?
+            let _ = db.exec("INSERT INTO blood_pkgs VALUES ('pkg/tui', 'Term', 1, 'env')")?
+            let _ = db.exec("INSERT INTO blood_pkgs VALUES ('pkg/graph', 'Algo', 1, 'pure')")?
+            let _ = db.exec("INSERT INTO blood_pkgs VALUES ('pkg/sketch', 'Algo', 1, 'pure')")?
+            let _ = db.exec("INSERT INTO blood_pkgs VALUES ('pkg/lua', 'VM', 1, 'none')")?
+            let _ = db.exec("INSERT INTO blood_pkgs VALUES ('pkg/bsqlite', 'Data', 1, 'fs')")?
+            let _ = db.exec("INSERT INTO blood_pkgs VALUES ('pkg/lz4', 'Codec', 1, 'pure')")?
+            let rs = db.query(sql)?
+            let cols: Vec<str> = []
+            for c in rs.columns {
+                cols.push(c.name.clone())
+            }
+            let out_rows: Vec<Vec<str>> = []
+            for r in rs.rows {
+                let cells: Vec<str> = []
+                for cell in r.vals {
+                    cells.push(format_sql_val(cell))
+                }
+                out_rows.push(move cells)
+            }
+            (move cols, move out_rows, bsqlite.plan_text(rs.outcome.plan), "")
+        } catch {
+            e => {
+                let empty_cols: Vec<str> = []
+                let empty_rows: Vec<Vec<str>> = []
+                (move empty_cols, move empty_rows, "Error", bsqlite.error_text(e))
+            }
+        }
+    }
+    SqlDemo {
+        preset: idx
+        title: move title
+        sql: move sql
+        columns: move columns
+        rows: move rows
+        plan_text: move plan_text
+        error_text: move error_text
+    }
+}
+
+priv fn lz4_preset_info(idx: u64) -> (str, str, str) {
+    match idx % 3u64 {
+        0u64 => {
+            let unit = "{\"pkg\":\"ui_gallery\",\"gpu_us\":312,\"tris\":2480,\"allocs\":0,\"glass\":\"surface\"}\n"
+            let b = std.bytes.Bytes.with_capacity(900u64)
+            for _ in 0u64..10u64 {
+                b.push_str(unit)
+            }
+            let payload = b.to_str() ?? ""
+            ("JSON Telemetry", "{\"pkg\":\"ui_gallery\",\"gpu_us\":312,...} ×10", move payload)
+        }
+        1u64 => {
+            let unit = "pub fn draw_node(mut v: ui.View<Msg>, key: str) { v.text(key, \"blood-0.0.26\") }\n"
+            let b = std.bytes.Bytes.with_capacity(800u64)
+            for _ in 0u64..8u64 {
+                b.push_str(unit)
+            }
+            let payload = b.to_str() ?? ""
+            ("Blood Source", "pub fn draw_node(mut v: ui.View<Msg>, ...) ×8", move payload)
+        }
+        _ => {
+            let payload = "INFO 09:01:02.110 graph.dijkstra dst=4 cost=5 hops=2\nINFO 09:01:02.114 sketch.hll est=24 bloom=320B fpr=1%\nWARN 09:01:02.119 ratelimit.bucket burst=3 denied=1 retry=450ms\nINFO 09:01:02.125 kmeans.lloyd k=3 inertia=0.31 iters=4\nINFO 09:01:02.131 lua.sandbox caps=none result=55\nINFO 09:01:02.138 bsqlite.memfs rows=6 plan=scan\n"
+            ("Event Log", "INFO 09:01:02 graph/sketch/ratelimit/kmeans/lua/bsqlite", payload)
+        }
+    }
+}
+
+/// Runs live `pkg/lz4` frame + `pkg/brotli` (0.0.26) compression with verified round-trip checks.
+priv fn run_lz4_demo(preset: u64) -> Lz4Demo {
+    let idx = preset % 3u64
+    let (title, preview, payload) = lz4_preset_info(idx)
+    let raw = std.bytes.of_str(payload)
+    let raw_len = raw.len()
+    let comp = lz4.compress_frame(raw)
+    let comp_len = comp.len()
+    let checksum = lz4.xxh32(raw, 0u32)
+    let ratio_pct = if raw_len > 0u64 { (comp_len * 100u64) / raw_len } else { 100u64 }
+    let saved_pct = 100 - ratio_pct.to_i64()
+    let (roundtrip_ok, error_text) = try {
+        let decomp = lz4.decompress_frame(comp, raw_len + 64u64)?
+        (bytes_equal(raw, decomp), "")
+    } catch {
+        e => (false, "LZ4 error: $e")
+    }
+    let (brotli_bytes, brotli_ok, br_err) = try {
+        let br = brotli.compress_with(raw, brotli.EncodeOptions { quality: 6u8, window_log: 22u8 })?
+        let br_len = br.len()
+        try {
+            let br_dec = brotli.decompress(br, raw_len + 64u64)?
+            (br_len, bytes_equal(raw, br_dec), "")
+        } catch {
+            e => (br_len, false, "Brotli decode: $e")
+        }
+    } catch {
+        e => (0u64, false, "Brotli encode: $e")
+    }
+    let combined_err = if error_text != "" { error_text } else { br_err }
+    let brotli_ratio_pct = if raw_len > 0u64 && brotli_bytes > 0u64 { (brotli_bytes * 100u64) / raw_len } else { 100u64 }
+    let brotli_saved_pct = 100 - brotli_ratio_pct.to_i64()
+    Lz4Demo {
+        preset: idx
+        title: move title
+        preview: move preview
+        raw_bytes: raw_len
+        compressed_bytes: comp_len
+        ratio_pct
+        saved_pct
+        roundtrip_ok
+        xxh32: checksum
+        brotli_bytes
+        brotli_ratio_pct
+        brotli_saved_pct
+        brotli_ok
+        error_text: move combined_err
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GUI Canvas Vector Primitives (0-trig filled disc & crosshair helpers)
+// ---------------------------------------------------------------------------
+
+priv fn fill_disc(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, col: ui.Color) {
+    let ux: [f32; 12] = [1.0, 0.866, 0.5, 0.0, -0.5, -0.866, -1.0, -0.866, -0.5, 0.0, 0.5, 0.866]
+    let uy: [f32; 12] = [0.0, 0.5, 0.866, 1.0, 0.866, 0.5, 0.0, -0.5, -0.866, -1.0, -0.866, -0.5]
+    let center = ui.canvas.Pt.new(cx, cy)
+    for i in 0u64..12u64 {
+        let j = (i + 1u64) % 12u64
+        let p1 = ui.canvas.Pt.new(cx + ux[i] * r, cy + uy[i] * r)
+        let p2 = ui.canvas.Pt.new(cx + ux[j] * r, cy + uy[j] * r)
+        c.tri_solid(center, p1, p2, col, 0u32)
+    }
+}
+
+priv fn cluster_tui_color(p: ui_gallery.tui_stories.TuiPalette, ci: u64) -> ui.tokens.PackedColor {
+    match ci % 5u64 {
+        0u64 => p.accent
+        1u64 => p.ok
+        2u64 => p.warn
+        3u64 => p.purple
+        _ => p.danger
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. GUI Showcase: StoryId.PkgAlgorithms (graph · sketch · ratelimit · kmeans)
+// ---------------------------------------------------------------------------
+
+pub fn draw_gui_algorithms(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+) {
+    let th = p.ui_theme
+    let stage_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Squircle
+        radius: 12.0
+        pad: ui.Insets.all(14.0)
+    })
+    let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(12.0))
+    let lbl_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) })
+    let title_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(12.5), color: .Some(p.text) })
+    let body_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(11.5), color: .Some(p.text_secondary) })
+    let mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.0), color: .Some(p.text) })
+    let muted_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.muted) })
+
+    let gdemo = run_graph_demo(s.knobs.graph_dst)
+    let sdemo = run_sketch_demo(s.knobs.sketch_items)
+    let rdemo = run_ratelimit_demo(s.knobs.rate_burst)
+    let kdemo = run_kmeans_demo(s.knobs.kmeans_k)
+
+    let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
+
+    v.col("alg_root", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: stage_st }) { mut v =>
+        v.text("alg_hdr", "LIVE SYSTEMS ALGORITHMS — pkg/graph · pkg/sketch · pkg/ratelimit · pkg/kmeans", lbl_st)
+
+        v.grid("alg_grid", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols2) { mut v =>
+            // ---- Card 1: pkg/graph Dijkstra Shortest Path ----
+            v.col("alg_g_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("alg_g_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("alg_g_t", "pkg/graph · Dijkstra", title_st)
+                    ui.kit.badge(
+                        mut v,
+                        "alg_g_b",
+                        if gdemo.reachable { "cost ${gdemo.cost}" } else { "no path" },
+                        if gdemo.reachable { .Accent } else { .Danger },
+                        th,
+                    )
+                }
+
+                let edges = graph_edges_spec()
+                let pts = graph_node_pts()
+                let gdst = gdemo.dst
+                let c_acc = p.accent
+                let c_ok = p.ok
+                let c_warn = p.warn
+                let c_edge = p.border_strong
+                let c_node = p.raised
+                let c_surf = p.surface
+
+                let cv_box = v.style(ui.Style {
+                    bg: .Some(p.stage_bg)
+                    border_w: 1.0
+                    border: .Some(p.border)
+                    radius: 8.0
+                    pad: ui.Insets.xy(4.0, 2.0)
+                })
+                v.row("alg_g_cvw", ui.Box { w: .Fill, h: .Hug, justify: .Center, style: cv_box }) { mut v =>
+                    v.canvas_static("alg_g_cv", ui.Size { w: 274.0, h: 116.0 }) { mut c =>
+                        let dim_st = ui.canvas.StrokeStyle { ink: c_edge, width: 1.5, ..ui.canvas.StrokeStyle.plain(c_edge) }
+                        let hi_st = ui.canvas.StrokeStyle { ink: c_acc, width: 3.2, ..ui.canvas.StrokeStyle.plain(c_acc) }
+                        let halo_st = ui.canvas.StrokeStyle { ink: c_acc.with_alpha(0.30), width: 6.5, ..ui.canvas.StrokeStyle.plain(c_acc.with_alpha(0.30)) }
+
+                        // Draw edges (muted first, then shortest path on top)
+                        for ei in 0u64..9u64 {
+                            let ed = edges[ei]
+                            if !is_path_edge(gdemo.path, ed.a, ed.b) {
+                                c.line(pts[ed.a], pts[ed.b], dim_st)
+                            }
+                        }
+                        for ei in 0u64..9u64 {
+                            let ed = edges[ei]
+                            if is_path_edge(gdemo.path, ed.a, ed.b) {
+                                c.line(pts[ed.a], pts[ed.b], halo_st)
+                                c.line(pts[ed.a], pts[ed.b], hi_st)
+                            }
+                        }
+
+                        // Draw 6 graph nodes
+                        for ni in 0u64..6u64 {
+                            let pt = pts[ni]
+                            let on_p = is_path_node(gdemo.path, ni)
+                            let fill_col = if ni == 0u64 {
+                                c_ok
+                            } else if ni == gdst {
+                                c_warn
+                            } else if on_p {
+                                c_acc
+                            } else {
+                                c_node
+                            }
+                            let rim_col = if on_p { fill_col } else { c_edge }
+                            fill_disc(mut c, pt.x, pt.y, if on_p { 9.5 } else { 7.5 }, fill_col)
+                            fill_disc(mut c, pt.x, pt.y, 3.2, c_surf)
+                            let rst = ui.canvas.StrokeStyle { ink: rim_col, width: if on_p { 2.0 } else { 1.3 }, ..ui.canvas.StrokeStyle.plain(rim_col) }
+                            c.ring(pt, if on_p { 12.0 } else { 9.0 }, 0.0, 6.2832, 1.0, rst)
+                        }
+                    }
+                }
+
+                v.text("alg_g_res", "Path: ${gdemo.path_text}  (total weight: ${gdemo.cost})", mono_st)
+                v.row("alg_g_pills", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("alg_g_dl", "Target:", muted_mono)
+                    for dst_i in 1u64..6u64 {
+                        ui_gallery.gui_theme.draw_pill(
+                            mut v,
+                            p,
+                            "alg_gd_$dst_i",
+                            "N$dst_i",
+                            gdemo.dst == dst_i,
+                            .SetGraphDst { dst: dst_i },
+                        )
+                    }
+                }
+            }
+
+            // ---- Card 2: pkg/kmeans 2D Clustering ----
+            v.col("alg_k_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("alg_k_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("alg_k_t", "pkg/kmeans · 2D Lloyd", title_st)
+                    ui.kit.badge(mut v, "alg_k_b", "K=${kdemo.k} · ${kdemo.iterations} iters", .Ok, th)
+                }
+
+                let cl_cols: [ui.Color; 5] = [p.accent, p.ok, p.warn, p.purple, p.danger]
+                let cv_box = v.style(ui.Style {
+                    bg: .Some(p.stage_bg)
+                    border_w: 1.0
+                    border: .Some(p.border)
+                    radius: 8.0
+                    pad: ui.Insets.xy(4.0, 2.0)
+                })
+                v.row("alg_k_cvw", ui.Box { w: .Fill, h: .Hug, justify: .Center, style: cv_box }) { mut v =>
+                    v.canvas_static("alg_k_cv", ui.Size { w: 274.0, h: 116.0 }) { mut c =>
+                        let pad_x: f32 = 16.0
+                        let pad_y: f32 = 10.0
+                        let span_x: f32 = 242.0
+                        let span_y: f32 = 96.0
+                        let npts = kdemo.points_x.len()
+                        let ncent = kdemo.centroids_x.len()
+
+                        // Draw subtle rays from points to assigned centroid
+                        for pi in 0u64..npts {
+                            let ci = if pi < kdemo.labels.len() { kdemo.labels[pi].to_u64() } else { 0u64 }
+                            if ci < ncent {
+                                let col = cl_cols[ci % 5u64]
+                                let ax = pad_x + kdemo.points_x[pi].to_f32() * span_x
+                                let ay = pad_y + kdemo.points_y[pi].to_f32() * span_y
+                                let bx = pad_x + kdemo.centroids_x[ci].to_f32() * span_x
+                                let by = pad_y + kdemo.centroids_y[ci].to_f32() * span_y
+                                let ray_st = ui.canvas.StrokeStyle { ink: col.with_alpha(0.32), width: 1.1, ..ui.canvas.StrokeStyle.plain(col.with_alpha(0.32)) }
+                                c.line(ui.canvas.Pt.new(ax, ay), ui.canvas.Pt.new(bx, by), ray_st)
+                            }
+                        }
+
+                        // Draw clustered data points
+                        for pi in 0u64..npts {
+                            let ci = if pi < kdemo.labels.len() { kdemo.labels[pi].to_u64() } else { 0u64 }
+                            let col = cl_cols[ci % 5u64]
+                            let ax = pad_x + kdemo.points_x[pi].to_f32() * span_x
+                            let ay = pad_y + kdemo.points_y[pi].to_f32() * span_y
+                            fill_disc(mut c, ax, ay, 4.2, col)
+                        }
+
+                        // Draw centroids as bold ringed crosshairs
+                        for ci in 0u64..ncent {
+                            let col = cl_cols[ci % 5u64]
+                            let bx = pad_x + kdemo.centroids_x[ci].to_f32() * span_x
+                            let by = pad_y + kdemo.centroids_y[ci].to_f32() * span_y
+                            let cst = ui.canvas.StrokeStyle { ink: col, width: 2.2, ..ui.canvas.StrokeStyle.plain(col) }
+                            c.line(ui.canvas.Pt.new(bx - 6.0, by), ui.canvas.Pt.new(bx + 6.0, by), cst)
+                            c.line(ui.canvas.Pt.new(bx, by - 6.0), ui.canvas.Pt.new(bx, by + 6.0), cst)
+                            c.ring(ui.canvas.Pt.new(bx, by), 8.5, 0.0, 6.2832, 1.0, cst)
+                        }
+                    }
+                }
+
+                if kdemo.error_text != "" {
+                    v.text("alg_k_err", kdemo.error_text, v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.danger) }))
+                } else {
+                    let cnt_parts: Vec<str> = []
+                    for ci in 0u64..kdemo.counts.len() {
+                        cnt_parts.push("C$ci:${kdemo.counts[ci]}")
+                    }
+                    let cnt_summary = std.text.join(cnt_parts, " · ")
+                    v.text("alg_k_res", "Inertia: ${kdemo.inertia_text}  ·  $cnt_summary", mono_st)
+                }
+                v.row("alg_k_pills", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("alg_k_kl", "Clusters:", muted_mono)
+                    for ki in 2u64..6u64 {
+                        ui_gallery.gui_theme.draw_pill(
+                            mut v,
+                            p,
+                            "alg_kk_$ki",
+                            "K=$ki",
+                            kdemo.k == ki,
+                            .SetKmeansK { k: ki },
+                        )
+                    }
+                }
+            }
+
+            // ---- Card 3: pkg/sketch Bloom Filter + HyperLogLog ----
+            v.col("alg_s_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("alg_s_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("alg_s_t", "pkg/sketch · Bloom + HLL", title_st)
+                    ui.kit.badge(mut v, "alg_s_b", "${sdemo.inserted} keys", .Link, th)
+                }
+                if sdemo.error_text != "" {
+                    v.text("alg_s_err", sdemo.error_text, v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.danger) }))
+                } else {
+                    v.text("alg_s_m1", "Bloom (${sdemo.bloom_bytes}B, k=${sdemo.bloom_hashes}): popcount ${sdemo.bloom_popcount}/${sdemo.bloom_bits} · est ~${sdemo.bloom_est}", body_st)
+                }
+                v.row("alg_s_chk", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    ui.kit.badge(
+                        mut v,
+                        "alg_s_hit",
+                        if sdemo.hit_present { "item.0: HIT" } else { "item.0: MISS" },
+                        if sdemo.hit_present { .Ok } else { .Danger },
+                        th,
+                    )
+                    ui.kit.badge(
+                        mut v,
+                        "alg_s_abs",
+                        if sdemo.hit_absent { "missing: FP" } else { "missing: REJECT" },
+                        if sdemo.hit_absent { .Warn } else { .Ok },
+                        th,
+                    )
+                }
+                v.text("alg_s_hll", "HyperLogLog (p=10, ${sdemo.hll_regs} regs, ${sdemo.hll_bytes}B): est ${sdemo.hll_est} vs exact ${sdemo.inserted}", mono_st)
+                let fill_frac: f32 = if sdemo.bloom_bits > 0u64 {
+                    (sdemo.bloom_popcount.to_f64() / sdemo.bloom_bits.to_f64()).to_f32()
+                } else {
+                    0.0
+                }
+                ui.kit.progress_bar(mut v, "alg_s_pb", fill_frac, 240.0, th)
+                v.row("alg_s_act", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    ui.kit.button(mut v, "alg_s_btn", "+24 Distinct Keys", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .BumpSketchItems)
+                    v.text("alg_s_fp", "Target FPR 1%", muted_mono)
+                }
+            }
+
+            // ---- Card 4: pkg/ratelimit Token Bucket ----
+            v.col("alg_r_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("alg_r_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("alg_r_t", "pkg/ratelimit · Token Bucket", title_st)
+                    ui.kit.badge(
+                        mut v,
+                        "alg_r_b",
+                        "${rdemo.allowed} ok / ${rdemo.throttled} 429",
+                        if rdemo.throttled > 0u64 { .Warn } else { .Ok },
+                        th,
+                    )
+                }
+                v.text("alg_r_cfg", "Rate: ${rdemo.rate_per_sec} tok/s · Burst cap: ${rdemo.burst_cap} · Sent: ${rdemo.sent} reqs @ 25ms", body_st)
+                v.row("alg_r_slots", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                    for ri in 0u64..rdemo.outcomes.len() {
+                        let ok = rdemo.outcomes[ri]
+                        let slot_st = v.style(ui.Style {
+                            bg: .Some(if ok { p.ok.with_alpha(0.22) } else { p.danger.with_alpha(0.22) })
+                            border_w: 1.0
+                            border: .Some(if ok { p.ok } else { p.danger })
+                            radius: 5.0
+                            pad: ui.Insets.xy(6.0, 4.0)
+                        })
+                        let t_st = v.style(ui.Style {
+                            font: ui_gallery.gui_theme.font_mono(10.0)
+                            color: .Some(if ok { p.ok } else { p.danger })
+                        })
+                        v.row("alg_rs_$ri", ui.Box { w: .Hug, h: .Hug, style: slot_st }) { mut v =>
+                            v.text("alg_rst_$ri", if ok { "✓" } else { "×" }, t_st)
+                        }
+                    }
+                }
+                let retry_line = if rdemo.throttled > 0u64 {
+                    "Remaining: ${rdemo.remaining} tok · First retry-after: ${rdemo.retry_ms} ms"
+                } else {
+                    "Remaining: ${rdemo.remaining} tok · All requests admitted"
+                }
+                v.text("alg_r_stat", retry_line, mono_st)
+                v.row("alg_r_act", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    ui.kit.button(mut v, "alg_r_btn", "Cycle Burst (${rdemo.sent} reqs)", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, th, .TriggerRateBurst)
+                    v.text("alg_r_note", "0-alloc Limiter.check", muted_mono)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. GUI Showcase: StoryId.PkgLuaSqlite (lua · bsqlite · lz4)
+// ---------------------------------------------------------------------------
+
+pub fn draw_gui_lua_sqlite(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+) {
+    let th = p.ui_theme
+    let stage_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Squircle
+        radius: 12.0
+        pad: ui.Insets.all(14.0)
+    })
+    let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(12.0))
+    let code_box_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    let lbl_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) })
+    let title_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(12.5), color: .Some(p.text) })
+    let body_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(11.5), color: .Some(p.text_secondary) })
+    let mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.text) })
+    let ok_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.ok) })
+    let acc_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.accent) })
+    let muted_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.muted) })
+
+    let ldemo = run_lua_demo(s.knobs.lua_preset)
+    let sqldemo = run_sql_demo(s.knobs.sql_preset)
+    let lzdemo = run_lz4_demo(s.knobs.lz4_preset)
+
+    let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
+
+    v.col("sys_root", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: stage_st }) { mut v =>
+        v.text("sys_hdr", "EMBEDDED RUNTIME & STORAGE — pkg/lua (caps: []) · pkg/bsqlite (:memory:) · pkg/lz4 · pkg/brotli", lbl_st)
+
+        v.grid("sys_top_grid", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols2) { mut v =>
+            // ---- Card 1: Sandboxed pkg/lua 5.1 ----
+            v.col("sys_lua_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("sys_lua_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("sys_lua_t", "pkg/lua 5.1 · Sandboxed", title_st)
+                    ui.kit.badge(mut v, "sys_lua_b", "caps: []", .Ok, th)
+                }
+                v.row("sys_lua_pills", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "lua_p0", "Fibonacci", ldemo.preset == 0u64, .SetLuaPreset { idx: 0u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "lua_p1", "Prime Sieve", ldemo.preset == 1u64, .SetLuaPreset { idx: 1u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "lua_p2", "Table Stats", ldemo.preset == 2u64, .SetLuaPreset { idx: 2u64 })
+                }
+                v.col("sys_lua_src", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: code_box_st }) { mut v =>
+                    let src_lines = ldemo.source.lines()
+                    for li in 0u64..src_lines.len() {
+                        v.text("sys_ls_$li", src_lines[li], muted_mono)
+                    }
+                }
+                if ldemo.ok {
+                    for oi in 0u64..ldemo.lines.len() {
+                        v.text("sys_lo_$oi", "▸ ${ldemo.lines[oi]}", ok_mono)
+                    }
+                    v.text("sys_lret", "Return value: ${ldemo.ret_text}", acc_mono)
+                } else {
+                    v.text("sys_lerr", "Lua error: ${ldemo.error_text}", v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.danger) }))
+                }
+            }
+
+            // ---- Card 2: In-Memory pkg/bsqlite SQLite 3 ----
+            v.col("sys_sql_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("sys_sql_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("sys_sql_t", "pkg/bsqlite · In-Memory SQLite 3", title_st)
+                    ui.kit.badge(mut v, "sys_sql_b", "${sqldemo.rows.len()} rows · ${sqldemo.plan_text}", .Accent, th)
+                }
+                v.row("sys_sql_pills", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "sql_p0", "Pure Pkgs", sqldemo.preset == 0u64, .SetSqlPreset { idx: 0u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "sql_p1", "By Layer", sqldemo.preset == 1u64, .SetSqlPreset { idx: 1u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "sql_p2", "Zero-Cap", sqldemo.preset == 2u64, .SetSqlPreset { idx: 2u64 })
+                }
+                v.row("sys_sql_qbox", ui.Box { w: .Fill, h: .Hug, style: code_box_st }) { mut v =>
+                    v.text("sys_sql_q", sqldemo.sql, acc_mono)
+                }
+                if sqldemo.error_text != "" {
+                    v.text("sys_sql_err", sqldemo.error_text, v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.danger) }))
+                } else {
+                    let hdr_line = std.text.join(sqldemo.columns, "  |  ")
+                    v.text("sys_sql_hdr", hdr_line, lbl_st)
+                    ui.kit.divider_h(mut v, "sys_sql_div", th)
+                    for ri in 0u64..sqldemo.rows.len() {
+                        let row_line = std.text.join(sqldemo.rows[ri], "  |  ")
+                        v.text("sys_sql_r_$ri", row_line, mono_st)
+                    }
+                }
+            }
+        }
+
+        // ---- Card 3 (Full-Width): Live pkg/lz4 vs pkg/brotli (0.0.26) Compression ----
+        v.col("sys_lz4_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+            v.row("sys_lz4_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.row("sys_lz4_tl", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("sys_lz4_t", "pkg/lz4 vs pkg/brotli · Live Compression", title_st)
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "lz4_p0", "JSON Telemetry", lzdemo.preset == 0u64, .SetLz4Preset { idx: 0u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "lz4_p1", "Blood Source", lzdemo.preset == 1u64, .SetLz4Preset { idx: 1u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "lz4_p2", "Event Log", lzdemo.preset == 2u64, .SetLz4Preset { idx: 2u64 })
+                }
+                ui.kit.badge(
+                    mut v,
+                    "sys_lz4_v",
+                    if lzdemo.roundtrip_ok && lzdemo.brotli_ok { "2/2 VERIFIED" } else { "MISMATCH" },
+                    if lzdemo.roundtrip_ok && lzdemo.brotli_ok { .Ok } else { .Danger },
+                    th,
+                )
+            }
+            v.text("sys_lz4_pre", "Payload: ${lzdemo.preview}", body_st)
+            v.row("sys_lz4_stats", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                if lzdemo.error_text != "" {
+                    v.text("sys_lz4_err", lzdemo.error_text, v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.danger) }))
+                } else {
+                    v.text(
+                        "sys_lz4_m",
+                        "LZ4 Frame : ${lzdemo.raw_bytes} B → ${lzdemo.compressed_bytes} B (${lzdemo.ratio_pct}% · ${lzdemo.saved_pct}% saved · xxh32=${lzdemo.xxh32})",
+                        mono_st,
+                    )
+                }
+                let bar_raw = lzdemo.ratio_pct.to_f64() / 100.0
+                let bar_frac: f32 = if bar_raw < 0.04 { 0.04 } else if bar_raw > 1.0 { 1.0 } else { bar_raw.to_f32() }
+                ui.kit.progress_bar(mut v, "sys_lz4_pb", bar_frac, 160.0, th)
+            }
+            v.row("sys_br_stats", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text(
+                    "sys_br_m",
+                    "Brotli q6 : ${lzdemo.raw_bytes} B → ${lzdemo.brotli_bytes} B (${lzdemo.brotli_ratio_pct}% · ${lzdemo.brotli_saved_pct}% saved · RFC 7932)",
+                    ok_mono,
+                )
+                let br_raw = lzdemo.brotli_ratio_pct.to_f64() / 100.0
+                let br_frac: f32 = if br_raw < 0.04 { 0.04 } else if br_raw > 1.0 { 1.0 } else { br_raw.to_f32() }
+                ui.kit.progress_bar(mut v, "sys_br_pb", br_frac, 160.0, th)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. TUI Showcase: StoryId.PkgAlgorithms
+// ---------------------------------------------------------------------------
+
+pub fn draw_tui_algorithms(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    p: ui_gallery.tui_stories.TuiPalette,
+    compact: bool,
+) {
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    let gdemo = run_graph_demo(s.knobs.graph_dst)
+    let sdemo = run_sketch_demo(s.knobs.sketch_items)
+    let rdemo = run_ratelimit_demo(s.knobs.rate_burst)
+    let kdemo = run_kmeans_demo(s.knobs.kmeans_k)
+
+    v.text("PACKAGES · GRAPH, SKETCH, RATELIMIT & K-MEANS (LIVE)", tui.TextOptions { foreground: p.accent, bold: true })
+
+    // Row 1: Graph + K-Means
+    v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.text("pkg/graph · Dijkstra (N0 → N${gdemo.dst})", tui.TextOptions { foreground: p.text, bold: true })
+            v.text("Path: ${gdemo.path_text}", tui.TextOptions { foreground: p.ok, bold: true })
+            v.text("Weight: ${gdemo.cost} · ${gdemo.node_count} nodes, ${gdemo.edge_count} edges", tui.TextOptions { foreground: p.muted })
+            if !compact {
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    for dst_i in 1u64..6u64 {
+                        let on = gdemo.dst == dst_i
+                        v.button("tg_d_$dst_i", "N$dst_i", .SetGraphDst { dst: dst_i }, tui.ButtonOptions {
+                            foreground: if on { p.on_accent } else { p.text }
+                            background: if on { p.accent } else { p.raised }
+                        })
+                    }
+                }
+            }
+        }
+
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.text("pkg/kmeans · 2D Lloyd (K=${kdemo.k})", tui.TextOptions { foreground: p.text, bold: true })
+            v.text("Inertia: ${kdemo.inertia_text} · ${kdemo.iterations} iters", tui.TextOptions { foreground: p.link })
+            v.rich(tui.TextOptions {}) { mut v =>
+                for ci in 0u64..kdemo.counts.len() {
+                    let col = cluster_tui_color(p, ci)
+                    v.span("C$ci:${kdemo.counts[ci]} ", tui.Style { foreground: col, bold: true })
+                }
+            }
+            if !compact {
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    for ki in 2u64..6u64 {
+                        let on = kdemo.k == ki
+                        v.button("tk_k_$ki", "K=$ki", .SetKmeansK { k: ki }, tui.ButtonOptions {
+                            foreground: if on { p.on_accent } else { p.text }
+                            background: if on { p.accent } else { p.raised }
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    // Row 2: Sketch + RateLimit
+    v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.text("pkg/sketch · Bloom + HyperLogLog", tui.TextOptions { foreground: p.text, bold: true })
+            v.text("Keys: ${sdemo.inserted} · HLL est: ${sdemo.hll_est} (${sdemo.hll_bytes}B)", tui.TextOptions { foreground: p.ok })
+            let hit_s = if sdemo.hit_present { "HIT" } else { "MISS" }
+            let abs_s = if sdemo.hit_absent { "FP" } else { "NO" }
+            v.text("Bloom ${sdemo.bloom_bytes}B: item.0=$hit_s · missing=$abs_s", tui.TextOptions { foreground: p.muted })
+            if !compact {
+                v.button("ts_bump", "+24 Keys", .BumpSketchItems, tui.ButtonOptions { foreground: p.text, background: p.raised })
+            }
+        }
+
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.text("pkg/ratelimit · Token Bucket (${rdemo.burst_cap} burst)", tui.TextOptions { foreground: p.text, bold: true })
+            v.rich(tui.TextOptions {}) { mut v =>
+                v.span("OK:${rdemo.allowed} ", tui.Style { foreground: p.ok, bold: true })
+                v.span("429:${rdemo.throttled} ", tui.Style { foreground: if rdemo.throttled > 0u64 { p.danger } else { p.muted }, bold: true })
+                for ri in 0u64..rdemo.outcomes.len() {
+                    if rdemo.outcomes[ri] {
+                        v.span("●", tui.Style { foreground: p.ok })
+                    } else {
+                        v.span("×", tui.Style { foreground: p.danger })
+                    }
+                }
+            }
+            v.text("Sent ${rdemo.sent} · Rem ${rdemo.remaining} · Retry ${rdemo.retry_ms}ms", tui.TextOptions { foreground: p.muted })
+            if !compact {
+                v.button("tr_burst", "Cycle Burst", .TriggerRateBurst, tui.ButtonOptions { foreground: p.on_accent, background: p.accent })
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. TUI Showcase: StoryId.PkgLuaSqlite
+// ---------------------------------------------------------------------------
+
+pub fn draw_tui_lua_sqlite(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    p: ui_gallery.tui_stories.TuiPalette,
+    compact: bool,
+) {
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    let ldemo = run_lua_demo(s.knobs.lua_preset)
+    let sqldemo = run_sql_demo(s.knobs.sql_preset)
+    let lzdemo = run_lz4_demo(s.knobs.lz4_preset)
+
+    v.text("PACKAGES · LUA 5.1 (caps: []), BSQLITE (:memory:) & LZ4", tui.TextOptions { foreground: p.accent, bold: true })
+
+    // Lua + SQLite side by side (or stacked in compact)
+    v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.text("pkg/lua 5.1 · ${ldemo.title} [caps: []]", tui.TextOptions { foreground: p.text, bold: true })
+            if ldemo.ok {
+                for oi in 0u64..ldemo.lines.len() {
+                    v.text("▸ ${ldemo.lines[oi]}", tui.TextOptions { foreground: p.ok })
+                }
+                v.text("return => ${ldemo.ret_text}", tui.TextOptions { foreground: p.accent, bold: true })
+            } else {
+                v.text("err: ${ldemo.error_text}", tui.TextOptions { foreground: p.danger })
+            }
+            if !compact {
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    v.button("tl_0", "Fib", .SetLuaPreset { idx: 0u64 }, tui.ButtonOptions { foreground: if ldemo.preset == 0u64 { p.on_accent } else { p.text }, background: if ldemo.preset == 0u64 { p.accent } else { p.raised } })
+                    v.button("tl_1", "Sieve", .SetLuaPreset { idx: 1u64 }, tui.ButtonOptions { foreground: if ldemo.preset == 1u64 { p.on_accent } else { p.text }, background: if ldemo.preset == 1u64 { p.accent } else { p.raised } })
+                    v.button("tl_2", "Stats", .SetLuaPreset { idx: 2u64 }, tui.ButtonOptions { foreground: if ldemo.preset == 2u64 { p.on_accent } else { p.text }, background: if ldemo.preset == 2u64 { p.accent } else { p.raised } })
+                }
+            }
+        }
+
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.text("pkg/bsqlite · ${sqldemo.title} (${sqldemo.rows.len()} rows)", tui.TextOptions { foreground: p.text, bold: true })
+            if sqldemo.error_text != "" {
+                v.text("err: ${sqldemo.error_text}", tui.TextOptions { foreground: p.danger })
+            } else {
+                v.text(std.text.join(sqldemo.columns, " | "), tui.TextOptions { foreground: p.accent, bold: true })
+                let max_r = if compact && sqldemo.rows.len() > 3u64 { 3u64 } else { sqldemo.rows.len() }
+                for ri in 0u64..max_r {
+                    v.text(std.text.join(sqldemo.rows[ri], " | "), tui.TextOptions { foreground: p.muted })
+                }
+            }
+            if !compact {
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    v.button("tq_0", "Pure", .SetSqlPreset { idx: 0u64 }, tui.ButtonOptions { foreground: if sqldemo.preset == 0u64 { p.on_accent } else { p.text }, background: if sqldemo.preset == 0u64 { p.accent } else { p.raised } })
+                    v.button("tq_1", "Layer", .SetSqlPreset { idx: 1u64 }, tui.ButtonOptions { foreground: if sqldemo.preset == 1u64 { p.on_accent } else { p.text }, background: if sqldemo.preset == 1u64 { p.accent } else { p.raised } })
+                    v.button("tq_2", "Audit", .SetSqlPreset { idx: 2u64 }, tui.ButtonOptions { foreground: if sqldemo.preset == 2u64 { p.on_accent } else { p.text }, background: if sqldemo.preset == 2u64 { p.accent } else { p.raised } })
+                }
+            }
+        }
+    }
+
+    // LZ4 Compression footer card
+    v.col(tui.Box {
+        width: .Fill
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.text("pkg/lz4 + pkg/brotli · ${lzdemo.title}", tui.TextOptions { foreground: p.text, bold: true })
+            v.badge(
+                if lzdemo.roundtrip_ok && lzdemo.brotli_ok { "2/2 OK" } else { "MISMATCH" },
+                tui.Style { foreground: if lzdemo.roundtrip_ok && lzdemo.brotli_ok { p.ok } else { p.danger }, background: p.raised, bold: true },
+            )
+        }
+        v.text("LZ4: ${lzdemo.raw_bytes}B→${lzdemo.compressed_bytes}B (${lzdemo.saved_pct}% saved) · Brotli q6: ${lzdemo.brotli_bytes}B (${lzdemo.brotli_saved_pct}% saved)", tui.TextOptions { foreground: p.link })
+        let raw_pm = lzdemo.ratio_pct * 10u64
+        let pm: u16 = if raw_pm < 40u64 { 40u16 } else if raw_pm > 1000u64 { 1000u16 } else { raw_pm.to_u16() }
+        v.progress(tui.ProgressOptions {
+            foreground: p.ok
+            background: p.raised
+            width: .Fill
+            permille: pm
+        })
+        if !compact {
+            v.row(tui.Box { gap: 1u8 }) { mut v =>
+                v.button("tz_0", "JSON", .SetLz4Preset { idx: 0u64 }, tui.ButtonOptions { foreground: if lzdemo.preset == 0u64 { p.on_accent } else { p.text }, background: if lzdemo.preset == 0u64 { p.accent } else { p.raised } })
+                v.button("tz_1", "Blood", .SetLz4Preset { idx: 1u64 }, tui.ButtonOptions { foreground: if lzdemo.preset == 1u64 { p.on_accent } else { p.text }, background: if lzdemo.preset == 1u64 { p.accent } else { p.raised } })
+                v.button("tz_2", "Logs", .SetLz4Preset { idx: 2u64 }, tui.ButtonOptions { foreground: if lzdemo.preset == 2u64 { p.on_accent } else { p.text }, background: if lzdemo.preset == 2u64 { p.accent } else { p.raised } })
+            }
+        }
+    }
+}

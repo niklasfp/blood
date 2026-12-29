@@ -1,0 +1,1267 @@
+namespace ui_gallery.pkg_formats
+
+// =============================================================================
+// Shared Pure Helpers (pkg/regex, pkg/fuzzy, pkg/syntax, pkg/toml, pkg/yaml,
+// pkg/csv, pkg/semver, pkg/decimal)
+// =============================================================================
+
+priv fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+priv fn join_strs(items: Vec<str>, sep: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0u64..items.len() {
+        if i > 0u64 {
+            out.push_str(sep)
+        }
+        out.push_str(items[i])
+    }
+    out.to_str() catch {
+        std.Malformed { at } => "utf8-error@$at"
+    }
+}
+
+priv fn fmt_usd(amount: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('$')
+    out.push_str(amount)
+    out.to_str() catch {
+        std.Malformed { at } => "usd-error@$at"
+    }
+}
+
+// -----------------------------------------------------------------------------
+// pkg/regex — Live Pattern Compiler & Corpus Matcher
+// -----------------------------------------------------------------------------
+
+priv struct RegexRun {
+    preset_name: str
+    pattern: str
+    engine_tag: str
+    ok: bool
+    err_msg: str
+    matches: Vec<str>
+}
+
+priv fn regex_corpus() -> str {
+    """
+// Blood v0.0.25 manifest · upgrade 0.0.23 -> 0.0.25 (target 1.0.0)
+pub fn compile_shader(hue: f32) -> u32 { 0x4C8DFF }
+pub fn render_frame(dt: f32) -> bool { true }
+palette: #4C8DFF #E5484D #30A46C #F5A524 #8E4EC6
+maintainers: dev@bloodlang.org, ui-team@anomaly.co, ops@local.dev
+"""
+}
+
+priv fn regex_preset_spec(idx: u64) -> (str, str) {
+    match idx % 4u64 {
+        0u64 => ("SemVer", r"[0-9]+\.[0-9]+\.[0-9]+")
+        1u64 => ("Blood fn", r"fn [a-z_][a-z0-9_]*")
+        2u64 => ("Hex Color", r"#[0-9A-Fa-f]{6}")
+        _ => ("Email", r"[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
+    }
+}
+
+priv fn run_regex_preset(idx: u64) -> RegexRun {
+    let (preset_name, pattern) = regex_preset_spec(idx)
+    let corpus = regex_corpus()
+    try {
+        let m = regex.Matcher.compile(pattern, regex.CompileOptions {})?
+        let spans = regex.find_all(m, corpus)
+        let n = std.buf.len(spans)
+        let matches: Vec<str> = Vec.with_capacity(n)
+        for i in 0u64..n {
+            let sp = std.buf.get(spans, i)
+            if sp.lo <= sp.hi && sp.hi <= corpus.len() {
+                let text: str = corpus[sp.lo..sp.hi].clone()
+                matches.push(move text)
+            }
+        }
+        let engine_tag = if m.has_flat_dfa() {
+            "Flat DFA"
+        } else if m.has_teddy() {
+            "Teddy SIMD"
+        } else if m.uses_pike() {
+            "PikeVM"
+        } else {
+            "Hybrid DFA"
+        }
+        RegexRun {
+            preset_name
+            pattern
+            engine_tag
+            ok: true
+            err_msg: "ok"
+            matches
+        }
+    } catch {
+        regex.Refused { from, to, why } => RegexRun {
+            preset_name
+            pattern
+            engine_tag: "Refused"
+            ok: false
+            err_msg: "Pattern refused [$from..$to]: $why"
+            matches: []
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// pkg/fuzzy — Live Smart Subsequence Package Ranker
+// -----------------------------------------------------------------------------
+
+priv struct FuzzyRow {
+    label: str
+    score: i64
+    ratio: f32
+}
+
+priv fn fuzzy_package_catalog() -> Vec<str> {
+    [
+        "pkg/ui · Liquid Glass GPU controls & layout"
+        "pkg/tui · Zero-C terminal cell renderer"
+        "pkg/regex · Flat DFA + Teddy SIMD + PikeVM"
+        "pkg/fuzzy · Smart case subsequence ranker"
+        "pkg/syntax · Zero-alloc multi-language lexer"
+        "pkg/toml · TOML v1.0 parser, CST & formatter"
+        "pkg/yaml · Zero-copy YAML 1.2 DOM parser"
+        "pkg/csv · RFC 4180 streaming record scanner"
+        "pkg/semver · SemVer 2.0 version & req matcher"
+        "pkg/decimal · 96-bit exact financial decimal"
+        "pkg/bsqlite · Embedded SQLite 3 SQL engine"
+        "pkg/motion · Spring physics animation tokens"
+    ]
+}
+
+priv fn run_fuzzy_rank(query: str, limit: u64) -> Vec<FuzzyRow> {
+    let catalog = fuzzy_package_catalog()
+    let q = query.trim()
+    if q.is_empty() {
+        let cap = if limit < catalog.len() { limit } else { catalog.len() }
+        let out: Vec<FuzzyRow> = Vec.with_capacity(cap)
+        for i in 0u64..cap {
+            out.push(FuzzyRow { label: catalog[i].clone(), score: 0, ratio: 0.0 })
+        }
+        return out
+    }
+    let matcher = fuzzy.Matcher.new(.Smart)
+    let ranked = matcher.rank_lines(q, catalog.view_of(), limit, .Fuzzy)
+    let max_s: i64 = 1
+    for r in ranked {
+        if r.score > max_s {
+            max_s = r.score
+        }
+    }
+    let out: Vec<FuzzyRow> = Vec.with_capacity(ranked.len())
+    for r in ranked {
+        if r.index < catalog.len() {
+            let ratio = if r.score <= 0 {
+                0.08
+            } else {
+                clamp_f32(r.score.to_f32() / max_s.to_f32(), 0.14, 1.0)
+            }
+            out.push(FuzzyRow {
+                label: catalog[r.index].clone()
+                score: r.score
+                ratio
+            })
+        }
+    }
+    out
+}
+
+// -----------------------------------------------------------------------------
+// pkg/syntax — Live Blood Snippet Lexer & Token Breakdown
+// -----------------------------------------------------------------------------
+
+priv struct SyntaxStats {
+    total: u64 = 0u64
+    keywords: u64 = 0u64
+    types: u64 = 0u64
+    functions: u64 = 0u64
+    strings: u64 = 0u64
+    numbers: u64 = 0u64
+    comments: u64 = 0u64
+    ops_punct: u64 = 0u64
+    idents: u64 = 0u64
+}
+
+priv struct LexedLine {
+    text: str
+    spans: Vec<syntax.Span>
+}
+
+priv struct SyntaxResult {
+    lines: Vec<LexedLine>
+    stats: SyntaxStats
+}
+
+priv fn syntax_sample_lines() -> Vec<str> {
+    [
+        "// Zero-RC Blood 0.0.25 exact pricing helper"
+        "pub fn invoice_total(qty: u64, unit: Decimal) -> Decimal fails { Overflow } {"
+        "    let rate_text = \"0.0825\" // exact 8.25% tax rate"
+        "    let sub = unit.checked_mul(Decimal.from_u64(qty))?"
+        "    sub.checked_add(Decimal.from_u64(1u64))?"
+        "}"
+    ]
+}
+
+priv fn run_syntax_lex() -> SyntaxResult {
+    let raw_lines = syntax_sample_lines()
+    let lexer = syntax.start("blood")
+    let stats = SyntaxStats {}
+    let out: Vec<LexedLine> = Vec.with_capacity(raw_lines.len())
+    for i in 0u64..raw_lines.len() {
+        let line = raw_lines[i].clone()
+        let spans: Vec<syntax.Span> = []
+        syntax.lex_line(mut lexer, line, mut spans)
+        for sp in spans {
+            if sp.tone is .Space { continue }
+            stats.total += 1u64
+            match sp.tone {
+                .Keyword => stats.keywords += 1u64
+                .Type => stats.types += 1u64
+                .Function => stats.functions += 1u64
+                .StringLit => stats.strings += 1u64
+                .Number => stats.numbers += 1u64
+                .Comment => stats.comments += 1u64
+                .Operator | .Punctuation => stats.ops_punct += 1u64
+                _ => stats.idents += 1u64
+            }
+        }
+        out.push(LexedLine { text: move line, spans: move spans })
+    }
+    SyntaxResult { lines: move out, stats }
+}
+
+priv fn gui_syntax_tone_color(p: ui_gallery.gui_theme.GuiPalette, tone: syntax.Tone) -> ui.Color {
+    match tone {
+        .Keyword => p.purple
+        .Type => p.link
+        .Function => p.accent
+        .StringLit => p.ok
+        .Number => p.warn
+        .Comment => p.muted
+        .Operator | .Punctuation => p.text_secondary
+        .Constant => p.danger
+        _ => p.text
+    }
+}
+
+// -----------------------------------------------------------------------------
+// pkg/toml, pkg/yaml, pkg/csv — Real Format Parsers
+// -----------------------------------------------------------------------------
+
+priv struct ParsedField {
+    key: str
+    kind: str
+    val: str
+}
+
+priv struct ParsedFormat {
+    badge: str
+    source: str
+    ok: bool
+    summary: str
+    fields: Vec<ParsedField>
+}
+
+priv fn sample_toml_source() -> str {
+    """
+[package]
+name = "blood-ui-gallery"
+version = "0.0.25"
+edition = 2026
+zero_rc = true
+
+[renderer]
+backend = "metal"
+scale = 2.0
+targets = ["gui", "tui", "headless"]
+"""
+}
+
+priv fn sample_yaml_source() -> str {
+    """
+service: blood-gallery
+version: 0.0.25
+zero_rc: true
+backends:
+  - metal-gpu
+  - terminal-cell
+limits:
+  max_fps: 120
+  allocs_per_frame: 0
+"""
+}
+
+priv fn sample_csv_source() -> str {
+    """
+package,category,allocs,status
+pkg/ui,"GPU, Metal",0,ready
+pkg/tui,"Cell, ANSI",0,ready
+pkg/decimal,"Exact, 96b",0,ready
+pkg/semver,"2.0, Req",0,ready
+"""
+}
+
+priv fn format_toml_scalar(v: toml.Value) -> (str, str) {
+    match v {
+        .Str { v: s } => ("str", "\"$s\"")
+        .Int { v: n } => ("i64", "$n")
+        .Float { v: f } => ("f64", "$f")
+        .Bool { v: b } => ("bool", if b { "true" } else { "false" })
+        .DateTime { raw, .. } => ("datetime", raw.clone())
+        .Array { items } => {
+            let parts: Vec<str> = Vec.with_capacity(items.len())
+            for item in items {
+                let (_, rendered) = format_toml_scalar(item)
+                parts.push(move rendered)
+            }
+            let joined = join_strs(parts, ", ")
+            ("array[${items.len()}]", "[$joined]")
+        }
+        .Table { entries } => ("table", "{${entries.len()} keys}")
+    }
+}
+
+priv fn collect_toml_fields(prefix: str, entries: Vec<toml.Entry>, mut out: Vec<ParsedField>) {
+    for e in entries {
+        let full_key = if prefix.is_empty() { e.key.clone() } else { "$prefix.${e.key}" }
+        match e.value {
+            .Table { entries: sub } => collect_toml_fields(full_key, sub, mut out)
+            _ => {
+                let (kind, val) = format_toml_scalar(e.value)
+                out.push(ParsedField { key: move full_key, kind, val })
+            }
+        }
+    }
+}
+
+priv fn parse_toml_demo() -> ParsedFormat {
+    let source = sample_toml_source()
+    try {
+        let root = toml.parse(source)?
+        let fields: Vec<ParsedField> = []
+        match root {
+            .Table { entries } => collect_toml_fields("", entries, mut fields)
+            _ => {
+                let (kind, val) = format_toml_scalar(root)
+                fields.push(ParsedField { key: "root", kind, val })
+            }
+        }
+        let n = fields.len()
+        ParsedFormat {
+            badge: "TOML v1.0"
+            source
+            ok: true
+            summary: "$n typed fields parsed"
+            fields: move fields
+        }
+    } catch {
+        toml.Error { line, col, msg, .. } => ParsedFormat {
+            badge: "TOML Error"
+            source
+            ok: false
+            summary: "L$line:$col — $msg"
+            fields: []
+        }
+    }
+}
+
+priv fn collect_yaml_map(doc: yaml.Doc, map_id: yaml.NodeId, prefix: str, mut out: Vec<ParsedField>) {
+    let pairs = doc.pair_count(map_id)
+    for i in 0u64..pairs {
+        let .Some(kid) = doc.at(map_id, i * 2u64) else { continue }
+        let .Some(vid) = doc.at(map_id, i * 2u64 + 1u64) else { continue }
+        let k_raw = doc.as_str(kid) ?? "key_$i"
+        let full_key = if prefix.is_empty() { move k_raw } else { "$prefix.$k_raw" }
+        match doc.kind(vid) {
+            .Scalar => {
+                let v_str = doc.as_str(vid) ?? "null"
+                out.push(ParsedField { key: move full_key, kind: "scalar", val: move v_str })
+            }
+            .Seq => {
+                let cnt = doc.child_count(vid)
+                let items: Vec<str> = Vec.with_capacity(cnt)
+                for j in 0u64..cnt {
+                    if doc.at(vid, j) is .Some(cid) {
+                        let s = doc.as_str(cid) ?? "?"
+                        items.push(move s)
+                    }
+                }
+                let joined = join_strs(items, ", ")
+                out.push(ParsedField { key: move full_key, kind: "seq[$cnt]", val: "[$joined]" })
+            }
+            .Map => collect_yaml_map(doc, vid, full_key, mut out)
+            _ => out.push(ParsedField { key: move full_key, kind: "node", val: "<node>" })
+        }
+    }
+}
+
+priv fn parse_yaml_demo() -> ParsedFormat {
+    let source = sample_yaml_source()
+    try {
+        let doc = yaml.Doc.parse(source)?
+        let fields: Vec<ParsedField> = []
+        if doc.root_id() is .Some(root) {
+            if doc.kind(root) is .Map {
+                collect_yaml_map(doc, root, "", mut fields)
+            } else {
+                let s = doc.as_str(root) ?? "<root>"
+                fields.push(ParsedField { key: "root", kind: "scalar", val: move s })
+            }
+        }
+        let n_nodes = doc.node_count()
+        let n_fields = fields.len()
+        ParsedFormat {
+            badge: "YAML 1.2"
+            source
+            ok: true
+            summary: "$n_fields fields · $n_nodes DOM nodes"
+            fields: move fields
+        }
+    } catch {
+        yaml.Error { line, col, msg, .. } => ParsedFormat {
+            badge: "YAML Error"
+            source
+            ok: false
+            summary: "L$line:$col — $msg"
+            fields: []
+        }
+    }
+}
+
+priv fn parse_csv_rows_inner(src: str) -> Vec<Vec<str>> fails { csv.Error, std.Malformed } {
+    let opts = csv.Options.rfc4180()
+    let rec = csv.OwnedRecord.new()
+    let rows: Vec<Vec<str>> = []
+    let at: u64 = 0u64
+    let line: u64 = 1u64
+    while at < src.len() {
+        let .Some(row) = csv.parse_record(src, at, opts, line, mut rec)? else { break }
+        let cols: Vec<str> = Vec.with_capacity(rec.len())
+        for fi in 0u64..rec.len() {
+            let cell = std.text.from_utf8_slice(rec.field(fi))?
+            cols.push(move cell)
+        }
+        rows.push(move cols)
+        if row.next <= at { break }
+        at = row.next
+        line = row.line
+    }
+    rows
+}
+
+priv fn parse_csv_demo() -> ParsedFormat {
+    let source = sample_csv_source()
+    try {
+        let rows = parse_csv_rows_inner(source)?
+        let fields: Vec<ParsedField> = []
+        let total_cells: u64 = 0u64
+        let ri: u64 = 0u64
+        for cols in rows {
+            total_cells += cols.len()
+            if ri == 0u64 {
+                let hdr = join_strs(cols, " | ")
+                fields.push(ParsedField { key: "header", kind: "${cols.len()} cols", val: move hdr })
+            } else {
+                let c0 = if cols.len() > 0u64 { cols[0].clone() } else { "row_$ri" }
+                let c1 = if cols.len() > 1u64 { cols[1].clone() } else { "-" }
+                let c2 = if cols.len() > 2u64 { cols[2].clone() } else { "0" }
+                let c3 = if cols.len() > 3u64 { cols[3].clone() } else { "ok" }
+                fields.push(ParsedField { key: move c0, kind: move c1, val: "$c2 allocs · $c3" })
+            }
+            ri += 1u64
+        }
+        let n_rows = rows.len()
+        ParsedFormat {
+            badge: "CSV RFC 4180"
+            source
+            ok: true
+            summary: "$n_rows records · $total_cells fields (quoted commas unescaped)"
+            fields: move fields
+        }
+    } catch {
+        csv.Error.UnclosedQuote { line, .. }
+        | csv.Error.BareQuote { line, .. }
+        | csv.Error.TrailingAfterQuote { line, .. }
+        | csv.Error.FieldTooLarge { line, .. }
+        | csv.Error.TooManyFields { line, .. } => ParsedFormat {
+            badge: "CSV Error"
+            source
+            ok: false
+            summary: "CSV parse error on line $line"
+            fields: []
+        }
+        std.Malformed { at } => ParsedFormat {
+            badge: "UTF-8 Error"
+            source
+            ok: false
+            summary: "Malformed UTF-8 at byte $at"
+            fields: []
+        }
+    }
+}
+
+priv fn run_format_tab(tab_idx: u64) -> ParsedFormat {
+    match tab_idx % 3u64 {
+        0u64 => parse_toml_demo()
+        1u64 => parse_yaml_demo()
+        _ => parse_csv_demo()
+    }
+}
+
+// -----------------------------------------------------------------------------
+// pkg/semver — Live Constraint Evaluator
+// -----------------------------------------------------------------------------
+
+priv struct SemverCheck {
+    version: str
+    matched: bool
+}
+
+priv struct SemverEval {
+    req_text: str
+    comparators: u64
+    matched_count: u64
+    ok: bool
+    err_msg: str
+    checks: Vec<SemverCheck>
+}
+
+priv fn semver_req_preset(idx: u64) -> str {
+    match idx % 3u64 {
+        0u64 => "^0.0.25"
+        1u64 => ">=0.0.23, <0.1.0"
+        _ => "~0.0.25"
+    }
+}
+
+priv fn run_semver_eval(req_idx: u64) -> SemverEval {
+    let req_text = semver_req_preset(req_idx)
+    let candidates: [str; 5] = ["0.0.22", "0.0.23", "0.0.25", "0.1.0", "1.0.0"]
+    try {
+        let req = semver.VersionReq.parse(req_text)?
+        let checks: Vec<SemverCheck> = Vec.with_capacity(5u64)
+        let matched_count: u64 = 0u64
+        for v_str in candidates {
+            let ver = semver.Version.parse(v_str)?
+            let m = req.matches(ver)
+            if m { matched_count += 1u64 }
+            checks.push(SemverCheck { version: v_str.clone(), matched: m })
+        }
+        SemverEval {
+            req_text
+            comparators: req.len()
+            matched_count
+            ok: true
+            err_msg: "ok"
+            checks: move checks
+        }
+    } catch {
+        semver.Error { at, .. } => SemverEval {
+            req_text
+            comparators: 0u64
+            matched_count: 0u64
+            ok: false
+            err_msg: "SemVer parse error at byte $at"
+            checks: []
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// pkg/decimal — Exact 96-bit Financial Math
+// -----------------------------------------------------------------------------
+
+priv struct DecimalInvoice {
+    qty: u64
+    unit_str: str
+    subtotal_str: str
+    tax_str: str
+    total_str: str
+    sum0102_str: str
+    drift_zero: bool
+    ok: bool
+    err_msg: str
+}
+
+priv fn run_decimal_invoice(raw_qty: u64) -> DecimalInvoice {
+    let qty = if raw_qty == 0u64 { 1u64 } else { raw_qty }
+    try {
+        let unit = decimal.Decimal.parse("19.95")?
+        let qty_dec = decimal.Decimal.from_u64(qty)
+        let subtotal = unit.checked_mul(qty_dec)?
+        let tax_rate = decimal.Decimal.parse("0.0825")?
+        let tax = subtotal.mul_rounded(tax_rate, 2u8, .HalfEven)?
+        let total = subtotal.checked_add(tax)?
+
+        let d01 = decimal.Decimal.parse("0.1")?
+        let d02 = decimal.Decimal.parse("0.2")?
+        let d03 = decimal.Decimal.parse("0.30")?
+        let d_sum = d01.checked_add(d02)?
+        let drift_zero = d_sum == d03
+        let d_sum_fmt = d_sum.rescale(2u8, .HalfEven)?
+
+        DecimalInvoice {
+            qty
+            unit_str: fmt_usd(unit.to_str())
+            subtotal_str: fmt_usd(subtotal.to_str())
+            tax_str: fmt_usd(tax.to_str())
+            total_str: fmt_usd(total.to_str())
+            sum0102_str: d_sum_fmt.to_str()
+            drift_zero
+            ok: true
+            err_msg: "ok"
+        }
+    } catch {
+        std.Malformed { at } => DecimalInvoice {
+            qty, unit_str: "19.95", subtotal_str: "err", tax_str: "err", total_str: "err"
+            sum0102_str: "err", drift_zero: false, ok: false, err_msg: "Decimal malformed at $at"
+        }
+        std.Overflow {} => DecimalInvoice {
+            qty, unit_str: "19.95", subtotal_str: "err", tax_str: "err", total_str: "err"
+            sum0102_str: "err", drift_zero: false, ok: false, err_msg: "Decimal arithmetic overflow"
+        }
+        decimal.InvalidScale { scale } => DecimalInvoice {
+            qty, unit_str: "19.95", subtotal_str: "err", tax_str: "err", total_str: "err"
+            sum0102_str: "err", drift_zero: false, ok: false, err_msg: "Invalid decimal scale $scale"
+        }
+    }
+}
+
+// =============================================================================
+// Public GUI Story 1: PkgTextTools (pkg/regex + pkg/fuzzy + pkg/syntax)
+// =============================================================================
+
+/// Renders the interactive GUI showcase for `StoryId.PkgTextTools`.
+pub fn draw_gui_text_tools(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+) {
+    let th = p.ui_theme
+    let stage_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Squircle
+        radius: 12.0
+        pad: ui.Insets.all(14.0)
+        direction: if s.env.rtl { ui.Direction.RightToLeft } else { ui.Direction.LeftToRight }
+    })
+    let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(12.0))
+    let code_box_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Rounded
+        radius: 8.0
+        pad: ui.Insets.all(10.0)
+    })
+    let lbl_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(11.0), color: .Some(p.muted) })
+    let body_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(12.0), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.5), color: .Some(p.text_secondary) })
+    let mono_acc_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.5), color: .Some(p.accent) })
+    let tab_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_tabular(11.5), color: .Some(p.accent) })
+    let chip_st = v.style(ui.Style {
+        bg: .Some(p.accent_soft)
+        border_w: 1.0
+        border: .Some(p.accent.with_alpha(0.45))
+        corners: .Rounded
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 3.0)
+    })
+    let chip_txt_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.0), color: .Some(p.accent) })
+    let fld_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border_strong)
+        radius: 7.0
+        pad: ui.Insets.xy(10.0, 6.0)
+        color: .Some(p.text)
+        font: ui_gallery.gui_theme.font_mono(12.0)
+    })
+
+    v.col("pkg_txt_stage", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: stage_st }) { mut v =>
+        // ---------------------------------------------------------------------
+        // 1. Live pkg/regex Engine
+        // ---------------------------------------------------------------------
+        let re_run = run_regex_preset(s.knobs.regex_preset)
+        let active_re = s.knobs.regex_preset % 4u64
+        v.col("pkg_re_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+            v.row("pkg_re_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg_re_t", "LIVE PKG/REGEX ENGINE · COMPILE & EXTRACT", lbl_st)
+                v.row("pkg_re_bgs", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui.kit.badge(mut v, "pkg_re_eng", re_run.engine_tag, .Accent, th)
+                    ui.kit.badge(mut v, "pkg_re_cnt", "${re_run.matches.len()} matches", if re_run.ok { .Ok } else { .Danger }, th)
+                }
+            }
+            v.row("pkg_re_pre", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                ui_gallery.gui_theme.draw_pill(mut v, p, "re_p0", "SemVer", active_re == 0u64, .SetRegexPreset { idx: 0u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "re_p1", "Blood fn", active_re == 1u64, .SetRegexPreset { idx: 1u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "re_p2", "Hex Color", active_re == 2u64, .SetRegexPreset { idx: 2u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "re_p3", "Email", active_re == 3u64, .SetRegexPreset { idx: 3u64 })
+            }
+            v.text("pkg_re_pat", "Pattern (${re_run.preset_name}):  /${re_run.pattern}/", mono_acc_st)
+            let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.2 }, .Fr { n: 1.0 }]
+            v.grid("pkg_re_grid", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }, cols2) { mut v =>
+                v.col("pkg_re_corp", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: code_box_st }) { mut v =>
+                    v.text("pkg_re_cl", "SAMPLE CORPUS", lbl_st)
+                    let clines = regex_corpus().lines()
+                    for ci in 0u64..clines.len() {
+                        v.text("pkg_re_c_$ci", clines[ci], mono_st)
+                    }
+                }
+                v.col("pkg_re_out", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: code_box_st }) { mut v =>
+                    v.text("pkg_re_ol", "EXTRACTED MATCHES (${re_run.matches.len()})", lbl_st)
+                    if !re_run.ok {
+                        v.text("pkg_re_err", re_run.err_msg, v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.0), color: .Some(p.danger) }))
+                    } else if re_run.matches.is_empty() {
+                        v.text("pkg_re_none", "No matches in corpus.", body_st)
+                    } else {
+                        for mi in 0u64..re_run.matches.len() {
+                            v.row("pkg_re_m_$mi", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                v.text("pkg_re_mi_$mi", "#${mi + 1u64}", tab_st)
+                                v.row("pkg_re_mc_$mi", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
+                                    v.text("pkg_re_mt_$mi", re_run.matches[mi], chip_txt_st)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 2. Live pkg/fuzzy Ranking
+        // ---------------------------------------------------------------------
+        let fuzzy_rows = run_fuzzy_rank(s.knobs.fuzzy_query, 8u64)
+        v.col("pkg_fz_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+            v.row("pkg_fz_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg_fz_t", "LIVE PKG/FUZZY RANKING · SMART SUBSEQUENCE SCORING", lbl_st)
+                ui.kit.badge(mut v, "pkg_fz_cnt", "${fuzzy_rows.len()} / 12 matched", if fuzzy_rows.is_empty() { .Warn } else { .Accent }, th)
+            }
+            v.row("pkg_fz_bar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.field("pkg_fz_q", "Type fuzzy query (e.g. glass, tui, sql, dec)...", s.knobs.fuzzy_query, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: fld_st }) { move q =>
+                    ui_gallery.model.Msg.SetFuzzyQuery { query: move q }
+                }
+                ui_gallery.gui_theme.draw_pill(mut v, p, "fz_q0", "glass", s.knobs.fuzzy_query == "glass", .SetFuzzyQuery { query: "glass" })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "fz_q1", "tui", s.knobs.fuzzy_query == "tui", .SetFuzzyQuery { query: "tui" })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "fz_q2", "sql", s.knobs.fuzzy_query == "sql", .SetFuzzyQuery { query: "sql" })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "fz_q3", "All", s.knobs.fuzzy_query.is_empty(), .SetFuzzyQuery { query: "" })
+            }
+            if fuzzy_rows.is_empty() {
+                v.text("pkg_fz_empty", "No Blood packages matched \"${s.knobs.fuzzy_query}\". Try \"glass\", \"tui\", or click All.", body_st)
+            } else {
+                v.col("pkg_fz_list", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                    let i: u64 = 0u64
+                    for row in fuzzy_rows {
+                        let row_st = v.style(ui.Style {
+                            bg: .Some(if i == 0u64 && row.score > 0 { p.accent_soft } else { p.stage_bg })
+                            border_w: 1.0
+                            border: .Some(if i == 0u64 && row.score > 0 { p.accent.with_alpha(0.45) } else { p.border })
+                            corners: .Rounded
+                            radius: 6.0
+                            pad: ui.Insets.xy(10.0, 5.0)
+                        })
+                        v.row("pkg_fz_r_$i", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, justify: .SpaceBetween, style: row_st }) { mut v =>
+                            v.row("pkg_fz_rl_$i", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                v.text("pkg_fz_rk_$i", "#${i + 1u64}", tab_st)
+                                v.text("pkg_fz_nm_$i", row.label, body_st)
+                            }
+                            v.row("pkg_fz_rr_$i", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                let sc_txt = if row.score > 0 { "+${row.score}" } else { "—" }
+                                v.text("pkg_fz_sc_$i", sc_txt, tab_st)
+                                ui.kit.progress_bar(mut v, "pkg_fz_pb_$i", row.ratio, 96.0, th)
+                            }
+                        }
+                        i += 1u64
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 3. Live pkg/syntax Blood Lexer
+        // ---------------------------------------------------------------------
+        let syn = run_syntax_lex()
+        v.col("pkg_syn_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+            v.row("pkg_syn_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg_syn_t", "LIVE PKG/SYNTAX LEXER · BLOOD TOKENIZER", lbl_st)
+                ui.kit.badge(mut v, "pkg_syn_tot", "${syn.stats.total} tokens", .Ok, th)
+            }
+            v.col("pkg_syn_code", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: code_box_st }) { mut v =>
+                let li: u64 = 0u64
+                for ln in syn.lines {
+                    v.row("pkg_syn_ln_$li", ui.Box { w: .Fill, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
+                        let num_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_tabular(10.5), color: .Some(p.muted) })
+                        v.text("pkg_syn_no_$li", "${li + 1u64}  ", num_st)
+                        for si in 0u64..ln.spans.len() {
+                            let sp = ln.spans[si]
+                            if sp.start < sp.end && sp.end <= ln.text.len() {
+                                let tok_col = gui_syntax_tone_color(p, sp.tone)
+                                let tok_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.5), color: .Some(tok_col) })
+                                let tok_view: view str = ln.text[sp.start..sp.end]
+                                v.text("pkg_syn_t_${li}_${si}", tok_view, tok_st)
+                            }
+                        }
+                    }
+                    li += 1u64
+                }
+            }
+            v.row("pkg_syn_bgs", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                ui.kit.badge(mut v, "syn_b_kw", "Keyword: ${syn.stats.keywords}", .Accent, th)
+                ui.kit.badge(mut v, "syn_b_ty", "Type: ${syn.stats.types}", .Link, th)
+                ui.kit.badge(mut v, "syn_b_fn", "Fn: ${syn.stats.functions}", .Ok, th)
+                ui.kit.badge(mut v, "syn_b_st", "String: ${syn.stats.strings}", .Ok, th)
+                ui.kit.badge(mut v, "syn_b_nm", "Number: ${syn.stats.numbers}", .Warn, th)
+                ui.kit.badge(mut v, "syn_b_cm", "Comment: ${syn.stats.comments}", .Neutral, th)
+                ui.kit.badge(mut v, "syn_b_op", "Ops/Punct: ${syn.stats.ops_punct}", .Neutral, th)
+                ui.kit.badge(mut v, "syn_b_id", "Ident: ${syn.stats.idents}", .Neutral, th)
+            }
+        }
+    }
+}
+
+// =============================================================================
+// Public GUI Story 2: PkgDataFormats (toml / yaml / csv + semver + decimal)
+// =============================================================================
+
+/// Renders the interactive GUI showcase for `StoryId.PkgDataFormats`.
+pub fn draw_gui_data_formats(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+) {
+    let th = p.ui_theme
+    let stage_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Squircle
+        radius: 12.0
+        pad: ui.Insets.all(14.0)
+        direction: if s.env.rtl { ui.Direction.RightToLeft } else { ui.Direction.LeftToRight }
+    })
+    let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(12.0))
+    let box_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Rounded
+        radius: 8.0
+        pad: ui.Insets.all(10.0)
+    })
+    let lbl_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(11.0), color: .Some(p.muted) })
+    let body_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(12.0), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.5), color: .Some(p.text_secondary) })
+    let key_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.5), color: .Some(p.accent) })
+    let val_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.5), color: .Some(p.text) })
+    let tab_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_tabular(12.5), color: .Some(p.text) })
+    let total_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_bold(15.0), color: .Some(p.accent) })
+
+    v.col("pkg_fmt_stage", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: stage_st }) { mut v =>
+        // ---------------------------------------------------------------------
+        // 1. Format Parser Tabs (TOML / YAML / CSV)
+        // ---------------------------------------------------------------------
+        let active_tab = s.knobs.format_tab % 3u64
+        let parsed = run_format_tab(active_tab)
+        v.col("pkg_fmt_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+            v.row("pkg_fmt_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg_fmt_t", "FORMAT PARSERS · PKG/TOML · PKG/YAML · PKG/CSV", lbl_st)
+                v.row("pkg_fmt_bgs", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui.kit.badge(mut v, "pkg_fmt_bg", parsed.badge, if parsed.ok { .Accent } else { .Danger }, th)
+                    ui.kit.badge(mut v, "pkg_fmt_sm", parsed.summary, if parsed.ok { .Ok } else { .Danger }, th)
+                }
+            }
+            ui.kit.tabs(mut v, "pkg_fmt_tabs", ["TOML (pkg/toml)", "YAML (pkg/yaml)", "CSV (pkg/csv)"], active_tab, .Pill, th) { ix =>
+                ui_gallery.model.Msg.SetFormatTab { idx: ix }
+            }
+            let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.15 }]
+            v.grid("pkg_fmt_grid", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }, cols2) { mut v =>
+                v.col("pkg_fmt_src", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: box_st }) { mut v =>
+                    v.text("pkg_fmt_sl", "SOURCE TEXT", lbl_st)
+                    let slines = parsed.source.lines()
+                    for si in 0u64..slines.len() {
+                        v.text("pkg_fmt_s_$si", slines[si], mono_st)
+                    }
+                }
+                v.col("pkg_fmt_out", ui.Box { w: .Fill, h: .Hug, gap: 5.0, style: box_st }) { mut v =>
+                    v.text("pkg_fmt_ol", "PARSED FIELDS / ROWS", lbl_st)
+                    let fi: u64 = 0u64
+                    for f in parsed.fields {
+                        v.row("pkg_fmt_f_$fi", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                            v.row("pkg_fmt_fl_$fi", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                v.text("pkg_fmt_fk_$fi", f.key, key_st)
+                                ui.kit.badge(mut v, "pkg_fmt_ft_$fi", f.kind, .Neutral, th)
+                            }
+                            v.text("pkg_fmt_fv_$fi", f.val, val_st)
+                        }
+                        fi += 1u64
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 2. Live pkg/semver Constraint Evaluator
+        // ---------------------------------------------------------------------
+        let active_req = s.knobs.semver_req % 3u64
+        let sv = run_semver_eval(active_req)
+        v.col("pkg_sv_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+            v.row("pkg_sv_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg_sv_t", "LIVE PKG/SEMVER CONSTRAINT EVALUATOR · ${sv.req_text}", lbl_st)
+                v.row("pkg_sv_bgs", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui.kit.badge(mut v, "pkg_sv_cmp", "${sv.comparators} comparator(s)", .Neutral, th)
+                    ui.kit.badge(mut v, "pkg_sv_cnt", "${sv.matched_count}/${sv.checks.len()} matched", if sv.ok { .Ok } else { .Danger }, th)
+                }
+            }
+            v.row("pkg_sv_reqs", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                ui_gallery.gui_theme.draw_pill(mut v, p, "sv_r0", "^0.0.25", active_req == 0u64, .SetSemverReq { idx: 0u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "sv_r1", ">=0.0.23, <0.1.0", active_req == 1u64, .SetSemverReq { idx: 1u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "sv_r2", "~0.0.25", active_req == 2u64, .SetSemverReq { idx: 2u64 })
+            }
+            if !sv.ok {
+                v.text("pkg_sv_err", sv.err_msg, v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.5), color: .Some(p.danger) }))
+            } else {
+                let cols5: [ui.GridTrack; 5] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+                v.grid("pkg_sv_grid", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, cols5) { mut v =>
+                    let i: u64 = 0u64
+                    for ck in sv.checks {
+                        let cell_st = v.style(ui.Style {
+                            bg: .Some(p.stage_bg)
+                            border_w: 1.0
+                            border: .Some(if ck.matched { p.ok.with_alpha(0.55) } else { p.danger.with_alpha(0.45) })
+                            corners: .Rounded
+                            radius: 8.0
+                            pad: ui.Insets.all(8.0)
+                        })
+                        v.col("pkg_sv_c_$i", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: cell_st }) { mut v =>
+                            v.text("pkg_sv_v_$i", "v${ck.version}", tab_st)
+                            ui.kit.badge(mut v, "pkg_sv_b_$i", if ck.matched { "MATCH" } else { "NO MATCH" }, if ck.matched { .Ok } else { .Danger }, th)
+                        }
+                        i += 1u64
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 3. Exact pkg/decimal Financial Math
+        // ---------------------------------------------------------------------
+        let inv = run_decimal_invoice(s.knobs.decimal_qty)
+        v.col("pkg_dec_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+            v.row("pkg_dec_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg_dec_t", "EXACT PKG/DECIMAL FINANCIAL MATH · ZERO FLOAT DRIFT", lbl_st)
+                ui.kit.badge(
+                    mut v,
+                    "pkg_dec_dr",
+                    if inv.drift_zero { "0.1 + 0.2 == ${inv.sum0102_str} · EXACT" } else { inv.err_msg },
+                    if inv.drift_zero && inv.ok { .Ok } else { .Danger },
+                    th,
+                )
+            }
+            v.row("pkg_dec_ctrl", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.row("pkg_dec_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui.kit.button(mut v, "dec_m1", "-1", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: s.env.radius }, th, .BumpDecimalQty { delta: -1 })
+                    v.text("dec_qty", "Qty: ${inv.qty}", tab_st)
+                    ui.kit.button(mut v, "dec_p1", "+1", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, radius: s.env.radius }, th, .BumpDecimalQty { delta: 1 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "dec_m5", "-5", false, .BumpDecimalQty { delta: -5 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "dec_p5", "+5", false, .BumpDecimalQty { delta: 5 })
+                }
+                v.text("dec_unit", "Unit Price: ${inv.unit_str}  ·  Tax: 8.25% (HalfEven)", mono_st)
+            }
+            ui.kit.divider_h(mut v, "dec_div", th)
+            let cols3: [ui.GridTrack; 3] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+            v.grid("pkg_dec_grid", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, cols3) { mut v =>
+                v.col("dec_sub_b", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: box_st }) { mut v =>
+                    v.text("dec_sub_l", "SUBTOTAL (unit × qty)", lbl_st)
+                    v.text("dec_sub_v", inv.subtotal_str, tab_st)
+                }
+                v.col("dec_tax_b", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: box_st }) { mut v =>
+                    v.text("dec_tax_l", "TAX (8.25% BANKER'S)", lbl_st)
+                    v.text("dec_tax_v", inv.tax_str, tab_st)
+                }
+                v.col("dec_tot_b", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: box_st }) { mut v =>
+                    v.text("dec_tot_l", "EXACT TOTAL", lbl_st)
+                    v.text("dec_tot_v", inv.total_str, total_st)
+                }
+            }
+            v.text("dec_note", "Decimal: 0.1 + 0.2 = ${inv.sum0102_str} (exact 96-bit fixed scale) vs IEEE-754 f64 (0.30000000000000004)", body_st)
+        }
+    }
+}
+
+// =============================================================================
+// Public TUI Story 1: PkgTextTools (pkg/regex + pkg/fuzzy + pkg/syntax)
+// =============================================================================
+
+/// Renders the live TUI showcase for `StoryId.PkgTextTools` in terminal cells.
+pub fn draw_tui_text_tools(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    p: ui_gallery.tui_stories.TuiPalette,
+    compact: bool,
+) {
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    let re_run = run_regex_preset(s.knobs.regex_preset)
+    let active_re = s.knobs.regex_preset % 4u64
+
+    v.text("TEXT TOOLS · pkg/regex · pkg/fuzzy · pkg/syntax", tui.TextOptions { foreground: p.accent, bold: true })
+
+    // 1. Live pkg/regex panel
+    v.col(tui.Box {
+        width: .Fill
+        height: .Hug
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.text("pkg/regex · ${re_run.preset_name} (${re_run.engine_tag})", tui.TextOptions { foreground: p.text, bold: true })
+            v.badge("${re_run.matches.len()} hits", tui.Style {
+                foreground: if re_run.ok { p.ok } else { p.danger }
+                background: p.raised
+                bold: true
+            })
+        }
+        v.row(tui.Box { gap: 1u8 }) { mut v =>
+            v.button("tre_0", "SemVer", .SetRegexPreset { idx: 0u64 }, tui.ButtonOptions {
+                foreground: if active_re == 0u64 { p.on_accent } else { p.text }
+                background: if active_re == 0u64 { p.accent } else { p.raised }
+            })
+            v.button("tre_1", "Blood fn", .SetRegexPreset { idx: 1u64 }, tui.ButtonOptions {
+                foreground: if active_re == 1u64 { p.on_accent } else { p.text }
+                background: if active_re == 1u64 { p.accent } else { p.raised }
+            })
+            v.button("tre_2", "Hex", .SetRegexPreset { idx: 2u64 }, tui.ButtonOptions {
+                foreground: if active_re == 2u64 { p.on_accent } else { p.text }
+                background: if active_re == 2u64 { p.accent } else { p.raised }
+            })
+            v.button("tre_3", "Email", .SetRegexPreset { idx: 3u64 }, tui.ButtonOptions {
+                foreground: if active_re == 3u64 { p.on_accent } else { p.text }
+                background: if active_re == 3u64 { p.accent } else { p.raised }
+            })
+        }
+        v.text("Pattern: /${re_run.pattern}/", tui.TextOptions { foreground: p.muted })
+        if !re_run.ok {
+            v.text(re_run.err_msg, tui.TextOptions { foreground: p.danger })
+        } else {
+            let joined = join_strs(re_run.matches, " · ")
+            v.text("Matches: $joined", tui.TextOptions { foreground: p.ok })
+        }
+    }
+
+    // 2. Live pkg/fuzzy panel
+    let max_rows = if compact { 4u64 } else { 6u64 }
+    let fuzzy_rows = run_fuzzy_rank(s.knobs.fuzzy_query, max_rows)
+    v.col(tui.Box {
+        width: .Fill
+        height: .Hug
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+            let q_disp = if s.knobs.fuzzy_query.is_empty() { "<all>" } else { s.knobs.fuzzy_query.clone() }
+            v.text("pkg/fuzzy · query: $q_disp", tui.TextOptions { foreground: p.text, bold: true })
+            v.text("${fuzzy_rows.len()} shown", tui.TextOptions { foreground: p.muted })
+        }
+        v.row(tui.Box { gap: 1u8 }) { mut v =>
+            v.button("tfz_0", "glass", .SetFuzzyQuery { query: "glass" }, tui.ButtonOptions {
+                foreground: if s.knobs.fuzzy_query == "glass" { p.on_accent } else { p.text }
+                background: if s.knobs.fuzzy_query == "glass" { p.accent } else { p.raised }
+            })
+            v.button("tfz_1", "tui", .SetFuzzyQuery { query: "tui" }, tui.ButtonOptions {
+                foreground: if s.knobs.fuzzy_query == "tui" { p.on_accent } else { p.text }
+                background: if s.knobs.fuzzy_query == "tui" { p.accent } else { p.raised }
+            })
+            v.button("tfz_2", "sql", .SetFuzzyQuery { query: "sql" }, tui.ButtonOptions {
+                foreground: if s.knobs.fuzzy_query == "sql" { p.on_accent } else { p.text }
+                background: if s.knobs.fuzzy_query == "sql" { p.accent } else { p.raised }
+            })
+            v.button("tfz_3", "All", .SetFuzzyQuery { query: "" }, tui.ButtonOptions {
+                foreground: if s.knobs.fuzzy_query.is_empty() { p.on_accent } else { p.text }
+                background: if s.knobs.fuzzy_query.is_empty() { p.accent } else { p.raised }
+            })
+        }
+        if fuzzy_rows.is_empty() {
+            v.text("No matching packages.", tui.TextOptions { foreground: p.warn })
+        } else {
+            let i: u64 = 0u64
+            for row in fuzzy_rows {
+                let sc_txt = if row.score > 0 { "+${row.score}" } else { "--" }
+                v.row(tui.Box { width: .Fill, gap: 1u8, justify: .SpaceBetween }) { mut v =>
+                    v.text("${i + 1u64}. ${row.label}", tui.TextOptions { foreground: if i == 0u64 { p.accent } else { p.text } })
+                    v.text(sc_txt, tui.TextOptions { foreground: p.ok, bold: true })
+                }
+                v.progress(tui.ProgressOptions {
+                    foreground: if i == 0u64 { p.accent } else { p.link }
+                    background: p.raised
+                    width: .Fill
+                    permille: (row.ratio * 1000.0).to_u64().to_u16()
+                })
+                i += 1u64
+            }
+        }
+    }
+
+    // 3. Live pkg/syntax summary (expanded view)
+    if !compact {
+        let syn = run_syntax_lex()
+        v.col(tui.Box {
+            width: .Fill
+            height: .Hug
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+            gap: 0u8
+        }) { mut v =>
+            v.text("pkg/syntax · Blood Lexer (${syn.stats.total} tokens)", tui.TextOptions { foreground: p.text, bold: true })
+            v.rich(tui.TextOptions {}) { mut v =>
+                v.span("Kw:${syn.stats.keywords} ", tui.Style { foreground: p.purple, bold: true })
+                v.span("Type:${syn.stats.types} ", tui.Style { foreground: p.link, bold: true })
+                v.span("Fn:${syn.stats.functions} ", tui.Style { foreground: p.accent, bold: true })
+                v.span("Str:${syn.stats.strings} ", tui.Style { foreground: p.ok })
+                v.span("Num:${syn.stats.numbers} ", tui.Style { foreground: p.warn })
+                v.span("Cmt:${syn.stats.comments} ", tui.Style { foreground: p.muted })
+                v.span("Op:${syn.stats.ops_punct}", tui.Style { foreground: p.text })
+            }
+        }
+    }
+}
+
+// =============================================================================
+// Public TUI Story 2: PkgDataFormats (toml / yaml / csv + semver + decimal)
+// =============================================================================
+
+/// Renders the live TUI showcase for `StoryId.PkgDataFormats` in terminal cells.
+pub fn draw_tui_data_formats(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    p: ui_gallery.tui_stories.TuiPalette,
+    compact: bool,
+) {
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    let active_tab = s.knobs.format_tab % 3u64
+    let parsed = run_format_tab(active_tab)
+
+    v.text("DATA FORMATS · toml · yaml · csv · semver · decimal", tui.TextOptions { foreground: p.accent, bold: true })
+
+    // 1. Live Format Parser panel (TOML / YAML / CSV)
+    v.col(tui.Box {
+        width: .Fill
+        height: .Hug
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.row(tui.Box { gap: 1u8 }) { mut v =>
+                v.button("tfmt_0", "TOML", .SetFormatTab { idx: 0u64 }, tui.ButtonOptions {
+                    foreground: if active_tab == 0u64 { p.on_accent } else { p.text }
+                    background: if active_tab == 0u64 { p.accent } else { p.raised }
+                })
+                v.button("tfmt_1", "YAML", .SetFormatTab { idx: 1u64 }, tui.ButtonOptions {
+                    foreground: if active_tab == 1u64 { p.on_accent } else { p.text }
+                    background: if active_tab == 1u64 { p.accent } else { p.raised }
+                })
+                v.button("tfmt_2", "CSV", .SetFormatTab { idx: 2u64 }, tui.ButtonOptions {
+                    foreground: if active_tab == 2u64 { p.on_accent } else { p.text }
+                    background: if active_tab == 2u64 { p.accent } else { p.raised }
+                })
+            }
+            v.badge(parsed.badge, tui.Style { foreground: if parsed.ok { p.ok } else { p.danger }, background: p.raised, bold: true })
+        }
+        v.text(parsed.summary, tui.TextOptions { foreground: p.muted })
+        let limit = if compact { 4u64 } else { 7u64 }
+        let i: u64 = 0u64
+        for f in parsed.fields {
+            if i >= limit { break }
+            v.rich(tui.TextOptions {}) { mut v =>
+                v.span("${f.key} ", tui.Style { foreground: p.accent, bold: true })
+                v.span("[${f.kind}] ", tui.Style { foreground: p.muted })
+                v.span(f.val, tui.Style { foreground: p.text })
+            }
+            i += 1u64
+        }
+    }
+
+    // 2. Live pkg/semver panel
+    let active_req = s.knobs.semver_req % 3u64
+    let sv = run_semver_eval(active_req)
+    v.col(tui.Box {
+        width: .Fill
+        height: .Hug
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.text("pkg/semver · req ${sv.req_text}", tui.TextOptions { foreground: p.text, bold: true })
+            v.text("${sv.matched_count}/${sv.checks.len()} match", tui.TextOptions { foreground: p.ok, bold: true })
+        }
+        v.row(tui.Box { gap: 1u8 }) { mut v =>
+            v.button("tsv_0", "^0.0.25", .SetSemverReq { idx: 0u64 }, tui.ButtonOptions {
+                foreground: if active_req == 0u64 { p.on_accent } else { p.text }
+                background: if active_req == 0u64 { p.accent } else { p.raised }
+            })
+            v.button("tsv_1", ">=0.0.23,<0.1.0", .SetSemverReq { idx: 1u64 }, tui.ButtonOptions {
+                foreground: if active_req == 1u64 { p.on_accent } else { p.text }
+                background: if active_req == 1u64 { p.accent } else { p.raised }
+            })
+            v.button("tsv_2", "~0.0.25", .SetSemverReq { idx: 2u64 }, tui.ButtonOptions {
+                foreground: if active_req == 2u64 { p.on_accent } else { p.text }
+                background: if active_req == 2u64 { p.accent } else { p.raised }
+            })
+        }
+        v.rich(tui.TextOptions {}) { mut v =>
+            for ck in sv.checks {
+                let mark = if ck.matched { "✓" } else { "✗" }
+                v.span("$mark ${ck.version}  ", tui.Style {
+                    foreground: if ck.matched { p.ok } else { p.danger }
+                    bold: ck.matched
+                })
+            }
+        }
+    }
+
+    // 3. Live pkg/decimal panel
+    let inv = run_decimal_invoice(s.knobs.decimal_qty)
+    v.col(tui.Box {
+        width: .Fill
+        height: .Hug
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.text("pkg/decimal · Exact Financial Math", tui.TextOptions { foreground: p.text, bold: true })
+            v.badge(
+                if inv.drift_zero { "0.1+0.2==${inv.sum0102_str}" } else { "DRIFT" },
+                tui.Style { foreground: if inv.drift_zero { p.ok } else { p.danger }, background: p.raised, bold: true },
+            )
+        }
+        v.row(tui.Box { gap: 1u8, align: .Center }) { mut v =>
+            v.button("tdec_m", " -1 ", .BumpDecimalQty { delta: -1 }, tui.ButtonOptions { foreground: p.text, background: p.raised })
+            v.text("Qty ${inv.qty} × ${inv.unit_str}", tui.TextOptions { foreground: p.accent, bold: true })
+            v.button("tdec_p", " +1 ", .BumpDecimalQty { delta: 1 }, tui.ButtonOptions { foreground: p.on_accent, background: p.accent })
+        }
+        v.text("Sub: ${inv.subtotal_str} + Tax(8.25%): ${inv.tax_str} = Total: ${inv.total_str}", tui.TextOptions { foreground: p.ok, bold: true })
+    }
+}

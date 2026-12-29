@@ -1,0 +1,245 @@
+namespace term_mux.theme
+
+/// Dark Obsidian or Light Porcelain terminal multiplexer appearance.
+@derive(Copy, Eq, Hash, Show)
+pub enum ThemeMode {
+    Dark
+    Light
+}
+
+@budget(max_heap_allocs: 0)
+pub fn ThemeMode.toggle(m: ThemeMode) -> ThemeMode {
+    match m {
+        .Dark => .Light
+        .Light => .Dark
+    }
+}
+
+pub fn ThemeMode.name(m: ThemeMode) -> str {
+    match m {
+        .Dark => "dark"
+        .Light => "light"
+    }
+}
+
+pub fn ThemeMode.from_name(s: str) -> Option<ThemeMode> {
+    if s == "dark" || s == "Dark" { return .Some(.Dark) }
+    if s == "light" || s == "Light" { return .Some(.Light) }
+    .None
+}
+
+/// Six live accent color presets synchronized across chrome, focus borders, and terminal cursors.
+@derive(Copy, Eq, Hash, Show)
+pub enum AccentPreset {
+    Indigo
+    Emerald
+    Crimson
+    Amber
+    Cyan
+    Rose
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AccentPreset.next(a: AccentPreset) -> AccentPreset {
+    match a {
+        .Indigo => .Emerald
+        .Emerald => .Crimson
+        .Crimson => .Amber
+        .Amber => .Cyan
+        .Cyan => .Rose
+        .Rose => .Indigo
+    }
+}
+
+pub fn AccentPreset.label(a: AccentPreset) -> str {
+    match a {
+        .Indigo => "Electric Indigo"
+        .Emerald => "Mint Emerald"
+        .Crimson => "Blood Crimson"
+        .Amber => "Solar Amber"
+        .Cyan => "Arctic Cyan"
+        .Rose => "Neon Rose"
+    }
+}
+
+pub fn AccentPreset.short_name(a: AccentPreset) -> str {
+    match a {
+        .Indigo => "indigo"
+        .Emerald => "emerald"
+        .Crimson => "crimson"
+        .Amber => "amber"
+        .Cyan => "cyan"
+        .Rose => "rose"
+    }
+}
+
+pub fn AccentPreset.from_name(s: str) -> Option<AccentPreset> {
+    if s == "indigo" || s == "Indigo" { return .Some(.Indigo) }
+    if s == "emerald" || s == "Emerald" { return .Some(.Emerald) }
+    if s == "crimson" || s == "Crimson" { return .Some(.Crimson) }
+    if s == "amber" || s == "Amber" { return .Some(.Amber) }
+    if s == "cyan" || s == "Cyan" { return .Some(.Cyan) }
+    if s == "rose" || s == "Rose" { return .Some(.Rose) }
+    .None
+}
+
+/// Resolved Ghostty / Zellij tiling multiplexer palette.
+pub struct MuxPalette {
+    pub kit_theme: ui.tokens.Theme
+    pub is_light: bool
+    pub term_bg: ui.Color
+    pub term_bg_unfocused: ui.Color
+    pub bar_bg: ui.Color
+    pub status_bg: ui.Color
+    pub pane_hdr_bg: ui.Color
+    pub pane_hdr_active: ui.Color
+    pub drawer_bg: ui.Color
+    pub input_bg: ui.Color
+    pub modal_bg: ui.Color
+    pub pill_bg: ui.Color
+    pub hover_bg: ui.Color
+    pub divider: ui.Color
+    pub focus_rim: ui.Color
+    pub accent: ui.Color
+    pub accent_alt: ui.Color
+    pub emerald: ui.Color
+    pub amber: ui.Color
+    pub rose: ui.Color
+    pub cyan: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub on_accent: ui.Color
+    pub backdrop: ui.Color
+}
+
+/// Primary and secondary accent RGB pair for a preset.
+pub fn accent_srgb_pair(a: AccentPreset) -> (vt.Rgb, vt.Rgb) {
+    match a {
+        .Indigo => (vt.Rgb { r: 122u8, g: 162u8, b: 247u8 }, vt.Rgb { r: 187u8, g: 154u8, b: 247u8 })
+        .Emerald => (vt.Rgb { r: 52u8, g: 211u8, b: 153u8 }, vt.Rgb { r: 45u8, g: 212u8, b: 191u8 })
+        .Crimson => (vt.Rgb { r: 244u8, g: 63u8, b: 94u8 }, vt.Rgb { r: 251u8, g: 113u8, b: 133u8 })
+        .Amber => (vt.Rgb { r: 245u8, g: 158u8, b: 11u8 }, vt.Rgb { r: 251u8, g: 191u8, b: 36u8 })
+        .Cyan => (vt.Rgb { r: 56u8, g: 189u8, b: 248u8 }, vt.Rgb { r: 129u8, g: 140u8, b: 248u8 })
+        .Rose => (vt.Rgb { r: 251u8, g: 113u8, b: 133u8 }, vt.Rgb { r: 232u8, g: 121u8, b: 249u8 })
+    }
+}
+
+pub fn accent_ui_pair(a: AccentPreset, is_light: bool) -> (ui.Color, ui.Color) {
+    if is_light {
+        match a {
+            .Indigo => (ui.Color.srgb(79, 70, 229, 1.0), ui.Color.srgb(124, 58, 237, 1.0))
+            .Emerald => (ui.Color.srgb(5, 150, 105, 1.0), ui.Color.srgb(13, 148, 136, 1.0))
+            .Crimson => (ui.Color.srgb(220, 38, 38, 1.0), ui.Color.srgb(234, 88, 12, 1.0))
+            .Amber => (ui.Color.srgb(217, 119, 6, 1.0), ui.Color.srgb(234, 88, 12, 1.0))
+            .Cyan => (ui.Color.srgb(2, 132, 199, 1.0), ui.Color.srgb(79, 70, 229, 1.0))
+            .Rose => (ui.Color.srgb(225, 29, 72, 1.0), ui.Color.srgb(192, 38, 211, 1.0))
+        }
+    } else {
+        let (c1, c2) = accent_srgb_pair(a)
+        (ui.terminal.srgb_to_ui(c1, 1.0), ui.terminal.srgb_to_ui(c2, 1.0))
+    }
+}
+
+/// Resolves the multiplexer chrome palette from `(mode, accent)`.
+pub fn resolve_palette(mode: ThemeMode, accent: AccentPreset) -> MuxPalette {
+    let is_light = mode is .Light
+    let (acc, acc_alt) = accent_ui_pair(accent, is_light)
+    match mode {
+        .Dark => MuxPalette {
+            kit_theme: .Dark
+            is_light: false
+            term_bg: ui.Color.srgb(13, 15, 20, 1.0)
+            term_bg_unfocused: ui.Color.srgb(11, 13, 18, 1.0)
+            bar_bg: ui.Color.srgb(18, 21, 28, 0.96)
+            status_bg: ui.Color.srgb(16, 19, 26, 0.98)
+            pane_hdr_bg: ui.Color.srgb(18, 21, 29, 1.0)
+            pane_hdr_active: ui.Color.srgb(24, 29, 41, 1.0)
+            drawer_bg: ui.Color.srgb(17, 20, 28, 0.98)
+            input_bg: ui.Color.srgb(11, 13, 19, 1.0)
+            modal_bg: ui.Color.srgb(20, 24, 35, 0.92)
+            pill_bg: ui.Color.srgb(30, 36, 50, 0.90)
+            hover_bg: ui.Color.srgb(42, 50, 70, 0.72)
+            divider: ui.Color.srgb(46, 54, 72, 1.0)
+            focus_rim: acc
+            accent: acc
+            accent_alt: acc_alt
+            emerald: ui.Color.srgb(52, 211, 153, 1.0)
+            amber: ui.Color.srgb(246, 193, 119, 1.0)
+            rose: ui.Color.srgb(251, 113, 133, 1.0)
+            cyan: ui.Color.srgb(103, 232, 249, 1.0)
+            text: ui.Color.srgb(228, 233, 242, 1.0)
+            muted: ui.Color.srgb(130, 142, 168, 1.0)
+            on_accent: ui.Color.srgb(11, 14, 20, 1.0)
+            backdrop: ui.Color.srgb(4, 6, 12, 0.62)
+        }
+        .Light => MuxPalette {
+            kit_theme: .Light
+            is_light: true
+            term_bg: ui.Color.srgb(249, 250, 252, 1.0)
+            term_bg_unfocused: ui.Color.srgb(243, 245, 249, 1.0)
+            bar_bg: ui.Color.srgb(236, 240, 247, 0.98)
+            status_bg: ui.Color.srgb(233, 238, 246, 0.99)
+            pane_hdr_bg: ui.Color.srgb(237, 240, 246, 1.0)
+            pane_hdr_active: ui.Color.srgb(226, 233, 244, 1.0)
+            drawer_bg: ui.Color.srgb(240, 244, 250, 0.98)
+            input_bg: ui.Color.srgb(255, 255, 255, 1.0)
+            modal_bg: ui.Color.srgb(250, 252, 255, 0.94)
+            pill_bg: ui.Color.srgb(224, 231, 242, 0.95)
+            hover_bg: ui.Color.srgb(212, 222, 238, 0.80)
+            divider: ui.Color.srgb(198, 208, 224, 1.0)
+            focus_rim: acc
+            accent: acc
+            accent_alt: acc_alt
+            emerald: ui.Color.srgb(5, 150, 105, 1.0)
+            amber: ui.Color.srgb(180, 96, 12, 1.0)
+            rose: ui.Color.srgb(204, 34, 72, 1.0)
+            cyan: ui.Color.srgb(8, 126, 184, 1.0)
+            text: ui.Color.srgb(22, 28, 42, 1.0)
+            muted: ui.Color.srgb(88, 102, 128, 1.0)
+            on_accent: ui.Color.srgb(255, 255, 255, 1.0)
+            backdrop: ui.Color.srgb(18, 24, 40, 0.34)
+        }
+    }
+}
+
+/// Builds a Ghostty-inspired `ui.terminal.Theme` synchronized with `(mode, accent)`.
+pub fn terminal_theme(mode: ThemeMode, accent: AccentPreset) -> ui.terminal.Theme {
+    let (acc_dark, _) = accent_srgb_pair(accent)
+    match mode {
+        .Dark => {
+            let base = ui.terminal.Theme.dark()
+            ui.terminal.Theme {
+                bg: vt.Rgb { r: 13u8, g: 15u8, b: 20u8 }
+                cursor: acc_dark
+                cursor_text: vt.Rgb { r: 13u8, g: 15u8, b: 20u8 }
+                link_color: acc_dark
+                ..base
+            }
+        }
+        .Light => {
+            let base = ui.terminal.Theme.light()
+            let cur = match accent {
+                .Indigo => vt.Rgb { r: 79u8, g: 70u8, b: 229u8 }
+                .Emerald => vt.Rgb { r: 5u8, g: 150u8, b: 105u8 }
+                .Crimson => vt.Rgb { r: 220u8, g: 38u8, b: 38u8 }
+                .Amber => vt.Rgb { r: 217u8, g: 119u8, b: 6u8 }
+                .Cyan => vt.Rgb { r: 2u8, g: 132u8, b: 199u8 }
+                .Rose => vt.Rgb { r: 225u8, g: 29u8, b: 72u8 }
+            }
+            ui.terminal.Theme {
+                bg: vt.Rgb { r: 249u8, g: 250u8, b: 252u8 }
+                cursor: cur
+                cursor_text: vt.Rgb { r: 255u8, g: 255u8, b: 255u8 }
+                link_color: cur
+                ..base
+            }
+        }
+    }
+}
+
+pub fn terminal_theme_kind(mode: ThemeMode) -> ui.terminal.ThemeKind {
+    match mode {
+        .Dark => .Dark
+        .Light => .Light
+    }
+}

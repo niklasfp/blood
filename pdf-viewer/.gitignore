@@ -1,0 +1,16 @@
+# Build outputs & Blood stores
+.blood/
+.blood-db/
+target/
+
+# Locally built Darkline FFI checkout & shared library artifacts
+.cache/
+vendor/
+*.dylib
+*.so
+*.a
+*.o
+
+# Scratch files
+.DS_Store
+tmp/

@@ -1,0 +1,1194 @@
+namespace pdf_viewer.convert
+
+/// Recognized input document formats supported by the viewer and CLI converters.
+@derive(Copy, Eq, Show)
+pub enum InputKind {
+    Pdf
+    Markdown
+    Html
+}
+
+/// Detects whether `path` is a `.md`/`.markdown`, `.html`/`.htm`, or `.pdf` file.
+pub fn detect_input_kind(path: str) -> InputKind {
+    let lower = ascii_lower(path)
+    if lower.ends_with(".md") || lower.ends_with(".markdown") {
+        return .Markdown
+    }
+    if lower.ends_with(".html") || lower.ends_with(".htm") {
+        return .Html
+    }
+    .Pdf
+}
+
+/// Lowercases ASCII letters in `s` without altering non-ASCII UTF-8 bytes.
+priv fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+/// Exports an open Darkline PDF document to CommonMark + GFM Markdown at `out_path`
+/// and returns both the Markdown text and Darkline's `CExportReport`.
+pub fn export_pdf_to_markdown(
+    doc: pdf_viewer.darkline.ReaderDoc,
+    out_path: str,
+) -> (str, pdf_viewer.darkline.CExportReport) needs {
+    pdf_viewer.darkline.DarklineSys,
+    std.sys.Fs,
+} fails {
+    pdf_viewer.darkline.DarklineError,
+    std.sys.IoError,
+    std.Malformed,
+} {
+    let report = doc.export_to_path(pdf_viewer.darkline.EXPORT_MARKDOWN, out_path)?
+    let md_text = std.sys.Fs.read_text(out_path)?
+    (move md_text, report)
+}
+
+/// Renders CommonMark + GFM Markdown into a clean, self-contained HTML5 document using
+/// Blood's `pkg/md` (`md.to_html_with`) and `pkg/html` (`html.Buffer`).
+pub fn markdown_to_html_document(title: str, markdown: str) -> str {
+    let body_fragment = md.to_html_with(markdown, md.Options.gfm())
+    let buf = html.Buffer.with_capacity(body_fragment.len() + 2048u64)
+    buf.doctype()
+    buf.open("html", [("lang", "en")])
+    buf.open("head", [])
+    buf.void_element("meta", [("charset", "utf-8")])
+    buf.void_element("meta", [("name", "viewport"), ("content", "width=device-width, initial-scale=1")])
+    buf.element("title", [], if title != "" { title } else { "Exported PDF Document" })
+    buf.style(
+        html.Css.raw_trusted(
+            """
+            :root { color-scheme: light dark; --bg: #ffffff; --fg: #181c24; --muted: #5a6475; --card: #f5f7fb; --border: #d8dee9; --accent: #3b5bdb; }
+            @media (prefers-color-scheme: dark) {
+              :root { --bg: #14161b; --fg: #eceff5; --muted: #9aa5b8; --card: #1d212a; --border: #2e3441; --accent: #6c8cff; }
+            }
+            body { max-width: 820px; margin: 40px auto; padding: 0 24px 64px; background: var(--bg); color: var(--fg); font: 15px/1.65 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; }
+            h1, h2, h3, h4 { line-height: 1.25; margin-top: 1.5em; }
+            h1 { border-bottom: 2px solid var(--accent); padding-bottom: 6px; }
+            code { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 0.9em; background: var(--card); padding: 2px 5px; border-radius: 4px; }
+            pre { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; overflow-x: auto; }
+            pre code { background: none; padding: 0; }
+            blockquote { margin: 16px 0; padding: 8px 16px; border-left: 3px solid var(--accent); background: var(--card); color: var(--muted); border-radius: 0 6px 6px 0; }
+            table { width: 100%; border-collapse: collapse; margin: 18px 0; font-size: 14px; }
+            th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; }
+            th { background: var(--card); font-weight: 600; }
+            hr { border: 0; border-top: 1px solid var(--border); margin: 24px 0; }
+            a { color: var(--accent); }
+            """,
+        ),
+    )
+    buf.close("head")
+    buf.open("body", [])
+    buf.raw_trusted(body_fragment)
+    buf.close("body")
+    buf.close("html")
+    buf.to_str()
+}
+
+/// Exports an open Darkline PDF document to a standalone HTML5 document at `out_path`
+/// (Darkline `EXPORT_MARKDOWN` -> Blood `pkg/md` -> Blood `pkg/html`).
+pub fn export_pdf_to_html(
+    doc: pdf_viewer.darkline.ReaderDoc,
+    title: str,
+    out_path: str,
+) -> (str, pdf_viewer.darkline.CExportReport) needs {
+    pdf_viewer.darkline.DarklineSys,
+    std.sys.Fs,
+    std.sys.Env,
+} fails {
+    pdf_viewer.darkline.DarklineError,
+    std.sys.IoError,
+    std.Malformed,
+} {
+    let base = match std.sys.Env.var("TMPDIR") {
+        .Some(d) => if d != "" { d } else { "/tmp" }
+        .None => "/tmp"
+    }
+    let tmp_md = std.path.join(base, "blood-pdf-viewer-export-tmp.md")
+    let (md_text, report) = export_pdf_to_markdown(doc, tmp_md)?
+    let html_doc = markdown_to_html_document(title, md_text)
+    std.sys.write_text(out_path, html_doc)?
+    (move html_doc, report)
+}
+
+// ============================================================================
+// Pure-Blood Markdown -> Multi-Page PDF 1.4 Writer
+// ============================================================================
+
+/// Sanitizes UTF-8 text to printable ASCII/WinAnsi and escapes PDF string delimiters.
+priv fn pdf_escape_ascii(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 8u64)
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 40u8 || b == 41u8 || b == 92u8 {
+            out.push_byte(92u8)
+            out.push_byte(b)
+            i += 1u64
+        } else if b >= 32u8 && b <= 126u8 {
+            out.push_byte(b)
+            i += 1u64
+        } else if b == 9u8 {
+            out.push_str("  ")
+            i += 1u64
+        } else if b == 0xE2u8 && i + 2u64 < s.len() {
+            // Map common UTF-8 typographic punctuation cleanly to ASCII for Type1 Helvetica
+            let b1 = s.byte(i + 1u64)
+            let b2 = s.byte(i + 2u64)
+            if b1 == 0x80u8 && (b2 == 0x93u8 || b2 == 0x94u8) {
+                out.push_str("-")
+            } else if b1 == 0x80u8 && (b2 == 0x98u8 || b2 == 0x99u8) {
+                out.push_byte(39u8)
+            } else if b1 == 0x80u8 && (b2 == 0x9Cu8 || b2 == 0x9Du8) {
+                out.push_byte(34u8)
+            } else if b1 == 0x80u8 && b2 == 0xA2u8 {
+                out.push_byte(42u8)
+            } else if b1 == 0x86u8 && b2 == 0x92u8 {
+                out.push_str("->")
+            } else {
+                out.push_byte(32u8)
+            }
+            i += 3u64
+        } else if b == 0xC2u8 && i + 1u64 < s.len() && s.byte(i + 1u64) == 0xB7u8 {
+            out.push_str("|")
+            i += 2u64
+        } else if b == 0xC3u8 && i + 1u64 < s.len() && s.byte(i + 1u64) == 0x97u8 {
+            out.push_byte(120u8)
+            i += 2u64
+        } else if b >= 0x80u8 {
+            // Skip remaining multi-byte UTF-8 sequence cleanly
+            let dec = std.text.decode_char(s, i)
+            let step = if dec.len > 0u64 { dec.len } else { 1u64 }
+            out.push_byte(63u8)
+            i += step
+        } else {
+            i += 1u64
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => "(text)" }
+}
+
+/// Appends readable plain text for one inline Markdown event.
+priv fn push_inline_ev(mut out: std.bytes.Bytes, ev: md.Inline) {
+    match ev {
+        .Text { text } => out.push_bytes(text)
+        .Code { text } => {
+            out.push_byte(96u8)
+            out.push_bytes(text)
+            out.push_byte(96u8)
+        }
+        .Autolink { text, .. } => out.push_bytes(text)
+        .Break { .. } => out.push_byte(32u8)
+        .Html { .. } | .Open { .. } | .Close { .. } | .Link { .. } | .EndLink | .Image { .. } | .EndImage => {}
+    }
+}
+
+/// Extracts readable plain UTF-8 text from inline Markdown bytes via `md.Inlines.parse`.
+priv fn flatten_inlines(mut sc: md.Inlines, raw: [u8], is_cell: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len() + 16u64)
+    if is_cell {
+        sc.parse_cell(raw) { ev => push_inline_ev(mut out, ev) }
+    } else {
+        sc.parse(raw) { ev => push_inline_ev(mut out, ev) }
+    }
+    out.to_str() catch { std.Malformed { .. } => "(inline)" }
+}
+
+/// Wraps `text` into lines of at most `max_chars` characters along word boundaries.
+priv fn wrap_line_words(text: str, max_chars: u64) -> Vec<str> {
+    let cap = if max_chars < 12u64 { 12u64 } else { max_chars }
+    let trimmed = text.trim()
+    if trimmed == "" {
+        return []
+    }
+    let lines: Vec<str> = []
+    let cur = ""
+    let i: u64 = 0u64
+    let n = trimmed.len()
+    while i < n {
+        while i < n && (trimmed.byte(i) == 32u8 || trimmed.byte(i) == 9u8 || trimmed.byte(i) == 10u8 || trimmed.byte(i) == 13u8) {
+            i += 1u64
+        }
+        if i >= n {
+            break
+        }
+        let start = i
+        while i < n && trimmed.byte(i) != 32u8 && trimmed.byte(i) != 9u8 && trimmed.byte(i) != 10u8 && trimmed.byte(i) != 13u8 {
+            i += 1u64
+        }
+        let word_v: view str = trimmed[start..i]
+        let word = word_v.to_owned()
+        if cur == "" {
+            if word.len() <= cap {
+                cur = move word
+            } else {
+                // Hard-split oversized tokens (URLs/identifiers)
+                let pos: u64 = 0u64
+                while pos < word.len() {
+                    let end_raw = if pos + cap < word.len() { pos + cap } else { word.len() }
+                    let end = word.floor_char_boundary(end_raw)
+                    let safe_end = if end <= pos { word.len() } else { end }
+                    let chunk: view str = word[pos..safe_end]
+                    if safe_end == word.len() {
+                        cur = chunk.to_owned()
+                    } else {
+                        lines.push(chunk.to_owned())
+                    }
+                    pos = safe_end
+                }
+            }
+        } else if cur.len() + 1u64 + word.len() <= cap {
+            cur.push(" ")
+            cur.push(word)
+        } else {
+            lines.push(move cur)
+            cur = move word
+        }
+    }
+    if cur != "" {
+        lines.push(move cur)
+    }
+    move lines
+}
+
+/// Bookmark entry recorded while laying out headings into PDF pages.
+struct HeadingMark {
+    title: str
+    page_idx: u64
+    y_top: i64
+}
+
+/// Multi-page US Letter (`612 x 792 pt`) PDF page-stream builder.
+struct PdfBuilder {
+    title: str = "Document"
+    pages: Vec<str> = []
+    cur: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096u64)
+    y: i64 = 720i64
+    headings: Vec<HeadingMark> = []
+}
+
+priv fn PdfBuilder.new(title: str) -> PdfBuilder {
+    let b = PdfBuilder {
+        title: if title != "" { title.clone() } else { "Converted Document" }
+        pages: []
+        cur: std.bytes.Bytes.with_capacity(4096u64)
+        y: 720i64
+        headings: []
+    }
+    b
+}
+
+priv fn PdfBuilder.flush_page(mut b: PdfBuilder) {
+    let stream = b.cur.to_str() catch { std.Malformed { .. } => "% page stream utf8 fallback\n" }
+    b.pages.push(move stream)
+    b.cur.clear()
+    b.y = 720i64
+}
+
+priv fn PdfBuilder.ensure_space(mut b: PdfBuilder, need_pt: i64) {
+    if b.y - need_pt < 66i64 {
+        b.flush_page()
+    }
+}
+
+priv fn PdfBuilder.text(mut b: PdfBuilder, font: str, size: u64, rgb: str, x: i64, y: i64, s: str) {
+    b.cur.push_str(rgb)
+    b.cur.push_str(" rg BT /")
+    b.cur.push_str(font)
+    b.cur.push_str(" ")
+    b.cur.push_u64(size)
+    b.cur.push_str(" Tf ")
+    b.cur.push_i64(x)
+    b.cur.push_str(" ")
+    b.cur.push_i64(y)
+    b.cur.push_str(" Td (")
+    b.cur.push_str(pdf_escape_ascii(s))
+    b.cur.push_str(") Tj ET\n")
+}
+
+priv fn PdfBuilder.fill_rect(mut b: PdfBuilder, rgb: str, x: i64, y: i64, w: i64, h: i64) {
+    b.cur.push_str(rgb)
+    b.cur.push_str(" rg ")
+    b.cur.push_i64(x)
+    b.cur.push_str(" ")
+    b.cur.push_i64(y)
+    b.cur.push_str(" ")
+    b.cur.push_i64(w)
+    b.cur.push_str(" ")
+    b.cur.push_i64(h)
+    b.cur.push_str(" re f\n")
+}
+
+priv fn PdfBuilder.stroke_rect(mut b: PdfBuilder, rgb: str, lw: str, x: i64, y: i64, w: i64, h: i64) {
+    b.cur.push_str(rgb)
+    b.cur.push_str(" RG ")
+    b.cur.push_str(lw)
+    b.cur.push_str(" w ")
+    b.cur.push_i64(x)
+    b.cur.push_str(" ")
+    b.cur.push_i64(y)
+    b.cur.push_str(" ")
+    b.cur.push_i64(w)
+    b.cur.push_str(" ")
+    b.cur.push_i64(h)
+    b.cur.push_str(" re S\n")
+}
+
+priv fn PdfBuilder.hline(mut b: PdfBuilder, rgb: str, lw: str, x1: i64, y: i64, x2: i64) {
+    b.cur.push_str(rgb)
+    b.cur.push_str(" RG ")
+    b.cur.push_str(lw)
+    b.cur.push_str(" w ")
+    b.cur.push_i64(x1)
+    b.cur.push_str(" ")
+    b.cur.push_i64(y)
+    b.cur.push_str(" m ")
+    b.cur.push_i64(x2)
+    b.cur.push_str(" ")
+    b.cur.push_i64(y)
+    b.cur.push_str(" l S\n")
+}
+
+priv fn PdfBuilder.add_heading(mut b: PdfBuilder, level: u64, text: str) {
+    let size: u64 = if level <= 1u64 {
+        20u64
+    } else if level == 2u64 {
+        15u64
+    } else if level == 3u64 {
+        12u64
+    } else {
+        10u64
+    }
+    let max_c: u64 = if level <= 1u64 {
+        44u64
+    } else if level == 2u64 {
+        58u64
+    } else {
+        72u64
+    }
+    let lead = (size + 6u64).to_i64()
+    let lines = wrap_line_words(text, max_c)
+    if lines.len() == 0u64 {
+        return
+    }
+    let need = lead * lines.len().to_i64() + 18i64
+    b.ensure_space(need)
+    if b.y < 714i64 {
+        b.y -= if level <= 2u64 { 10i64 } else { 6i64 }
+    }
+    let cur_page_idx = b.pages.len()
+    b.headings.push(HeadingMark {
+        title: text.trim()
+        page_idx: cur_page_idx
+        y_top: b.y + lead
+    })
+    for ln in lines {
+        b.y -= lead
+        b.text("F2", size, "0.10 0.13 0.20", 54i64, b.y, ln)
+    }
+    if level <= 2u64 {
+        b.y -= 5i64
+        let rule_col = if level == 1u64 { "0.31 0.45 0.94" } else { "0.82 0.86 0.92" }
+        let rule_w = if level == 1u64 { "1.5" } else { "0.75" }
+        b.hline(rule_col, rule_w, 54i64, b.y, 558i64)
+        b.y -= 6i64
+    } else {
+        b.y -= 4i64
+    }
+}
+
+priv fn PdfBuilder.add_paragraph(mut b: PdfBuilder, text: str, indent_x: i64, in_quote: bool, bullet: str) {
+    let x = 54i64 + indent_x
+    let avail_pt = 558i64 - x
+    let max_c = if avail_pt > 120i64 { (avail_pt.to_u64() * 10u64) / 53u64 } else { 24u64 }
+    let lines = wrap_line_words(text, max_c)
+    if lines.len() == 0u64 {
+        return
+    }
+    let lead = 14i64
+    let block_h = lines.len().to_i64() * lead + 6i64
+    b.ensure_space(block_h)
+
+    if in_quote {
+        let top_y = b.y
+        let bot_y = b.y - lines.len().to_i64() * lead - 6i64
+        b.fill_rect("0.955 0.965 0.990", x - 10i64, bot_y, 558i64 - (x - 10i64), top_y - bot_y)
+        b.fill_rect("0.31 0.45 0.94", x - 10i64, bot_y, 3i64, top_y - bot_y)
+    }
+
+    for idx in 0u64..lines.len() {
+        b.y -= lead
+        if idx == 0u64 && bullet != "" {
+            b.text("F2", 10u64, "0.31 0.45 0.94", x - 14i64, b.y, bullet)
+        }
+        let col = if in_quote { "0.28 0.33 0.44" } else { "0.18 0.22 0.29" }
+        b.text("F1", 10u64, col, x, b.y, lines[idx])
+    }
+    b.y -= if in_quote { 10i64 } else { 6i64 }
+}
+
+priv fn PdfBuilder.add_code_block(mut b: PdfBuilder, info: str, code: str) {
+    let raw_lines = code.lines()
+    let disp_lines: Vec<str> = []
+    for ln in raw_lines {
+        if ln.len() <= 84u64 {
+            disp_lines.push(ln.clone())
+        } else {
+            let pos: u64 = 0u64
+            while pos < ln.len() {
+                let end_raw = if pos + 84u64 < ln.len() { pos + 84u64 } else { ln.len() }
+                let end = ln.floor_char_boundary(end_raw)
+                let safe_end = if end <= pos { ln.len() } else { end }
+                let sub: view str = ln[pos..safe_end]
+                disp_lines.push(sub.to_owned())
+                pos = safe_end
+            }
+        }
+    }
+    if disp_lines.len() == 0u64 {
+        return
+    }
+    let lead = 12i64
+    let idx: u64 = 0u64
+    while idx < disp_lines.len() {
+        let avail = (b.y - 84i64) / lead
+        let chunk_max = if avail < 4i64 {
+            b.flush_page()
+            ((b.y - 84i64) / lead).to_u64()
+        } else {
+            avail.to_u64()
+        }
+        let take = if disp_lines.len() - idx > chunk_max { chunk_max } else { disp_lines.len() - idx }
+        let has_hdr = idx == 0u64 && info.trim() != ""
+        let pad_top = if has_hdr { 20i64 } else { 10i64 }
+        let box_h = pad_top + take.to_i64() * lead + 8i64
+        let bot_y = b.y - box_h
+        b.fill_rect("0.955 0.962 0.978", 54i64, bot_y, 504i64, box_h)
+        b.stroke_rect("0.82 0.85 0.91", "0.7", 54i64, bot_y, 504i64, box_h)
+        if has_hdr {
+            b.text("F2", 8u64, "0.38 0.44 0.56", 64i64, b.y - 13i64, info.trim())
+        }
+        let ly = b.y - pad_top
+        for j in 0u64..take {
+            ly -= lead
+            b.text("F3", 8u64, "0.14 0.19 0.30", 64i64, ly + 3i64, disp_lines[idx + j])
+        }
+        b.y = bot_y - 8i64
+        idx += take
+    }
+}
+
+priv fn PdfBuilder.add_table(mut b: PdfBuilder, headers: [str], rows: [Vec<str>]) {
+    let ncols = headers.len()
+    if ncols == 0u64 {
+        return
+    }
+    let table_w = 504i64
+    let col_w = table_w / ncols.to_i64()
+    let max_cell_chars = if col_w > 24i64 { ((col_w - 12i64).to_u64() * 10u64) / 48u64 } else { 6u64 }
+    let row_h = 20i64
+
+    b.ensure_space(row_h * 2i64 + 12i64)
+    let hdr_y = b.y - row_h
+    b.fill_rect("0.14 0.18 0.26", 54i64, hdr_y, table_w, row_h)
+    for c in 0u64..ncols {
+        let cell_txt = trunc_cell(headers[c], max_cell_chars)
+        b.text("F2", 8u64, "0.98 0.99 1.00", 60i64 + c.to_i64() * col_w, hdr_y + 6i64, cell_txt)
+    }
+    b.y = hdr_y
+
+    for r in 0u64..rows.len() {
+        if b.y - row_h < 68i64 {
+            b.flush_page()
+            let rh2 = b.y - row_h
+            b.fill_rect("0.14 0.18 0.26", 54i64, rh2, table_w, row_h)
+            for c in 0u64..ncols {
+                let cell_txt = trunc_cell(headers[c], max_cell_chars)
+                b.text("F2", 8u64, "0.98 0.99 1.00", 60i64 + c.to_i64() * col_w, rh2 + 6i64, cell_txt)
+            }
+            b.y = rh2
+        }
+        let ry = b.y - row_h
+        if r % 2u64 == 0u64 {
+            b.fill_rect("0.972 0.978 0.990", 54i64, ry, table_w, row_h)
+        } else {
+            b.fill_rect("1.0 1.0 1.0", 54i64, ry, table_w, row_h)
+        }
+        b.hline("0.86 0.89 0.93", "0.5", 54i64, ry, 558i64)
+        let row_cells = rows[r]
+        for c in 0u64..ncols {
+            let raw = if c < row_cells.len() { row_cells[c] } else { "" }
+            let cell_txt = trunc_cell(raw, max_cell_chars)
+            b.text("F1", 8u64, "0.18 0.22 0.29", 60i64 + c.to_i64() * col_w, ry + 6i64, cell_txt)
+        }
+        b.y = ry
+    }
+    b.y -= 10i64
+}
+
+priv fn trunc_cell(s: str, max_chars: u64) -> str {
+    let t = s.trim()
+    if t.len() <= max_chars {
+        return t
+    }
+    if max_chars <= 3u64 {
+        return "..."
+    }
+    let cut = t.floor_char_boundary(max_chars - 3u64)
+    let sub: view str = t[0u64..cut]
+    "${sub}..."
+}
+
+priv fn push_xref_entry(mut b: std.bytes.Bytes, offset: u64) {
+    let digits = "$offset"
+    let pad = if digits.len() < 10u64 { 10u64 - digits.len() } else { 0u64 }
+    for _ in 0u64..pad {
+        b.push_byte(48u8)
+    }
+    b.push_str(digits)
+    b.push_str(" 00000 n \n")
+}
+
+/// Finalizes all accumulated pages into a valid PDF 1.4 byte vector with running headers,
+/// footers, `/Info`, and `/Outlines` bookmarks for every Markdown heading.
+priv fn PdfBuilder.finish(mut b: PdfBuilder) -> Vec<u8> {
+    if b.cur.len() > 0u64 || b.pages.len() == 0u64 {
+        b.flush_page()
+    }
+    let num_pages = b.pages.len()
+    let total_headings = if b.headings.len() > 48u64 { 48u64 } else { b.headings.len() }
+
+    // Decorate each page stream with a crisp header & footer
+    let decorated: Vec<str> = Vec.with_capacity(num_pages)
+    let safe_title = pdf_escape_ascii(trunc_cell(b.title, 64u64))
+    for i in 0u64..num_pages {
+        let pg = std.bytes.Bytes.with_capacity(b.pages[i].len() + 512u64)
+        pg.push_str("0.965 0.972 0.985 rg 0 748 612 44 re f\n")
+        pg.push_str("0.84 0.87 0.92 RG 0.7 w 54 748 m 558 748 l S\n")
+        pg.push_str("0.28 0.34 0.46 rg BT /F2 9 Tf 54 764 Td (")
+        pg.push_str(safe_title)
+        pg.push_str(") Tj ET\n")
+        pg.push_str("0.48 0.53 0.62 rg BT /F1 8 Tf 442 764 Td (Blood PDF Converter) Tj ET\n")
+        pg.push_str(b.pages[i])
+        pg.push_str("0.86 0.88 0.92 RG 0.7 w 54 48 m 558 48 l S\n")
+        pg.push_str("0.46 0.50 0.58 rg BT /F1 8 Tf 54 32 Td (Generated in Blood v0.0.25 from Markdown / HTML) Tj ET\n")
+        pg.push_str("0.32 0.37 0.46 rg BT /F2 8 Tf 504 32 Td (Page ")
+        pg.push_u64(i + 1u64)
+        pg.push_str(" of ")
+        pg.push_u64(num_pages)
+        pg.push_str(") Tj ET\n")
+        decorated.push(pg.to_str() catch { std.Malformed { .. } => "% decorated page fallback\n" })
+    }
+
+    // Object numbering:
+    // 1: Catalog
+    // 2: Pages
+    // 3: F1 Helvetica, 4: F2 Helvetica-Bold, 5: F3 Courier
+    // 6 .. 6 + 2*num_pages - 1 : (Page i, Content i)
+    // info_id = 6 + 2*num_pages
+    // outline_root_id = info_id + 1 (if total_headings > 0)
+    // outline_items = outline_root_id + 1 .. outline_root_id + total_headings
+    let info_id = 6u64 + num_pages * 2u64
+    let has_outlines = total_headings > 0u64
+    let outline_root_id = info_id + 1u64
+
+    let kids = ""
+    for i in 0u64..num_pages {
+        if i > 0u64 { kids.push(" ") }
+        let page_obj = 6u64 + i * 2u64
+        kids.push("$page_obj 0 R")
+    }
+
+    let objs: Vec<str> = Vec.with_capacity(info_id + total_headings + 2u64)
+    if has_outlines {
+        objs.push("<< /Type /Catalog /Pages 2 0 R /Outlines $outline_root_id 0 R >>")
+    } else {
+        objs.push("<< /Type /Catalog /Pages 2 0 R >>")
+    }
+    objs.push("<< /Type /Pages /Kids [$kids] /Count $num_pages >>")
+    objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>")
+    objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>")
+
+    for i in 0u64..num_pages {
+        let content_obj = 6u64 + i * 2u64 + 1u64
+        objs.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents $content_obj 0 R >>")
+        let st = decorated[i]
+        objs.push("<< /Length ${st.len()} >>\nstream\n${st}endstream")
+    }
+
+    objs.push("<< /Title ($safe_title) /Creator (Blood pdf-viewer converter) >>")
+
+    if has_outlines {
+        let first_id = outline_root_id + 1u64
+        let last_id = outline_root_id + total_headings
+        objs.push("<< /Type /Outlines /First $first_id 0 R /Last $last_id 0 R /Count $total_headings >>")
+        for h in 0u64..total_headings {
+            let mk = b.headings[h]
+            let this_id = outline_root_id + 1u64 + h
+            let target_page_obj = 6u64 + mk.page_idx * 2u64
+            let esc_t = pdf_escape_ascii(trunc_cell(mk.title, 60u64))
+            let item = "<< /Title ($esc_t) /Parent $outline_root_id 0 R"
+            if h > 0u64 {
+                item.push(" /Prev ${this_id - 1u64} 0 R")
+            }
+            if h + 1u64 < total_headings {
+                item.push(" /Next ${this_id + 1u64} 0 R")
+            }
+            item.push(" /Dest [$target_page_obj 0 R /XYZ 0 ${mk.y_top} 0] >>")
+            objs.push(move item)
+        }
+    }
+
+    let out = std.bytes.Bytes.with_capacity(16384u64)
+    out.push_str("%PDF-1.4\n")
+    out.push_byte(37u8)
+    out.push_byte(226u8)
+    out.push_byte(227u8)
+    out.push_byte(207u8)
+    out.push_byte(211u8)
+    out.push_byte(10u8)
+
+    let offsets: Vec<u64> = Vec.with_capacity(objs.len())
+    for i in 0u64..objs.len() {
+        offsets.push(out.len())
+        out.push_u64(i + 1u64)
+        out.push_str(" 0 obj\n")
+        out.push_str(objs[i])
+        out.push_str("\nendobj\n")
+    }
+
+    let xref_off = out.len()
+    let total_entries = objs.len() + 1u64
+    out.push_str("xref\n0 ")
+    out.push_u64(total_entries)
+    out.push_str("\n0000000000 65535 f \n")
+    for off in offsets {
+        push_xref_entry(mut out, off)
+    }
+    out.push_str("trailer\n<< /Size ")
+    out.push_u64(total_entries)
+    out.push_str(" /Root 1 0 R /Info ")
+    out.push_u64(info_id)
+    out.push_str(" 0 R >>\nstartxref\n")
+    out.push_u64(xref_off)
+    out.push_str("\n%%EOF\n")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Converts CommonMark + GFM Markdown text into a complete multi-page PDF 1.4 byte buffer
+/// with headings, wrapped paragraphs, lists, quotes, code blocks, GFM tables, and `/Outlines`.
+pub fn markdown_to_pdf_bytes(title: str, markdown: str) -> Vec<u8> {
+    let builder = PdfBuilder.new(title)
+    let quote_depth: u64 = 0u64
+    let list_depth: u64 = 0u64
+    let pending_bullet = ""
+
+    md.parse_events(markdown, .Gfm) { batch, mut inlines =>
+        for ev in batch.events {
+            match ev {
+                .Quote { count } => quote_depth += count
+                .EndQuote { count } => {
+                    quote_depth = if quote_depth > count { quote_depth - count } else { 0u64 }
+                }
+                .Item { kind, position, task } => {
+                    if position is .First { .. } {
+                        list_depth += 1u64
+                    }
+                    let prefix = match task {
+                        .Checked => "[x]"
+                        .Unchecked => "[ ]"
+                        .None => match kind {
+                            .Bullet => "*"
+                            .Ordered { start } => "$start."
+                        }
+                    }
+                    pending_bullet = move prefix
+                }
+                .EndItem => {
+                    pending_bullet = ""
+                }
+                .EndList { count, .. } => {
+                    pending_bullet = ""
+                    list_depth = if list_depth > count { list_depth - count } else { 0u64 }
+                }
+                .Heading { level, text } => {
+                    let s = flatten_inlines(mut inlines, text.slice(batch.text), false)
+                    builder.add_heading(level, s)
+                }
+                .Para { text, .. } => {
+                    let s = flatten_inlines(mut inlines, text.slice(batch.text), false)
+                    let indent = (list_depth * 18u64 + quote_depth * 16u64).to_i64()
+                    let b_str = std.mem.replace(mut pending_bullet, "")
+                    builder.add_paragraph(s, indent, quote_depth > 0u64, b_str)
+                }
+                .Rule => {
+                    builder.ensure_space(18i64)
+                    builder.y -= 8i64
+                    builder.hline("0.78 0.82 0.88", "0.8", 54i64, builder.y, 558i64)
+                    builder.y -= 10i64
+                }
+                .Code { info, text } => {
+                    let info_s = std.text.from_utf8_slice(info.slice(batch.text)) catch { std.Malformed { .. } => "code" }
+                    let body_s = std.text.from_utf8_slice(text.slice(batch.text)) catch { std.Malformed { .. } => "(binary code block)" }
+                    builder.add_code_block(info_s, body_s)
+                }
+                .Raw { text } => {
+                    let raw_s = std.text.from_utf8_slice(text.slice(batch.text)) catch { std.Malformed { .. } => "(raw block)" }
+                    if raw_s.trim() != "" {
+                        builder.add_code_block("html", raw_s)
+                    }
+                }
+                .Table { text, layout } => {
+                    let tbl_bytes = text.slice(batch.text)
+                    let headers: Vec<str> = []
+                    for ci in layout.start..layout.end {
+                        let col = batch.columns[ci]
+                        headers.push(flatten_inlines(mut inlines, col.cell.slice(tbl_bytes), true))
+                    }
+                    let rows: Vec<Vec<str>> = []
+                    let pos = layout.body
+                    let tlen = tbl_bytes.len()
+                    let cell_spans: Vec<md.Span> = []
+                    while pos < tlen {
+                        let line_start = pos
+                        while pos < tlen && tbl_bytes[pos] != 10u8 {
+                            pos += 1u64
+                        }
+                        let line_end = pos
+                        if pos < tlen && tbl_bytes[pos] == 10u8 {
+                            pos += 1u64
+                        }
+                        if line_end > line_start {
+                            let row_slice = tbl_bytes[line_start..line_end]
+                            cell_spans.clear()
+                            md.split_table_row(row_slice, mut cell_spans)
+                            let row_strs: Vec<str> = Vec.with_capacity(cell_spans.len())
+                            for sp in cell_spans {
+                                row_strs.push(flatten_inlines(mut inlines, sp.slice(row_slice), true))
+                            }
+                            if row_strs.len() > 0u64 {
+                                rows.push(move row_strs)
+                            }
+                        }
+                    }
+                    builder.add_table(headers.view_of(), rows.view_of())
+                }
+            }
+        }
+    }
+
+    builder.finish()
+}
+
+// ============================================================================
+// Pure-Blood Semantic HTML -> GFM Markdown & PDF Converter
+// ============================================================================
+
+/// Decodes common named and numeric HTML character entities (`&amp;`, `&lt;`, `&#39;`, etc.).
+priv fn decode_html_entities(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0u64
+    let n = s.len()
+    while i < n {
+        if s.byte(i) == 38u8 {
+            // Find ';' within 10 bytes
+            let semi: i64 = -1i64
+            let limit = if i + 10u64 < n { i + 10u64 } else { n }
+            for k in (i + 1u64)..limit {
+                if s.byte(k) == 59u8 {
+                    semi = k.to_i64()
+                    break
+                }
+            }
+            if semi > 0i64 {
+                let s_u64 = semi.to_u64()
+                let ent_v: view str = s[(i + 1u64)..s_u64]
+                let ent = ent_v.to_owned()
+                if ent == "amp" {
+                    out.push_byte(38u8)
+                    i = s_u64 + 1u64
+                    continue
+                } else if ent == "lt" {
+                    out.push_byte(60u8)
+                    i = s_u64 + 1u64
+                    continue
+                } else if ent == "gt" {
+                    out.push_byte(62u8)
+                    i = s_u64 + 1u64
+                    continue
+                } else if ent == "quot" {
+                    out.push_byte(34u8)
+                    i = s_u64 + 1u64
+                    continue
+                } else if ent == "apos" || ent == "#39" || ent == "#x27" {
+                    out.push_byte(39u8)
+                    i = s_u64 + 1u64
+                    continue
+                } else if ent == "nbsp" || ent == "#160" {
+                    out.push_byte(32u8)
+                    i = s_u64 + 1u64
+                    continue
+                } else if ent == "mdash" || ent == "#8212" {
+                    out.push_str("--")
+                    i = s_u64 + 1u64
+                    continue
+                } else if ent == "ndash" || ent == "#8211" {
+                    out.push_str("-")
+                    i = s_u64 + 1u64
+                    continue
+                } else if ent.starts_with("#") && ent.len() > 1u64 {
+                    let digits_v: view str = ent[1u64..ent.len()]
+                    let code: u64 = try {
+                        std.num.parse_u64(digits_v.to_owned())?
+                    } catch {
+                        std.Malformed { .. } => 0u64
+                        std.Overflow { .. } => 0u64
+                    }
+                    if code >= 32u64 && code <= 126u64 {
+                        out.push_byte(code.to_u8())
+                        i = s_u64 + 1u64
+                        continue
+                    }
+                }
+            }
+        }
+        out.push_byte(s.byte(i))
+        i += 1u64
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+/// Extracts `href="..."` attribute value from an `<a ...>` tag body.
+priv fn extract_href(tag_raw: str) -> str {
+    let lower = ascii_lower(tag_raw)
+    let pos = lower.find("href=") catch { std.NotFound { .. } => return "" }
+    let start = pos + 5u64
+    if start >= tag_raw.len() {
+        return ""
+    }
+    let q = tag_raw.byte(start)
+    if q == 34u8 || q == 39u8 {
+        let i = start + 1u64
+        while i < tag_raw.len() && tag_raw.byte(i) != q {
+            i += 1u64
+        }
+        let v: view str = tag_raw[(start + 1u64)..i]
+        return decode_html_entities(v.to_owned())
+    }
+    let i = start
+    while i < tag_raw.len() && tag_raw.byte(i) != 32u8 && tag_raw.byte(i) != 62u8 {
+        i += 1u64
+    }
+    let v: view str = tag_raw[start..i]
+    decode_html_entities(v.to_owned())
+}
+
+/// Converts semantic HTML5 into clean GFM Markdown and returns `(extracted_title, markdown)`.
+pub fn html_to_markdown(html_src: str) -> (str, str) {
+    let md_out = std.bytes.Bytes.with_capacity(html_src.len() + 128u64)
+    let doc_title = ""
+    let in_title = false
+    let skip_depth: u64 = 0u64
+    let in_pre = false
+    let in_code = false
+    let in_quote = false
+    let in_table = false
+    let cur_row_cells: Vec<str> = []
+    let cur_cell_buf = ""
+    let in_cell = false
+    let table_rows: Vec<Vec<str>> = []
+    let ol_stack: Vec<u64> = []
+    let link_href = ""
+
+    let i: u64 = 0u64
+    let n = html_src.len()
+    while i < n {
+        if html_src.byte(i) == 60u8 {
+            // HTML comment <!-- ... -->
+            if i + 3u64 < n && html_src.byte(i + 1u64) == 33u8 && html_src.byte(i + 2u64) == 45u8 && html_src.byte(i + 3u64) == 45u8 {
+                let end_c = html_src.find_from("-->", i + 4u64) catch { std.NotFound { .. } => n }
+                i = if end_c < n { end_c + 3u64 } else { n }
+                continue
+            }
+            let gt = html_src.find_from(">", i + 1u64) catch { std.NotFound { .. } => n }
+            if gt >= n {
+                break
+            }
+            let raw_tag_v: view str = html_src[(i + 1u64)..gt]
+            let raw_tag = raw_tag_v.to_owned().trim()
+            i = gt + 1u64
+            if raw_tag == "" || raw_tag.starts_with("!") || raw_tag.starts_with("?") {
+                continue
+            }
+            let closing = raw_tag.starts_with("/")
+            let body = if closing {
+                let sv: view str = raw_tag[1u64..raw_tag.len()]
+                sv.to_owned().trim()
+            } else {
+                raw_tag.clone()
+            }
+            // Extract tag name up to first whitespace or '/'
+            let name_end: u64 = 0u64
+            while name_end < body.len() {
+                let ch = body.byte(name_end)
+                if ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8 || ch == 47u8 {
+                    break
+                }
+                name_end += 1u64
+            }
+            let tname_v: view str = body[0u64..name_end]
+            let tag = ascii_lower(tname_v.to_owned())
+
+            if tag == "script" || tag == "style" || tag == "noscript" {
+                if !closing {
+                    skip_depth += 1u64
+                } else if skip_depth > 0u64 {
+                    skip_depth -= 1u64
+                }
+                continue
+            }
+            if tag == "title" {
+                in_title = !closing
+                continue
+            }
+            if skip_depth > 0u64 {
+                continue
+            }
+
+            if !closing {
+                if tag == "h1" {
+                    md_out.push_str("\n\n# ")
+                } else if tag == "h2" {
+                    md_out.push_str("\n\n## ")
+                } else if tag == "h3" {
+                    md_out.push_str("\n\n### ")
+                } else if tag == "h4" {
+                    md_out.push_str("\n\n#### ")
+                } else if tag == "h5" {
+                    md_out.push_str("\n\n##### ")
+                } else if tag == "h6" {
+                    md_out.push_str("\n\n###### ")
+                } else if tag == "p" || tag == "div" || tag == "section" || tag == "article" {
+                    if !in_cell {
+                        md_out.push_str("\n\n")
+                        if in_quote { md_out.push_str("> ") }
+                    }
+                } else if tag == "br" {
+                    if in_cell { cur_cell_buf.push(" ") } else { md_out.push_str("  \n") }
+                } else if tag == "hr" {
+                    md_out.push_str("\n\n---\n\n")
+                } else if tag == "blockquote" {
+                    in_quote = true
+                    md_out.push_str("\n\n> ")
+                } else if tag == "pre" {
+                    in_pre = true
+                    md_out.push_str("\n\n```\n")
+                } else if tag == "code" {
+                    in_code = true
+                    if !in_pre {
+                        if in_cell { cur_cell_buf.push("`") } else { md_out.push_str("`") }
+                    }
+                } else if tag == "strong" || tag == "b" {
+                    if in_cell { cur_cell_buf.push("**") } else { md_out.push_str("**") }
+                } else if tag == "em" || tag == "i" {
+                    if in_cell { cur_cell_buf.push("*") } else { md_out.push_str("*") }
+                } else if tag == "ul" {
+                    ol_stack.push(0u64)
+                    md_out.push_str("\n")
+                } else if tag == "ol" {
+                    ol_stack.push(1u64)
+                    md_out.push_str("\n")
+                } else if tag == "li" {
+                    md_out.push_str("\n")
+                    let depth = if ol_stack.len() > 1u64 { ol_stack.len() - 1u64 } else { 0u64 }
+                    for _ in 0u64..depth {
+                        md_out.push_str("  ")
+                    }
+                    if ol_stack.len() > 0u64 {
+                        let top_idx = ol_stack.len() - 1u64
+                        let ord = ol_stack[top_idx]
+                        if ord == 0u64 {
+                            md_out.push_str("- ")
+                        } else {
+                            md_out.push_u64(ord)
+                            md_out.push_str(". ")
+                            ol_stack[top_idx] = ord + 1u64
+                        }
+                    } else {
+                        md_out.push_str("- ")
+                    }
+                } else if tag == "a" {
+                    link_href = extract_href(body)
+                    if in_cell { cur_cell_buf.push("[") } else { md_out.push_str("[") }
+                } else if tag == "table" {
+                    in_table = true
+                    table_rows.clear()
+                } else if tag == "tr" {
+                    cur_row_cells.clear()
+                } else if tag == "th" || tag == "td" {
+                    in_cell = true
+                    cur_cell_buf = ""
+                }
+            } else {
+                if tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" {
+                    md_out.push_str("\n\n")
+                } else if tag == "blockquote" {
+                    in_quote = false
+                    md_out.push_str("\n\n")
+                } else if tag == "pre" {
+                    in_pre = false
+                    md_out.push_str("\n```\n\n")
+                } else if tag == "code" {
+                    in_code = false
+                    if !in_pre {
+                        if in_cell { cur_cell_buf.push("`") } else { md_out.push_str("`") }
+                    }
+                } else if tag == "strong" || tag == "b" {
+                    if in_cell { cur_cell_buf.push("**") } else { md_out.push_str("**") }
+                } else if tag == "em" || tag == "i" {
+                    if in_cell { cur_cell_buf.push("*") } else { md_out.push_str("*") }
+                } else if tag == "ul" || tag == "ol" {
+                    let _ = ol_stack.pop() catch { std.NotFound { .. } => 0u64 }
+                    md_out.push_str("\n\n")
+                } else if tag == "a" {
+                    let href = std.mem.replace(mut link_href, "")
+                    if href != "" {
+                        if in_cell {
+                            cur_cell_buf.push("]($href)")
+                        } else {
+                            md_out.push_str("](")
+                            md_out.push_str(href)
+                            md_out.push_str(")")
+                        }
+                    } else if in_cell {
+                        cur_cell_buf.push("]")
+                    } else {
+                        md_out.push_str("]")
+                    }
+                } else if tag == "th" || tag == "td" {
+                    if in_cell {
+                        in_cell = false
+                        cur_row_cells.push(cur_cell_buf.trim().replace("|", "\\|"))
+                        cur_cell_buf = ""
+                    }
+                } else if tag == "tr" {
+                    if in_table && cur_row_cells.len() > 0u64 {
+                        table_rows.push(std.mem.take(mut cur_row_cells))
+                    }
+                } else if tag == "table" {
+                    in_table = false
+                    if table_rows.len() > 0u64 {
+                        md_out.push_str("\n\n")
+                        let ncols = table_rows[0u64].len()
+                        for r in 0u64..table_rows.len() {
+                            md_out.push_str("|")
+                            for c in 0u64..ncols {
+                                md_out.push_str(" ")
+                                if c < table_rows[r].len() {
+                                    md_out.push_str(table_rows[r][c])
+                                }
+                                md_out.push_str(" |")
+                            }
+                            md_out.push_str("\n")
+                            if r == 0u64 {
+                                md_out.push_str("|")
+                                for _ in 0u64..ncols {
+                                    md_out.push_str(" --- |")
+                                }
+                                md_out.push_str("\n")
+                            }
+                        }
+                        md_out.push_str("\n")
+                    }
+                    table_rows.clear()
+                }
+            }
+        } else {
+            let start = i
+            while i < n && html_src.byte(i) != 60u8 {
+                i += 1u64
+            }
+            if skip_depth > 0u64 {
+                continue
+            }
+            let txt_v: view str = html_src[start..i]
+            let decoded = decode_html_entities(txt_v.to_owned())
+            if in_title {
+                doc_title.push(decoded)
+            } else if in_pre {
+                md_out.push_str(decoded)
+            } else {
+                // Collapse HTML inter-tag whitespace cleanly
+                let collapsed = collapse_html_ws(decoded)
+                if in_cell {
+                    cur_cell_buf.push(collapsed)
+                } else if collapsed != "" {
+                    let is_only_space = collapsed == " "
+                    if !is_only_space || in_code || md_out.len() > 0u64 {
+                        md_out.push_str(collapsed)
+                    }
+                }
+            }
+        }
+    }
+
+    let raw_md = md_out.to_str() catch { std.Malformed { .. } => "(non-utf8 html conversion)" }
+    (doc_title.trim(), normalize_blank_lines(raw_md))
+}
+
+/// Collapses runs of HTML whitespace (` `, `\t`, `\r`, `\n`) into a single space.
+priv fn collapse_html_ws(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let prev_ws = false
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        let ws = b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+        if ws {
+            if !prev_ws {
+                out.push_byte(32u8)
+                prev_ws = true
+            }
+        } else {
+            out.push_byte(b)
+            prev_ws = false
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+/// Collapses 3+ consecutive newlines down to at most 2 for crisp Markdown output.
+priv fn normalize_blank_lines(s: str) -> str {
+    let trimmed = s.trim()
+    let out = std.bytes.Bytes.with_capacity(trimmed.len() + 2u64)
+    let nl_run: u64 = 0u64
+    for i in 0u64..trimmed.len() {
+        let b = trimmed.byte(i)
+        if b == 10u8 {
+            nl_run += 1u64
+            if nl_run <= 2u64 {
+                out.push_byte(10u8)
+            }
+        } else {
+            nl_run = 0u64
+            out.push_byte(b)
+        }
+    }
+    out.push_byte(10u8)
+    out.to_str() catch { std.Malformed { .. } => trimmed }
+}
+
+/// Converts semantic HTML5 into a multi-page PDF 1.4 document (`html_to_markdown` -> `markdown_to_pdf_bytes`).
+pub fn html_to_pdf_bytes(fallback_title: str, html_src: str) -> Vec<u8> {
+    let (parsed_title, md_text) = html_to_markdown(html_src)
+    let title = if parsed_title != "" { parsed_title } else { fallback_title }
+    markdown_to_pdf_bytes(title, md_text)
+}

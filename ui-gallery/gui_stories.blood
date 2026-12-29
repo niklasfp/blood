@@ -1,0 +1,1137 @@
+namespace ui_gallery.gui_stories
+
+/// Renders a compact labeled tile used in the Bench 4x4 Overview Wall.
+priv fn draw_wall_tile(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    env: ui_gallery.model.EnvState,
+    key: str,
+    title: str,
+    target: ui_gallery.model.StoryId,
+    body: |mut ui.View<ui_gallery.model.Msg>| -> (),
+) {
+    let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, env, ui.Insets.all(10.0))
+    let hdr_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) })
+    let open_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_medium(10.0), color: .Some(p.accent) })
+    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 118.0 }, gap: 8.0, style: card_st }) { mut v =>
+        v.row("${key}_h", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("${key}_t", title, hdr_st)
+            v.row("${key}_go", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                v.on_click(.SelectStory { id: target })
+                v.text("${key}_g", "Open ›", open_st)
+            }
+        }
+        v.col("${key}_b", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
+            body(mut v)
+        }
+    }
+}
+
+/// Renders the Bench-inspired live 4x3 Specimen Wall over an ambient color backdrop so Glass/Prism pop.
+priv fn draw_overview_wall(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+    odo: Option<motion.Odometer>,
+) {
+    let th = p.ui_theme
+    let wall_bg = if p.is_glass {
+        v.style(ui.Style {
+            gradient: .Some(ui.Gradient {
+                from: p.accent.with_alpha(if p.is_light { 0.16 } else { 0.22 })
+                to: p.accent_alt.with_alpha(if p.is_light { 0.14 } else { 0.24 })
+                vertical: s.env.gradient_vertical
+                rim_alpha: 0.20
+            })
+            border_w: 1.0
+            border: .Some(p.border)
+            corners: .Squircle
+            radius: 12.0
+            pad: ui.Insets.all(10.0)
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.stage_bg)
+            border_w: 1.0
+            border: .Some(p.border)
+            corners: .Squircle
+            radius: 12.0
+            pad: ui.Insets.all(10.0)
+        })
+    }
+
+    let cols: [ui.GridTrack; 3] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+    v.grid("bench_wall", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: wall_bg }, cols) { mut v =>
+        // 1. Buttons
+        draw_wall_tile(mut v, p, s.env, "wt_btn", "BUTTONS", .Buttons) { mut v =>
+            v.row("wt_br", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                ui.kit.button(mut v, "wb_p", s.knobs.btn_label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm, radius: s.env.radius }, th, .ClickDemoButton)
+                ui.kit.button(mut v, "wb_g", "Ghost", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, radius: s.env.radius }, th, .ClickDemoButton)
+            }
+            let c_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_tabular(10.5), color: .Some(p.muted) })
+            v.text("wb_cnt", "Pressed ${s.knobs.btn_clicks}x", c_st)
+        }
+
+        // 2. Switches & Checkboxes
+        draw_wall_tile(mut v, p, s.env, "wt_sw", "SWITCH & CHECK", .Toggles) { mut v =>
+            ui.kit.switch_compact(mut v, "w_sw", "Glass FX", s.knobs.switch_on, .ToggleSwitch, th)
+            let cs = match s.knobs.check_state {
+                0u64 => ui.kit.CheckState.Unchecked
+                1u64 => ui.kit.CheckState.Checked
+                _ => ui.kit.CheckState.Indeterminate
+            }
+            ui.kit.checkbox(mut v, "w_cb", "Tri-state", cs, .CycleCheckbox, th)
+        }
+
+        // 3. Segments
+        draw_wall_tile(mut v, p, s.env, "wt_seg", "SEGMENTS", .Toggles) { mut v =>
+            ui.kit.segments(mut v, "w_seg", ["Flat", "Glass", "Pill"], match s.env.glass { .Flat => 0u64, .Surface => 1u64, .Pill => 2u64 }, 178.0, th) { ix =>
+                match ix {
+                    0u64 => ui_gallery.model.Msg.SetGlass { glass: .Flat }
+                    1u64 => ui_gallery.model.Msg.SetGlass { glass: .Surface }
+                    _ => ui_gallery.model.Msg.SetGlass { glass: .Pill }
+                }
+            }
+        }
+
+        // 4. Slider
+        draw_wall_tile(mut v, p, s.env, "wt_sl", "SLIDER", .Inputs) { mut v =>
+            ui.kit.slider(mut v, "w_sl", "Value", s.knobs.slider_val, ui.kit.SliderSpec { min: 0.0, max: 1.0, step: 0.05, width: 150.0 }, th) { val =>
+                ui_gallery.model.Msg.SetSliderVal { val }
+            }
+        }
+
+        // 5. Progress & Meter
+        draw_wall_tile(mut v, p, s.env, "wt_pr", "PROGRESS & METER", .Progress) { mut v =>
+            ui.kit.progress_bar(mut v, "w_pb", s.knobs.progress_val, 160.0, th)
+            ui.kit.meter(mut v, "w_mt", s.knobs.meter_val, s.knobs.meter_warn, s.knobs.meter_danger, 160.0, th)
+        }
+
+        // 6. Spinner & Skeleton
+        draw_wall_tile(mut v, p, s.env, "wt_sp", "SPINNER & SKELETON", .Progress) { mut v =>
+            v.row("w_spr", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, justify: .Center }) { mut v =>
+                ui.kit.spinner(mut v, "w_sp1", 20.0, p.accent)
+                v.col("w_skc", ui.Box { w: .Fixed { pt: 100.0 }, h: .Hug }) { mut v =>
+                    ui.kit.skeleton_lines(mut v, "w_sk", 3u64, 7.0, 5.0, th)
+                }
+            }
+        }
+
+        // 7. Rolling Odometer
+        draw_wall_tile(mut v, p, s.env, "wt_od", "ODOMETER", .Progress) { mut v =>
+            let nt = ui.kit.NumberType.from_theme(th, 22.0)
+            if odo is .Some(o) {
+                ui.kit.rolling_number(mut v, "w_odo", o, ui.kit.NumberType { color: p.accent, ..nt })
+            }
+            v.row("w_odr", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                ui_gallery.gui_theme.draw_pill(mut v, p, "w_odp", "+137", false, .BumpOdometer { delta: 137 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "w_odm", "-42", false, .BumpOdometer { delta: -42 })
+            }
+        }
+
+        // 8. Badges & Keycaps
+        draw_wall_tile(mut v, p, s.env, "wt_bg", "BADGES & KBD", .Display) { mut v =>
+            v.row("w_bgr", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                ui.kit.badge(mut v, "wb_ok", "OK", .Ok, th)
+                ui.kit.badge(mut v, "wb_wn", "Warn", .Warn, th)
+                ui.kit.badge(mut v, "wb_dn", "Err", .Danger, th)
+            }
+            v.row("w_kdr", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                ui.kit.kbd(mut v, "wk_1", "⌘K", th)
+                ui.kit.kbd(mut v, "wk_2", "Tab", th)
+                ui.kit.kbd(mut v, "wk_3", "Esc", th)
+            }
+        }
+
+        // 9. Avatars & SF Symbols
+        draw_wall_tile(mut v, p, s.env, "wt_av", "AVATARS & SYMBOLS", .Display) { mut v =>
+            v.row("w_avr", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                ui.kit.avatar_initials(mut v, "wav1", "BL", 28.0, p.accent, p.on_accent, .Circle)
+                ui.kit.avatar_initials(mut v, "wav2", "UI", 28.0, p.purple, p.on_accent, .Rounded)
+                ui_gallery.gui_theme.sf_icon(mut v, "wsym1", "sparkles", 18.0, p.warn)
+                ui_gallery.gui_theme.sf_icon(mut v, "wsym2", "cpu", 18.0, p.ok)
+            }
+        }
+
+        // 10. GPU Vector Canvas
+        draw_wall_tile(mut v, p, s.env, "wt_cv", "GPU VECTOR CANVAS", .CanvasGraphics) { mut v =>
+            let acc = p.accent
+            let ok = p.ok
+            let amp = s.knobs.canvas_wave_amp
+            v.canvas_static("w_cv", ui.Size { w: 168.0, h: 64.0 }) { mut c =>
+                let st1 = ui.canvas.StrokeStyle { ink: acc, width: 2.2, ..ui.canvas.StrokeStyle.plain(acc) }
+                let st2 = ui.canvas.StrokeStyle { ink: ok, width: 1.8, ..ui.canvas.StrokeStyle.plain(ok) }
+                c.cubic_bezier(
+                    ui.canvas.Pt.new(8.0, 48.0),
+                    ui.canvas.Pt.new(52.0, 48.0 - 44.0 * amp),
+                    ui.canvas.Pt.new(112.0, 14.0 + 42.0 * amp),
+                    ui.canvas.Pt.new(160.0, 22.0),
+                    st1,
+                )
+                c.ring(ui.canvas.Pt.new(140.0, 32.0), 16.0, -1.57, 4.71, amp, st2)
+            }
+        }
+
+        // 11. Tabs & Cards
+        draw_wall_tile(mut v, p, s.env, "wt_tb", "TABS & SURFACES", .Navigation) { mut v =>
+            ui.kit.tabs(mut v, "w_tabs", ["A", "B", "C"], s.knobs.tab_active % 3u64, if s.knobs.tab_variant == 0u64 { .Underline } else { .Pill }, th) { ix =>
+                ui_gallery.model.Msg.SetDemoTab { idx: ix }
+            }
+        }
+
+        // 12. TUI Depth & Border Mirror
+        draw_wall_tile(mut v, p, s.env, "wt_tm", "TUI CAPABILITIES", .TerminalCaps) { mut v =>
+            v.row("w_dmr", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                ui_gallery.gui_theme.draw_pill(mut v, p, "wd_24", "24b", s.env.tui_depth is .Truecolor, .SetTuiDepth { depth: .Truecolor })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "wd_16", "16c", s.env.tui_depth is .C16, .SetTuiDepth { depth: .C16 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "wd_m", "1b", s.env.tui_depth is .Mono, .SetTuiDepth { depth: .Mono })
+            }
+            let st_m = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.0), color: .Some(p.muted) })
+            v.text("w_dm_t", "${s.env.tui_glyphs.name()} · ${s.env.tui_border.name()}", st_m)
+        }
+    }
+}
+
+/// Renders the primary live interactive Stage for whichever story is selected.
+pub fn draw_story_stage(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+    odo: Option<motion.Odometer>,
+    editor_doc: Option<ui.SharedDocument>,
+    editor_owner: Option<ui.authority.Owner>,
+    demo_img: ui.ImageId,
+    mermaid_img: ui.ImageId,
+    noise_img: ui.ImageId,
+    shader_img: ui.ImageId,
+) {
+    let th = p.ui_theme
+    let stage_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Squircle
+        radius: 12.0
+        pad: ui.Insets.all(16.0)
+        direction: if s.env.rtl { ui.Direction.RightToLeft } else { ui.Direction.LeftToRight }
+    })
+    let lbl_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(11.5), color: .Some(p.muted) })
+    let body_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(12.5), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.5), color: .Some(p.text_secondary) })
+
+    match s.story {
+        .OverviewWall => draw_overview_wall(mut v, p, s, odo)
+        .Buttons => {
+            let kind = match s.knobs.btn_kind {
+                0u64 => ui.kit.ButtonKind.Primary
+                1u64 => ui.kit.ButtonKind.Secondary
+                2u64 => ui.kit.ButtonKind.Ghost
+                _ => ui.kit.ButtonKind.Danger
+            }
+            let sz = match s.knobs.btn_size {
+                0u64 => ui.kit.ButtonSize.Sm
+                1u64 => ui.kit.ButtonSize.Md
+                _ => ui.kit.ButtonSize.Lg
+            }
+            v.col("st_buttons", ui.Box { w: .Fill, h: .Hug, gap: 16.0, style: stage_st }) { mut v =>
+                v.col("hero_box", ui.Box { w: .Fill, h: .Fixed { pt: 120.0 }, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+                    v.row("hero_pair", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                        ui.kit.button(mut v, "hero_btn", s.knobs.btn_label, ui.kit.ButtonStyle {
+                            kind, size: sz, radius: s.env.radius, disabled: s.knobs.btn_disabled, fill: s.knobs.btn_fill
+                        }, th, .ClickDemoButton)
+                        if s.knobs.btn_icon {
+                            ui.kit.icon_button(mut v, "hero_ibtn", s.knobs.btn_label, "arrow.up.circle.fill", sz, kind, th, .ClickDemoButton)
+                        }
+                    }
+                    v.text("hero_clicks", "Clicks: ${s.knobs.btn_clicks}  ·  Kind: ${s.knobs.btn_kind}  ·  Size: ${s.knobs.btn_size}", mono_st)
+                }
+                ui.kit.divider_h(mut v, "btn_div", th)
+                v.text("btn_all_lbl", "ALL BUTTON KINDS & SIZES", lbl_st)
+                v.row("btn_kinds", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    ui.kit.button(mut v, "bk_p", "Primary", ui.kit.ButtonStyle { kind: .Primary, size: sz, radius: s.env.radius }, th, .SetBtnKind { kind: 0u64 })
+                    ui.kit.button(mut v, "bk_s", "Secondary", ui.kit.ButtonStyle { kind: .Secondary, size: sz, radius: s.env.radius }, th, .SetBtnKind { kind: 1u64 })
+                    ui.kit.button(mut v, "bk_g", "Ghost", ui.kit.ButtonStyle { kind: .Ghost, size: sz, radius: s.env.radius }, th, .SetBtnKind { kind: 2u64 })
+                    ui.kit.button(mut v, "bk_d", "Danger", ui.kit.ButtonStyle { kind: .Danger, size: sz, radius: s.env.radius }, th, .SetBtnKind { kind: 3u64 })
+                }
+                v.row("btn_sizes", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    ui.kit.button(mut v, "bs_sm", "Small (Sm)", ui.kit.ButtonStyle { kind, size: .Sm, radius: s.env.radius }, th, .SetBtnSize { size: 0u64 })
+                    ui.kit.button(mut v, "bs_md", "Medium (Md)", ui.kit.ButtonStyle { kind, size: .Md, radius: s.env.radius }, th, .SetBtnSize { size: 1u64 })
+                    ui.kit.button(mut v, "bs_lg", "Large (Lg)", ui.kit.ButtonStyle { kind, size: .Lg, radius: s.env.radius }, th, .SetBtnSize { size: 2u64 })
+                }
+            }
+        }
+        .Toggles => {
+            let cs = match s.knobs.check_state {
+                0u64 => ui.kit.CheckState.Unchecked
+                1u64 => ui.kit.CheckState.Checked
+                _ => ui.kit.CheckState.Indeterminate
+            }
+            v.col("st_toggles", ui.Box { w: .Fill, h: .Hug, gap: 16.0, style: stage_st }) { mut v =>
+                v.row("tg_top", ui.Box { w: .Fill, h: .Hug, gap: 24.0, align: .Start }) { mut v =>
+                    v.col("tg_sw", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        v.text("tg_sw_l", "SPRING SWITCHES", lbl_st)
+                        ui.kit.switch(mut v, "sw_reg", "Regular Switch", s.knobs.switch_on, .ToggleSwitch, th)
+                        ui.kit.switch_compact(mut v, "sw_cmp", "Compact Switch", s.knobs.switch_compact_on, .ToggleCompactSwitch, th)
+                        ui.kit.divider_h(mut v, "tg_d1", th)
+                        v.text("tg_cb_l", "TRI-STATE CHECKBOX", lbl_st)
+                        ui.kit.checkbox(mut v, "cb_main", "Click to cycle (Unchecked / Checked / Indeterminate)", cs, .CycleCheckbox, th)
+                    }
+                    v.col("tg_rd", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        v.text("tg_rd_l", "RADIO GROUP", lbl_st)
+                        ui.kit.radio_group(mut v, "rg_demo", ["Metal (macOS)", "Vulkan (Linux)", "Direct3D 12 (Windows)"], s.knobs.radio_choice, th) { ix =>
+                            ui_gallery.model.Msg.SetRadio { idx: ix }
+                        }
+                        ui.kit.divider_h(mut v, "tg_d2", th)
+                        v.text("tg_sg_l", "SEGMENTED CONTROL", lbl_st)
+                        ui.kit.segments(mut v, "seg_demo", ["Compact", "Balanced", "Spacious"], s.knobs.segment_choice, 270.0, th) { ix =>
+                            ui_gallery.model.Msg.SetSegment { idx: ix }
+                        }
+                    }
+                }
+            }
+        }
+        .Inputs => {
+            v.col("st_inputs", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: stage_st }) { mut v =>
+                v.text("in_sl_l", "SNAPPED SLIDER (ui.kit.slider)", lbl_st)
+                v.row("in_sl_r", ui.Box { w: .Fill, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
+                    ui.kit.slider(mut v, "sl_hero", "Gain", s.knobs.slider_val, ui.kit.SliderSpec {
+                        min: 0.0, max: 1.0, step: s.knobs.slider_step, width: 280.0, disabled: s.knobs.slider_disabled
+                    }, th) { val => ui_gallery.model.Msg.SetSliderVal { val } }
+                    v.text("sl_val", "${(s.knobs.slider_val * 100.0).to_i64()}%", mono_st)
+                }
+                ui.kit.divider_h(mut v, "in_d1", th)
+                v.text("in_fl_l", "FIELDS (v.field · ui.kit.field + TextField · v.platform_field_with_hint)", lbl_st)
+                let fld_st = v.style(ui.Style {
+                    bg: .Some(p.surface)
+                    border_w: 1.0
+                    border: .Some(p.border_strong)
+                    radius: 7.0
+                    pad: ui.Insets.xy(10.0, 6.0)
+                    color: .Some(p.text)
+                    font: ui_gallery.gui_theme.font_mono(12.5)
+                })
+                v.field("fld_hero", "Package Identifier", s.knobs.field_text, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: fld_st }) { move txt =>
+                    ui_gallery.model.Msg.SetFieldText { text: move txt }
+                }
+                v.platform_field_with_hint("pf_hero", "Native Platform Field", "Type in native AppKit NSTextField...", s.knobs.field_text, ui.doc.Selection {}, 1u64, false, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: fld_st })
+                ui.kit.divider_h(mut v, "in_d2", th)
+                v.text("in_ed_l", "MULTILINE EDITOR (v.editor_in + SharedDocument)", lbl_st)
+                let ed_st = v.style(ui.Style {
+                    bg: .Some(p.surface)
+                    border_w: 1.0
+                    border: .Some(p.border)
+                    radius: 8.0
+                    pad: ui.Insets.all(10.0)
+                    color: .Some(p.text)
+                    font: ui_gallery.gui_theme.font_mono(12.0)
+                })
+                if editor_doc is .Some(doc) && editor_owner is .Some(owner) {
+                    v.editor_in_styled("ed_hero", "Blood Source Editor", .Fill, .Fixed { pt: 112.0 }, ed_st, doc, owner)
+                }
+            }
+        }
+        .Menus => {
+            v.col("st_menus", ui.Box { w: .Fill, h: .Hug, gap: 16.0, style: stage_st }) { mut v =>
+                v.row("mn_row", ui.Box { w: .Fill, h: .Hug, gap: 20.0, align: .Start }) { mut v =>
+                    v.col("mn_sel", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        v.text("mn_sl", "SELECT DROPDOWN (ui.kit.select)", lbl_st)
+                        ui.kit.select(mut v, "sel_hero", "Choose GPU backend", ["Metal (macOS)", "Vulkan (Linux)", "Direct3D 12", "Terminal TUI"], .Some(s.knobs.select_choice), s.knobs.select_open, th, .ToggleSelectOpen) { ix =>
+                            ui_gallery.model.Msg.PickSelect { idx: ix }
+                        }
+                    }
+                    v.col("mn_pop", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        v.text("mn_pl", "ANCHORED POPOVER (ui.kit.popover)", lbl_st)
+                        ui.kit.button(mut v, "pop_btn", if s.knobs.popover_open { "Hide Popover" } else { "Show Popover" }, ui.kit.ButtonStyle { kind: .Primary, size: .Md }, th, .TogglePopover)
+                        let side = match s.knobs.popover_side {
+                            0u64 => ui.kit.PopoverSide.Top
+                            1u64 => ui.kit.PopoverSide.Bottom
+                            2u64 => ui.kit.PopoverSide.Left
+                            _ => ui.kit.PopoverSide.Right
+                        }
+                        ui.kit.popover(mut v, "pop_hero", s.knobs.popover_open, th, ui.kit.PopoverConfig { width: 240.0, side, radius: 10.0, pad: 12.0 }, .TogglePopover) { mut v =>
+                            v.text("pop_t", "Anchored Popover", v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(12.5), color: .Some(p.text) }))
+                            v.text("pop_d", "Dismisses on Escape or outside click.", body_st)
+                        }
+                    }
+                }
+                ui.kit.divider_h(mut v, "mn_div", th)
+                let rc_st = v.style(ui.Style {
+                    bg: .Some(p.raised)
+                    hover_bg: .Some(p.hover)
+                    border_w: 1.0
+                    border: .Some(p.border_strong)
+                    corners: .Rounded
+                    radius: 8.0
+                    pad: ui.Insets.xy(12.0, 9.0)
+                })
+                v.row("mn_rc_target", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, style: rc_st }) { mut v =>
+                    v.on_right_click(.ToggleMenu)
+                    v.describe_label("Right-click context menu target")
+                    v.text("mn_rc_t", "Right-click anywhere here to toggle the context menu (ui.View.on_right_click · new in 0.0.26)", body_st)
+                    ui.kit.badge(mut v, "mn_rc_b", "on_right_click", .Accent, th)
+                }
+                v.row("mn_mhdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("mn_ml", "STRUCTURED MENU (ui.kit.menu_with + ui.kit.menu) · Last: ${s.knobs.menu_last_action}", lbl_st)
+                    ui.kit.button(mut v, "mn_tog", if s.knobs.menu_open { "Close Structured Menu" } else { "Open menu_with" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .ToggleMenu)
+                }
+                let entries: [ui.kit.MenuEntry; 6] = [
+                    .SectionHeader { label: "SPECIMEN ACTIONS" }
+                    .Action { id: "dup", label: "Duplicate Specimen", shortcut: "⌘D" }
+                    .Action { id: "copy", label: "Copy Blood Snippet", shortcut: "⇧⌘C" }
+                    .Action { id: "dis", label: "Disabled Action", shortcut: "⌥X", disabled: true }
+                    .Separator
+                    .Action { id: "rst", label: "Reset All Knobs", shortcut: "⌘R", destructive: true }
+                ]
+                let mst = ui.kit.MenuState.new()
+                mst.set_open(s.knobs.menu_open)
+                ui.kit.menu_with(mut v, "menu_struct", mst, entries, th, ui.kit.MenuConfig { width: 250.0, dismiss_on_outside: true }, .ToggleMenu) { ix =>
+                    let lbl = match ix {
+                        1u32 => "Duplicate Specimen"
+                        2u32 => "Copy Blood Snippet"
+                        5u32 => "Reset All Knobs"
+                        _ => "Menu Item #$ix"
+                    }
+                    ui_gallery.model.Msg.PickMenuAction { label: lbl }
+                }
+                ui.kit.menu(mut v, "menu_hero", ["Duplicate Specimen", "Copy Blood Snippet", "Export Headless PNG", "Reset Knobs"], th) { ix =>
+                    let lbl = match ix {
+                        0u64 => "Duplicate Specimen"
+                        1u64 => "Copy Blood Snippet"
+                        2u64 => "Export Headless PNG"
+                        _ => "Reset Knobs"
+                    }
+                    ui_gallery.model.Msg.PickMenuAction { label: lbl }
+                }
+            }
+        }
+        .Navigation => {
+            v.col("st_nav", ui.Box { w: .Fill, h: .Hug, gap: 16.0, style: stage_st }) { mut v =>
+                v.text("nv_tl", "TABS (ui.kit.tabs — Underline & Pill variants)", lbl_st)
+                let tv = if s.knobs.tab_variant == 0u64 { ui.kit.TabVariant.Underline } else { ui.kit.TabVariant.Pill }
+                ui.kit.tabs(mut v, "tabs_hero", ["Overview", "Properties", "Tokens", "Performance"], s.knobs.tab_active, tv, th) { ix =>
+                    ui_gallery.model.Msg.SetDemoTab { idx: ix }
+                }
+                let tab_panel_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(12.0))
+                draw_box_panel(mut v, "nav_tp", tab_panel_st, p, "Active tab #${s.knobs.tab_active + 1u64} rendered with ${if s.knobs.tab_variant == 0u64 { "Underline" } else { "Pill" }} indicator.")
+                ui.kit.divider_h(mut v, "nv_div", th)
+                v.text("nv_al", "ACCORDION (ui.kit.accordion — ${if s.knobs.acc_mode_multi { "Multiple" } else { "Single" }} mode)", lbl_st)
+                ui.kit.accordion(mut v, "acc_0", "1. Retained Slab Layout Engine", s.knobs.acc_open_0, th, .ToggleAccSection { idx: 0u64 }) { mut v =>
+                    v.text("acc_0b", "Zero-RC flat buffers with incremental layout, paint-only hover updates, and memoized subtrees.", body_st)
+                }
+                ui.kit.accordion(mut v, "acc_1", "2. Liquid Glass & Optical Shaders", s.knobs.acc_open_1, th, .ToggleAccSection { idx: 1u64 }) { mut v =>
+                    v.text("acc_1b", "Per-quad Fresnel rim glow, chromatic prism dispersion, backdrop vibrancy, and squircle SDFs.", body_st)
+                }
+                ui.kit.accordion(mut v, "acc_2", "3. Shared Pure State Across GUI & TUI", s.knobs.acc_open_2, th, .ToggleAccSection { idx: 2u64 }) { mut v =>
+                    v.text("acc_2b", "One reducer drives Metal GPU controls and 24-bit/16-color/Mono terminal grids simultaneously.", body_st)
+                }
+            }
+        }
+        .Display => {
+            v.col("st_disp", ui.Box { w: .Fill, h: .Hug, gap: 16.0, style: stage_st }) { mut v =>
+                v.text("dp_bl", "SEMANTIC BADGES (all 6 BadgeTone variants) & KEYCAPS (ui.kit.kbd)", lbl_st)
+                v.row("dp_br", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    ui.kit.badge(mut v, "db0", "Neutral", .Neutral, th)
+                    ui.kit.badge(mut v, "db1", "Accent", .Accent, th)
+                    ui.kit.badge(mut v, "db2", "Ok", .Ok, th)
+                    ui.kit.badge(mut v, "db3", "Warn", .Warn, th)
+                    ui.kit.badge(mut v, "db4", "Danger", .Danger, th)
+                    ui.kit.badge(mut v, "db5", "Link", .Link, th)
+                    v.spacer("dp_sp", .Fixed { pt: 14.0 }, .Fixed { pt: 1.0 })
+                    ui.kit.kbd(mut v, "dk1", "⌘K", th)
+                    ui.kit.kbd(mut v, "dk2", "⇧⌘P", th)
+                    ui.kit.kbd(mut v, "dk3", "⌥⏎", th)
+                }
+                ui.kit.divider_h(mut v, "dp_d1", th)
+                v.row("dp_av_sym", ui.Box { w: .Fill, h: .Hug, gap: 24.0, align: .Start }) { mut v =>
+                    v.col("dp_av", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        v.text("dp_al", "AVATARS (${if s.knobs.avatar_rounded { "Rounded" } else { "Circle" }} · ${s.knobs.avatar_size.to_i64()}pt)", lbl_st)
+                        let shape = if s.knobs.avatar_rounded { ui.kit.AvatarShape.Rounded } else { ui.kit.AvatarShape.Circle }
+                        v.row("dp_avr", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                            ui.kit.avatar_initials(mut v, "av1", "BL", s.knobs.avatar_size, p.accent, p.on_accent, shape)
+                            ui.kit.avatar_initials(mut v, "av2", "UI", s.knobs.avatar_size, p.purple, p.on_accent, shape)
+                            ui.kit.avatar_initials(mut v, "av3", "TU", s.knobs.avatar_size, p.ok, p.on_accent, shape)
+                            ui.kit.avatar_image(mut v, "av_img", demo_img, s.knobs.avatar_size, shape)
+                        }
+                    }
+                    v.col("dp_sy", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        v.text("dp_sl", "SYSTEM SYMBOLS (SF Symbols · weight ${s.knobs.symbol_weight}) & GPU IMAGE", lbl_st)
+                        let wt = s.knobs.symbol_weight.to_u8()
+                        v.row("dp_syr", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                            ui_gallery.gui_theme.sf_icon(mut v, "sy1", "sparkles", 22.0, p.accent, wt)
+                            ui_gallery.gui_theme.sf_icon(mut v, "sy2", "slider.horizontal.3", 22.0, p.ok, wt)
+                            ui_gallery.gui_theme.sf_icon(mut v, "sy3", "terminal", 22.0, p.warn, wt)
+                            ui_gallery.gui_theme.sf_icon(mut v, "sy4", "paintbrush.pointed", 22.0, p.purple, wt)
+                            ui_gallery.gui_theme.sf_icon(mut v, "sy5", "cpu", 22.0, p.link, wt)
+                            let img_st = v.style(ui.Style { corners: .Squircle, radius: 8.0, border_w: 1.0, border: .Some(p.border_strong) })
+                            v.image_styled("gpu_img", ui.Size { w: 48.0, h: 32.0 }, demo_img, img_st)
+                        }
+                    }
+                }
+            }
+        }
+        .Progress => {
+            v.col("st_prog", ui.Box { w: .Fill, h: .Hug, gap: 16.0, style: stage_st }) { mut v =>
+                v.text("pr_pl", "PROGRESS BAR (${(s.knobs.progress_val * 100.0).to_i64()}%) & THRESHOLD METER (${(s.knobs.meter_val * 100.0).to_i64()}%)", lbl_st)
+                ui.kit.progress_bar(mut v, "pb_hero", s.knobs.progress_val, 420.0, th)
+                ui.kit.meter(mut v, "mt_hero", s.knobs.meter_val, s.knobs.meter_warn, s.knobs.meter_danger, 420.0, th)
+                ui.kit.divider_h(mut v, "pr_d1", th)
+                v.row("pr_bot", ui.Box { w: .Fill, h: .Hug, gap: 24.0, align: .Center }) { mut v =>
+                    v.col("pr_od", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        v.text("pr_ol", "SPRING ROLLING ODOMETER (ui.kit.rolling_number · motion.Odometer)", lbl_st)
+                        let nt = ui.kit.NumberType.from_theme(th, 32.0)
+                        if odo is .Some(o) {
+                            ui.kit.rolling_number(mut v, "odo_hero", o, ui.kit.NumberType { color: p.accent, ..nt })
+                        }
+                        v.row("od_btns", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                            ui.kit.button(mut v, "od_m", "-250", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .BumpOdometer { delta: -250 })
+                            ui.kit.button(mut v, "od_p", "+137", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, th, .BumpOdometer { delta: 137 })
+                            ui.kit.button(mut v, "od_p2", "+1024", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, th, .BumpOdometer { delta: 1024 })
+                        }
+                    }
+                    v.col("pr_sp", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        v.text("pr_sl", "SPINNERS & SKELETON LOADERS", lbl_st)
+                        v.row("sp_r", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
+                            ui.kit.spinner(mut v, "sp_sm", 14.0, p.accent)
+                            ui.kit.spinner(mut v, "sp_md", 22.0, p.ok)
+                            ui.kit.spinner(mut v, "sp_lg", 30.0, p.purple)
+                            ui.kit.skeleton(mut v, "sk_circ", .Fixed { pt: 28.0 }, .Fixed { pt: 28.0 }, 14.0, th)
+                            ui.kit.skeleton(mut v, "sk_pill", .Fixed { pt: 72.0 }, .Fixed { pt: 24.0 }, 12.0, th)
+                        }
+                        ui.kit.skeleton_lines(mut v, "sk_hero", 3u64, 10.0, 6.0, th)
+                    }
+                }
+            }
+        }
+        .Feedback => {
+            let ft = match s.knobs.feedback_tone {
+                0u64 => ui.kit.FeedbackTone.Info
+                1u64 => ui.kit.FeedbackTone.Ok
+                2u64 => ui.kit.FeedbackTone.Warn
+                _ => ui.kit.FeedbackTone.Danger
+            }
+            v.col("st_fb", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: stage_st }) { mut v =>
+                v.text("fb_cl", "ALL 4 CARD TONES (Default · Elevated · Outlined · Subtle)", lbl_st)
+                let cols4: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
+                v.grid("fb_cards", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }, cols4) { mut v =>
+                    ui.kit.card_titled(mut v, "ct_def", "CardTone.Default", "Standard surface + hairline", .Default, th) { mut v =>
+                        v.text("ct_db", "Balanced neutral container.", body_st)
+                    }
+                    ui.kit.card_titled(mut v, "ct_elv", "CardTone.Elevated", "Lifted surface + soft shadow", .Elevated, th) { mut v =>
+                        v.text("ct_eb", "Primary card elevation step.", body_st)
+                    }
+                    ui.kit.card_titled(mut v, "ct_out", "CardTone.Outlined", "Clear fill + theme border", .Outlined, th) { mut v =>
+                        v.text("ct_ob", "Wireframe / subtle grouping.", body_st)
+                    }
+                    ui.kit.card_titled(mut v, "ct_sub", "CardTone.Subtle", "Soft translucent tint, no rim", .Subtle, th) { mut v =>
+                        v.text("ct_sb", "Secondary inline highlight.", body_st)
+                    }
+                }
+                ui.kit.callout(mut v, "co_hero", ft, "Live Semantic Callout", "Switch FeedbackTone in the inspector to preview Info, Ok, Warn, and Danger surfaces.", th)
+                v.row("fb_acts", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    ui.kit.button(mut v, "fb_dlg", "Open Dialog", ui.kit.ButtonStyle { kind: .Primary, size: .Md }, th, .OpenModal { modal: .DemoDialog })
+                    ui.kit.button(mut v, "fb_drw", "Open Drawer", ui.kit.ButtonStyle { kind: .Secondary, size: .Md }, th, .OpenModal { modal: .DemoDrawer })
+                    ui.kit.divider_v(mut v, "fb_dv", th)
+                    ui.kit.button(mut v, "fb_tst", "Push Toast (${s.toasts.len()})", ui.kit.ButtonStyle { kind: .Ghost, size: .Md }, th, .PushToast)
+                    ui.kit.tooltip_with(mut v, "fb_tt", s.knobs.tooltip_visible, "Tooltip preview (ui.kit.tooltip_with)", th, ui.kit.TooltipConfig { max_width: 240.0, side: .Top })
+                }
+                if !s.toasts.is_empty() {
+                    let items: Vec<ui.kit.ToastItem> = []
+                    for t in s.toasts {
+                        let tone = match t.tone {
+                            0u64 => ui.kit.ToastTone.Info
+                            1u64 => ui.kit.ToastTone.Success
+                            2u64 => ui.kit.ToastTone.Warning
+                            _ => ui.kit.ToastTone.Error
+                        }
+                        items.push(ui.kit.ToastItem {
+                            id: t.id
+                            title: t.title.clone()
+                            detail: t.detail.clone()
+                            ttl_ms: 0u32
+                            tone
+                            dismissible: true
+                        })
+                    }
+                    ui.kit.toast_stack(mut v, "ts_inline", items, th) { id => ui_gallery.model.Msg.DismissToast { id } }
+                }
+                ui.kit.empty_state(mut v, "fb_emp", "◇", "Empty State Component", "Centered glyph, heading, detail, and optional primary CTA.", "Push Sample Toast", th, .Some(.PushToast))
+            }
+        }
+        .Data => {
+            v.col("st_data", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: stage_st }) { mut v =>
+                v.text("dt_l", "SORTABLE TABLE & VIRTUALIZED LIST", lbl_st)
+                let hdr_st = v.style(ui.Style { bg: .Some(p.raised), border_w: 1.0, border: .Some(p.border), radius: 6.0, pad: ui.Insets.xy(10.0, 6.0) })
+                let cols4: [ui.GridTrack; 4] = [.Fr { n: 1.4 }, .Fr { n: 1.1 }, .Fixed { pt: 74.0 }, .Fr { n: 1.0 }]
+                let hdrs = ["Package", "Backend", "Allocs", "Highlights"]
+                v.grid("dt_hdr", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: hdr_st }, cols4) { mut v =>
+                    for ci in 0u64..4u64 {
+                        let arrow = if s.knobs.table_sort_col == ci { if s.knobs.table_sort_desc { " ↓" } else { " ↑" } } else { "" }
+                        let hst = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(11.0), color: .Some(if s.knobs.table_sort_col == ci { p.accent } else { p.text_secondary }) })
+                        v.row("dh_$ci", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                            v.on_click(.TableSort { col: ci })
+                            v.text("dht_$ci", "${hdrs[ci]}$arrow", hst)
+                        }
+                    }
+                }
+                let rows = [
+                    ("pkg/ui", "Metal / Vulkan / D3D12", "0 B", "Retained slab + Liquid Glass")
+                    ("pkg/ui/kit", "22 control modules", "0 B", "Spring switches + Odometer")
+                    ("pkg/tui", "Zero-C cell engine", "0 B", "Focus traps + mouse routing")
+                    ("pkg/terminal", "SoA cell grid", "0 B", "Octant/Block/Ascii subcells")
+                    ("pkg/ui/tokens", "ThemeSpec + DTCG", "0 B", "WCAG 2.1 contrast_ratio")
+                    ("pkg/verify", "BFS + Tarjan SCC", "0 B", "Formal temporal liveness")
+                ]
+                for i in 0u64..6u64 {
+                    let sel = (s.knobs.table_selected % 6u64) == i
+                    let rst = v.style(ui.Style {
+                        bg: .Some(if sel { p.accent_soft } else if i % 2u64 == 0u64 { p.surface } else { p.stage_bg })
+                        hover_bg: .Some(p.hover)
+                        border_w: if sel { 1.0 } else { 0.0 }
+                        border: .Some(p.accent)
+                        radius: 6.0
+                        pad: ui.Insets.xy(10.0, 6.0)
+                    })
+                    let r = rows[i]
+                    v.grid("dr_$i", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: rst }, cols4) { mut v =>
+                        v.on_click(.TableMove { delta: i.to_i64() - (s.knobs.table_selected % 6u64).to_i64() })
+                        v.text("d0_$i", r.0, v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.5), color: .Some(if sel { p.accent } else { p.text }) }))
+                        v.text("d1_$i", r.1, body_st)
+                        v.text("d2_$i", r.2, v.style(ui.Style { font: ui_gallery.gui_theme.font_tabular(11.5), color: .Some(p.ok) }))
+                        v.text("d3_$i", r.3, v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(11.5), color: .Some(p.muted) }))
+                    }
+                }
+                ui.kit.divider_h(mut v, "dt_vdiv", th)
+                v.text("dt_vl", "VIRTUALIZED LIST (v.list + ui.ListAt — 200 total rows, rendering visible window 0..8)", lbl_st)
+                let lst_st = v.style(ui.Style { bg: .Some(p.surface), border_w: 1.0, border: .Some(p.border), radius: 8.0, pad: ui.Insets.all(8.0) })
+                v.list("vl_hero", ui.Box { w: .Fill, h: .Fixed { pt: 104.0 }, gap: 4.0, style: lst_st }, ui.ListAt { first: 0u64, end: 8u64, anchor: 0u64, top: 0.0, sticky: .None, count: 200u64 }) { mut v =>
+                    for r in 0u64..8u64 {
+                        v.text("vl_r_$r", "Virtual row #${r + 1u64} of 200  ·  O(visible) slab nodes  ·  a11y setsize=200", mono_st)
+                    }
+                }
+            }
+        }
+        .Layouts => {
+            let align = match s.knobs.layout_align {
+                0u64 => ui.Align.Start
+                1u64 => ui.Align.Center
+                2u64 => ui.Align.End
+                _ => ui.Align.Baseline
+            }
+            let justify = match s.knobs.layout_justify {
+                0u64 => ui.Justify.Start
+                1u64 => ui.Justify.Center
+                2u64 => ui.Justify.End
+                3u64 => ui.Justify.SpaceBetween
+                4u64 => ui.Justify.SpaceAround
+                _ => ui.Justify.SpaceEvenly
+            }
+            let frame_st = v.style(ui.Style {
+                bg: .Some(p.surface)
+                border_w: 1.5
+                border: .Some(p.accent.with_alpha(0.6))
+                corners: .Squircle
+                radius: 10.0
+                pad: ui.Insets.all(s.knobs.layout_pad)
+            })
+            v.col("st_lay", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: stage_st }) { mut v =>
+                v.text("ly_l", "INTERACTIVE FLEX & GRID SANDBOX (gap=${s.knobs.layout_gap.to_i64()}pt · pad=${s.knobs.layout_pad.to_i64()}pt · items=${s.knobs.layout_items})", lbl_st)
+                match s.knobs.layout_mode {
+                    0u64 => {
+                        v.row("ly_row", ui.Box { w: .Fill, h: .Fixed { pt: 132.0 }, gap: s.knobs.layout_gap, align, justify, style: frame_st }) { mut v =>
+                            draw_layout_boxes(mut v, p, s.knobs.layout_items)
+                        }
+                    }
+                    1u64 => {
+                        v.col("ly_col", ui.Box { w: .Fill, h: .Fixed { pt: 210.0 }, gap: s.knobs.layout_gap, align, justify, style: frame_st }) { mut v =>
+                            draw_layout_boxes(mut v, p, if s.knobs.layout_items > 4u64 { 4u64 } else { s.knobs.layout_items })
+                        }
+                    }
+                    2u64 => {
+                        let tracks: [ui.GridTrack; 3] = [.Fixed { pt: 92.0 }, .Fr { n: 1.0 }, .Fr { n: 2.0 }]
+                        v.grid("ly_grd", ui.Box { w: .Fill, h: .Hug, gap: s.knobs.layout_gap, style: frame_st }, tracks) { mut v =>
+                            draw_layout_boxes(mut v, p, s.knobs.layout_items)
+                        }
+                    }
+                    _ => {
+                        v.stack("ly_stk", ui.Box { w: .Fill, h: .Fixed { pt: 140.0 }, style: frame_st }) { mut v =>
+                            let s1 = v.style(ui.Style { bg: .Some(p.accent.with_alpha(0.22)), border_w: 1.0, border: .Some(p.accent), radius: 10.0, pad: ui.Insets.all(14.0) })
+                            let s2 = v.style(ui.Style { bg: .Some(p.purple.with_alpha(0.30)), border_w: 1.0, border: .Some(p.purple), radius: 10.0, pad: ui.Insets.all(12.0), glass: .Surface })
+                            draw_box_panel(mut v, "stk_base", s1, p, "Base zstack layer (w: .Fill)")
+                            v.row("stk_ov", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                                draw_box_panel(mut v, "stk_top", s2, p, "Centered overlay card on zstack")
+                            }
+                        }
+                    }
+                }
+                let ovs = if s.knobs.overscroll_stretch { ui.Overscroll.Stretch } else { ui.Overscroll.None }
+                let scr_st = v.style(ui.Style { bg: .Some(p.surface), border_w: 1.0, border: .Some(p.border), radius: 8.0, pad: ui.Insets.all(8.0), overscroll: ovs })
+                v.text("ly_sc_l", "SCROLL CONTAINER (Overscroll.${if s.knobs.overscroll_stretch { "Stretch" } else { "None" }})", lbl_st)
+                v.scroll("ly_scr", ui.Box { w: .Fill, h: .Fixed { pt: 84.0 }, gap: 4.0, style: scr_st }) { mut v =>
+                    for i in 0u64..8u64 {
+                        v.text("scr_$i", "Scrollable row #${i + 1u64} — drag or wheel to test clipping & overscroll", mono_st)
+                    }
+                }
+            }
+        }
+        .Theming => {
+            v.col("st_thm", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: stage_st }) { mut v =>
+                v.text("th_tl", "SURFACE TONE LADDER (ui.tokens.Tone)", lbl_st)
+                let tones = [
+                    ("Sunken", p.stage_bg, p.bg_hex)
+                    ("Base", p.bg, p.bg_hex)
+                    ("Raised", p.raised, p.raised_hex)
+                    ("Overlay", p.surface, p.surface_hex)
+                    ("Selected", p.accent_soft, p.accent_hex)
+                ]
+                v.row("th_tones", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    for i in 0u64..5u64 {
+                        let t = tones[i]
+                        let tst = v.style(ui.Style { bg: .Some(t.1), border_w: 1.0, border: .Some(p.border_strong), corners: .Squircle, radius: 8.0, pad: ui.Insets.all(10.0) })
+                        v.col("tn_$i", ui.Box { w: .Fill, h: .Fixed { pt: 64.0 }, justify: .SpaceBetween, style: tst }) { mut v =>
+                            v.text("tnl_$i", t.0, v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(11.5), color: .Some(p.text) }))
+                            v.text("tnh_$i", "Tone.${t.0}", v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.0), color: .Some(p.muted) }))
+                        }
+                    }
+                }
+                v.text("th_il", "SEMANTIC INKS (ui.tokens.Ink) & WCAG 2.1 CONTRAST", lbl_st)
+                let inks = [
+                    ("Title / Text", p.text, p.text_hex)
+                    ("Quiet / Muted", p.muted, p.muted_hex)
+                    ("Accent", p.accent, p.accent_hex)
+                    ("Ok", p.ok, 0x4ADE80u32)
+                    ("Warn", p.warn, 0xFBBF24u32)
+                    ("Danger", p.danger, 0xF87171u32)
+                ]
+                let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
+                v.grid("th_inks", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, cols2) { mut v =>
+                    for i in 0u64..6u64 {
+                        let ik = inks[i]
+                        let ratio = ui.tokens.contrast_ratio(ik.2, p.surface_hex)
+                        let badge_lbl = if ratio >= 7.0 { "AAA" } else if ratio >= 4.5 { "AA" } else { "LG" }
+                        let ist = v.style(ui.Style { bg: .Some(p.surface), border_w: 1.0, border: .Some(p.border), radius: 8.0, pad: ui.Insets.xy(10.0, 8.0) })
+                        v.row("ik_$i", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, style: ist }) { mut v =>
+                            v.text("ikn_$i", ik.0, v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(12.0), color: .Some(ik.1) }))
+                            v.text("ikr_$i", "${ui_gallery.gui_theme.format_ratio(ratio)} ($badge_lbl)", mono_st)
+                        }
+                    }
+                }
+            }
+        }
+        .Typography => {
+            let align = match s.knobs.typo_align {
+                0u64 => ui.TextAlign.Left
+                1u64 => ui.TextAlign.Center
+                _ => ui.TextAlign.Right
+            }
+            let trim = if s.knobs.typo_trim_cap { ui.TextTrim.Cap } else { ui.TextTrim.None }
+            let base_font = ui_gallery.gui_theme.font_by_index(s.knobs.typo_face, s.knobs.typo_size)
+            let hero_st = v.style(ui.Style {
+                bg: .Some(p.surface)
+                border_w: 1.0
+                border: .Some(p.border)
+                radius: 8.0
+                pad: ui.Insets.all(14.0)
+                color: .Some(p.text)
+                font: ui.Font { align, ..base_font }
+                text_align: .Some(align)
+                text_trim: trim
+            })
+            v.col("st_typ", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: stage_st }) { mut v =>
+                v.text("ty_l", "LIVE SPECIMEN (${ui_gallery.state.font_face_name(s.knobs.typo_face)} · ${s.knobs.typo_size.to_i64()}pt · TextTrim.${if s.knobs.typo_trim_cap { "Cap" } else { "None" }})", lbl_st)
+                v.text("ty_hero", "The quick brown fox jumps over 0123456789 lazy Blood slabs.", hero_st)
+                v.text("ty_al", "ALL 7 BUILT-IN UI.FONT FACES", lbl_st)
+                for fi in 0u64..7u64 {
+                    let fst = v.style(ui.Style { font: ui_gallery.gui_theme.font_by_index(fi, 13.5), color: .Some(p.text) })
+                    v.row("tf_$fi", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("tfn_$fi", ui_gallery.state.font_face_name(fi), mono_st)
+                        v.text("tfs_$fi", "AaBbCc 0123456789 — Blood Typography", fst)
+                    }
+                }
+            }
+        }
+        .Motion => {
+            let tok = ui_gallery.gui_theme.to_motion_token(s.knobs.motion_token)
+            let target: f32 = if s.knobs.motion_toggled { 1.0 } else { 0.0 }
+            let sprung = v.spring("motion_puck", target, tok)
+            let track_w: f32 = 340.0
+            let offset = (sprung * (track_w - 44.0)).clamp(0.0, track_w - 44.0)
+            v.col("st_mot", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: stage_st }) { mut v =>
+                v.text("mt_l", "SPRING LAB · ui.motion.${ui_gallery.state.motion_token_name(s.knobs.motion_token)} · MotionPref.${s.env.motion.name()} · Clock ${s.env.clock.name()}", lbl_st)
+                let trk_st = v.style(ui.Style { bg: .Some(p.surface), border_w: 1.0, border: .Some(p.border_strong), corners: .Capsule, pad: ui.Insets.all(4.0) })
+                let pck_st = v.style(ui.Style {
+                    gradient: .Some(ui.Gradient { from: p.accent, to: p.accent_alt, vertical: false, rim_alpha: 0.35 })
+                    corners: .Capsule
+                    shadow_blur: 10.0
+                    shadow_dy: 2.0
+                    shadow_alpha: 0.32
+                })
+                v.row("mt_trk_r", ui.Box { w: .Fill, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
+                    v.row("mt_trk", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: 44.0 }, align: .Center, style: trk_st }) { mut v =>
+                        if offset > 1.0 {
+                            v.spacer("mt_sp", .Fixed { pt: offset }, .Fixed { pt: 1.0 })
+                        }
+                        v.rect("mt_puck", ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 36.0 }, style: pck_st })
+                    }
+                    ui.kit.button(mut v, "mt_go", "Trigger Spring", ui.kit.ButtonStyle { kind: .Primary, size: .Md }, th, .TriggerMotion)
+                }
+                v.text("mt_tl", "ALL 12 BUILT-IN SPRING TOKENS (click to select)", lbl_st)
+                let cols4: [ui.GridTrack; 4] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+                v.grid("mt_toks", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }, cols4) { mut v =>
+                    for ti in 0u64..12u64 {
+                        ui_gallery.gui_theme.draw_pill(mut v, p, "mtk_$ti", ui_gallery.state.motion_token_name(ti), s.knobs.motion_token == ti, .SetMotionToken { idx: ti })
+                    }
+                }
+                // Live analytical spring response curve plot on GPU canvas
+                let acc = p.accent
+                let muted_c = p.muted
+                let spr = tok.enter
+                v.canvas_static("mt_curve", ui.Size { w: 460.0, h: 110.0 }) { mut c =>
+                    let axis_st = ui.canvas.StrokeStyle { ink: muted_c.with_alpha(0.35), width: 1.0, ..ui.canvas.StrokeStyle.plain(muted_c) }
+                    c.line(ui.canvas.Pt.new(10.0, 20.0), ui.canvas.Pt.new(450.0, 20.0), axis_st)
+                    c.line(ui.canvas.Pt.new(10.0, 92.0), ui.canvas.Pt.new(450.0, 92.0), axis_st)
+                    let curve_st = ui.canvas.StrokeStyle { ink: acc, width: 2.2, ..ui.canvas.StrokeStyle.plain(acc) }
+                    let prev_x: f32 = 10.0
+                    let prev_y: f32 = 92.0
+                    for step in 1u64..64u64 {
+                        let t = (step.to_f64() / 64.0).to_f32() * 1.1
+                        let pose = motion.sample(spr, 0.0, 0.0, 1.0, t)
+                        let nx = 10.0 + (step.to_f64() / 64.0).to_f32() * 440.0
+                        let ny = (92.0 - pose.x * 72.0).clamp(6.0, 104.0)
+                        c.line(ui.canvas.Pt.new(prev_x, prev_y), ui.canvas.Pt.new(nx, ny), curve_st)
+                        prev_x = nx
+                        prev_y = ny
+                    }
+                }
+            }
+        }
+        .GlassRenderer => {
+            let backdrop_st = v.style(ui.Style {
+                gradient: .Some(ui.Gradient { from: p.accent, to: p.accent_alt, vertical: s.env.gradient_vertical, rim_alpha: 0.35 })
+                corners: .Squircle
+                radius: 14.0
+                pad: ui.Insets.all(22.0)
+            })
+            let hero_glass_st = v.style(ui.Style {
+                bg: .Some(p.surface.with_alpha(if p.is_glass { 0.56 } else { 0.96 }))
+                border_w: s.env.border_w
+                border: .Some(ui.Color.from_rgb(0xFFFFFFu32, 0.42))
+                corners: ui_gallery.gui_theme.to_ui_corners(s.env.corners)
+                radius: s.env.radius
+                pad: ui.Insets.all(18.0)
+                glass: ui_gallery.gui_theme.to_ui_glass(s.env.glass)
+                glass_rim: .Some(ui.GlassRim {
+                    width: s.env.glass_rim_width
+                    glow_spread: 18.0
+                    glow: s.env.glass_glow
+                    prism: s.env.glass_prism
+                    sheen: s.env.glass_sheen
+                    corner: 0.65
+                    wash: 0.08
+                })
+                vibrancy: s.env.vibrancy
+                frost: s.env.frost
+                shadow_blur: s.env.shadow_blur
+                shadow_dy: 6.0
+                shadow_alpha: s.env.shadow_alpha
+                scale: s.knobs.card_scale
+                rotation: s.knobs.card_rotation
+                opacity: s.knobs.card_opacity
+                animate: true
+            })
+            v.col("st_gls", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: stage_st }) { mut v =>
+                v.text("gl_l", "LIQUID GLASS, PRISM DISPERSION, FROST & TRANSFORMS", lbl_st)
+                v.row("gl_bg", ui.Box { w: .Fill, h: .Fixed { pt: 168.0 }, align: .Center, justify: .Center, style: backdrop_st }) { mut v =>
+                    v.col("gl_hero", ui.Box { w: .Fixed { pt: 340.0 }, h: .Hug, gap: 6.0, style: hero_glass_st }) { mut v =>
+                        v.text("gl_ht", "ui.Glass.${s.env.glass.name()} · ${s.env.corners.name()}", v.style(ui.Style { font: ui_gallery.gui_theme.font_bold(15.0), color: .Some(p.text) }))
+                        v.text("gl_hd", "Prism ${(s.env.glass_prism * 100.0).to_i64()}% · Glow ${(s.env.glass_glow * 100.0).to_i64()}% · Sheen ${(s.env.glass_sheen * 100.0).to_i64()}% · Radius ${s.env.radius.to_i64()}pt", body_st)
+                        v.text("gl_ht2", "Scale ${(s.knobs.card_scale * 100.0).to_i64()}% · Rot ${s.knobs.card_rotation.to_i64()}° · Opacity ${(s.knobs.card_opacity * 100.0).to_i64()}%", mono_st)
+                    }
+                }
+                v.text("gl_cl", "ALL 5 CORNERSHAPE GEOMETRIES (click to apply)", lbl_st)
+                let shapes: [ui_gallery.model.CornerMode; 5] = [.Sharp, .Rounded, .Squircle, .Capsule, .Circle]
+                v.row("gl_shps", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    for i in 0u64..5u64 {
+                        let sh = shapes[i]
+                        let active = s.env.corners == sh
+                        let sst = v.style(ui.Style {
+                            bg: .Some(if active { p.accent_soft } else { p.surface })
+                            border_w: if active { 2.0 } else { 1.0 }
+                            border: .Some(if active { p.accent } else { p.border_strong })
+                            corners: ui_gallery.gui_theme.to_ui_corners(sh)
+                            radius: 14.0
+                            glass: ui_gallery.gui_theme.to_ui_glass(s.env.glass)
+                        })
+                        v.row("cs_$i", ui.Box { w: .Fixed { pt: 76.0 }, h: .Fixed { pt: 58.0 }, align: .Center, justify: .Center, style: sst }) { mut v =>
+                            v.on_click(.SetCorners { corners: sh })
+                            v.text("cst_$i", sh.name(), v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.text) }))
+                        }
+                    }
+                }
+            }
+        }
+        .CanvasGraphics => {
+            v.col("st_cnv", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: stage_st }) { mut v =>
+                v.text("cv_l", "GPU VECTOR CANVAS (ui.canvas.Ctx: Cubic/Quad Bezier · Arc · Ring · Pulse · Vertex-Colored Tris)", lbl_st)
+                let acc = p.accent
+                let alt = p.accent_alt
+                let ok = p.ok
+                let warn = p.warn
+                let amp = s.knobs.canvas_wave_amp
+                let phase = (s.knobs.canvas_phase % 360u64).to_f64() * 0.06
+                let cv_st = v.style(ui.Style { bg: .Some(p.surface), border_w: 1.0, border: .Some(p.border), radius: 10.0, clip_children: true })
+                v.canvas_static_styled("cv_hero", ui.Size { w: 500.0, h: 196.0 }, cv_st) { mut c =>
+                    // Vertex-colored triangle prism mesh
+                    c.tri(
+                        ui.canvas.Pt.new(40.0, 166.0),
+                        ui.canvas.Pt.new(118.0, 28.0),
+                        ui.canvas.Pt.new(186.0, 166.0),
+                        acc.with_alpha(0.65),
+                        alt.with_alpha(0.85),
+                        ok.with_alpha(0.65),
+                        0u32,
+                    )
+                    // Concentric ring + arc gauges
+                    let r_st = ui.canvas.StrokeStyle { ink: acc, width: 5.0, ..ui.canvas.StrokeStyle.plain(acc) }
+                    let a_st = ui.canvas.StrokeStyle { ink: warn, width: 3.0, ..ui.canvas.StrokeStyle.plain(warn) }
+                    c.ring(ui.canvas.Pt.new(272.0, 98.0), 54.0, -1.57, 4.71, amp, r_st)
+                    c.arc(ui.canvas.Pt.new(272.0, 98.0), 38.0, 0.2, 4.3, a_st)
+                    // Sweeping cubic bezier + live harmonic wave
+                    let b_st = ui.canvas.StrokeStyle { ink: ok, width: 2.5, ..ui.canvas.StrokeStyle.plain(ok) }
+                    let prev_x: f32 = 344.0
+                    let prev_y: f32 = 98.0
+                    for i in 1u64..42u64 {
+                        let nx = 344.0 + (i.to_f64() * 3.4).to_f32()
+                        let wv = std.f64.sin(i.to_f64() * 0.35 + phase) * 58.0 * amp.to_f64()
+                        let ny = (98.0 - wv.to_f32()).clamp(14.0, 182.0)
+                        c.line(ui.canvas.Pt.new(prev_x, prev_y), ui.canvas.Pt.new(nx, ny), b_st)
+                        prev_x = nx
+                        prev_y = ny
+                    }
+                    c.pulse(
+                        ui.canvas.Pt.new(20.0, 176.0),
+                        ui.canvas.Pt.new(250.0, 12.0),
+                        ui.canvas.Pt.new(480.0, 176.0),
+                        0.15,
+                        0.85,
+                        6.0,
+                        ui.canvas.StrokeStyle { ink: alt, width: 2.0, ..ui.canvas.StrokeStyle.plain(alt) },
+                    )
+                }
+            }
+        }
+        .TerminalCaps => {
+            v.col("st_tcap", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: stage_st }) { mut v =>
+                v.text("tc_l", "TERMINAL CAPABILITIES & ALL 9 TUI.BORDER STYLES", lbl_st)
+                let borders: [ui_gallery.model.BorderMode; 9] = [.Rounded, .Single, .Double, .Thick, .LeftThick, .LeftThin, .SplitThick, .TopThin, .None]
+                let glyphs = ["╭──╮", "┌──┐", "╔══╗", "┏━━┓", "┃  ", "│  ", "▐  ", "───", "   "]
+                let cols3: [ui.GridTrack; 3] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+                v.grid("tc_bdrs", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, cols3) { mut v =>
+                    for i in 0u64..9u64 {
+                        let bm = borders[i]
+                        let on = s.env.tui_border == bm
+                        let bst = v.style(ui.Style {
+                            bg: .Some(if on { p.accent_soft } else { p.surface })
+                            border_w: if on { 1.5 } else { 1.0 }
+                            border: .Some(if on { p.accent } else { p.border })
+                            radius: 8.0
+                            pad: ui.Insets.xy(10.0, 8.0)
+                        })
+                        v.row("tb_$i", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: bst }) { mut v =>
+                            v.on_click(.SetTuiBorder { border: bm })
+                            v.text("tbg_$i", glyphs[i], v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(13.0), color: .Some(p.accent) }))
+                            v.text("tbn_$i", bm.name(), body_st)
+                        }
+                    }
+                }
+                v.text("tc_dl", "LIVE COLORDEPTH & GLYPH SIMULATION (switch to Twin tab to see live pkg/tui output!)", lbl_st)
+                v.row("tc_dr", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "td_tc", "Truecolor (24-bit)", s.env.tui_depth is .Truecolor, .SetTuiDepth { depth: .Truecolor })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "td_256", "C256 (xterm)", s.env.tui_depth is .C256, .SetTuiDepth { depth: .C256 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "td_16", "C16 (ANSI)", s.env.tui_depth is .C16, .SetTuiDepth { depth: .C16 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "td_mn", "Mono (1-bit)", s.env.tui_depth is .Mono, .SetTuiDepth { depth: .Mono })
+                }
+            }
+        }
+        .WindowChrome => {
+            v.col("st_win", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: stage_st }) { mut v =>
+                v.text("wn_l", "SURFACEMODES, MACOS 84PT TRAFFIC-LIGHT INSET & LIVE TELEMETRY", lbl_st)
+                let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
+                v.grid("wn_modes", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }, cols2) { mut v =>
+                    ui.kit.card_titled(mut v, "sm_std", "SurfaceMode.Standard", "unified_toolbar: true · min 960x620", .Elevated, th) { mut v =>
+                        v.text("sm_s1", "Full-bleed top toolbar with 84pt left safe inset.", body_st)
+                    }
+                    ui.kit.card_titled(mut v, "sm_fp", "SurfaceMode.FloatingPanel", "NonActivating · floats across Spaces", .Outlined, th) { mut v =>
+                        v.text("sm_s2", "Spotlight / launcher utility panel chrome.", body_st)
+                    }
+                    ui.kit.card_titled(mut v, "sm_hud", "SurfaceMode.OverlayHud", "Borderless · shadowless · status level", .Subtle, th) { mut v =>
+                        v.text("sm_s3", "Never steals key focus or activates app.", body_st)
+                    }
+                    ui.kit.card_titled(mut v, "sm_hd", "SurfaceMode.Headless", "Retina2x / Scale1x offscreen GPU", .Default, th) { mut v =>
+                        v.text("sm_s4", "Powers deterministic --snap and --audit PNGs.", body_st)
+                    }
+                }
+                v.row("wn_btns", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    ui.kit.button(mut v, "wn_ig", if s.env.show_inset_guide { "Hide 84pt Inset Guide" } else { "Show 84pt Inset Guide" }, ui.kit.ButtonStyle { kind: .Primary, size: .Md }, th, .ToggleInsetGuide)
+                    ui.kit.badge(mut v, "wn_caps", "${ui.ALL_HOST_CAPS.len()} HostCaps · QuadFrost", .Ok, th)
+                    v.text("wn_tel", "GPU: ${s.telemetry.gpu_us}us · ${s.telemetry.tris} tris · ${s.telemetry.gui_nodes} nodes · ${s.telemetry.gui_a11y} a11y", mono_st)
+                }
+                ui.kit.divider_h(mut v, "wn_d2", th)
+                v.text("wn_dl", "NATIVE DESKTOP HOST (pkg/ui/desktop — Open/Save Dialogs, Dock Badge, Notifications)", lbl_st)
+                v.row("wn_dsk", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    ui.kit.button(mut v, "dk_op", "Open File...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .DesktopOpenFile)
+                    ui.kit.button(mut v, "dk_sv", "Save File...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .DesktopSaveFile)
+                    ui.kit.button(mut v, "dk_bd", if s.knobs.dock_badge_on { "Clear Dock Badge" } else { "Set Dock Badge '29'" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .DesktopToggleDockBadge)
+                    ui.kit.button(mut v, "dk_nt", "Send Notification", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, th, .DesktopNotify)
+                    ui.kit.button(mut v, "dk_up", "Check Blood Updates", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, th, .CheckBloodUpdate)
+                }
+                v.text("wn_res", "Desktop Host: ${s.knobs.desktop_result}", mono_st)
+            }
+        }
+        .PkgMarkdown => ui_gallery.pkg_media.draw_gui_markdown(mut v, p, s, mermaid_img)
+        .PkgProcedural => ui_gallery.pkg_media.draw_gui_procedural(mut v, p, s, noise_img)
+        .PkgTextTools => ui_gallery.pkg_formats.draw_gui_text_tools(mut v, p, s)
+        .PkgDataFormats => ui_gallery.pkg_formats.draw_gui_data_formats(mut v, p, s)
+        .PkgAlgorithms => ui_gallery.pkg_systems.draw_gui_algorithms(mut v, p, s)
+        .PkgLuaSqlite => ui_gallery.pkg_systems.draw_gui_lua_sqlite(mut v, p, s)
+        .PkgTerminalPane => ui_gallery.pkg_term_web.draw_gui_terminal_pane(mut v, p, s)
+        .PkgWebHtml => ui_gallery.pkg_term_web.draw_gui_web_html(mut v, p, s)
+        .PkgAudioShader => ui_gallery.pkg_audio_shader.draw_gui_audio_shader(mut v, p, s, shader_img)
+        .PkgSecurityData => ui_gallery.pkg_pdf_sec.draw_gui_security_data(mut v, p, s)
+        .PkgPdfArchives => ui_gallery.pkg_pdf_sec.draw_gui_pdf_archives(mut v, p, s)
+    }
+}
+
+priv fn draw_layout_boxes(mut v: ui.View<ui_gallery.model.Msg>, p: ui_gallery.gui_theme.GuiPalette, count: u64) {
+    let cols = [p.accent, p.purple, p.ok, p.warn, p.link, p.danger]
+    for i in 0u64..count {
+        let c = cols[i % 6u64]
+        let h_pt: f32 = if i % 2u64 == 0u64 { 42.0 } else { 58.0 }
+        let st = v.style(ui.Style {
+            bg: .Some(c.with_alpha(0.24))
+            border_w: 1.5
+            border: .Some(c)
+            corners: .Squircle
+            radius: 8.0
+            pad: ui.Insets.xy(14.0, 8.0)
+        })
+        v.row("lb_$i", ui.Box { w: .Hug, h: .Fixed { pt: h_pt }, align: .Center, justify: .Center, style: st }) { mut v =>
+            v.text("lbt_$i", "Box ${i + 1u64}", v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(11.5), color: .Some(p.text) }))
+        }
+    }
+}
+
+priv fn draw_box_panel(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    key: str,
+    st: ui.StyleId,
+    p: ui_gallery.gui_theme.GuiPalette,
+    text: str,
+) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, style: st }) { mut v =>
+        v.text("${key}_t", text, v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(12.5), color: .Some(p.text) }))
+    }
+}
+
+/// Renders the `States` tab showing Rest / Hover / Pressed / Focus / Disabled side-by-side.
+pub fn draw_states_tab(mut v: ui.View<ui_gallery.model.Msg>, p: ui_gallery.gui_theme.GuiPalette, s: ui_gallery.model.AppState) {
+    let stage_st = v.style(ui.Style { bg: .Some(p.stage_bg), border_w: 1.0, border: .Some(p.border), corners: .Squircle, radius: 12.0, pad: ui.Insets.all(18.0) })
+    let cap_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.muted) })
+    let states: [(str, ui.Color, ui.Color, f32, f32); 5] = [
+        ("Rest", p.accent, p.border, 1.0, 1.0)
+        ("Hover", p.accent.with_alpha(0.88), p.border_strong, 1.0, 1.0)
+        ("Pressed", p.accent.with_alpha(0.74), p.accent, 0.96, 1.0)
+        ("Focused", p.accent, ui.Color.from_rgb(0xFFFFFFu32, 0.95), 1.0, 1.0)
+        ("Disabled", p.accent.with_alpha(0.35), p.border, 1.0, 0.48)
+    ]
+    v.col("states_view", ui.Box { w: .Fill, h: .Hug, gap: 16.0, style: stage_st }) { mut v =>
+        v.text("sv_t", "INTERACTION STATE MATRIX — ${ui_gallery.state.story_meta(s.story).title}", v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(11.5), color: .Some(p.muted) }))
+        v.row("sv_row", ui.Box { w: .Fill, h: .Hug, gap: 14.0, align: .Center, justify: .SpaceEvenly }) { mut v =>
+            for i in 0u64..5u64 {
+                let st_item = states[i]
+                let pill_st = v.style(ui.Style {
+                    bg: .Some(st_item.1)
+                    border_w: if i == 3u64 { 2.0 } else { 1.0 }
+                    border: .Some(st_item.2)
+                    corners: ui_gallery.gui_theme.to_ui_corners(s.env.corners)
+                    radius: s.env.radius
+                    pad: ui.Insets.xy(16.0, 9.0)
+                    scale: st_item.3
+                    opacity: st_item.4
+                    glass: ui_gallery.gui_theme.to_ui_glass(s.env.glass)
+                })
+                v.col("st_c_$i", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.row("st_p_$i", ui.Box { w: .Hug, h: .Hug, style: pill_st }) { mut v =>
+                        v.text("st_pt_$i", s.knobs.btn_label, v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(12.5), color: .Some(p.on_accent) }))
+                    }
+                    v.text("st_l_$i", st_item.0, cap_st)
+                }
+            }
+        }
+    }
+}
+
+/// Renders syntax-highlighted Blood code for the current story via `pkg/syntax`.
+pub fn draw_code_tab(mut v: ui.View<ui_gallery.model.Msg>, p: ui_gallery.gui_theme.GuiPalette, s: ui_gallery.model.AppState) {
+    let code = ui_gallery.state.story_code_snippet(s)
+    let box_st = v.style(ui.Style { bg: .Some(p.stage_bg), border_w: 1.0, border: .Some(p.border), corners: .Squircle, radius: 12.0, pad: ui.Insets.all(14.0) })
+    let lexer = syntax.start("rust")
+    let lines = code.lines()
+    v.col("code_view", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: box_st }) { mut v =>
+        v.text("cv_hdr", "EXACT BLOOD 0.0.23 API SNIPPET (updates live as you tweak knobs)", v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) }))
+        for li in 0u64..lines.len() {
+            let line = lines[li]
+            let spans: Vec<syntax.Span> = []
+            syntax.lex_line(mut lexer, line, mut spans)
+            v.row_ix(li, ui.Box { w: .Hug, h: .Fixed { pt: 17.0 }, gap: 0.0, align: .Center }) { mut v =>
+                if spans.is_empty() {
+                    v.text("cl_e_$li", " ", v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.5), color: .Some(p.text) }))
+                } else {
+                    for si in 0u64..spans.len() {
+                        let sp = spans[si]
+                        let col = match sp.tone {
+                            .Keyword => p.purple
+                            .StringLit => p.ok
+                            .Comment => p.muted
+                            .Number | .Constant => p.warn
+                            .Type => p.link
+                            .Function => p.accent
+                            _ => p.text
+                        }
+                        let st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.5), color: .Some(col) })
+                        v.text("cs_${li}_${si}", line[sp.start..sp.end].clone(), st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Renders live WCAG 2.1 contrast audit computed with zero-alloc `ui.tokens.contrast_ratio`.
+pub fn draw_contrast_tab(mut v: ui.View<ui_gallery.model.Msg>, p: ui_gallery.gui_theme.GuiPalette, s: ui_gallery.model.AppState) {
+    let box_st = v.style(ui.Style { bg: .Some(p.stage_bg), border_w: 1.0, border: .Some(p.border), corners: .Squircle, radius: 12.0, pad: ui.Insets.all(14.0) })
+    let pairs = [
+        ("Primary Text on Surface", p.text_hex, p.surface_hex)
+        ("Primary Text on Stage", p.text_hex, p.bg_hex)
+        ("Muted Text on Surface", p.muted_hex, p.surface_hex)
+        ("Accent on Surface", p.accent_hex, p.surface_hex)
+        ("On-Accent on Accent", if p.is_hc { 0x000000u32 } else { 0xFFFFFFu32 }, p.accent_hex)
+        ("Ok Ink on Surface", 0x4ADE80u32, p.surface_hex)
+    ]
+    v.col("contrast_view", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: box_st }) { mut v =>
+        v.text("ct_hdr", "WCAG 2.1 CONTRAST AUDIT — ${s.env.theme.name()} + ${s.env.accent.name()}", v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(11.0), color: .Some(p.muted) }))
+        for i in 0u64..6u64 {
+            let pr = pairs[i]
+            let ratio = ui.tokens.contrast_ratio(pr.1, pr.2)
+            let tone = if ratio >= 7.0 { ui.kit.BadgeTone.Ok } else if ratio >= 4.5 { ui.kit.BadgeTone.Accent } else { ui.kit.BadgeTone.Warn }
+            let grade = if ratio >= 7.0 { "AAA" } else if ratio >= 4.5 { "AA" } else { "AA Large" }
+            let rst = v.style(ui.Style { bg: .Some(p.surface), border_w: 1.0, border: .Some(p.border), radius: 8.0, pad: ui.Insets.xy(12.0, 8.0) })
+            v.row("cr_$i", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, style: rst }) { mut v =>
+                v.text("crn_$i", pr.0, v.style(ui.Style { font: ui_gallery.gui_theme.font_medium(12.0), color: .Some(p.text) }))
+                v.row("crr_$i", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    v.text("crv_$i", ui_gallery.gui_theme.format_ratio(ratio), v.style(ui.Style { font: ui_gallery.gui_theme.font_tabular(12.0), color: .Some(p.text_secondary) }))
+                    ui.kit.badge(mut v, "crb_$i", grade, tone, p.ui_theme)
+                }
+            }
+        }
+    }
+}

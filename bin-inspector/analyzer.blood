@@ -1,0 +1,1409 @@
+namespace bin_inspector.analyzer
+
+/// Formats a byte count into a compact human-readable string (B, KB, MB, GB).
+pub fn format_bytes(n: u64) -> str {
+    if n < 1024 {
+        return "$n B"
+    }
+    if n < 1024 * 1024 {
+        let whole = n / 1024
+        let tenths = ((n % 1024) * 10) / 1024
+        return "${whole}.${tenths} KB"
+    }
+    if n < 1024 * 1024 * 1024 {
+        let whole = n / (1024 * 1024)
+        let hundredths = ((n % (1024 * 1024)) * 100) / (1024 * 1024)
+        let pad = if hundredths < 10 { "0" } else { "" }
+        return "${whole}.${pad}${hundredths} MB"
+    }
+    let whole = n / (1024 * 1024 * 1024)
+    let tenths = ((n % (1024 * 1024 * 1024)) * 10) / (1024 * 1024 * 1024)
+    "${whole}.${tenths} GB"
+}
+
+/// Zero-allocation nibble to lowercase hex ASCII byte.
+@budget(max_heap_allocs: 0)
+pub fn hex_nibble(n: u8) -> u8 {
+    let v = n & 0x0Fu8
+    if v < 10u8 { 48u8 + v } else { 87u8 + v }
+}
+
+/// Formats `v` as `0x` + lowercase hex with at least `min_digits` hex characters.
+pub fn format_hex(v: u64, min_digits: u64) -> str {
+    let digits: Vec<u8> = Vec.with_capacity(18)
+    let tmp = v
+    if tmp == 0 {
+        digits.push(48u8)
+    } else {
+        while tmp > 0 {
+            digits.push(hex_nibble((tmp & 0x0Fu64).to_u8()))
+            tmp = tmp >> 4
+        }
+    }
+    if digits.len() < min_digits {
+        let need = min_digits - digits.len()
+        digits.reserve(need)
+        for _ in 0..need {
+            digits.push(48u8)
+        }
+    }
+    let out = std.bytes.Bytes.with_capacity(digits.len() + 2)
+    out.push_str("0x")
+    let i = digits.len()
+    while i > 0 {
+        i -= 1
+        out.push_byte(digits[i])
+    }
+    out.to_str() catch { std.Malformed { .. } => "0x0" }
+}
+
+/// Formats a single byte as two lowercase hex characters.
+pub fn format_hex_byte(b: u8) -> str {
+    let out = std.bytes.Bytes.with_capacity(2)
+    out.push_byte(hex_nibble(b >> 4))
+    out.push_byte(hex_nibble(b))
+    out.to_str() catch { std.Malformed { .. } => "00" }
+}
+
+/// Formats a Mach-O 16-byte UUID as canonical 8-4-4-4-12 hex.
+priv fn format_uuid(u: [u8; 16]) -> str {
+    let out = std.bytes.Bytes.with_capacity(36)
+    for i in 0..16u64 {
+        if i == 4 || i == 6 || i == 8 || i == 10 {
+            out.push_byte(45u8)
+        }
+        let b = u[i]
+        out.push_byte(hex_nibble(b >> 4))
+        out.push_byte(hex_nibble(b))
+    }
+    out.to_str() catch { std.Malformed { .. } => "00000000-0000-0000-0000-000000000000" }
+}
+
+priv fn format_prot_macho(prot: u32) -> str {
+    let r = if (prot & 1u32) != 0 { "r" } else { "-" }
+    let w = if (prot & 2u32) != 0 { "w" } else { "-" }
+    let x = if (prot & 4u32) != 0 { "x" } else { "-" }
+    "$r$w$x"
+}
+
+priv fn format_prot_elf(flags: u32) -> str {
+    let r = if (flags & 4u32) != 0 { "r" } else { "-" }
+    let w = if (flags & 2u32) != 0 { "w" } else { "-" }
+    let x = if (flags & 1u32) != 0 { "x" } else { "-" }
+    "$r$w$x"
+}
+
+priv fn classify_section(seg_name: str, sec_name: str, is_exec: bool) -> bin_inspector.model.SectionKind {
+    if seg_name == "__PAGEZERO" { return .Zero }
+    if seg_name == "__DWARF" || sec_name.starts_with(".debug") || sec_name.starts_with("__debug") {
+        return .Debug
+    }
+    if seg_name == "__LINKEDIT" || sec_name == ".symtab" || sec_name == ".strtab" || sec_name == ".dynsym" || sec_name == ".dynstr" {
+        return .Linkedit
+    }
+    if sec_name.contains("unwind") || sec_name.contains("eh_frame") || sec_name.contains("gcc_except") {
+        return .Unwind
+    }
+    if is_exec || sec_name == "__text" || sec_name == ".text" || sec_name == "__stubs" || sec_name == ".plt" {
+        return .Code
+    }
+    if seg_name == "__DATA_CONST" || sec_name == "__const" || sec_name == "__cstring" || sec_name == ".rodata" || sec_name == ".rdata" || sec_name.contains("got") {
+        return .ConstData
+    }
+    if seg_name == "__DATA" || sec_name == "__data" || sec_name == "__bss" || sec_name == ".data" || sec_name == ".bss" {
+        return .Data
+    }
+    if seg_name == "__TEXT" { return .ConstData }
+    .Other
+}
+
+priv fn classify_segment(name: str, prot: str) -> bin_inspector.model.SectionKind {
+    if name == "__PAGEZERO" { return .Zero }
+    if name == "__DWARF" { return .Debug }
+    if name == "__LINKEDIT" { return .Linkedit }
+    if name == "__TEXT" || prot.contains("x") { return .Code }
+    if name == "__DATA_CONST" { return .ConstData }
+    if name == "__DATA" || prot.contains("w") { return .Data }
+    .Other
+}
+
+priv fn short_symbol_name(name: str) -> str {
+    if name.len() > 1 && name.byte(0) == 95u8 {
+        let rest: view str = name[1..name.len()]
+        rest.to_owned()
+    } else {
+        name.clone()
+    }
+}
+
+priv fn base_filename(path: str) -> str {
+    if path == "" { return "binary" }
+    let parts = path.split("/")
+    if parts.len() == 0 { return path.clone() }
+    let last = parts[parts.len() - 1].clone()
+    if last == "" { path.clone() } else { move last }
+}
+
+priv fn build_topology_graph(
+    segments: [bin_inspector.model.SegmentInfo],
+    sections: [bin_inspector.model.SectionInfo],
+    dylibs: [bin_inspector.model.DylibDep],
+) -> (u64, u64, bool) fails { graph.Error } {
+    let g = graph.DiGraph.new<str, u64>()
+    let root = g.add_node("root")?
+
+    let seg_nodes: Map<str, graph.NodeId> = Map.new()
+    for seg in segments {
+        let sn = g.add_node(seg.name.clone())?
+        let _ = g.add_edge(root, sn, seg.filesize)?
+        seg_nodes.insert(seg.name.clone(), sn)
+    }
+
+    for sec in sections {
+        let cn = g.add_node(sec.full_name.clone())?
+        let parent = seg_nodes.lookup(sec.seg_name) ?? root
+        let _ = g.add_edge(parent, cn, sec.size)?
+    }
+
+    let dylib_lim = if dylibs.len() > 64 { 64 } else { dylibs.len() }
+    for i in 0..dylib_lim {
+        let dn = g.add_node(dylibs[i].name.clone())?
+        let _ = g.add_edge(root, dn, 1u64)?
+    }
+
+    (g.node_count(), g.edge_count(), g.is_acyclic())
+}
+
+/// Builds a `pkg/graph.DiGraph` capturing Binary -> Segment -> Section -> Dependency containment
+/// and verifies DAG acyclicity.
+priv fn compute_topology_metrics(
+    segments: [bin_inspector.model.SegmentInfo],
+    sections: [bin_inspector.model.SectionInfo],
+    dylibs: [bin_inspector.model.DylibDep],
+) -> (u64, u64, bool) {
+    try {
+        build_topology_graph(segments, sections, dylibs)?
+    } catch {
+        graph.Error.InvalidNode { .. }
+        | graph.Error.InvalidEdge { .. }
+        | graph.Error.CapacityExceeded
+        | graph.Error.Cycle { .. }
+        | graph.Error.NegativeWeight { .. }
+        | graph.Error.NonFiniteWeight { .. }
+        | graph.Error.NegativeCycle { .. }
+        | graph.Error.DistanceOverflow => (0, 0, false)
+    }
+}
+
+/// Formats up to `max_bytes` starting at `file_offset` into 16-byte Hex + ASCII rows.
+/// Never panics even when `file_offset` exceeds `raw.len()`.
+pub fn build_hex_rows(
+    raw: [u8],
+    file_offset: u64,
+    base_vaddr: u64,
+    max_bytes: u64,
+) -> Vec<bin_inspector.model.HexRow> {
+    let rows: Vec<bin_inspector.model.HexRow> = []
+    if raw.len() == 0 || max_bytes == 0 {
+        return move rows
+    }
+    let start = if file_offset >= raw.len() {
+        if raw.len() > 16 { (raw.len() / 16) * 16 - 16 } else { 0 }
+    } else {
+        file_offset
+    }
+    let avail = raw.len() - start
+    let take_len = if avail < max_bytes { avail } else { max_bytes }
+    let pos: u64 = 0
+    while pos < take_len {
+        let row_len = if take_len - pos < 16 { take_len - pos } else { 16 }
+        let row_off = start + pos
+        let row_vaddr = if base_vaddr > 0 { base_vaddr + pos } else { row_off }
+        let row_bytes: Vec<u8> = Vec.with_capacity(row_len)
+        let left_b = std.bytes.Bytes.with_capacity(24)
+        let right_b = std.bytes.Bytes.with_capacity(24)
+        let asc_b = std.bytes.Bytes.with_capacity(16)
+
+        for j in 0..16u64 {
+            if j < row_len {
+                let b = raw[row_off + j]
+                row_bytes.push(b)
+                if j < 8 {
+                    if j > 0 { left_b.push_byte(32u8) }
+                    left_b.push_byte(hex_nibble(b >> 4))
+                    left_b.push_byte(hex_nibble(b))
+                } else {
+                    if j > 8 { right_b.push_byte(32u8) }
+                    right_b.push_byte(hex_nibble(b >> 4))
+                    right_b.push_byte(hex_nibble(b))
+                }
+                if b >= 32u8 && b <= 126u8 {
+                    asc_b.push_byte(b)
+                } else {
+                    asc_b.push_byte(46u8)
+                }
+            } else {
+                if j < 8 {
+                    if j > 0 { left_b.push_byte(32u8) }
+                    left_b.push_str("  ")
+                } else {
+                    if j > 8 { right_b.push_byte(32u8) }
+                    right_b.push_str("  ")
+                }
+                asc_b.push_byte(32u8)
+            }
+        }
+
+        rows.push(bin_inspector.model.HexRow {
+            file_offset: row_off
+            vaddr: row_vaddr
+            byte_len: row_len
+            bytes: move row_bytes
+            hex_left: left_b.to_str() catch { std.Malformed { .. } => "?? ?? ?? ?? ?? ?? ?? ??" }
+            hex_right: right_b.to_str() catch { std.Malformed { .. } => "?? ?? ?? ?? ?? ?? ?? ??" }
+            ascii: asc_b.to_str() catch { std.Malformed { .. } => "................" }
+        })
+        pos += 16
+    }
+    move rows
+}
+
+/// Parses DWARF `.debug_line` section bytes via `binfmt.parse_debug_line`.
+priv fn parse_dwarf_section(
+    sec_bytes: [u8],
+    max_rows: u64,
+) -> (u64, u64, Vec<bin_inspector.model.DwarfLineEntry>) {
+    let entries: Vec<bin_inspector.model.DwarfLineEntry> = []
+    let progs_opt = binfmt.parse_debug_line(sec_bytes)
+    let .Some(progs) = progs_opt else { return (0, 0, move entries) }
+
+    let unit_count = progs.len()
+    let file_count: u64 = 0
+    for ui in 0..progs.len() {
+        file_count += progs[ui].files.len()
+        for row in progs[ui].rows {
+            if entries.len() >= max_rows { break }
+            if !row.end_sequence && row.line > 0 {
+                let fp = progs[ui].file_path(row.file) ?? "<unknown>"
+                entries.push(bin_inspector.model.DwarfLineEntry {
+                    unit_idx: ui
+                    address: row.address
+                    file_path: move fp
+                    line: row.line
+                    column: row.column
+                    is_stmt: row.is_stmt
+                })
+            }
+        }
+    }
+    (unit_count, file_count, move entries)
+}
+
+/// Parses Mach-O `LC_SYMTAB` (`nlist_64`) entries directly from the slice and estimates byte sizes
+/// per section by sorting symbol addresses within each section.
+priv fn parse_macho_symbols(
+    slice: [u8],
+    file: binfmt.Mach64File,
+    mut sections: Vec<bin_inspector.model.SectionInfo>,
+) -> Vec<bin_inspector.model.SymbolInfo> {
+    let syms_out: Vec<bin_inspector.model.SymbolInfo> = []
+    let max_syms: u64 = 4000
+
+    if file.symtab is .Some(st) {
+        let symoff = st.symoff.to_u64()
+        let nsyms = st.nsyms.to_u64()
+        let str_off = st.stroff.to_u64()
+        let str_size = st.strsize.to_u64()
+        if nsyms <= slice.len() / binfmt.NLIST64_LEN {
+            let sym_bytes_opt = binfmt.span(slice, symoff, nsyms * binfmt.NLIST64_LEN)
+            let str_bytes_opt = binfmt.span(slice, str_off, str_size)
+            if sym_bytes_opt is .Some(sym_bytes) && str_bytes_opt is .Some(str_bytes) {
+                let i: u64 = 0
+                while i < nsyms && syms_out.len() < max_syms {
+                    let entry = i * binfmt.NLIST64_LEN
+                    let n_type = sym_bytes[entry + binfmt.NLIST64_TYPE_OFF]
+                    // Skip STAB debug entries so we focus on real code/data/import symbols.
+                    if (n_type & binfmt.N_STAB) == 0 {
+                        let tag = n_type & binfmt.N_TYPE
+                        let is_ext = (n_type & binfmt.N_EXT) != 0
+                        let n_sect = sym_bytes[entry + 5]
+                        let strx_opt = binfmt.u32_le(sym_bytes, entry + binfmt.NLIST64_STRX_OFF)
+                        let val_opt = binfmt.u64_le(sym_bytes, entry + 8)
+                        if strx_opt is .Some(strx32) && val_opt is .Some(n_value) {
+                            let strx = strx32.to_u64()
+                            let sym_name = if strx == 0 || strx >= str_bytes.len() {
+                                ""
+                            } else {
+                                let cap = std.num.min(str_bytes.len() - strx, 256u64)
+                                binfmt.cstr(str_bytes, strx, cap) ?? ""
+                            }
+                            if sym_name != "" {
+                                let sec_idx: Option<u64> = if tag == binfmt.N_SECT && n_sect > 0 && (n_sect.to_u64() - 1) < sections.len() {
+                                    .Some(n_sect.to_u64() - 1)
+                                } else {
+                                    Option.None
+                                }
+                                let sec_name = if sec_idx is .Some(si) {
+                                    sections[si].full_name.clone()
+                                } else if tag == binfmt.N_UNDF {
+                                    "UND"
+                                } else {
+                                    "ABS"
+                                }
+                                let file_off: u64 = if sec_idx is .Some(si) {
+                                    let sec = sections[si].clone()
+                                    if n_value >= sec.addr && n_value < sec.addr + sec.size {
+                                        sec.file_offset + (n_value - sec.addr)
+                                    } else {
+                                        sec.file_offset
+                                    }
+                                } else {
+                                    0
+                                }
+                                let kind: bin_inspector.model.SymbolKind = if tag == binfmt.N_UNDF {
+                                    .Import
+                                } else if sec_idx is .Some(si) {
+                                    match sections[si].kind {
+                                        .Code => .Func
+                                        .ConstData | .Data => .Data
+                                        .Debug => .Debug
+                                        _ => if is_ext { .Export } else { .Other }
+                                    }
+                                } else {
+                                    .Other
+                                }
+                                let binding = if tag == binfmt.N_UNDF {
+                                    "undef"
+                                } else if is_ext {
+                                    "ext"
+                                } else {
+                                    "local"
+                                }
+                                if sec_idx is .Some(si) {
+                                    sections[si].symbol_count += 1
+                                }
+                                let id = syms_out.len()
+                                let short = short_symbol_name(sym_name)
+                                syms_out.push(bin_inspector.model.SymbolInfo {
+                                    id
+                                    name: move sym_name
+                                    short_name: move short
+                                    addr: n_value
+                                    size: 0
+                                    file_offset: file_off
+                                    sec_idx
+                                    sec_name: move sec_name
+                                    kind
+                                    binding
+                                    is_defined: tag == binfmt.N_SECT || tag == binfmt.N_ABS
+                                })
+                            }
+                        }
+                    }
+                    i += 1
+                }
+            }
+        }
+    }
+
+    // Fallback to dyld export trie if LC_SYMTAB was stripped.
+    if syms_out.len() == 0 {
+        if binfmt.dyld_exported_symbols(slice, file) is .Some(exps) {
+            let lim = if exps.len() > 2000 { 2000 } else { exps.len() }
+            for i in 0..lim {
+                let nm = exps[i].clone()
+                let short = short_symbol_name(nm)
+                syms_out.push(bin_inspector.model.SymbolInfo {
+                    id: i
+                    name: move nm
+                    short_name: move short
+                    addr: 0
+                    size: 0
+                    file_offset: 0
+                    sec_idx: .None
+                    sec_name: "__EXPORT"
+                    kind: .Export
+                    binding: "ext"
+                    is_defined: true
+                })
+            }
+        }
+    }
+
+    // Estimate defined symbol sizes from adjacent addresses within the same section.
+    if syms_out.len() > 0 {
+        let order: Vec<u64> = Vec.with_capacity(syms_out.len())
+        for i in 0..syms_out.len() {
+            if syms_out[i].is_defined && syms_out[i].sec_idx is .Some(_) {
+                order.push(i)
+            }
+        }
+        order.sort_by { ia, ib =>
+            let sa = syms_out[ia].sec_idx ?? 999999u64
+            let sb = syms_out[ib].sec_idx ?? 999999u64
+            if sa < sb {
+                Ordering.Less
+            } else if sa > sb {
+                Ordering.Greater
+            } else if syms_out[ia].addr < syms_out[ib].addr {
+                Ordering.Less
+            } else if syms_out[ia].addr > syms_out[ib].addr {
+                Ordering.Greater
+            } else {
+                Ordering.Equal
+            }
+        }
+        let k: u64 = 0
+        while k < order.len() {
+            let idx = order[k]
+            let si = syms_out[idx].sec_idx ?? 0u64
+            let sec_end = if si < sections.len() { sections[si].addr + sections[si].size } else { syms_out[idx].addr }
+            let next_addr = sec_end
+            // Find next symbol in the same section with strictly greater address.
+            let m = k + 1
+            while m < order.len() {
+                let nidx = order[m]
+                let nsi = syms_out[nidx].sec_idx ?? 999999u64
+                if nsi != si { break }
+                if syms_out[nidx].addr > syms_out[idx].addr {
+                    next_addr = syms_out[nidx].addr
+                    break
+                }
+                m += 1
+            }
+            if next_addr > syms_out[idx].addr {
+                let est = next_addr - syms_out[idx].addr
+                // Guard against pathological outliers from sparse symbols.
+                let sec_sz = if si < sections.len() { sections[si].size } else { est }
+                syms_out[idx].size = if est > sec_sz { sec_sz } else { est }
+            } else {
+                syms_out[idx].size = 16
+            }
+            k += 1
+        }
+    }
+
+    move syms_out
+}
+
+/// Analyzes a parsed Mach-O 64 image.
+priv fn analyze_macho64(
+    path: str,
+    full_bytes: [u8],
+    file: binfmt.Mach64File,
+) -> bin_inspector.model.BinaryReport {
+    let slice = binfmt.span(full_bytes, file.slice_offset, file.slice_size) ?? full_bytes
+    let arch = if file.header.cputype == binfmt.CPU_TYPE_ARM64 {
+        "arm64"
+    } else if file.header.cputype == binfmt.CPU_TYPE_X86_64 {
+        "x86_64"
+    } else {
+        "cpu(${format_hex(file.header.cputype.to_u64(), 4)})"
+    }
+    let file_type = if file.header.filetype == binfmt.MH_EXECUTE {
+        "MH_EXECUTE"
+    } else if file.header.filetype == binfmt.MH_DYLIB {
+        "MH_DYLIB"
+    } else if file.header.filetype == binfmt.MH_OBJECT {
+        "MH_OBJECT"
+    } else {
+        "MH_TYPE_${file.header.filetype}"
+    }
+
+    let segments: Vec<bin_inspector.model.SegmentInfo> = []
+    let text_vmaddr: u64 = 0
+    let linkedit_seg: Option<binfmt.Segment64> = .None
+    for seg in file.segments {
+        let sname = seg.name()
+        let prot = format_prot_macho(seg.initprot)
+        if sname == "__TEXT" {
+            text_vmaddr = seg.vmaddr
+        }
+        if sname == "__LINKEDIT" && seg.nsects == 0 && seg.filesize > 0 {
+            linkedit_seg = .Some(seg)
+        }
+        segments.push(bin_inspector.model.SegmentInfo {
+            name: sname.clone()
+            vmaddr: seg.vmaddr
+            vmsize: seg.vmsize
+            fileoff: seg.fileoff
+            filesize: seg.filesize
+            prot: prot.clone()
+            section_count: seg.nsects.to_u64()
+            kind: classify_segment(sname, prot)
+        })
+    }
+
+    let sections: Vec<bin_inspector.model.SectionInfo> = []
+    let total_mapped: u64 = 0
+    let dwarf_units: u64 = 0
+    let dwarf_files: u64 = 0
+    let dwarf_lines: Vec<bin_inspector.model.DwarfLineEntry> = []
+
+    for i in 0..file.sections.len() {
+        let sec = file.sections[i]
+        let seg_name = sec.segment_name()
+        let sec_name = sec.name()
+        let full_name = "${seg_name},${sec_name}"
+        let is_exec = sec.executable()
+        let kind = classify_section(seg_name, sec_name, is_exec)
+        total_mapped += sec.size
+
+        // Check for embedded DWARF __debug_line section.
+        if (seg_name == "__DWARF" && sec_name == "__debug_line") || sec_name == ".debug_line" {
+            if binfmt.span(slice, sec.offset.to_u64(), sec.size) is .Some(dbytes) {
+                let (u, f, rows) = parse_dwarf_section(dbytes, 400)
+                dwarf_units = u
+                dwarf_files = f
+                dwarf_lines = move rows
+            }
+        }
+
+        sections.push(bin_inspector.model.SectionInfo {
+            id: i
+            seg_name: move seg_name
+            sec_name: move sec_name
+            full_name: move full_name
+            addr: sec.addr
+            size: sec.size
+            file_offset: sec.offset.to_u64()
+            align: sec.align.to_u64()
+            flags: sec.flags.to_u64()
+            is_exec
+            kind
+            symbol_count: 0
+        })
+    }
+
+    // Add __LINKEDIT synthetic Treemap tile when __LINKEDIT has no sub-sections so 100% of binary bytes show up.
+    if linkedit_seg is .Some(lseg) {
+        let lid = sections.len()
+        total_mapped += lseg.filesize
+        sections.push(bin_inspector.model.SectionInfo {
+            id: lid
+            seg_name: "__LINKEDIT"
+            sec_name: "__linkedit_data"
+            full_name: "__LINKEDIT,__symtab+sig"
+            addr: lseg.vmaddr
+            size: lseg.filesize
+            file_offset: lseg.fileoff
+            align: 12
+            flags: 0
+            is_exec: false
+            kind: .Linkedit
+            symbol_count: 0
+        })
+    }
+
+    let symbols = parse_macho_symbols(slice, file, mut sections)
+
+    // Dynamic library dependencies.
+    let dylibs: Vec<bin_inspector.model.DylibDep> = []
+    for d in file.dylibs {
+        let dname = binfmt.dylib_name(file, d)
+        if dname != "" {
+            let ver = binfmt.decode_version(d.current_version)
+            let dkind = if d.cmd == binfmt.LC_ID_DYLIB {
+                "ID"
+            } else if d.cmd == binfmt.LC_LOAD_WEAK_DYLIB {
+                "WEAK"
+            } else if d.cmd == binfmt.LC_REEXPORT_DYLIB {
+                "REEXPORT"
+            } else {
+                "LOAD"
+            }
+            dylibs.push(bin_inspector.model.DylibDep {
+                name: move dname
+                kind: dkind
+                version: "${ver.major}.${ver.minor}.${ver.patch}"
+            })
+        }
+    }
+
+    let uuid = if file.uuid is .Some(u) { format_uuid(u) } else { "" }
+    let build_platform = if file.build is .Some(bv) {
+        let min_v = binfmt.decode_version(bv.minos)
+        let sdk_v = binfmt.decode_version(bv.sdk)
+        let plat = if bv.platform == binfmt.PLATFORM_MACOS { "macOS" } else { "Platform(${bv.platform})" }
+        "$plat ${min_v.major}.${min_v.minor} (SDK ${sdk_v.major}.${sdk_v.minor})"
+    } else {
+        "macOS"
+    }
+
+    let entry_point = if file.entryoff is .Some(eoff) {
+        text_vmaddr + eoff
+    } else {
+        text_vmaddr
+    }
+
+    // Verify Mach-O ad-hoc code signature via pkg/binfmt!
+    let code_signed = binfmt.is_signed(slice)
+    let code_sign_info = try {
+        let v = binfmt.verify_adhoc(slice)?
+        "Ad-Hoc Verified (${v.pages} pages · ${v.identifier})"
+    } catch {
+        binfmt.VerifyError.NotAdhoc => "Signed (Platform / Developer ID)"
+        binfmt.VerifyError.NoSignature => "Unsigned"
+        binfmt.VerifyError.BadHash { page } => "CodeSign hash mismatch (page $page)"
+        binfmt.VerifyError.UnsupportedVersion { version } => "Signed (CD v$version)"
+        binfmt.VerifyError.NotMachO
+        | binfmt.VerifyError.FatUnsupported
+        | binfmt.VerifyError.BadBlob
+        | binfmt.VerifyError.BadDirectory
+        | binfmt.VerifyError.BadHashType
+        | binfmt.VerifyError.BadCodeLimit
+        | binfmt.VerifyError.Truncated => {
+            if code_signed { "Signed (LC_CODE_SIGNATURE)" } else { "Unsigned" }
+        }
+    }
+
+    let (gn, ge, g_acyc) = compute_topology_metrics(segments, sections, dylibs)
+
+    let raw_copy: Vec<u8> = Vec.with_capacity(slice.len())
+    for b in slice {
+        raw_copy.push(b)
+    }
+
+    bin_inspector.model.BinaryReport {
+        path: path.clone()
+        display_name: base_filename(path)
+        format: .MachO64
+        arch
+        file_type
+        file_size: slice.len()
+        entry_point
+        uuid
+        build_platform
+        code_signed
+        code_sign_info
+        load_cmd_count: file.header.ncmds.to_u64()
+        total_mapped_size: total_mapped
+        graph_nodes: gn
+        graph_edges: ge
+        graph_acyclic: g_acyc
+        dwarf_units
+        dwarf_files
+        is_demo: false
+        segments: move segments
+        sections: move sections
+        symbols: move symbols
+        dwarf_lines: move dwarf_lines
+        dylibs: move dylibs
+        raw_bytes: move raw_copy
+    }
+}
+
+/// Parses ELF64 `.symtab` / `.dynsym` (24-byte `Elf64_Sym` entries).
+priv fn parse_elf_symbols(
+    bytes: [u8],
+    file: binfmt.Elf64File,
+    mut sections: Vec<bin_inspector.model.SectionInfo>,
+) -> Vec<bin_inspector.model.SymbolInfo> {
+    let out: Vec<bin_inspector.model.SymbolInfo> = []
+    let sym_sec_opt = binfmt.find_section_by_type(file, binfmt.SHT_SYMTAB)
+    let target_si = if sym_sec_opt is .Some(idx) {
+        Option.Some(idx)
+    } else {
+        binfmt.find_section_by_type(file, binfmt.SHT_DYNSYM)
+    }
+    let .Some(si) = target_si else { return move out }
+    if si >= file.shdrs.len() { return move out }
+    let sh = file.shdrs[si]
+    let str_si = sh.sh_link.to_u64()
+    let sym_bytes_opt = binfmt.section_bytes(bytes, file, si)
+    let str_bytes_opt = binfmt.section_bytes(bytes, file, str_si)
+    let .Some(sym_bytes) = sym_bytes_opt else { return move out }
+    let .Some(str_bytes) = str_bytes_opt else { return move out }
+
+    let entsz: u64 = if sh.sh_entsize >= 24 { sh.sh_entsize } else { 24 }
+    let count = sym_bytes.len() / entsz
+    let i: u64 = 0
+    while i < count && out.len() < 4000 {
+        let off = i * entsz
+        let st_name_opt = binfmt.u32_le(sym_bytes, off)
+        let st_shndx_opt = binfmt.u16_le(sym_bytes, off + 6)
+        let st_val_opt = binfmt.u64_le(sym_bytes, off + 8)
+        let st_sz_opt = binfmt.u64_le(sym_bytes, off + 16)
+        if st_name_opt is .Some(st_name32) && st_shndx_opt is .Some(shndx) && st_val_opt is .Some(val) && st_sz_opt is .Some(sz) {
+            let st_info = sym_bytes[off + 4]
+            let st_type = st_info & 0x0Fu8
+            let st_bind = st_info >> 4
+            let n_off = st_name32.to_u64()
+            let nm = if n_off > 0 && n_off < str_bytes.len() {
+                let cap = std.num.min(str_bytes.len() - n_off, 256u64)
+                binfmt.cstr(str_bytes, n_off, cap) ?? ""
+            } else {
+                ""
+            }
+            if nm != "" {
+                let sec_idx: Option<u64> = if shndx > 0 && shndx.to_u64() < sections.len() {
+                    .Some(shndx.to_u64())
+                } else {
+                    Option.None
+                }
+                let sec_name = if sec_idx is .Some(idx) {
+                    sections[idx].full_name.clone()
+                } else {
+                    "UND"
+                }
+                if sec_idx is .Some(idx) {
+                    sections[idx].symbol_count += 1
+                }
+                let foff = binfmt.vaddr_to_offset(file, val) ?? (if sec_idx is .Some(idx) { sections[idx].file_offset } else { 0 })
+                let kind: bin_inspector.model.SymbolKind = if shndx == 0 {
+                    .Import
+                } else if st_type == binfmt.STT_FUNC {
+                    .Func
+                } else if st_type == 1u8 {
+                    .Data
+                } else {
+                    .Other
+                }
+                let binding = if shndx == 0 {
+                    "undef"
+                } else if st_bind == 1u8 {
+                    "global"
+                } else if st_bind == 2u8 {
+                    "weak"
+                } else {
+                    "local"
+                }
+                let id = out.len()
+                out.push(bin_inspector.model.SymbolInfo {
+                    id
+                    name: nm.clone()
+                    short_name: move nm
+                    addr: val
+                    size: sz
+                    file_offset: foff
+                    sec_idx
+                    sec_name: move sec_name
+                    kind
+                    binding
+                    is_defined: shndx != 0
+                })
+            }
+        }
+        i += 1
+    }
+    move out
+}
+
+/// Analyzes a parsed ELF 64 image.
+priv fn analyze_elf64(
+    path: str,
+    bytes: [u8],
+    file: binfmt.Elf64File,
+) -> bin_inspector.model.BinaryReport {
+    let arch = if file.ehdr.e_machine == binfmt.EM_X86_64 {
+        "x86_64"
+    } else if file.ehdr.e_machine == binfmt.EM_AARCH64 {
+        "aarch64"
+    } else {
+        "machine(${file.ehdr.e_machine})"
+    }
+    let file_type = if file.ehdr.e_type == binfmt.ET_EXEC {
+        "ET_EXEC"
+    } else if file.ehdr.e_type == binfmt.ET_DYN {
+        "ET_DYN"
+    } else if file.ehdr.e_type == binfmt.ET_REL {
+        "ET_REL"
+    } else {
+        "ET_${file.ehdr.e_type}"
+    }
+
+    let segments: Vec<bin_inspector.model.SegmentInfo> = []
+    for i in 0..file.phdrs.len() {
+        let ph = file.phdrs[i]
+        let nm = if ph.p_type == binfmt.PT_LOAD {
+            "PT_LOAD#$i"
+        } else if ph.p_type == binfmt.PT_DYNAMIC {
+            "PT_DYNAMIC"
+        } else if ph.p_type == binfmt.PT_INTERP {
+            "PT_INTERP"
+        } else if ph.p_type == binfmt.PT_NOTE {
+            "PT_NOTE"
+        } else {
+            "PHDR#$i"
+        }
+        let prot = format_prot_elf(ph.p_flags)
+        segments.push(bin_inspector.model.SegmentInfo {
+            name: nm.clone()
+            vmaddr: ph.p_vaddr
+            vmsize: ph.p_memsz
+            fileoff: ph.p_offset
+            filesize: ph.p_filesz
+            prot: prot.clone()
+            section_count: 0
+            kind: classify_segment(nm, prot)
+        })
+    }
+
+    let sections: Vec<bin_inspector.model.SectionInfo> = []
+    let total_mapped: u64 = 0
+    let dwarf_units: u64 = 0
+    let dwarf_files: u64 = 0
+    let dwarf_lines: Vec<bin_inspector.model.DwarfLineEntry> = []
+
+    for i in 0..file.shdrs.len() {
+        let sh = file.shdrs[i]
+        let nm = binfmt.section_name(bytes, file, i) ?? ".sec_$i"
+        let is_exec = (sh.sh_flags & 4u64) != 0
+        let kind = classify_section("ELF", nm, is_exec)
+        total_mapped += sh.sh_size
+
+        if nm == ".debug_line" {
+            if binfmt.section_bytes(bytes, file, i) is .Some(dbytes) {
+                let (u, f, rows) = parse_dwarf_section(dbytes, 400)
+                dwarf_units = u
+                dwarf_files = f
+                dwarf_lines = move rows
+            }
+        }
+
+        sections.push(bin_inspector.model.SectionInfo {
+            id: i
+            seg_name: "ELF"
+            sec_name: nm.clone()
+            full_name: move nm
+            addr: sh.sh_addr
+            size: sh.sh_size
+            file_offset: sh.sh_offset
+            align: sh.sh_addralign
+            flags: sh.sh_flags
+            is_exec
+            kind
+            symbol_count: 0
+        })
+    }
+
+    let symbols = parse_elf_symbols(bytes, file, mut sections)
+
+    let dylibs: Vec<bin_inspector.model.DylibDep> = []
+    if binfmt.dynamic_info(bytes, file) is .Some(dyn_info) {
+        for dep in dyn_info.needed {
+            dylibs.push(bin_inspector.model.DylibDep {
+                name: dep.clone()
+                kind: "DT_NEEDED"
+                version: ""
+            })
+        }
+    }
+
+    let interp_info = binfmt.interp(bytes, file) ?? "static / no PT_INTERP"
+    let (gn, ge, g_acyc) = compute_topology_metrics(segments, sections, dylibs)
+
+    let raw_copy: Vec<u8> = Vec.with_capacity(bytes.len())
+    for b in bytes {
+        raw_copy.push(b)
+    }
+
+    bin_inspector.model.BinaryReport {
+        path: path.clone()
+        display_name: base_filename(path)
+        format: .Elf64
+        arch
+        file_type
+        file_size: bytes.len()
+        entry_point: file.ehdr.e_entry
+        uuid: ""
+        build_platform: "Linux ELF · $interp_info"
+        code_signed: false
+        code_sign_info: "ELF (no Mach-O CS)"
+        load_cmd_count: file.phdrs.len()
+        total_mapped_size: total_mapped
+        graph_nodes: gn
+        graph_edges: ge
+        graph_acyclic: g_acyc
+        dwarf_units
+        dwarf_files
+        is_demo: false
+        segments: move segments
+        sections: move sections
+        symbols: move symbols
+        dwarf_lines: move dwarf_lines
+        dylibs: move dylibs
+        raw_bytes: move raw_copy
+    }
+}
+
+/// Analyzes a parsed PE32+ image.
+priv fn analyze_pe(
+    path: str,
+    bytes: [u8],
+    file: binfmt.PeFile,
+) -> bin_inspector.model.BinaryReport {
+    let arch = if file.header.machine == binfmt.PE_MACHINE_AMD64 {
+        "x86_64"
+    } else if file.header.machine == binfmt.PE_MACHINE_ARM64 {
+        "arm64"
+    } else {
+        "pe(${format_hex(file.header.machine.to_u64(), 4)})"
+    }
+    let sections: Vec<bin_inspector.model.SectionInfo> = []
+    let segments: Vec<bin_inspector.model.SegmentInfo> = []
+    let total_mapped: u64 = 0
+    for i in 0..file.sections.len() {
+        let s = file.sections[i]
+        let nm = s.name()
+        let is_exec = s.executable()
+        let kind = classify_section("PE", nm, is_exec)
+        let sz = s.size_of_raw_data.to_u64()
+        let va = file.header.image_base + s.virtual_address.to_u64()
+        total_mapped += sz
+        sections.push(bin_inspector.model.SectionInfo {
+            id: i
+            seg_name: "PE"
+            sec_name: nm.clone()
+            full_name: nm.clone()
+            addr: va
+            size: sz
+            file_offset: s.pointer_to_raw_data.to_u64()
+            align: file.header.section_alignment.to_u64()
+            flags: s.characteristics.to_u64()
+            is_exec
+            kind
+            symbol_count: 0
+        })
+        segments.push(bin_inspector.model.SegmentInfo {
+            name: move nm
+            vmaddr: va
+            vmsize: s.virtual_size.to_u64()
+            fileoff: s.pointer_to_raw_data.to_u64()
+            filesize: sz
+            prot: if is_exec { "r-x" } else { "rw-" }
+            section_count: 1
+            kind
+        })
+    }
+
+    let dylibs: Vec<bin_inspector.model.DylibDep> = []
+    let symbols: Vec<bin_inspector.model.SymbolInfo> = []
+    let imports = binfmt.parse_imports(bytes, file)
+    for imp in imports {
+        dylibs.push(bin_inspector.model.DylibDep {
+            name: imp.dll.clone()
+            kind: "IMPORT"
+            version: "${imp.functions.len()} fns"
+        })
+        for fn_name in imp.functions {
+            if symbols.len() >= 2000 { break }
+            let id = symbols.len()
+            symbols.push(bin_inspector.model.SymbolInfo {
+                id
+                name: fn_name.clone()
+                short_name: fn_name.clone()
+                addr: 0
+                size: 0
+                file_offset: 0
+                sec_idx: .None
+                sec_name: imp.dll.clone()
+                kind: .Import
+                binding: "import"
+                is_defined: false
+            })
+        }
+    }
+
+    let (gn, ge, g_acyc) = compute_topology_metrics(segments, sections, dylibs)
+    let raw_copy: Vec<u8> = Vec.with_capacity(bytes.len())
+    for b in bytes { raw_copy.push(b) }
+
+    bin_inspector.model.BinaryReport {
+        path: path.clone()
+        display_name: base_filename(path)
+        format: .Pe64
+        arch
+        file_type: if file.header.pe32_plus { "PE32+" } else { "PE32" }
+        file_size: bytes.len()
+        entry_point: file.header.image_base + file.header.address_of_entry_point.to_u64()
+        uuid: ""
+        build_platform: "Windows PE"
+        code_signed: binfmt.checksum_matches(bytes, file)
+        code_sign_info: if binfmt.checksum_matches(bytes, file) { "PE Checksum OK" } else { "PE Checksum Unset" }
+        load_cmd_count: file.sections.len()
+        total_mapped_size: total_mapped
+        graph_nodes: gn
+        graph_edges: ge
+        graph_acyclic: g_acyc
+        dwarf_units: 0
+        dwarf_files: 0
+        is_demo: false
+        segments: move segments
+        sections: move sections
+        symbols: move symbols
+        dwarf_lines: []
+        dylibs: move dylibs
+        raw_bytes: move raw_copy
+    }
+}
+
+/// Analyzes a Unix `ar` static library archive.
+priv fn analyze_ar(
+    path: str,
+    bytes: [u8],
+    ar: binfmt.ArArchive,
+) -> bin_inspector.model.BinaryReport {
+    let sections: Vec<bin_inspector.model.SectionInfo> = []
+    let segments: Vec<bin_inspector.model.SegmentInfo> = []
+    let total_mapped: u64 = 0
+    for i in 0..ar.members.len() {
+        let m = ar.members[i].clone()
+        let kind: bin_inspector.model.SectionKind = if m.is_symbol_table {
+            .Linkedit
+        } else if m.is_string_table {
+            .ConstData
+        } else {
+            .Code
+        }
+        total_mapped += m.size
+        sections.push(bin_inspector.model.SectionInfo {
+            id: i
+            seg_name: "ARCHIVE"
+            sec_name: m.name.clone()
+            full_name: m.name.clone()
+            addr: m.data_offset
+            size: m.size
+            file_offset: m.data_offset
+            align: 2
+            flags: 0
+            is_exec: false
+            kind
+            symbol_count: 0
+        })
+    }
+    segments.push(bin_inspector.model.SegmentInfo {
+        name: "ARCHIVE"
+        vmaddr: 0
+        vmsize: bytes.len()
+        fileoff: 0
+        filesize: bytes.len()
+        prot: "r--"
+        section_count: ar.members.len()
+        kind: .Linkedit
+    })
+    let (gn, ge, g_acyc) = compute_topology_metrics(segments, sections, [])
+    let raw_copy: Vec<u8> = Vec.with_capacity(bytes.len())
+    for b in bytes { raw_copy.push(b) }
+
+    bin_inspector.model.BinaryReport {
+        path: path.clone()
+        display_name: base_filename(path)
+        format: .Archive
+        arch: "archive"
+        file_type: if ar.thin { "THIN_AR" } else { "STATIC_AR" }
+        file_size: bytes.len()
+        entry_point: 0
+        uuid: ""
+        build_platform: "Unix AR (${ar.members.len()} members)"
+        code_signed: false
+        code_sign_info: "Static Archive"
+        load_cmd_count: ar.members.len()
+        total_mapped_size: total_mapped
+        graph_nodes: gn
+        graph_edges: ge
+        graph_acyclic: g_acyc
+        dwarf_units: 0
+        dwarf_files: 0
+        is_demo: false
+        segments: move segments
+        sections: move sections
+        symbols: []
+        dwarf_lines: []
+        dylibs: []
+        raw_bytes: move raw_copy
+    }
+}
+
+/// Analyzes arbitrary raw bytes safely (Mach-O 64 thin/universal -> ELF 64 -> PE32+ -> AR -> Raw).
+/// Guaranteed zero panics on any corrupt, truncated, or random byte slice.
+pub fn analyze_bytes(path: str, bytes: [u8]) -> bin_inspector.model.BinaryReport {
+    // 1. Mach-O 64 (thin or Universal/Fat binary).
+    match binfmt.mach_magic(bytes) {
+        .Thin64 => {
+            if binfmt.parse_macho64(bytes) is .Some(mfile) {
+                return analyze_macho64(path, bytes, mfile)
+            }
+        }
+        .Universal => {
+            let slice_opt: Option<(u64, u64)> = if binfmt.pick_slice(bytes, binfmt.CPU_TYPE_ARM64) is .Some(s) {
+                Option.Some(s)
+            } else if binfmt.pick_slice(bytes, binfmt.CPU_TYPE_X86_64) is .Some(s) {
+                Option.Some(s)
+            } else {
+                let slices = binfmt.fat_slices(bytes)
+                if slices.len() > 0 {
+                    Option.Some((slices[0].offset, slices[0].size))
+                } else {
+                    .None
+                }
+            }
+            if slice_opt is .Some((off, sz)) {
+                if binfmt.parse_macho64_at(bytes, off, sz) is .Some(mfile) {
+                    return analyze_macho64(path, bytes, mfile)
+                }
+            }
+        }
+        .Other => {}
+    }
+
+    // 2. ELF 64.
+    if binfmt.parse_elf64(bytes) is .Some(efile) {
+        return analyze_elf64(path, bytes, efile)
+    }
+
+    // 3. PE32 / PE32+.
+    if binfmt.parse_pe(bytes) is .Some(pfile) {
+        return analyze_pe(path, bytes, pfile)
+    }
+
+    // 4. Unix ar archive.
+    if binfmt.parse_ar(bytes) is .Some(afile) {
+        return analyze_ar(path, bytes, afile)
+    }
+
+    // 5. Fallback: raw byte blob report (never fails or panics).
+    let raw_copy: Vec<u8> = Vec.with_capacity(bytes.len())
+    for b in bytes { raw_copy.push(b) }
+    let sections: Vec<bin_inspector.model.SectionInfo> = if bytes.len() > 0 {
+        [
+            bin_inspector.model.SectionInfo {
+                id: 0
+                seg_name: "RAW"
+                sec_name: "bytes"
+                full_name: "RAW,bytes"
+                addr: 0
+                size: bytes.len()
+                file_offset: 0
+                align: 1
+                flags: 0
+                is_exec: false
+                kind: .Other
+                symbol_count: 0
+            }
+        ]
+    } else {
+        []
+    }
+    let segments: Vec<bin_inspector.model.SegmentInfo> = [
+        bin_inspector.model.SegmentInfo {
+            name: "RAW"
+            vmaddr: 0
+            vmsize: bytes.len()
+            fileoff: 0
+            filesize: bytes.len()
+            prot: "r--"
+            section_count: sections.len()
+            kind: .Other
+        }
+    ]
+    let (gn, ge, g_acyc) = compute_topology_metrics(segments, sections, [])
+
+    bin_inspector.model.BinaryReport {
+        path: path.clone()
+        display_name: base_filename(path)
+        format: .Unknown
+        arch: "raw"
+        file_type: "RAW_BLOB"
+        file_size: bytes.len()
+        entry_point: 0
+        uuid: ""
+        build_platform: "Unrecognized header (${bytes.len()} B)"
+        code_signed: false
+        code_sign_info: "N/A"
+        load_cmd_count: 0
+        total_mapped_size: bytes.len()
+        graph_nodes: gn
+        graph_edges: ge
+        graph_acyclic: g_acyc
+        dwarf_units: 0
+        dwarf_files: 0
+        is_demo: false
+        segments: move segments
+        sections: move sections
+        symbols: []
+        dwarf_lines: []
+        dylibs: []
+        raw_bytes: move raw_copy
+    }
+}
+
+/// Builds a rich synthetic arm64 Mach-O demo profile (including realistic arm64 opcode & ASCII
+/// bytes) when launched with no binary path argument.
+pub fn demo_report() -> bin_inspector.model.BinaryReport {
+    let sink = Vec.with_capacity<u8>(4096)
+    // Authentic Mach-O 64 magic + arm64 header prefix.
+    sink.push_u32_le(binfmt.MH_MAGIC_64)
+    sink.push_u32_le(binfmt.CPU_TYPE_ARM64)
+    sink.push_u32_le(0u32)
+    sink.push_u32_le(binfmt.MH_EXECUTE)
+    sink.push_u32_le(18u32)
+    sink.push_u32_le(1944u32)
+    sink.push_u32_le(0x00200085u32)
+    sink.push_u32_le(0u32)
+    // Realistic ARM64 function prologues (`stp x29, x30, [sp, #-16]!`, `mov x29, sp`, `bl`, `ret`).
+    let opcodes: [u32; 16] = [
+        0xA9BF7BFDu32, 0x910003FDu32, 0xD10083FFu32, 0xF9000FE0u32,
+        0x90000100u32, 0x91042000u32, 0x94000142u32, 0xB40000A0u32,
+        0x52800028u32, 0x1B087C00u32, 0x910083FFu32, 0xA8C17BFDu32,
+        0xD65F03C0u32, 0xD503201Fu32, 0xA9BE7BFDu32, 0x910003FDu32,
+    ]
+    for _ in 0..32u64 {
+        for op in opcodes {
+            sink.push_u32_le(op)
+        }
+    }
+    // Embedded cstring + metadata payload for authentic ASCII inspection.
+    sink.push_bytes(std.bytes.of_str("__TEXT,__cstring\0bin-inspector v0.1.0\0Blood Metal GPU + TUI Mach-O/ELF Analyzer\0/usr/lib/libSystem.B.dylib\0/System/Library/Frameworks/Metal.framework/Metal\0"))
+    while sink.len() < 4096 {
+        sink.push_u32_le(0xD503201Fu32)
+    }
+    let raw = move sink
+
+    let segments: Vec<bin_inspector.model.SegmentInfo> = [
+        bin_inspector.model.SegmentInfo { name: "__PAGEZERO", vmaddr: 0x000000000u64, vmsize: 0x100000000u64, fileoff: 0, filesize: 0, prot: "---", section_count: 0, kind: .Zero }
+        bin_inspector.model.SegmentInfo { name: "__TEXT", vmaddr: 0x100000000u64, vmsize: 0x000280000u64, fileoff: 0, filesize: 2621440, prot: "r-x", section_count: 5, kind: .Code }
+        bin_inspector.model.SegmentInfo { name: "__DATA_CONST", vmaddr: 0x100280000u64, vmsize: 0x000050000u64, fileoff: 2621440, filesize: 327680, prot: "rw-", section_count: 2, kind: .ConstData }
+        bin_inspector.model.SegmentInfo { name: "__DATA", vmaddr: 0x1002D0000u64, vmsize: 0x000038000u64, fileoff: 2949120, filesize: 229376, prot: "rw-", section_count: 2, kind: .Data }
+        bin_inspector.model.SegmentInfo { name: "__DWARF", vmaddr: 0x100308000u64, vmsize: 0x000048000u64, fileoff: 3178496, filesize: 294912, prot: "r--", section_count: 1, kind: .Debug }
+        bin_inspector.model.SegmentInfo { name: "__LINKEDIT", vmaddr: 0x100350000u64, vmsize: 0x000094000u64, fileoff: 3473408, filesize: 606208, prot: "r--", section_count: 1, kind: .Linkedit }
+    ]
+
+    let sections: Vec<bin_inspector.model.SectionInfo> = [
+        bin_inspector.model.SectionInfo { id: 0, seg_name: "__TEXT", sec_name: "__text", full_name: "__TEXT,__text", addr: 0x100004000u64, size: 1784200, file_offset: 32, align: 4, flags: 0x80000400, is_exec: true, kind: .Code, symbol_count: 7 }
+        bin_inspector.model.SectionInfo { id: 1, seg_name: "__TEXT", sec_name: "__const", full_name: "__TEXT,__const", addr: 0x1001B8000u64, size: 368640, file_offset: 512, align: 4, flags: 0, is_exec: false, kind: .ConstData, symbol_count: 2 }
+        bin_inspector.model.SectionInfo { id: 2, seg_name: "__TEXT", sec_name: "__cstring", full_name: "__TEXT,__cstring", addr: 0x100212000u64, size: 224800, file_offset: 2080, align: 1, flags: 2, is_exec: false, kind: .ConstData, symbol_count: 1 }
+        bin_inspector.model.SectionInfo { id: 3, seg_name: "__TEXT", sec_name: "__unwind_info", full_name: "__TEXT,__unwind_info", addr: 0x100249000u64, size: 148200, file_offset: 1024, align: 2, flags: 0, is_exec: false, kind: .Unwind, symbol_count: 1 }
+        bin_inspector.model.SectionInfo { id: 4, seg_name: "__TEXT", sec_name: "__stubs", full_name: "__TEXT,__stubs", addr: 0x10026D000u64, size: 42400, file_offset: 128, align: 2, flags: 0x80000408, is_exec: true, kind: .Code, symbol_count: 1 }
+        bin_inspector.model.SectionInfo { id: 5, seg_name: "__DATA_CONST", sec_name: "__const", full_name: "__DATA_CONST,__const", addr: 0x100280000u64, size: 245760, file_offset: 768, align: 3, flags: 0, is_exec: false, kind: .ConstData, symbol_count: 1 }
+        bin_inspector.model.SectionInfo { id: 6, seg_name: "__DATA_CONST", sec_name: "__got", full_name: "__DATA_CONST,__got", addr: 0x1002BC000u64, size: 81920, file_offset: 896, align: 3, flags: 6, is_exec: false, kind: .ConstData, symbol_count: 0 }
+        bin_inspector.model.SectionInfo { id: 7, seg_name: "__DATA", sec_name: "__data", full_name: "__DATA,__data", addr: 0x1002D0000u64, size: 163840, file_offset: 1280, align: 3, flags: 0, is_exec: false, kind: .Data, symbol_count: 1 }
+        bin_inspector.model.SectionInfo { id: 8, seg_name: "__DATA", sec_name: "__bss", full_name: "__DATA,__bss", addr: 0x1002F8000u64, size: 65536, file_offset: 0, align: 4, flags: 1, is_exec: false, kind: .Data, symbol_count: 0 }
+        bin_inspector.model.SectionInfo { id: 9, seg_name: "__DWARF", sec_name: "__debug_line", full_name: "__DWARF,__debug_line", addr: 0x100308000u64, size: 294912, file_offset: 1536, align: 1, flags: 0x02000000, is_exec: false, kind: .Debug, symbol_count: 0 }
+        bin_inspector.model.SectionInfo { id: 10, seg_name: "__LINKEDIT", sec_name: "__symtab+sig", full_name: "__LINKEDIT,__symtab+sig", addr: 0x100350000u64, size: 606208, file_offset: 2048, align: 12, flags: 0, is_exec: false, kind: .Linkedit, symbol_count: 0 }
+    ]
+
+    let symbols: Vec<bin_inspector.model.SymbolInfo> = [
+        bin_inspector.model.SymbolInfo { id: 0, name: "_blood_ui_metal_render_frame", short_name: "blood_ui_metal_render_frame", addr: 0x100004000u64, size: 284160, file_offset: 32, sec_idx: .Some(0), sec_name: "__TEXT,__text", kind: .Func, binding: "ext", is_defined: true }
+        bin_inspector.model.SymbolInfo { id: 1, name: "_bin_inspector_treemap_compute_squarified", short_name: "bin_inspector_treemap_compute_squarified", addr: 0x100049600u64, size: 196400, file_offset: 96, sec_idx: .Some(0), sec_name: "__TEXT,__text", kind: .Func, binding: "ext", is_defined: true }
+        bin_inspector.model.SymbolInfo { id: 2, name: "_binfmt_parse_macho64_at", short_name: "binfmt_parse_macho64_at", addr: 0x100079530u64, size: 162800, file_offset: 160, sec_idx: .Some(0), sec_name: "__TEXT,__text", kind: .Func, binding: "ext", is_defined: true }
+        bin_inspector.model.SymbolInfo { id: 3, name: "_binfmt_parse_debug_line", short_name: "binfmt_parse_debug_line", addr: 0x1000A1120u64, size: 141200, file_offset: 224, sec_idx: .Some(0), sec_name: "__TEXT,__text", kind: .Func, binding: "ext", is_defined: true }
+        bin_inspector.model.SymbolInfo { id: 4, name: "_fuzzy_Matcher_rank_lines", short_name: "fuzzy_Matcher_rank_lines", addr: 0x1000C38B0u64, size: 118400, file_offset: 288, sec_idx: .Some(0), sec_name: "__TEXT,__text", kind: .Func, binding: "ext", is_defined: true }
+        bin_inspector.model.SymbolInfo { id: 5, name: "_bin_inspector_gui_draw", short_name: "bin_inspector_gui_draw", addr: 0x1000E0730u64, size: 109600, file_offset: 352, sec_idx: .Some(0), sec_name: "__TEXT,__text", kind: .Func, binding: "ext", is_defined: true }
+        bin_inspector.model.SymbolInfo { id: 6, name: "_main", short_name: "main", addr: 0x1000FB350u64, size: 48200, file_offset: 416, sec_idx: .Some(0), sec_name: "__TEXT,__text", kind: .Func, binding: "ext", is_defined: true }
+        bin_inspector.model.SymbolInfo { id: 7, name: "_BLOOD_GPU_SHADER_SPIRV_TABLE", short_name: "BLOOD_GPU_SHADER_SPIRV_TABLE", addr: 0x1001B8000u64, size: 224000, file_offset: 512, sec_idx: .Some(1), sec_name: "__TEXT,__const", kind: .Data, binding: "local", is_defined: true }
+        bin_inspector.model.SymbolInfo { id: 8, name: "_BLOOD_UTF8_CASEFOLD_LUT", short_name: "BLOOD_UTF8_CASEFOLD_LUT", addr: 0x1001EEB00u64, size: 144640, file_offset: 640, sec_idx: .Some(1), sec_name: "__TEXT,__const", kind: .Data, binding: "local", is_defined: true }
+        bin_inspector.model.SymbolInfo { id: 9, name: "_APP_BANNER_CSTRINGS", short_name: "APP_BANNER_CSTRINGS", addr: 0x100212000u64, size: 64200, file_offset: 2080, sec_idx: .Some(2), sec_name: "__TEXT,__cstring", kind: .Data, binding: "local", is_defined: true }
+        bin_inspector.model.SymbolInfo { id: 10, name: "_COMPACT_UNWIND_TABLE", short_name: "COMPACT_UNWIND_TABLE", addr: 0x100249000u64, size: 148200, file_offset: 1024, sec_idx: .Some(3), sec_name: "__TEXT,__unwind_info", kind: .Data, binding: "local", is_defined: true }
+        bin_inspector.model.SymbolInfo { id: 11, name: "_objc_msgSend$$stub", short_name: "objc_msgSend$$stub", addr: 0x10026D000u64, size: 42400, file_offset: 128, sec_idx: .Some(4), sec_name: "__TEXT,__stubs", kind: .Func, binding: "ext", is_defined: true }
+        bin_inspector.model.SymbolInfo { id: 12, name: "_BLOOD_VTABLE_DISPATCH", short_name: "BLOOD_VTABLE_DISPATCH", addr: 0x100280000u64, size: 184320, file_offset: 768, sec_idx: .Some(5), sec_name: "__DATA_CONST,__const", kind: .Data, binding: "local", is_defined: true }
+        bin_inspector.model.SymbolInfo { id: 13, name: "_BLOOD_ALLOC_ARENA_STATE", short_name: "BLOOD_ALLOC_ARENA_STATE", addr: 0x1002D0000u64, size: 98304, file_offset: 1280, sec_idx: .Some(7), sec_name: "__DATA,__data", kind: .Data, binding: "local", is_defined: true }
+    ]
+
+    let dwarf_lines: Vec<bin_inspector.model.DwarfLineEntry> = [
+        bin_inspector.model.DwarfLineEntry { unit_idx: 0, address: 0x100004000u64, file_path: "pkg/ui/metal_pass.blood", line: 412, column: 5, is_stmt: true }
+        bin_inspector.model.DwarfLineEntry { unit_idx: 0, address: 0x100049600u64, file_path: "bin-inspector/treemap.blood", line: 54, column: 1, is_stmt: true }
+        bin_inspector.model.DwarfLineEntry { unit_idx: 0, address: 0x100079530u64, file_path: "pkg/binfmt/macho64.blood", line: 288, column: 9, is_stmt: true }
+        bin_inspector.model.DwarfLineEntry { unit_idx: 1, address: 0x1000A1120u64, file_path: "pkg/binfmt/dwarf_line.blood", line: 175, column: 1, is_stmt: true }
+        bin_inspector.model.DwarfLineEntry { unit_idx: 1, address: 0x1000C38B0u64, file_path: "pkg/fuzzy/fuzzy_query.blood", line: 94, column: 5, is_stmt: true }
+        bin_inspector.model.DwarfLineEntry { unit_idx: 2, address: 0x1000E0730u64, file_path: "bin-inspector/gui_app.blood", line: 520, column: 1, is_stmt: true }
+        bin_inspector.model.DwarfLineEntry { unit_idx: 2, address: 0x1000FB350u64, file_path: "bin-inspector/main.blood", line: 82, column: 5, is_stmt: true }
+    ]
+
+    let dylibs: Vec<bin_inspector.model.DylibDep> = [
+        bin_inspector.model.DylibDep { name: "/usr/lib/libSystem.B.dylib", kind: "LOAD", version: "1351.0.0" }
+        bin_inspector.model.DylibDep { name: "/System/Library/Frameworks/Metal.framework/Metal", kind: "LOAD", version: "367.8.0" }
+        bin_inspector.model.DylibDep { name: "/System/Library/Frameworks/AppKit.framework/AppKit", kind: "LOAD", version: "2575.40.0" }
+        bin_inspector.model.DylibDep { name: "/System/Library/Frameworks/QuartzCore.framework/QuartzCore", kind: "LOAD", version: "1150.29.0" }
+        bin_inspector.model.DylibDep { name: "/System/Library/Frameworks/CoreText.framework/CoreText", kind: "LOAD", version: "844.4.0" }
+    ]
+
+    let (gn, ge, g_acyc) = compute_topology_metrics(segments, sections, dylibs)
+
+    bin_inspector.model.BinaryReport {
+        path: "demo://bin-inspector-arm64"
+        display_name: "bin-inspector (demo)"
+        format: .Demo
+        arch: "arm64"
+        file_type: "MH_EXECUTE"
+        file_size: 4079616
+        entry_point: 0x1000FB350u64
+        uuid: "8f4e2a10-9c71-4b3d-a10e-72f9c4e18b55"
+        build_platform: "macOS 15.0 (SDK 15.2)"
+        code_signed: true
+        code_sign_info: "Ad-Hoc Verified (848 pages · bin-inspector)"
+        load_cmd_count: 18
+        total_mapped_size: 4026416
+        graph_nodes: gn
+        graph_edges: ge
+        graph_acyclic: g_acyc
+        dwarf_units: 3
+        dwarf_files: 7
+        is_demo: true
+        segments: move segments
+        sections: move sections
+        symbols: move symbols
+        dwarf_lines: move dwarf_lines
+        dylibs: move dylibs
+        raw_bytes: move raw
+    }
+}
+
+/// Reads and analyzes a real binary from disk (or falls back to `demo_report()` when `path == ""`).
+pub fn load_binary(path: str) -> Result<bin_inspector.model.BinaryReport, str> needs { std.sys.Fs } {
+    if path == "" {
+        return .Ok(demo_report())
+    }
+    let bytes_res: Result<Vec<u8>, str> = try {
+        Result.Ok(std.sys.Fs.read(path)?)
+    } catch {
+        std.sys.IoError { .. } => Result.Err("Could not read binary file: $path")
+    }
+    match move bytes_res {
+        .Ok(bytes) => .Ok(analyze_bytes(path, bytes))
+        .Err(e) => .Err(e)
+    }
+}
+
+/// Formats a concise plain-text CLI summary report for `--inspect BIN`.
+pub fn format_cli_report(r: bin_inspector.model.BinaryReport) -> str {
+    let b = std.bytes.Bytes.with_capacity(2048)
+    b.push_str("bin-inspector — ${r.display_name}\n")
+    b.push_str("  Format:      ${r.format.label()} (${r.file_type})\n")
+    b.push_str("  Arch:        ${r.arch}\n")
+    b.push_str("  File Size:   ${format_bytes(r.file_size)} (${r.file_size} B)\n")
+    b.push_str("  Entry Point: ${format_hex(r.entry_point, 9)}\n")
+    if r.uuid != "" {
+        b.push_str("  UUID:        ${r.uuid}\n")
+    }
+    b.push_str("  Platform:    ${r.build_platform}\n")
+    b.push_str("  Code Sign:   ${r.code_sign_info}\n")
+    b.push_str("  Graph:       ${r.graph_nodes} nodes, ${r.graph_edges} edges (acyclic=${r.graph_acyclic})\n")
+    b.push_str("  Counts:      ${r.segments.len()} segments, ${r.sections.len()} sections, ${r.symbols.len()} symbols, ${r.dylibs.len()} dylibs, ${r.dwarf_lines.len()} DWARF lines\n\n")
+
+    b.push_str("Top Sections (by size):\n")
+    let sorted_secs = r.sections.clone()
+    sorted_secs.sort_by { a, b =>
+        if a.size > b.size { Ordering.Less } else if a.size < b.size { Ordering.Greater } else { Ordering.Equal }
+    }
+    let slim = if sorted_secs.len() > 12 { 12 } else { sorted_secs.len() }
+    for i in 0..slim {
+        let s = sorted_secs[i].clone()
+        b.push_str("  ${format_hex(s.addr, 9)}  ${format_bytes(s.size)}  ${s.full_name} (${s.symbol_count} syms)\n")
+    }
+
+    if r.symbols.len() > 0 {
+        b.push_str("\nTop Symbols (by size):\n")
+        let sorted_syms = r.symbols.clone()
+        sorted_syms.sort_by { a, b =>
+            if a.size > b.size { Ordering.Less } else if a.size < b.size { Ordering.Greater } else { Ordering.Equal }
+        }
+        let symlim = if sorted_syms.len() > 10 { 10 } else { sorted_syms.len() }
+        for i in 0..symlim {
+            let sym = sorted_syms[i].clone()
+            b.push_str("  ${format_hex(sym.addr, 9)}  ${format_bytes(sym.size)}  [${sym.sec_name}] ${sym.short_name}\n")
+        }
+    }
+
+    b.to_str() catch { std.Malformed { .. } => "bin-inspector: report encoding error\n" }
+}

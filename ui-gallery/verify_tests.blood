@@ -1,0 +1,489 @@
+namespace ui_gallery.verify_suite
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ModalPhase {
+    None
+    CommandPalette
+    DemoDialog
+    DemoDrawer
+    DemoConfirm
+    ShortcutsHelp
+}
+
+/// Finite abstract state for exhaustive BFS model checking of the Gallery shell.
+@derive(Copy, Eq, Hash, Show)
+pub struct GalleryAbs {
+    pub story_ix: u8
+    pub tab_ix: u8
+    pub theme_ix: u8
+    pub depth_ix: u8
+    pub modal: ModalPhase
+    pub toasts_len: u8
+}
+
+/// Abstract actions explored across 100% of reachable states.
+@derive(Copy, Eq, Hash, Show)
+pub enum GalleryAct {
+    NextStory
+    PrevStory
+    CycleStageTab
+    CycleTheme
+    CycleDepth
+    OpenPalette
+    OpenDialog
+    PushToast
+    CloseModal
+}
+
+@derive(Copy)
+pub struct GalleryModel {
+    pub plant_story_oob_bug: bool = false
+}
+
+impl verify.Named<GalleryAct> for GalleryModel {
+    fn action_name(_m: GalleryModel, a: GalleryAct) -> str {
+        match a {
+            .NextStory => "next_story"
+            .PrevStory => "prev_story"
+            .CycleStageTab => "cycle_stage_tab"
+            .CycleTheme => "cycle_theme"
+            .CycleDepth => "cycle_depth"
+            .OpenPalette => "open_palette"
+            .OpenDialog => "open_dialog"
+            .PushToast => "push_toast"
+            .CloseModal => "close_modal"
+        }
+    }
+}
+
+impl verify.Model<GalleryAbs, GalleryAct> for GalleryModel {
+    fn init(_m: GalleryModel, mut out: Vec<GalleryAbs>) {
+        out.push(GalleryAbs {
+            story_ix: 0u8
+            tab_ix: 0u8
+            theme_ix: 0u8
+            depth_ix: 0u8
+            modal: .None
+            toasts_len: 2u8
+        })
+    }
+
+    fn actions(_m: GalleryModel, s: GalleryAbs, mut out: Vec<GalleryAct>) {
+        if !(s.modal is .None) {
+            out.push(.CloseModal)
+            return
+        }
+        out.push(.NextStory)
+        out.push(.PrevStory)
+        out.push(.CycleStageTab)
+        out.push(.CycleTheme)
+        out.push(.CycleDepth)
+        out.push(.OpenPalette)
+        out.push(.OpenDialog)
+        out.push(.PushToast)
+    }
+
+    fn step(m: GalleryModel, s: GalleryAbs, a: GalleryAct) -> Option<GalleryAbs> {
+        match a {
+            .NextStory => {
+                let next = if m.plant_story_oob_bug { s.story_ix + 1u8 } else { (s.story_ix + 1u8) % 29u8 }
+                .Some(GalleryAbs { story_ix: next, ..s })
+            }
+            .PrevStory => {
+                let prev = if s.story_ix == 0u8 { 28u8 } else { s.story_ix - 1u8 }
+                .Some(GalleryAbs { story_ix: prev, ..s })
+            }
+            .CycleStageTab => .Some(GalleryAbs { tab_ix: (s.tab_ix + 1u8) % 5u8, ..s })
+            .CycleTheme => .Some(GalleryAbs { theme_ix: (s.theme_ix + 1u8) % 4u8, ..s })
+            .CycleDepth => .Some(GalleryAbs { depth_ix: (s.depth_ix + 1u8) % 4u8, ..s })
+            .OpenPalette => .Some(GalleryAbs { modal: .CommandPalette, ..s })
+            .OpenDialog => .Some(GalleryAbs { modal: .DemoDialog, ..s })
+            .PushToast => {
+                let n = if s.toasts_len >= 4u8 { 4u8 } else { s.toasts_len + 1u8 }
+                .Some(GalleryAbs { toasts_len: n, ..s })
+            }
+            .CloseModal => .Some(GalleryAbs { modal: .None, ..s })
+        }
+    }
+
+    fn check(_m: GalleryModel, s: GalleryAbs, mut broken: Vec<verify.FailureId>) {
+        if s.story_ix >= 29u8 {
+            broken.push(verify.FailureId.invariant("gallery", .Custom("story_ix_oob")))
+        }
+        if s.tab_ix >= 5u8 {
+            broken.push(verify.FailureId.invariant("gallery", .Custom("tab_ix_oob")))
+        }
+        if s.toasts_len > 4u8 {
+            broken.push(verify.FailureId.invariant("gallery", .Custom("toast_cap_exceeded")))
+        }
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum GalleryPred {
+    ModalOpen
+    ModalClosed
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum GalleryLaw {
+    Dismiss
+}
+
+impl verify.Temporal<GalleryAbs, GalleryAct, GalleryPred, GalleryLaw> for GalleryModel {
+    fn holds(_m: GalleryModel, p: GalleryPred, s: GalleryAbs) -> bool {
+        match p {
+            .ModalOpen => !(s.modal is .None)
+            .ModalClosed => s.modal is .None
+        }
+    }
+
+    fn law(_m: GalleryModel, a: GalleryAct) -> Option<GalleryLaw> {
+        match a {
+            .CloseModal => .Some(.Dismiss)
+            _ => .None
+        }
+    }
+
+    fn law_bit(_m: GalleryModel, _law: GalleryLaw) -> u8 { 0u8 }
+
+    fn properties(_m: GalleryModel, mut props: Vec<verify.Property<GalleryPred>>, mut fair: Vec<verify.Fairness<GalleryLaw>>) {
+        props.push(.LeadsTo { trigger: .ModalOpen, response: .ModalClosed })
+        fair.push(.Weak { law: .Dismiss })
+    }
+}
+
+pub struct RealGallerySut {
+    pub app: ui_gallery.model.AppState
+}
+
+priv fn project_modal(m: ui_gallery.model.ShellModal) -> ModalPhase {
+    match m {
+        .None => .None
+        .CommandPalette => .CommandPalette
+        .DemoDialog => .DemoDialog
+        .DemoDrawer => .DemoDrawer
+        .DemoConfirm => .DemoConfirm
+        .ShortcutsHelp => .ShortcutsHelp
+    }
+}
+
+priv fn project_tab(t: ui_gallery.model.StageTab) -> u8 {
+    match t {
+        .Stage => 0u8
+        .States => 1u8
+        .Twin => 2u8
+        .Code => 3u8
+        .Contrast => 4u8
+    }
+}
+
+priv fn project_theme(t: ui_gallery.model.ThemePreset) -> u8 {
+    match t {
+        .Dark => 0u8
+        .Light => 1u8
+        .NeutralDark => 2u8
+        .HighContrast => 3u8
+    }
+}
+
+priv fn project_depth(d: ui_gallery.model.DepthMode) -> u8 {
+    match d {
+        .Truecolor => 0u8
+        .C256 => 1u8
+        .C16 => 2u8
+        .Mono => 3u8
+    }
+}
+
+impl verify.Sut<GalleryAbs, GalleryAct> for RealGallerySut {
+    fn reset(mut sut: RealGallerySut) {
+        sut.app = ui_gallery.state.initial_state()
+    }
+
+    fn apply(mut sut: RealGallerySut, a: GalleryAct) fails { verify.Refused } {
+        match a {
+            .NextStory => { let _ = ui_gallery.state.reduce(mut sut.app, .NextStory) }
+            .PrevStory => { let _ = ui_gallery.state.reduce(mut sut.app, .PrevStory) }
+            .CycleStageTab => { let _ = ui_gallery.state.reduce(mut sut.app, .CycleStageTab) }
+            .CycleTheme => { let _ = ui_gallery.state.reduce(mut sut.app, .CycleTheme) }
+            .CycleDepth => { let _ = ui_gallery.state.reduce(mut sut.app, .CycleTuiDepth) }
+            .OpenPalette => { let _ = ui_gallery.state.reduce(mut sut.app, .OpenModal { modal: .CommandPalette }) }
+            .OpenDialog => { let _ = ui_gallery.state.reduce(mut sut.app, .OpenModal { modal: .DemoDialog }) }
+            .PushToast => { let _ = ui_gallery.state.reduce(mut sut.app, .PushToast) }
+            .CloseModal => { let _ = ui_gallery.state.reduce(mut sut.app, .CloseModal) }
+        }
+    }
+
+    fn observe(sut: RealGallerySut) -> GalleryAbs {
+        GalleryAbs {
+            story_ix: ui_gallery.state.story_index(sut.app.story).to_u8()
+            tab_ix: project_tab(sut.app.stage_tab)
+            theme_ix: project_theme(sut.app.env.theme)
+            depth_ix: project_depth(sut.app.env.tui_depth)
+            modal: project_modal(sut.app.modal)
+            toasts_len: sut.app.toasts.len().to_u8()
+        }
+    }
+}
+
+test "formal model check proves gallery safety, liveness, and reducer conformance" {
+    let sp = verify.spec<GalleryModel, GalleryAbs, GalleryAct>(GalleryModel {})
+    let space = sp.explore(verify.ExploreOptions { name: "ui_gallery_fsm", deadlock: true })
+    assert space.states_len() >= 1000
+    sp.liveness(space, verify.LivenessOptions { name: "ui_gallery_modal_liveness" })
+    let sut = RealGallerySut { app: ui_gallery.state.initial_state() }
+    sp.conform(space, mut sut, verify.ConformOptions { name: "ui_gallery_reducer_conform" })
+}
+
+test "mutation gate catches planted story_ix out-of-bounds bug" {
+    let mutant = verify.spec<GalleryModel, GalleryAbs, GalleryAct>(GalleryModel { plant_story_oob_bug: true })
+    let explored = mutant.try_explore(verify.ExploreOptions { name: "ui_gallery_mutant", deadlock: true })
+    verify.assert_all_break([
+        verify.breaks(
+            "allow_story_oob",
+            explored.verdict,
+            verify.BreakOptions {
+                op: .Some("gallery")
+                kind: .Some(.Custom("story_ix_oob"))
+            },
+        )
+    ])
+}
+
+test "property: story indexing, knob clamping, and bounded toast queue hold under random sequences" {
+    verify.property(verify.TrialOptions { seed: 2026, trials: 120, name: "gallery_state_invariants" }) { mut t =>
+        let s = ui_gallery.state.initial_state()
+        let ok = true
+        for _ in 0u64..24u64 {
+            match t.pick(8) {
+                0 => { let _ = ui_gallery.state.reduce(mut s, .NextStory) }
+                1 => { let _ = ui_gallery.state.reduce(mut s, .PrevStory) }
+                2 => { let _ = ui_gallery.state.reduce(mut s, .PushToast) }
+                3 => { let _ = ui_gallery.state.reduce(mut s, .SetRadius { val: (t.uint_span(0, 60).to_f64() - 10.0).to_f32() }) }
+                4 => { let _ = ui_gallery.state.reduce(mut s, .SetSliderVal { val: (t.uint_span(0, 40).to_f64() / 20.0 - 0.5).to_f32() }) }
+                5 => { let _ = ui_gallery.state.reduce(mut s, .CycleTheme) }
+                6 => { let _ = ui_gallery.state.reduce(mut s, .CycleGlass) }
+                _ => { let _ = ui_gallery.state.reduce(mut s, .CycleTuiDepth) }
+            }
+            let ix = ui_gallery.state.story_index(s.story)
+            if ui_gallery.state.story_by_index(ix) != s.story { ok = false }
+            if s.toasts.len() > 4u64 { ok = false }
+            if s.env.radius < 0.0 || s.env.radius > 24.0 { ok = false }
+            if s.knobs.slider_val < 0.0 || s.knobs.slider_val > 1.0 { ok = false }
+        }
+        ok
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_hot_path_check() -> bool {
+    let all_ok = true
+    for i in 0u64..29u64 {
+        let id = ui_gallery.state.story_by_index(i)
+        if ui_gallery.state.story_index(id) != i {
+            all_ok = false
+        }
+    }
+    let ratio = ui.tokens.contrast_ratio(0xFFFFFFu32, 0x000000u32)
+    all_ok && ratio > 20.5
+}
+
+test "zero-alloc budget holds for story indexing and WCAG contrast ratio" {
+    assert zero_alloc_hot_path_check()
+}
+
+test "CLI parse_args and fuzzy palette filtering" {
+    let c1 = ui_gallery.parse_args([])
+    assert c1.mode is .Gui
+
+    let c2 = ui_gallery.parse_args(["--tui", "--story", "system/glass"])
+    assert c2.mode is .Tui && c2.story_slug == "system/glass"
+
+    let c3 = ui_gallery.parse_args(["--audit", "/tmp/out"])
+    assert c3.mode is .Audit && c3.out_path == "/tmp/out"
+
+    let c4 = ui_gallery.parse_args(["--list-scenes"])
+    assert c4.mode is .ListScenes
+
+    let c5 = ui_gallery.parse_args(["--coverage"])
+    assert c5.mode is .Coverage
+
+    let c6 = ui_gallery.parse_args(["--check-updates"])
+    assert c6.mode is .CheckUpdates
+
+    let hits = ui_gallery.state.filtered_stories("pdf")
+    assert !hits.is_empty()
+    assert ui_gallery.state.find_story_by_slug("buttons") is .Some(.Buttons)
+    assert ui_gallery.state.find_story_by_slug("pdf-zip") is .Some(.PkgPdfArchives)
+}
+
+test "GUI headless ui.Tape drives navigation, Live Twin capture, and theme toggle" {
+    let gs = ui_gallery.gui_app.GuiState.new()
+    let scene = ui.Scene.new<ui_gallery.model.Msg>(1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+
+    let _ = scene.step_outline_with(gs, mut sh, text) { st, mut v => ui_gallery.gui_app.draw(st, mut v) }
+    assert scene.node_count() > 40u64
+
+    // Switch to Twin tab and verify real off-screen pkg/tui snapshot captured cells.
+    let _ = ui_gallery.state.reduce(mut gs.app, .SetStageTab { tab: .Twin })
+    gs.twin_dirty = true
+    ui_gallery.gui_app.refresh_twin_if_needed(mut gs)
+    assert gs.twin_snap.lines.len() == 17u64
+    assert gs.twin_snap.node_count > 5u64
+    assert gs.twin_snap.ansi_bytes > 50u64
+
+    // Replay a Tick tape step against the GUI scene.
+    let tape = ui.Tape { steps: [
+        .Tick { now_ns: 650_000_000u64 }
+    ] }
+    let run = tape.run_with(
+        mut scene,
+        mut gs,
+        mut sh,
+        text,
+        { st, mut v => ui_gallery.gui_app.draw(st, mut v) },
+        { mut st, move m, move cmds =>
+            let c = cmds
+            ui_gallery.gui_app.on_msg(mut st, move m, mut c)
+            c
+        },
+    )
+    assert run.kinds.len() == 1u64
+}
+
+test "TUI renders Overview 4-depth ladder, Buttons, Data table, Borders, and Palette headlessly" {
+    let ts = ui_gallery.tui_app.TuiState.new()
+    let app = tui.TestApp.new<ui_gallery.model.Msg>(120u16, 36u16)
+
+    // Overview wall + 4-way ColorDepth ladder
+    let _ = app.draw { mut v => ui_gallery.tui_app.draw(mut ts, mut v) }
+    assert app.contains("BLOOD GALLERY")
+    assert app.contains("Truecolor")
+    assert app.contains("Mono")
+
+    // Buttons story
+    let _ = ui_gallery.state.reduce(mut ts.app, .SelectStory { id: .Buttons })
+    let _ = app.draw { mut v => ui_gallery.tui_app.draw(mut ts, mut v) }
+    assert app.contains("Deploy")
+
+    // Data table story
+    let _ = ui_gallery.state.reduce(mut ts.app, .SelectStory { id: .Data })
+    let _ = app.draw { mut v => ui_gallery.tui_app.draw(mut ts, mut v) }
+    assert app.contains("pkg/verify")
+
+    // Terminal caps + borders story
+    let _ = ui_gallery.state.reduce(mut ts.app, .SelectStory { id: .TerminalCaps })
+    let _ = app.draw { mut v => ui_gallery.tui_app.draw(mut ts, mut v) }
+    assert app.contains("Rounded")
+    assert app.contains("Double")
+
+    // Command palette modal
+    let _ = ui_gallery.state.reduce(mut ts.app, .OpenModal { modal: .CommandPalette })
+    let _ = app.draw { mut v => ui_gallery.tui_app.draw(mut ts, mut v) }
+    assert app.contains("Command Palette")
+}
+
+test "ui.desktop.Host.Memory verifies native desktop notifications and dock badges headlessly" {
+    provide { ui.desktop.Host.Memory, std.sys.Host } {
+        let gs = ui_gallery.gui_app.GuiState.new()
+        gs.pending_desktop = .Some(.DesktopNotify)
+        assert ui_gallery.gui_app.drain_desktop_action(mut gs)
+        assert gs.app.knobs.desktop_result == "Sent native OS notification"
+
+        let _ = ui_gallery.state.reduce(mut gs.app, .DesktopToggleDockBadge)
+        gs.pending_desktop = .Some(.DesktopToggleDockBadge)
+        assert ui_gallery.gui_app.drain_desktop_action(mut gs)
+        assert gs.app.knobs.dock_badge_on
+    }
+}
+
+test "all 11 pkg/* showcases render in GUI, TUI, and procedural RGBA rasterizers" {
+    // 1. Procedural Mermaid+SVG, Noise+Color, and WGSL Shader RGBA generators
+    let (mmd_rgba, mw, mh) = ui_gallery.pkg_media.render_mermaid_rgba(0u64)
+    assert mw > 0u64 && mh > 0u64 && mmd_rgba.len() == mw * mh * 4u64
+    let (n_rgba, nw, nh) = ui_gallery.pkg_media.render_noise_rgba(0u64, 42u64, 4.0)
+    assert nw > 0u64 && nh > 0u64 && n_rgba.len() == nw * nh * 4u64
+    let (sh_rgba, sw, sh_h) = ui_gallery.pkg_audio_shader.render_shader_rgba(0u64, 1.5)
+    assert sw > 0u64 && sh_h > 0u64 && sh_rgba.len() == sw * sh_h * 4u64
+
+    // 2. Headless GUI step across all 11 Packages stories
+    let gs = ui_gallery.gui_app.GuiState.new()
+    let scene = ui.Scene.new<ui_gallery.model.Msg>(1320.0, 840.0)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let pkg_ids: [ui_gallery.model.StoryId; 11] = [
+        .PkgMarkdown, .PkgProcedural, .PkgTextTools, .PkgDataFormats, .PkgAlgorithms, .PkgLuaSqlite,
+        .PkgTerminalPane, .PkgWebHtml, .PkgAudioShader, .PkgSecurityData, .PkgPdfArchives,
+    ]
+    for i in 0u64..11u64 {
+        gs.app.story = pkg_ids[i]
+        scene.invalidate()
+        let _ = scene.step_outline_with(gs, mut sh, text) { st, mut v => ui_gallery.gui_app.draw(st, mut v) }
+        assert scene.node_count() > 30u64
+    }
+
+    // 3. Headless TUI draw across all 11 Packages stories
+    let ts = ui_gallery.tui_app.TuiState.new()
+    let app = tui.TestApp.new<ui_gallery.model.Msg>(120u16, 36u16)
+    for i in 0u64..11u64 {
+        ts.app.story = pkg_ids[i]
+        let _ = app.draw { mut v => ui_gallery.tui_app.draw(mut ts, mut v) }
+        assert app.contains("BLOOD GALLERY")
+    }
+}
+
+test "Blood 0.0.26 features: HostCap.QuadFrost, Brotli, Image16/TGA/TIFF, on_right_click & link_span" {
+    // 1. HostCap.QuadFrost present in ALL_HOST_CAPS
+    assert ui.ALL_HOST_CAPS.len() == 19u64
+
+    // 2. Brotli round-trip
+    let sample = std.bytes.of_str("blood-0.0.26-brotli-roundtrip-check-blood-0.0.26-brotli")
+    let (br_ok, br_err) = try {
+        let enc = brotli.compress_with(sample, brotli.EncodeOptions { quality: 6u8, window_log: 22u8 })?
+        try {
+            let dec = brotli.decompress(enc, 1024u64)?
+            (dec.len() == sample.len(), "")
+        } catch {
+            e => (false, "brotli decode: $e")
+        }
+    } catch {
+        e => (false, "brotli encode: $e")
+    }
+    assert br_ok && br_err == ""
+
+    // 3. Image16 + TGA + 16-bit Deflate TIFF round-trip
+    let px8: Vec<u8> = Vec.filled(16u64 * 4u64, 180u8)
+    let px16: Vec<u16> = Vec.filled(16u64 * 4u64, 46000u16)
+    let img8 = image.Image { w: 4u32, h: 4u32, pixels: move px8 }
+    let img16 = image.Image16 { width: 4u32, height: 4u32, color: .Rgba, samples: move px16 }
+    let caps = image.Caps { max_pixels: 1024u64, max_chunks: 64u64 }
+    let (img_ok, img_err) = try {
+        let tga = image.tga_encode(img8, image.TgaEncodeOptions { color: .Rgba, compression: .Rle, origin: .TopLeft })?
+        let tga_dec = image.tga_decode(tga, caps)?
+        let tiff = image.tiff_encode_16(img16, image.TiffEncodeOptions { byte_order: .Little, compression: .Deflate, planar: .Chunky })?
+        let tiff_dec = image.tiff_decode_16(tiff, caps)?
+        let down = tiff_dec.to_rgba8()?
+        (tga_dec.w == 4u32 && down.w == 4u32, "")
+    } catch {
+        e => (false, "image: $e")
+    }
+    assert img_ok && img_err == ""
+
+    // 4. Menus story renders on_right_click target cleanly in GUI & link_span renders in TUI
+    let gs = ui_gallery.gui_app.GuiState.new()
+    gs.app.story = .Menus
+    let scene = ui.Scene.new<ui_gallery.model.Msg>(1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = scene.step_outline_with(gs, mut sh, text) { st, mut v => ui_gallery.gui_app.draw(st, mut v) }
+    assert scene.node_count() > 40u64
+
+    let ts = ui_gallery.tui_app.TuiState.new()
+    ts.app.story = .TerminalCaps
+    let app = tui.TestApp.new<ui_gallery.model.Msg>(120u16, 36u16)
+    let _ = app.draw { mut v => ui_gallery.tui_app.draw(mut ts, mut v) }
+    assert app.contains("github.com/anomalyco/blood")
+}

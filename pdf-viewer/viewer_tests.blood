@@ -1,0 +1,616 @@
+namespace pdf_viewer.tests
+
+/// Compact abstract state for `pkg/verify` exhaustive BFS model checking of viewer invariants.
+@derive(Copy, Eq, Hash, Show)
+struct ViewerModelState {
+    page_count: u64 = 4u64
+    current_page: u64 = 0u64
+    zoom_mode: pdf_viewer.model.ZoomMode = .FitWidth
+    zoom_pct: u64 = 100u64
+    dark_pages: bool = false
+    show_thumbs: bool = true
+    show_inspector: bool = true
+}
+
+/// Abstract viewer actions explored exhaustively by `verify.Spec.explore`.
+@derive(Copy, Eq, Hash, Show)
+enum ViewerAction {
+    PrevPage
+    NextPage
+    FirstPage
+    LastPage
+    GoToOutOfBounds
+    ZoomIn
+    ZoomOut
+    ZoomReset
+    FitWidth
+    FitPage
+    ToggleDarkPages
+    ToggleThumbs
+    ToggleInspector
+}
+
+@derive(Copy)
+struct ViewerModel {
+    pages: u64 = 4u64
+}
+
+priv fn project_model(s: pdf_viewer.model.AppState) -> ViewerModelState {
+    ViewerModelState {
+        page_count: s.page_count
+        current_page: s.current_page
+        zoom_mode: s.zoom_mode
+        zoom_pct: s.zoom_pct
+        dark_pages: s.dark_pages
+        show_thumbs: s.show_thumbs
+        show_inspector: s.show_inspector
+    }
+}
+
+priv fn to_app_state(ms: ViewerModelState) -> pdf_viewer.model.AppState {
+    let sizes: Vec<pdf_viewer.darkline.ReaderSize> = Vec.filled(ms.page_count, pdf_viewer.darkline.ReaderSize {})
+    pdf_viewer.model.AppState {
+        page_count: ms.page_count
+        current_page: ms.current_page
+        page_sizes: move sizes
+        zoom_mode: ms.zoom_mode
+        zoom_pct: ms.zoom_pct
+        dark_pages: ms.dark_pages
+        show_thumbs: ms.show_thumbs
+        show_inspector: ms.show_inspector
+    }
+}
+
+impl verify.Model<ViewerModelState, ViewerAction> for ViewerModel {
+    fn init(m: ViewerModel, mut out: Vec<ViewerModelState>) {
+        out.push(ViewerModelState { page_count: m.pages })
+    }
+
+    fn actions(_m: ViewerModel, _s: ViewerModelState, mut out: Vec<ViewerAction>) {
+        out.push(.PrevPage)
+        out.push(.NextPage)
+        out.push(.FirstPage)
+        out.push(.LastPage)
+        out.push(.GoToOutOfBounds)
+        out.push(.ZoomIn)
+        out.push(.ZoomOut)
+        out.push(.ZoomReset)
+        out.push(.FitWidth)
+        out.push(.FitPage)
+        out.push(.ToggleDarkPages)
+        out.push(.ToggleThumbs)
+        out.push(.ToggleInspector)
+    }
+
+    fn step(_m: ViewerModel, s: ViewerModelState, a: ViewerAction) -> Option<ViewerModelState> {
+        let app = to_app_state(s)
+        let msg: pdf_viewer.model.Msg = match a {
+            .PrevPage => .PrevPage
+            .NextPage => .NextPage
+            .FirstPage => .FirstPage
+            .LastPage => .LastPage
+            .GoToOutOfBounds => .GoToPage { index: 999u64 }
+            .ZoomIn => .ZoomIn
+            .ZoomOut => .ZoomOut
+            .ZoomReset => .ZoomReset
+            .FitWidth => .SetZoomMode { mode: .FitWidth }
+            .FitPage => .SetZoomMode { mode: .FitPage }
+            .ToggleDarkPages => .ToggleDarkPages
+            .ToggleThumbs => .ToggleThumbs
+            .ToggleInspector => .ToggleInspector
+        }
+        let _ = pdf_viewer.model.reduce(mut app, move msg)
+        .Some(project_model(app))
+    }
+
+    fn check(_m: ViewerModel, s: ViewerModelState, mut broken: Vec<verify.FailureId>) {
+        if s.page_count > 0u64 && s.current_page >= s.page_count {
+            broken.push(verify.FailureId.invariant("viewer", .Custom("page_bounds")))
+        }
+        if s.zoom_pct < pdf_viewer.model.MIN_ZOOM_PCT || s.zoom_pct > pdf_viewer.model.MAX_ZOOM_PCT {
+            broken.push(verify.FailureId.invariant("viewer", .Custom("zoom_bounds")))
+        }
+        let app = to_app_state(s)
+        let scale = pdf_viewer.model.compute_display_scale(app)
+        if scale < 0.25 || scale > 3.0 {
+            broken.push(verify.FailureId.invariant("viewer", .Custom("scale_bounds")))
+        }
+    }
+}
+
+test "built-in sample PDF passes Blood pkg/pdf check_doc, collect_pages, and extract_all_text" {
+    let bytes = pdf_viewer.sample_pdf.generate_sample_pdf()
+    assert bytes.len() > 8000u64
+    let dossier = pdf_viewer.inspector.inspect_pdf_bytes(bytes.view_of())
+    assert dossier.ok
+    assert dossier.version_str == "1.4"
+    assert dossier.page_count == 4u64
+    assert dossier.object_count == 19u64
+    assert dossier.stream_count == 4u64
+    assert dossier.pages.len() == 4u64
+    assert dossier.has_info_dict
+    assert dossier.extracted_words > 400u64
+    assert dossier.extracted_text.contains("Native PDF Rendering in Blood")
+    assert dossier.extracted_text.contains("READER_RENDER_DARK_PAGES")
+    for p in dossier.pages {
+        assert p.has_mediabox
+        assert p.has_resources
+    }
+}
+
+test "model reducer enforces page navigation, zoom bounds, and panel toggles" {
+    let s = pdf_viewer.model.AppState {
+        page_count: 4u64
+        page_sizes: Vec.filled(4u64, pdf_viewer.darkline.ReaderSize {})
+    }
+    // Page bounds at start
+    let o0 = pdf_viewer.model.reduce(mut s, .PrevPage)
+    assert s.current_page == 0u64
+    assert !o0.rerender_page
+
+    // Forward navigation & LastPage
+    let o1 = pdf_viewer.model.reduce(mut s, .NextPage)
+    assert s.current_page == 1u64
+    assert o1.rerender_page
+    let _ = pdf_viewer.model.reduce(mut s, .LastPage)
+    assert s.current_page == 3u64
+    let o_end = pdf_viewer.model.reduce(mut s, .NextPage)
+    assert s.current_page == 3u64
+    assert !o_end.rerender_page
+
+    // Out-of-range GoToPage clamps to last page
+    let _ = pdf_viewer.model.reduce(mut s, .GoToPage { index: 42u64 })
+    assert s.current_page == 3u64
+
+    // Zoom clamping [50..=200]
+    let _ = pdf_viewer.model.reduce(mut s, .SetZoomPct { pct: 10u64 })
+    assert s.zoom_pct == 50u64
+    let _ = pdf_viewer.model.reduce(mut s, .SetZoomPct { pct: 999u64 })
+    assert s.zoom_pct == 200u64
+    let _ = pdf_viewer.model.reduce(mut s, .ZoomReset)
+    assert s.zoom_pct == 100u64
+
+    // Dark pages marks both page and thumbnails dirty
+    let od = pdf_viewer.model.reduce(mut s, .ToggleDarkPages)
+    assert s.dark_pages
+    assert od.rerender_page
+    assert od.rerender_thumbs
+}
+
+test "pkg/verify exhaustively proves viewer navigation, zoom, and scale invariants" {
+    let sp = verify.spec<ViewerModel, ViewerModelState, ViewerAction>(ViewerModel { pages: 4u64 })
+    let space = sp.explore(verify.ExploreOptions { max_states: .Some(8192u64) })
+    assert space.is_exhausted()
+    assert space.states_len() > 200u64
+}
+
+test "pkg/verify property checks zoom clamping, page clamping, and viewport display scale" {
+    verify.property(seed: 2026u64, trials: 300u64) { mut t =>
+        let raw_zoom = t.uint_span(0u64, 500u64)
+        let cz = pdf_viewer.model.clamp_zoom(raw_zoom)
+        let total = t.uint_span(0u64, 50u64)
+        let req_page = t.uint_span(0u64, 120u64)
+        let cp = pdf_viewer.model.clamp_page(req_page, total)
+        let w = t.uint_span(600u64, 2400u64).to_f32()
+        let h = t.uint_span(420u64, 1600u64).to_f32()
+        let app = pdf_viewer.model.AppState {
+            page_count: if total == 0u64 { 1u64 } else { total }
+            current_page: if total == 0u64 { 0u64 } else { cp }
+            zoom_mode: .FitWidth
+            zoom_pct: cz
+            win_w_pt: w
+            win_h_pt: h
+        }
+        let sc = pdf_viewer.model.compute_display_scale(app)
+        let (dw, dh) = pdf_viewer.model.compute_display_size_pt(app)
+        let page_ok = (total == 0u64 && cp == 0u64) || (total > 0u64 && cp < total)
+        cz >= 50u64 && cz <= 200u64 && page_ok && sc >= 0.25 && sc <= 3.0 && dw > 0.0 && dh > 0.0
+    }
+}
+
+test "Darkline FFI opens sample PDF, renders light and dark pages RGBA8, extracts text, outline, and search" {
+    provide { std.sys.Host, pdf_viewer.darkline.DarklineSys, std.Unsafe } {
+        assert pdf_viewer.darkline.abi_version() >= 50u32
+
+        let tmp = std.r#test.TempDir.with_prefix("pdf_viewer_ffi_")?
+        defer {
+            let _ = try { std.r#test.TempDir.close(move tmp)? }
+        }
+        let pdf_path = tmp.join("sample.pdf")?
+        let bytes = pdf_viewer.sample_pdf.generate_sample_pdf()
+        std.sys.Fs.write(pdf_path, bytes)?
+
+        let doc = pdf_viewer.darkline.ReaderDoc.open_path(pdf_path)?
+        defer doc.close()
+
+        assert doc.page_count() == 4u32
+        let sizes = doc.page_sizes()?
+        assert sizes.len() == 4u64
+        assert sizes[0u64].width > 611.0 && sizes[0u64].width < 613.0
+        assert sizes[0u64].height > 791.0 && sizes[0u64].height < 793.0
+
+        // Render Page 1 in Light Paper mode and verify non-blank content + opaque alpha
+        let light_bmp = doc.render_page(0u32, 1.0, sizes[0u64].width, sizes[0u64].height, false)?
+        assert light_bmp.width == 612u32
+        assert light_bmp.height == 792u32
+        assert light_bmp.rgba.len() == 612u64 * 792u64 * 4u64
+        assert !light_bmp.solid
+
+        // Render Page 1 in Dark Pages mode (READER_RENDER_DARK_PAGES) and verify dark-paper inversion
+        let dark_bmp = doc.render_page(0u32, 1.0, sizes[0u64].width, sizes[0u64].height, true)?
+        assert dark_bmp.width == 612u32
+        assert dark_bmp.height == 792u32
+        assert !dark_bmp.solid
+        // Sample lower-margin paper pixel (x=20, y=770) — bright in light paper, dark in dark pages
+        let sample_off = (770u64 * 612u64 + 20u64) * 4u64
+        let light_r = light_bmp.rgba[sample_off]
+        let dark_r = dark_bmp.rgba[sample_off]
+        assert light_r > 220u8
+        assert dark_r < 70u8
+        assert light_bmp.rgba[sample_off + 3u64] == 255u8
+        assert dark_bmp.rgba[sample_off + 3u64] == 255u8
+
+        // Render thumbnail
+        let thumb = doc.render_thumbnail(1u32, sizes[1u64].width, sizes[1u64].height, 180u32, 240u32, false)?
+        assert thumb.width > 0u32 && thumb.width <= 180u32
+        assert thumb.height > 0u32 && thumb.height <= 240u32
+        assert !thumb.solid
+
+        // Extract text & outline & search
+        let p0_txt = doc.extract_page_text(0u32)?
+        assert p0_txt.contains("Native PDF Rendering in Blood")
+
+        let outline = doc.read_outline()?
+        assert outline.len() == 4u64
+        assert outline[0u64].page == 0i32
+        assert outline[3u64].page == 3i32
+        assert outline[0u64].title.contains("Architecture")
+
+        let hits = doc.search_text("Darkline", 64u32)?
+        assert hits.len() >= 3u64
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_clamp_check() -> u64 {
+    let a = pdf_viewer.model.clamp_zoom(10u64)
+    let b = pdf_viewer.model.clamp_zoom(250u64)
+    let c = pdf_viewer.model.clamp_page(99u64, 4u64)
+    let d = pdf_viewer.model.clamp_page(5u64, 0u64)
+    a + b + c + d
+}
+
+test "zoom and page clamping helpers satisfy zero-heap-allocation budget" {
+    assert zero_alloc_clamp_check() == 253u64
+}
+
+test "headless pkg/ui Scene and ui.Tape drive keyboard shortcuts and matte layout cleanly" {
+    let bytes = pdf_viewer.sample_pdf.generate_sample_pdf()
+    let dossier = pdf_viewer.inspector.inspect_pdf_bytes(bytes.view_of())
+    let state = pdf_viewer.model.AppState {
+        darkline_abi: 52u32
+        page_count: 4u64
+        page_sizes: Vec.filled(4u64, pdf_viewer.darkline.ReaderSize {})
+        dossier: move dossier
+        darkline_page_text: "Native PDF Rendering in Blood\nDarkline + pkg/pdf"
+        outline: [
+            pdf_viewer.darkline.OutlineEntry { title: "1. Architecture Overview", page: 0i32, depth: 0u32 },
+            pdf_viewer.darkline.OutlineEntry { title: "2. Benchmarks & Data Table", page: 1i32, depth: 0u32 },
+        ]
+    }
+    let scene = ui.Scene.open<pdf_viewer.model.Msg>(2048u64, 1440.0, 900.0)
+    let sh = ui.FakeShell {}
+    let empty_texs = pdf_viewer.gui.DrawTextures {}
+    let _ = scene.step_with(state, mut sh, ui.OutlineText {}) { st, mut v =>
+        pdf_viewer.gui.draw_with_textures(st, empty_texs, mut v)
+    }
+
+    let tape = ui.Tape {
+        steps: [
+            .Key { key: .Right, mods: ui.Mods {} },
+            .Key { key: .Char { ch: 'd' }, mods: ui.Mods {} },
+            .Key { key: .Char { ch: '2' }, mods: ui.Mods {} },
+            .Key { key: .Char { ch: '+' }, mods: ui.Mods {} },
+            .Key { key: .Char { ch: 'm' }, mods: ui.Mods {} },
+            .Key { key: .Char { ch: '3' }, mods: ui.Mods {} },
+        ]
+    }
+    let run = tape.run_with(
+        mut scene,
+        mut state,
+        mut sh,
+        ui.OutlineText {},
+        { st, mut v => pdf_viewer.gui.draw_with_textures(st, empty_texs, mut v) },
+        pdf_viewer.gui.pure_on,
+    )
+    assert run.kinds.len() == 6u64
+    assert state.current_page == 1u64
+    assert state.dark_pages
+    assert state.inspector_tab is .Outline
+    assert state.chrome_theme is .MatteLight
+    assert state.zoom_mode is .Custom
+}
+
+test "Darkline exports PDF to CommonMark Markdown and standalone HTML5" {
+    provide { std.sys.Host, pdf_viewer.darkline.DarklineSys, std.Unsafe } {
+        let tmp = std.r#test.TempDir.with_prefix("pdf_viewer_export_")?
+        defer {
+            let _ = try { std.r#test.TempDir.close(move tmp)? }
+        }
+        let pdf_path = tmp.join("sample.pdf")?
+        let md_path = tmp.join("exported.md")?
+        let html_path = tmp.join("exported.html")?
+        std.sys.Fs.write(pdf_path, pdf_viewer.sample_pdf.generate_sample_pdf())?
+
+        let doc = pdf_viewer.darkline.ReaderDoc.open_path(pdf_path)?
+        defer doc.close()
+
+        let (md_text, md_rep) = pdf_viewer.convert.export_pdf_to_markdown(doc, md_path)?
+        assert md_rep.pages == 4u32
+        assert md_text.len() > 500u64
+        assert md_text.contains("Native PDF Rendering in Blood")
+
+        let (html_text, html_rep) = pdf_viewer.convert.export_pdf_to_html(doc, "Sample Report", html_path)?
+        assert html_rep.pages == 4u32
+        assert html_text.starts_with("<!DOCTYPE html>")
+        assert html_text.contains("<title>Sample Report</title>")
+        assert html_text.contains("<style>")
+        assert html_text.contains("</style>")
+        assert html_text.contains("Native PDF Rendering in Blood")
+    }
+}
+
+test "Markdown converts to valid multi-page PDF readable by both pkg/pdf and Darkline" {
+    provide { std.sys.Host, pdf_viewer.darkline.DarklineSys, std.Unsafe } {
+        let sample_md = """
+        # Blood Markdown to PDF Demo
+
+        This document tests **CommonMark + GFM** conversion into a real multi-page PDF 1.4 file.
+
+        ## Features Supported
+
+        - Word-wrapped body paragraphs and inline `code`
+        - [x] Automatic PDF `/Outlines` bookmark tree
+        - [ ] Future image embedding
+
+        > Darkline renders this pure-Blood generated PDF directly to Metal textures.
+
+        ```blood
+        pub fn add(a: i64, b: i64) -> i64 { a + b }
+        ```
+
+        ## Benchmark Table
+
+        | Stage | Engine | Result |
+        | --- | --- | --- |
+        | Parse MD | Blood pkg/md | Zero-copy events |
+        | Emit PDF | Pure Blood | Valid xref + outlines |
+        | Rasterize | Darkline C ABI | Retina RGBA8 |
+
+        ---
+
+        ### Closing Notes
+
+        End of Markdown conversion fixture.
+        """
+        let pdf_bytes = pdf_viewer.convert.markdown_to_pdf_bytes("Markdown Demo", sample_md)
+        let dossier = pdf_viewer.inspector.inspect_pdf_bytes(pdf_bytes.view_of())
+        assert dossier.ok
+        assert dossier.page_count >= 1u64
+        assert dossier.extracted_text.contains("Blood Markdown to PDF Demo")
+        assert dossier.extracted_text.contains("Zero-copy events")
+
+        let tmp = std.r#test.TempDir.with_prefix("pdf_viewer_md2pdf_")?
+        defer {
+            let _ = try { std.r#test.TempDir.close(move tmp)? }
+        }
+        let out_pdf = tmp.join("from_md.pdf")?
+        std.sys.Fs.write(out_pdf, pdf_bytes)?
+
+        let doc = pdf_viewer.darkline.ReaderDoc.open_path(out_pdf)?
+        defer doc.close()
+        assert doc.page_count().to_u64() == dossier.page_count
+        let outline = doc.read_outline()?
+        assert outline.len() == 4u64
+        assert outline[0u64].title.contains("Blood Markdown to PDF Demo")
+        let bmp = doc.render_page(0u32, 1.0, 612.0, 792.0, false)?
+        assert !bmp.solid
+    }
+}
+
+test "Semantic HTML converts to clean GFM Markdown and Darkline-renderable PDF" {
+    provide { std.sys.Host, pdf_viewer.darkline.DarklineSys, std.Unsafe } {
+        let sample_html = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <title>HTML Roundtrip Spec</title>
+          <style>body { color: red; }</style>
+          <script>console.log("ignore me");</script>
+        </head>
+        <body>
+          <h1>HTML &amp; PDF Bridge</h1>
+          <p>Supports <strong>bold</strong>, <em>italic</em>, and <a href="https://example.com">links</a>.</p>
+          <ul>
+            <li>Semantic headings &lt;h1&gt;..&lt;h6&gt;</li>
+            <li>Tables, lists &amp; code blocks</li>
+          </ul>
+          <blockquote>Memory-safe conversion in pure Blood.</blockquote>
+          <pre><code>let x: u64 = 42u64</code></pre>
+          <table>
+            <tr><th>Format</th><th>Direction</th></tr>
+            <tr><td>Markdown</td><td>Bidirectional</td></tr>
+            <tr><td>HTML5</td><td>Bidirectional</td></tr>
+          </table>
+        </body>
+        </html>
+        """
+        let (title, md_out) = pdf_viewer.convert.html_to_markdown(sample_html)
+        assert title == "HTML Roundtrip Spec"
+        assert !md_out.contains("ignore me")
+        assert !md_out.contains("color: red")
+        assert md_out.contains("# HTML & PDF Bridge")
+        assert md_out.contains("**bold**")
+        assert md_out.contains("[links](https://example.com)")
+        assert md_out.contains("| Format | Direction |")
+
+        let pdf_bytes = pdf_viewer.convert.html_to_pdf_bytes("Fallback", sample_html)
+        let dossier = pdf_viewer.inspector.inspect_pdf_bytes(pdf_bytes.view_of())
+        assert dossier.ok
+        assert dossier.page_count >= 1u64
+        assert dossier.extracted_text.contains("HTML & PDF Bridge")
+
+        let tmp = std.r#test.TempDir.with_prefix("pdf_viewer_html2pdf_")?
+        defer {
+            let _ = try { std.r#test.TempDir.close(move tmp)? }
+        }
+        let out_pdf = tmp.join("from_html.pdf")?
+        std.sys.Fs.write(out_pdf, pdf_bytes)?
+        let doc = pdf_viewer.darkline.ReaderDoc.open_path(out_pdf)?
+        defer doc.close()
+        assert doc.page_count() >= 1u32
+        let bmp = doc.render_page(0u32, 1.0, 612.0, 792.0, false)?
+        assert !bmp.solid
+    }
+}
+
+test "page range parser and pure page-order helpers satisfy invariants" {
+    let r1 = pdf_viewer.ops.parse_page_ranges("1-2,4", 4u64)
+    assert r1.len() == 3u64
+    assert r1[0u64] == 0u32 && r1[1u64] == 1u32 && r1[2u64] == 3u32
+
+    let r_all = pdf_viewer.ops.parse_page_ranges("all", 4u64)
+    assert r_all.len() == 4u64
+
+    let del = pdf_viewer.ops.order_after_delete(4u64, 1u64)
+    assert del.len() == 3u64
+    assert del[0u64] == 0u32 && del[1u64] == 2u32 && del[2u64] == 3u32
+
+    let swp = pdf_viewer.ops.order_after_swap(4u64, 0u64, 1u64)
+    assert swp.len() == 4u64
+    assert swp[0u64] == 1u32 && swp[1u64] == 0u32
+
+    let dup = pdf_viewer.ops.order_after_duplicate(4u64, 2u64)
+    assert dup.len() == 5u64
+    assert dup[2u64] == 2u32 && dup[3u64] == 2u32
+}
+
+test "Darkline EditSession rotates, inserts blank, reorders, deletes, undoes, redoes, and saves" {
+    provide { std.sys.Host, pdf_viewer.darkline.DarklineSys, std.Unsafe } {
+        let tmp = std.r#test.TempDir.with_prefix("pdf_viewer_edit_")?
+        defer {
+            let _ = try { std.r#test.TempDir.close(move tmp)? }
+        }
+        let src_pdf = tmp.join("src.pdf")?
+        let out_pdf = tmp.join("edited.pdf")?
+        std.sys.Fs.write(src_pdf, pdf_viewer.sample_pdf.generate_sample_pdf())?
+
+        let doc = pdf_viewer.darkline.ReaderDoc.open_path(src_pdf)?
+        defer doc.close()
+        let ed = pdf_viewer.darkline.EditSession.begin(doc)?
+        defer ed.close()
+
+        // Rotate Page 1 clockwise 90 deg -> displayed size flips 612x792 -> 792x612
+        let p0: Vec<u32> = [0u32]
+        let st1 = ed.rotate_pages(p0.view_of(), 90i32)?
+        assert st1.can_undo == 1u32
+        let live1 = ed.live_document()?
+        let sz1 = live1.page_sizes()?
+        live1.close()
+        assert sz1[0u64].width > 790.0 && sz1[0u64].height < 614.0
+
+        // Insert blank page after page 0 -> page_count 4 -> 5
+        let st2 = ed.insert_blank_after(0i32, 0.0, 0.0)?
+        assert st2.page_count == 5u32
+
+        // Undo blank page -> back to 4 pages, redo -> back to 5 pages
+        let st_u = ed.undo()?
+        assert st_u.page_count == 4u32
+        assert st_u.can_redo == 1u32
+        let st_r = ed.redo()?
+        assert st_r.page_count == 5u32
+
+        // Delete page 1 -> back to 4 pages, save_as -> valid PDF checked by pkg/pdf
+        let del_ord = pdf_viewer.ops.order_after_delete(5u64, 1u64)
+        let st3 = ed.set_pages(del_ord.view_of())?
+        assert st3.page_count == 4u32
+
+        let (srep, _) = ed.save_as(out_pdf)?
+        assert srep.bytes > 1000u64
+        let saved_bytes = std.sys.Fs.read(out_pdf)?
+        let dossier = pdf_viewer.inspector.inspect_pdf_bytes(saved_bytes.view_of())
+        assert dossier.ok
+        assert dossier.page_count == 4u64
+    }
+}
+
+test "Darkline merges PDFs, splits page ranges, and compresses output cleanly" {
+    provide { std.sys.Host, pdf_viewer.darkline.DarklineSys, std.Unsafe } {
+        let tmp = std.r#test.TempDir.with_prefix("pdf_viewer_ops_")?
+        defer {
+            let _ = try { std.r#test.TempDir.close(move tmp)? }
+        }
+        let pdf_a = tmp.join("a.pdf")?
+        let pdf_b = tmp.join("b.pdf")?
+        let merged = tmp.join("merged.pdf")?
+        let split = tmp.join("split.pdf")?
+        let comp = tmp.join("compressed.pdf")?
+        let sample = pdf_viewer.sample_pdf.generate_sample_pdf()
+        std.sys.Fs.write(pdf_a, sample)?
+        std.sys.Fs.write(pdf_b, sample)?
+
+        // Merge two 4-page PDFs -> 8 pages
+        let inputs: Vec<str> = [pdf_a, pdf_b]
+        let (m_pages, m_bytes) = pdf_viewer.ops.merge_pdfs_to_file(inputs.view_of(), merged)?
+        assert m_pages == 8u64
+        assert m_bytes > 5000u64
+
+        // Split pages 1-2,7-8 -> 4 pages
+        let s_pages = pdf_viewer.ops.split_pdf_ranges(merged, "1-2,7-8", split)?
+        assert s_pages == 4u64
+        let split_bytes = std.sys.Fs.read(split)?
+        let split_dossier = pdf_viewer.inspector.inspect_pdf_bytes(split_bytes.view_of())
+        assert split_dossier.ok
+        assert split_dossier.page_count == 4u64
+
+        // Compress (lossless) -> valid 8-page PDF
+        let (before_b, after_b, _) = pdf_viewer.ops.compress_pdf_file(merged, "lossless", 0u64, comp)?
+        assert before_b > 0u64
+        assert after_b > 0u64
+        let comp_doc = pdf_viewer.darkline.ReaderDoc.open_path(comp)?
+        defer comp_doc.close()
+        assert comp_doc.page_count() == 8u32
+    }
+}
+
+test "Darkline reader-ops converts PDF to archival PDF/A-2b and verifies standards metadata" {
+    provide { std.sys.Host, pdf_viewer.darkline.DarklineSys, pdf_viewer.darkline.PdfaSys, std.Unsafe } {
+        let tmp = std.r#test.TempDir.with_prefix("pdf_viewer_pdfa_")?
+        defer {
+            let _ = try { std.r#test.TempDir.close(move tmp)? }
+        }
+        let src_pdf = tmp.join("input.pdf")?
+        let pdfa_pdf = tmp.join("archive-2b.pdf")?
+        std.sys.Fs.write(src_pdf, pdf_viewer.sample_pdf.generate_sample_pdf())?
+
+        let before_rep = pdf_viewer.darkline.check_pdfa_standards(src_pdf)?
+        assert before_rep.checked
+        assert before_rep.pdfa_claim == "none"
+
+        let _warnings = pdf_viewer.darkline.convert_to_pdfa_2b(src_pdf, pdfa_pdf)?
+
+        let after_rep = pdf_viewer.darkline.check_pdfa_standards(pdfa_pdf)?
+        assert after_rep.checked
+        assert after_rep.pdfa_claim == "2B"
+        assert after_rep.xmp_present
+        assert after_rep.output_intent != "none"
+        assert after_rep.scripts_count == 0u64
+
+        // Confirm archival PDF/A-2b renders cleanly via Darkline and passes Blood pkg/pdf
+        let doc = pdf_viewer.darkline.ReaderDoc.open_path(pdfa_pdf)?
+        defer doc.close()
+        assert doc.page_count() == 4u32
+        let bmp = doc.render_page(0u32, 1.0, 612.0, 792.0, false)?
+        assert !bmp.solid
+    }
+}

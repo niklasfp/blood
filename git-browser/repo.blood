@@ -1,0 +1,625 @@
+namespace git_browser.repo
+
+/// Which working-tree or index comparison to compute for a status item.
+@derive(Copy, Eq, Show)
+pub enum StatusDiffKind {
+    Unstaged
+    Staged
+    Untracked
+}
+
+/// Service abstraction for mutating Git commands (reads are handled natively by `pkg/git`).
+pub service GitWrite default GitWrite.Live {
+    fn run_git(repo_root: str, args: Vec<str>) -> str fails { GitActionError }
+}
+
+/// Typed error returned by mutating Git operations.
+@derive(Eq, Show)
+pub struct GitActionError {
+    pub message: str
+}
+
+/// Production layer executing `git` via `std.sys.Process` with explicit argv (no shell).
+pub layer GitWrite.Live: GitWrite needs { std.sys.Process } {
+    fn run_git(repo_root: str, args: Vec<str>) -> str fails { GitActionError } {
+        let cmd = std.sys.command("git")
+        cmd.cwd = repo_root.clone()
+        cmd.args = args.clone()
+        let out = try {
+            std.sys.Process.run(cmd)?
+        } catch {
+            std.sys.IoError { kind, path } => fail GitActionError { message: "I/O error (${kind}) on $path" }
+            std.sys.Nonzero { output } => {
+                let err_msg = output.stderr.trim()
+                let fallback = output.stdout.trim()
+                let detail = if err_msg != "" { err_msg } else if fallback != "" { fallback } else { "git command failed" }
+                fail GitActionError { message: detail }
+            }
+        }
+        out.stdout.trim()
+    }
+}
+
+priv fn base_name(path: str) -> str {
+    let trimmed = path.trim()
+    if trimmed == "" || trimmed == "/" { return trimmed }
+    let end = trimmed.len()
+    while end > 1 && trimmed.byte(end - 1) == '/' {
+        end -= 1
+    }
+    let slice: view str = trimmed[0..end]
+    let pos = end
+    while pos > 0 {
+        if slice.byte(pos - 1) == '/' {
+            let tail: view str = slice[pos..end]
+            return tail.to_owned()
+        }
+        pos -= 1
+    }
+    slice.to_owned()
+}
+
+priv fn strip_prefix_str(s: str, prefix: str) -> str {
+    if s.starts_with(prefix) {
+        let rest: view str = s[prefix.len()..s.len()]
+        return rest.to_owned()
+    }
+    s.clone()
+}
+
+priv fn delta_code(k: git.diff.DeltaKind) -> str {
+    match k {
+        .Added => "A"
+        .Deleted => "D"
+        .Modified => "M"
+        .TypeChanged => "T"
+    }
+}
+
+priv fn index_state_code(st: git.status.IndexState) -> str {
+    match st {
+        .Unchanged => " "
+        .Added => "A"
+        .Modified => "M"
+        .Deleted => "D"
+        .TypeChanged => "T"
+    }
+}
+
+priv fn worktree_state_code(st: git.status.WorktreeState) -> str {
+    match st {
+        .Unchanged => " "
+        .Added => "A"
+        .Modified => "M"
+        .Deleted => "D"
+        .TypeChanged => "T"
+        .Untracked => "?"
+        .Ignored => "!"
+    }
+}
+
+priv fn push_ref_badge(mut ref_map: Map<str, Vec<str>>, oid_hex: str, label: str) {
+    if ref_map.lookup(oid_hex) is .Some(existing) {
+        let next = move existing
+        next.push(label.clone())
+        ref_map.insert(oid_hex.clone(), move next)
+    } else {
+        ref_map.insert(oid_hex.clone(), [label.clone()])
+    }
+}
+
+/// Loads a full `RepoSnapshot` natively using `pkg/git` (zero `git` subprocess calls).
+pub fn load_snapshot(start_path: str, max_commits: u64) -> git_browser.model.RepoSnapshot needs { std.sys.Fs } fails { GitActionError } {
+    let target = if start_path == "" { "." } else { start_path }
+    let repo = try {
+        git.open(target)?
+    } catch {
+        _ => fail GitActionError { message: "Could not open Git repository at $target" }
+    }
+
+    let root = if repo.root != "" { repo.root.clone() } else { repo.git_dir.clone() }
+    let repo_name = base_name(root)
+
+    let head_branch_opt = git.refs.head_branch(repo) ?? .None
+    let head_oid_opt = git.refs.resolve_head(repo) ?? .None
+    let head_oid_hex = match head_oid_opt {
+        .Some(oid) => oid.to_hex()
+        .None => ""
+    }
+    let head_label = match head_branch_opt {
+        .Some(name) => name.clone()
+        .None => if head_oid_opt is .Some(oid) {
+            "detached@${oid.short_hex(7)}"
+        } else {
+            "(unborn)"
+        }
+    }
+
+    let ref_map: Map<str, Vec<str>> = Map.new()
+    let branches: Vec<git_browser.model.BranchRow> = []
+
+    let local_refs = git.refs.list_branches(repo) ?? []
+    for r in local_refs {
+        let short_name = strip_prefix_str(r.name, "refs/heads/")
+        let resolved: Option<git.Oid> = match r.target {
+            .Direct { oid } => .Some(oid)
+            .Symbolic { target } => (try git.refs.resolve_ref(repo, target)).ok()
+        }
+        let oid_hex = match resolved {
+            .Some(oid) => oid.to_hex()
+            .None => ""
+        }
+        let short_hex = match resolved {
+            .Some(oid) => oid.short_hex(7)
+            .None => "-------"
+        }
+        let is_head = match head_branch_opt {
+            .Some(hb) => hb == short_name
+            .None => false
+        }
+        if oid_hex != "" {
+            let badge = if is_head { "HEAD → $short_name" } else { short_name.clone() }
+            push_ref_badge(mut ref_map, oid_hex, badge)
+        }
+        branches.push(git_browser.model.BranchRow {
+            name: r.name.clone()
+            short_name: move short_name
+            oid_hex: move oid_hex
+            short_hex: move short_hex
+            is_head
+            is_remote: false
+            is_tag: false
+        })
+    }
+
+    let remote_refs = git.refs.list_refs(repo, "refs/remotes/") ?? []
+    for r in remote_refs {
+        if r.name.ends_with("/HEAD") { continue }
+        let short_name = strip_prefix_str(r.name, "refs/remotes/")
+        let resolved: Option<git.Oid> = match r.target {
+            .Direct { oid } => .Some(oid)
+            .Symbolic { target } => (try git.refs.resolve_ref(repo, target)).ok()
+        }
+        let oid_hex = match resolved {
+            .Some(oid) => oid.to_hex()
+            .None => ""
+        }
+        let short_hex = match resolved {
+            .Some(oid) => oid.short_hex(7)
+            .None => "-------"
+        }
+        if oid_hex != "" {
+            push_ref_badge(mut ref_map, oid_hex, short_name)
+        }
+        branches.push(git_browser.model.BranchRow {
+            name: r.name.clone()
+            short_name: move short_name
+            oid_hex: move oid_hex
+            short_hex: move short_hex
+            is_head: false
+            is_remote: true
+            is_tag: false
+        })
+    }
+
+    let tag_refs = git.refs.list_tags(repo) ?? []
+    for r in tag_refs {
+        let short_name = strip_prefix_str(r.name, "refs/tags/")
+        let resolved: Option<git.Oid> = match r.peeled {
+            .Some(oid) => .Some(oid)
+            .None => match r.target {
+                .Direct { oid } => .Some(oid)
+                .Symbolic { target } => (try git.refs.resolve_ref(repo, target)).ok()
+            }
+        }
+        let oid_hex = match resolved {
+            .Some(oid) => oid.to_hex()
+            .None => ""
+        }
+        let short_hex = match resolved {
+            .Some(oid) => oid.short_hex(7)
+            .None => "-------"
+        }
+        if oid_hex != "" {
+            push_ref_badge(mut ref_map, oid_hex, "tag:$short_name")
+        }
+        branches.push(git_browser.model.BranchRow {
+            name: r.name.clone()
+            short_name: move short_name
+            oid_hex: move oid_hex
+            short_hex: move short_hex
+            is_head: false
+            is_remote: false
+            is_tag: true
+        })
+    }
+
+    // Working-tree and staged status.
+    let unstaged: Vec<git_browser.model.StatusRow> = []
+    let staged: Vec<git_browser.model.StatusRow> = []
+    if !repo.bare {
+        let entries = git.status.status(repo, git.status.Options.default()) ?? []
+        for e in entries {
+            let conflicted = !(e.conflict is .None)
+            let is_staged = !(e.index is .Unchanged) || conflicted
+            let is_unstaged = !(e.worktree is .Unchanged) || conflicted
+            let is_untracked = e.worktree is .Untracked
+            if is_staged {
+                let code = if conflicted { "U" } else { index_state_code(e.index) }
+                staged.push(git_browser.model.StatusRow {
+                    path: e.path.clone()
+                    code
+                    staged: true
+                    unstaged: is_unstaged
+                    untracked: false
+                    conflicted
+                })
+            }
+            if is_unstaged {
+                let code = if conflicted { "U" } else { worktree_state_code(e.worktree) }
+                unstaged.push(git_browser.model.StatusRow {
+                    path: e.path.clone()
+                    code
+                    staged: is_staged
+                    unstaged: true
+                    untracked: is_untracked
+                    conflicted
+                })
+            }
+        }
+    }
+
+    // Commit history with topological ordering across HEAD + local branches.
+    let commits: Vec<git_browser.model.CommitRow> = []
+    let store_opt = (try git.object.Store.open(repo)).ok()
+    if store_opt is .Some(store) {
+        let walk = git.rev.Walk.new(git.rev.WalkOptions {
+            order: .Topo
+            first_parent: false
+            max_count: max_commits
+        })
+        let pushed_any = false
+        if head_oid_opt is .Some(head_oid) {
+            walk.push(head_oid)
+            pushed_any = true
+        }
+        for b in branches {
+            if !b.is_tag && !b.is_remote && b.oid_hex != "" {
+                if (try git.Oid.parse(b.oid_hex)).ok() is .Some(oid) {
+                    walk.push(oid)
+                    pushed_any = true
+                }
+            }
+        }
+        if pushed_any {
+            let walked = walk.walk(mut store) ?? []
+            for entry in walked {
+                let hex = entry.oid.to_hex()
+                let short = entry.oid.short_hex(7)
+                let parents: Vec<str> = []
+                for p in entry.commit.parents {
+                    parents.push(p.to_hex())
+                }
+                let refs = match ref_map.lookup(hex) {
+                    .Some(list) => list
+                    .None => []
+                }
+                commits.push(git_browser.model.CommitRow {
+                    oid_hex: move hex
+                    short_hex: move short
+                    summary: entry.commit.summary.clone()
+                    message: entry.commit.message.clone()
+                    author: entry.commit.author.name.clone()
+                    author_email: entry.commit.author.email.clone()
+                    timestamp: entry.commit.author.timestamp
+                    parents: move parents
+                    refs: move refs
+                })
+            }
+            git_browser.graph.assign_lanes(mut commits)
+        }
+    }
+
+    // Tracked files via SIMD index reader (zero worktree stat/readdir).
+    let files: Vec<str> = git.index.tracked_under(root, git.index.Options.default()) ?? []
+
+    git_browser.model.RepoSnapshot {
+        repo_root: move root
+        repo_name: move repo_name
+        head_label: move head_label
+        head_oid: move head_oid_hex
+        is_bare: repo.bare
+        unstaged: move unstaged
+        staged: move staged
+        commits: move commits
+        branches: move branches
+        files: move files
+    }
+}
+
+priv fn read_worktree_file(repo_root: str, rel_path: str) -> Vec<u8> needs { std.sys.Fs } {
+    let full = std.path.join(repo_root, rel_path)
+    std.sys.Fs.read(full) ?? []
+}
+
+priv fn read_index_blob(repo: git.Repo, mut store: git.object.Store, rel_path: str) -> Vec<u8> needs { std.sys.Fs } {
+    let .Some(ix) = (try git.index.read_with(repo.git_dir, git.index.Options.with_oids())).ok() else { return [] }
+    let path_bytes = std.bytes.of_str(rel_path)
+    let .Some(entry_idx) = ix.find(path_bytes) else { return [] }
+    let .Some(oid) = ix.entry_oid(entry_idx) else { return [] }
+    store.read_blob(oid) ?? []
+}
+
+priv fn read_head_blob(repo: git.Repo, mut store: git.object.Store, rel_path: str) -> Vec<u8> needs { std.sys.Fs } {
+    let .Some(head_oid) = (git.refs.resolve_head(repo) ?? .None) else { return [] }
+    let .Some(tree_oid) = (try store.peel_to_tree(head_oid)).ok() else { return [] }
+    let .Some(te) = (try store.read_tree_path(tree_oid, rel_path)).ok() else { return [] }
+    store.read_blob(te.oid) ?? []
+}
+
+/// Computes a unified + split diff for a working-tree or staged file natively.
+pub fn load_status_diff(
+    repo_root: str,
+    rel_path: str,
+    kind: StatusDiffKind,
+) -> (str, Vec<git_browser.model.DiffLine>, Vec<git_browser.model.SplitDiffRow>) needs { std.sys.Fs } {
+    let tag = match kind {
+        .Untracked => "untracked"
+        .Staged => "staged"
+        .Unstaged => "unstaged"
+    }
+    let title = "$rel_path ($tag)"
+    if kind is .Untracked {
+        let data = read_worktree_file(repo_root, rel_path)
+        let lines = git_browser.highlight.highlight_untracked_bytes(rel_path, data, 1500)
+        let split = git_browser.highlight.build_split_rows(lines)
+        return (move title, move lines, move split)
+    }
+    let .Some(repo) = (try git.open(repo_root)).ok() else {
+        return (move title, [git_browser.model.DiffLine { kind: .Meta, text: "Unable to open repository" }], [])
+    }
+    let .Some(store) = (try git.object.Store.open(repo)).ok() else {
+        return (move title, [git_browser.model.DiffLine { kind: .Meta, text: "Unable to open object store" }], [])
+    }
+    let staged = kind is .Staged
+    let old_data = if staged {
+        read_head_blob(repo, mut store, rel_path)
+    } else {
+        read_index_blob(repo, mut store, rel_path)
+    }
+    let new_data = if staged {
+        read_index_blob(repo, mut store, rel_path)
+    } else {
+        read_worktree_file(repo_root, rel_path)
+    }
+    if diff.is_binary(old_data) || diff.is_binary(new_data) {
+        let lines: Vec<git_browser.model.DiffLine> = [
+            git_browser.model.DiffLine { kind: .FileHeader, text: "--- a/$rel_path" }
+            git_browser.model.DiffLine { kind: .FileHeader, text: "+++ b/$rel_path" }
+            git_browser.model.DiffLine { kind: .Meta, text: "Binary files differ (${old_data.len()} B → ${new_data.len()} B)" }
+        ]
+        let split = git_browser.highlight.build_split_rows(lines)
+        return (move title, move lines, move split)
+    }
+    let patch = diff.format_unified(old_data, new_data, "a/$rel_path", "b/$rel_path", 3)
+    let lines = git_browser.highlight.parse_unified_patch(rel_path, patch, 1500)
+    if lines.len() == 0 {
+        lines.push(git_browser.model.DiffLine { kind: .Meta, text: "(No textual changes)" })
+    }
+    let split = git_browser.highlight.build_split_rows(lines)
+    (move title, move lines, move split)
+}
+
+/// Loads full commit metadata, changed files, and highlighted diffs against the first parent.
+pub fn load_commit_detail(
+    repo_root: str,
+    oid_hex: str,
+) -> (str, Vec<git_browser.model.CommitFileRow>, Vec<git_browser.model.DiffLine>, Vec<git_browser.model.SplitDiffRow>) needs { std.sys.Fs } {
+    let title = "Commit $oid_hex"
+    let .Some(repo) = (try git.open(repo_root)).ok() else { return (move title, [], [], []) }
+    let .Some(store) = (try git.object.Store.open(repo)).ok() else { return (move title, [], [], []) }
+    let .Some(oid) = (try git.Oid.parse(oid_hex)).ok() else { return (move title, [], [], []) }
+    let .Some(commit) = (try store.read_commit(oid)).ok() else { return (move title, [], [], []) }
+
+    let short = oid.short_hex(7)
+    let header_title = "$short — ${commit.summary}"
+    let parent_tree: Option<git.Oid> = if commit.parents.len() > 0 {
+        (try store.peel_to_tree(commit.parents[0])).ok()
+    } else {
+        .None
+    }
+
+    let file_diffs = git.diff.diff_trees(mut store, parent_tree, .Some(commit.tree), git.diff.TreeDiffOptions.default()) ?? []
+
+    let commit_files: Vec<git_browser.model.CommitFileRow> = []
+    let all_lines: Vec<git_browser.model.DiffLine> = []
+
+    let max_files_to_diff: u64 = 24
+    for i in 0..file_diffs.len() {
+        let fd = file_diffs[i].clone()
+        commit_files.push(git_browser.model.CommitFileRow {
+            path: fd.path.clone()
+            kind_code: delta_code(fd.kind)
+        })
+        if i >= max_files_to_diff { continue }
+        let old_b = match fd.old_oid {
+            .Some(o) => store.read_blob(o) ?? []
+            .None => []
+        }
+        let new_b = match fd.new_oid {
+            .Some(o) => store.read_blob(o) ?? []
+            .None => []
+        }
+        if diff.is_binary(old_b) || diff.is_binary(new_b) {
+            all_lines.push(git_browser.model.DiffLine { kind: .FileHeader, text: "diff --git a/${fd.path} b/${fd.path}", file_path: fd.path.clone() })
+            all_lines.push(git_browser.model.DiffLine { kind: .Meta, text: "Binary file changed (${old_b.len()} B → ${new_b.len()} B)", file_path: fd.path.clone() })
+        } else {
+            let patch = diff.format_unified(old_b, new_b, "a/${fd.path}", "b/${fd.path}", 3)
+            let parsed = git_browser.highlight.parse_unified_patch(fd.path, patch, 200)
+            for ln in move parsed {
+                let tagged = git_browser.model.DiffLine { file_path: fd.path.clone(), ..ln }
+                all_lines.push(move tagged)
+            }
+        }
+    }
+    if file_diffs.len() > max_files_to_diff {
+        all_lines.push(git_browser.model.DiffLine {
+            kind: .Meta
+            text: "... and ${file_diffs.len() - max_files_to_diff} more changed files"
+        })
+    }
+    let split = git_browser.highlight.build_split_rows(all_lines)
+    (move header_title, move commit_files, move all_lines, move split)
+}
+
+/// Loads and syntax-highlights a repository file for the Files tab preview.
+pub fn load_file_preview(repo_root: str, rel_path: str) -> (str, Vec<git_browser.model.DiffLine>) needs { std.sys.Fs } {
+    let data = read_worktree_file(repo_root, rel_path)
+    if data.len() > 0 {
+        let lines = git_browser.highlight.highlight_source_bytes(rel_path, data, 2000)
+        return (rel_path.clone(), move lines)
+    }
+    // Fallback to HEAD blob (e.g. bare repo or deleted worktree file).
+    if (try git.open(repo_root)).ok() is .Some(repo) {
+        if (try git.object.Store.open(repo)).ok() is .Some(store) {
+            let blob = read_head_blob(repo, mut store, rel_path)
+            if blob.len() > 0 {
+                let lines = git_browser.highlight.highlight_source_bytes(rel_path, blob, 2000)
+                return (rel_path.clone(), move lines)
+            }
+        }
+    }
+    (rel_path.clone(), [git_browser.model.DiffLine { kind: .Meta, text: "(Empty file)" }])
+}
+
+/// Executes one `AppEffect` against `pkg/git` and `GitWrite`, returning the follow-up `Msg`.
+pub fn execute_effect(effect: git_browser.model.AppEffect) -> Option<git_browser.model.Msg> needs { std.sys.Fs, GitWrite } {
+    match effect {
+        .Quit => .None
+        .LoadSnapshot { path } => {
+            try {
+                let snap = load_snapshot(path, 5000)?
+                .Some(.SnapshotLoaded { snapshot: move snap })
+            } catch {
+                GitActionError { message } => .Some(.ActionFailed { message })
+            }
+        }
+        .LoadStatusDiff { repo_root, path, staged, untracked } => {
+            let kind: StatusDiffKind = if untracked {
+                .Untracked
+            } else if staged {
+                .Staged
+            } else {
+                .Unstaged
+            }
+            let (title, lines, split) = load_status_diff(repo_root, path, kind)
+            .Some(.DiffLoaded { title: move title, lines: move lines, split: move split })
+        }
+        .LoadCommitDetail { repo_root, oid_hex } => {
+            let (title, files, lines, split) = load_commit_detail(repo_root, oid_hex)
+            .Some(.CommitDetailLoaded { title: move title, files: move files, lines: move lines, split: move split })
+        }
+        .LoadFilePreview { repo_root, path } => {
+            let (p, lines) = load_file_preview(repo_root, path)
+            .Some(.FileLoaded { path: move p, lines: move lines })
+        }
+        .StageFile { repo_root, path } => {
+            try {
+                let _ = GitWrite.run_git(repo_root, ["add", "--", path.clone()])?
+                .Some(.ActionCompleted { notice: "Staged $path" })
+            } catch {
+                GitActionError { message } => .Some(.ActionFailed { message })
+            }
+        }
+        .UnstageFile { repo_root, path } => {
+            try {
+                let _ = GitWrite.run_git(repo_root, ["restore", "--staged", "--", path.clone()])?
+                .Some(.ActionCompleted { notice: "Unstaged $path" })
+            } catch {
+                GitActionError { message } => {
+                    // Fallback for unborn HEAD where `git restore --staged` may fail.
+                    try {
+                        let _ = GitWrite.run_git(repo_root, ["rm", "--cached", "--", path.clone()])?
+                        .Some(.ActionCompleted { notice: "Unstaged $path" })
+                    } catch {
+                        GitActionError { .. } => .Some(.ActionFailed { message })
+                    }
+                }
+            }
+        }
+        .StageAll { repo_root } => {
+            try {
+                let _ = GitWrite.run_git(repo_root, ["add", "-A"])?
+                .Some(.ActionCompleted { notice: "Staged all changes" })
+            } catch {
+                GitActionError { message } => .Some(.ActionFailed { message })
+            }
+        }
+        .DiscardFile { repo_root, path, untracked } => {
+            if untracked {
+                let full = std.path.join(repo_root, path)
+                try {
+                    std.sys.Fs.remove(full)?
+                    .Some(.ActionCompleted { notice: "Removed untracked $path" })
+                } catch {
+                    std.sys.IoError { kind, path } => .Some(.ActionFailed { message: "I/O error (${kind}) removing $path" })
+                }
+            } else {
+                try {
+                    let _ = GitWrite.run_git(repo_root, ["checkout", "--", path.clone()])?
+                    .Some(.ActionCompleted { notice: "Discarded changes in $path" })
+                } catch {
+                    GitActionError { message } => .Some(.ActionFailed { message })
+                }
+            }
+        }
+        .Commit { repo_root, message } => {
+            let trimmed = message.trim()
+            if trimmed == "" {
+                return .Some(.ActionFailed { message: "Commit message cannot be empty" })
+            }
+            try {
+                let _ = GitWrite.run_git(repo_root, ["commit", "-m", trimmed])?
+                .Some(.ActionCompleted { notice: "Committed changes" })
+            } catch {
+                GitActionError { message } => .Some(.ActionFailed { message })
+            }
+        }
+        .CheckoutBranch { repo_root, name } => {
+            try {
+                let _ = GitWrite.run_git(repo_root, ["checkout", name.clone()])?
+                .Some(.ActionCompleted { notice: "Checked out $name" })
+            } catch {
+                GitActionError { message } => .Some(.ActionFailed { message })
+            }
+        }
+        .CreateBranch { repo_root, name } => {
+            let trimmed = name.trim()
+            if trimmed == "" {
+                return .Some(.ActionFailed { message: "Branch name cannot be empty" })
+            }
+            try {
+                let _ = GitWrite.run_git(repo_root, ["checkout", "-b", trimmed.clone()])?
+                .Some(.ActionCompleted { notice: "Created & checked out $trimmed" })
+            } catch {
+                GitActionError { message } => .Some(.ActionFailed { message })
+            }
+        }
+        .StashPush { repo_root } => {
+            try {
+                let _ = GitWrite.run_git(repo_root, ["stash", "push", "-u"])?
+                .Some(.ActionCompleted { notice: "Stashed working tree" })
+            } catch {
+                GitActionError { message } => .Some(.ActionFailed { message })
+            }
+        }
+        .StashPop { repo_root } => {
+            try {
+                let _ = GitWrite.run_git(repo_root, ["stash", "pop"])?
+                .Some(.ActionCompleted { notice: "Popped latest stash" })
+            } catch {
+                GitActionError { message } => .Some(.ActionFailed { message })
+            }
+        }
+    }
+}

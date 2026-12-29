@@ -1,0 +1,343 @@
+namespace term_mux.lua_host
+
+/// Strict resource limits for sandboxed Lua 5.1 scripts (caps: [] in package.blood).
+pub fn sandbox_limits() -> lua.Limits {
+    lua.Limits {
+        max_steps: 250_000u64
+        max_depth: 64u64
+        max_tables: 4096u64
+        max_mem_bytes: 8_388_608u64
+    }
+}
+
+/// Safe multiplexer command emitted by a sandboxed Lua 5.1 script.
+@derive(Eq, Show)
+pub enum MuxCmd {
+    SplitH { ratio_bps: u16 }
+    SplitV { ratio_bps: u16 }
+    ClosePane
+    FocusDir { dir: term_mux.layout.FocusDir }
+    FocusPane { pane_id: u64 }
+    SetZoom { on: bool }
+    ToggleZoom
+    SetTheme { mode: term_mux.theme.ThemeMode }
+    SetAccent { accent: term_mux.theme.AccentPreset }
+    RenamePane { title: str }
+    SendText { text: str }
+    ClearConsole
+}
+
+/// Snapshot of live multiplexer state passed into a Lua evaluation turn.
+@derive(Eq, Show)
+pub struct LuaSnapshot {
+    pub pane_count: u64
+    pub focused_id: u64
+    pub focused_title: str
+    pub theme_mode: term_mux.theme.ThemeMode
+    pub accent: term_mux.theme.AccentPreset
+    pub zoomed: bool
+}
+
+/// Result returned from evaluating one Lua 5.1 script or REPL expression.
+@derive(Eq, Show)
+pub struct LuaEvalResult {
+    pub ok: bool
+    pub value_str: str
+    pub prints: Vec<str>
+    pub commands: Vec<MuxCmd>
+    pub error: str
+}
+
+/// Internal bridge buffer shared across the `lua.Host` layer boundary via `std.sync.Mutex`.
+priv struct LuaBridge {
+    pane_count: u64
+    focused_id: u64
+    focused_title: str
+    theme_name: str
+    accent_name: str
+    zoomed: bool
+    commands: Vec<MuxCmd>
+    prints: Vec<str>
+}
+
+priv fn ratio_arg_to_bps(arg: Option<lua.Value>) -> u16 {
+    let .Some(v) = arg else { return term_mux.layout.DEFAULT_RATIO_BPS }
+    if v.as_num() is .Some(n) {
+        let bps = if n <= 1.0 && n >= 0.0 {
+            (n * 10000.0).to_i32()
+        } else {
+            n.to_i32()
+        }
+        return term_mux.layout.clamp_ratio_bps(bps)
+    }
+    term_mux.layout.DEFAULT_RATIO_BPS
+}
+
+priv fn format_lua_value(v: lua.Value) -> str {
+    match v {
+        .Nil => "nil"
+        .Bool(b) => if b { "true" } else { "false" }
+        .Num(n) => {
+            let as_i = n.to_i64()
+            if as_i.to_f64() == n {
+                "$as_i"
+            } else {
+                "$n"
+            }
+        }
+        .Str(bs) => {
+            let s = (try std.text.from_utf8_slice(bs)).ok() ?? "<bytes>"
+            "\"$s\""
+        }
+        .Table(entries) => "table(${entries.len()} entries)"
+        .Function => "<function>"
+    }
+}
+
+priv fn dispatch_mux_call(mut st: LuaBridge, args: [lua.Value]) -> Vec<lua.Value> fails { lua.Error } {
+    if args.len() == 0u64 {
+        fail lua.Error.host("mux dispatch requires command name")
+    }
+    let .Some(cmd) = args[0].to_str() else {
+        fail lua.Error.host("mux command must be a string")
+    }
+    let arg1: Option<lua.Value> = if args.len() > 1u64 { .Some(args[1].clone()) } else { .None }
+
+    if cmd == "split_v" {
+        let bps = ratio_arg_to_bps(arg1)
+        if st.pane_count < term_mux.layout.MAX_PANES {
+            st.pane_count += 1u64
+            st.zoomed = false
+            st.commands.push(.SplitV { ratio_bps: bps })
+            return [lua.Value.from_i64(st.pane_count.to_i64())]
+        }
+        return [lua.Value.Bool(false)]
+    }
+    if cmd == "split_h" {
+        let bps = ratio_arg_to_bps(arg1)
+        if st.pane_count < term_mux.layout.MAX_PANES {
+            st.pane_count += 1u64
+            st.zoomed = false
+            st.commands.push(.SplitH { ratio_bps: bps })
+            return [lua.Value.from_i64(st.pane_count.to_i64())]
+        }
+        return [lua.Value.Bool(false)]
+    }
+    if cmd == "close_pane" {
+        if st.pane_count > 1u64 {
+            st.pane_count -= 1u64
+            st.zoomed = false
+            st.commands.push(.ClosePane)
+            return [lua.Value.Bool(true)]
+        }
+        return [lua.Value.Bool(false)]
+    }
+    if cmd == "focus" {
+        let .Some(v1) = arg1 else {
+            fail lua.Error.host("mux.focus(dir_or_id) requires an argument")
+        }
+        if v1.to_str() is .Some(dir_str) {
+            let .Some(dir) = term_mux.layout.FocusDir.from_name(dir_str) else {
+                fail lua.Error.host("unknown focus direction: $dir_str (use left/right/up/down)")
+            }
+            st.commands.push(.FocusDir { dir })
+            return [lua.Value.Bool(true)]
+        }
+        if v1.as_i64() is .Some(id) && id > 0i64 {
+            st.focused_id = id.to_u64()
+            st.commands.push(.FocusPane { pane_id: id.to_u64() })
+            return [lua.Value.Bool(true)]
+        }
+        fail lua.Error.host("mux.focus expects 'left'|'right'|'up'|'down' or pane id")
+    }
+    if cmd == "zoom" {
+        if arg1 is .Some(v1) && v1.as_bool() is .Some(on) {
+            st.zoomed = on
+            st.commands.push(.SetZoom { on })
+        } else {
+            st.zoomed = !st.zoomed
+            st.commands.push(.ToggleZoom)
+        }
+        return [lua.Value.Bool(st.zoomed)]
+    }
+    if cmd == "theme" {
+        let .Some(v1) = arg1 else {
+            return [lua.Value.from_str(st.theme_name)]
+        }
+        let .Some(name) = v1.to_str() else {
+            fail lua.Error.host("mux.theme(mode) expects 'dark' or 'light'")
+        }
+        let .Some(mode) = term_mux.theme.ThemeMode.from_name(name) else {
+            fail lua.Error.host("unknown theme '$name' (expected 'dark' or 'light')")
+        }
+        st.theme_name = mode.name()
+        st.commands.push(.SetTheme { mode })
+        return [lua.Value.from_str(st.theme_name)]
+    }
+    if cmd == "accent" {
+        let .Some(v1) = arg1 else {
+            return [lua.Value.from_str(st.accent_name)]
+        }
+        let .Some(name) = v1.to_str() else {
+            fail lua.Error.host("mux.accent(name) expects indigo|emerald|crimson|amber|cyan|rose")
+        }
+        let .Some(accent) = term_mux.theme.AccentPreset.from_name(name) else {
+            fail lua.Error.host("unknown accent '$name' (expected indigo|emerald|crimson|amber|cyan|rose)")
+        }
+        st.accent_name = accent.short_name()
+        st.commands.push(.SetAccent { accent })
+        return [lua.Value.from_str(st.accent_name)]
+    }
+    if cmd == "pane_count" {
+        return [lua.Value.from_i64(st.pane_count.to_i64())]
+    }
+    if cmd == "rename_pane" {
+        let .Some(v1) = arg1 else {
+            return [lua.Value.from_str(st.focused_title)]
+        }
+        let .Some(title) = v1.to_str() else {
+            fail lua.Error.host("mux.rename_pane(title) expects a string")
+        }
+        let trimmed = title.trim()
+        if trimmed == "" {
+            fail lua.Error.host("mux.rename_pane(title) cannot be empty")
+        }
+        st.focused_title = trimmed.clone()
+        st.commands.push(.RenamePane { title: move trimmed })
+        return [lua.Value.from_str(st.focused_title)]
+    }
+    if cmd == "send_text" {
+        let .Some(v1) = arg1 else {
+            fail lua.Error.host("mux.send_text(str) expects a string")
+        }
+        let .Some(text) = v1.to_str() else {
+            fail lua.Error.host("mux.send_text(str) expects a string")
+        }
+        st.commands.push(.SendText { text: move text })
+        return [lua.Value.Bool(true)]
+    }
+    if cmd == "clear" {
+        st.commands.push(.ClearConsole)
+        return [lua.Value.Bool(true)]
+    }
+    if cmd == "info" {
+        let summary = "panes=${st.pane_count} focused=#${st.focused_id}('${st.focused_title}') theme=${st.theme_name}/${st.accent_name} zoomed=${st.zoomed}"
+        return [lua.Value.from_str(summary)]
+    }
+    if cmd == "help" {
+        return [lua.Value.from_str("mux.split_v([r]), split_h([r]), close_pane(), focus(dir|id), zoom([bool]), theme('dark'|'light'), accent('indigo'|'emerald'|'crimson'|'amber'|'cyan'|'rose'), pane_count(), rename_pane(name), send_text(s), info(), clear()")]
+    }
+    fail lua.Error.host("unknown mux function: $cmd")
+}
+
+/// Zero-ambient-capability `lua.Host` layer that routes only `__mux_call` and `print`.
+priv layer MuxLuaHost(bridge: view std.sync.Mutex<LuaBridge>): lua.Host {
+    fn call(name: str, args: [lua.Value]) -> Vec<lua.Value> fails { lua.Error } {
+        if name != "__mux_call" {
+            fail lua.Error.host("blocked host call '$name' (sandboxed)")
+        }
+        bridge.with { mut st => dispatch_mux_call(mut st, args)? }
+    }
+
+    fn print(line: str) {
+        bridge.with { mut st => st.prints.push(line.clone()) }
+    }
+}
+
+/// Persistent sandboxed Lua 5.1 scripting host for `term-mux`.
+pub struct LuaHost {
+    vm: lua.Vm
+}
+
+priv const BOOTSTRAP_LUA: str = """
+mux = {
+    split_v = function(r) return __mux_call("split_v", r) end,
+    split_h = function(r) return __mux_call("split_h", r) end,
+    close_pane = function() return __mux_call("close_pane") end,
+    focus = function(target) return __mux_call("focus", target) end,
+    zoom = function(on) return __mux_call("zoom", on) end,
+    theme = function(mode) return __mux_call("theme", mode) end,
+    accent = function(name) return __mux_call("accent", name) end,
+    pane_count = function() return __mux_call("pane_count") end,
+    rename_pane = function(title) return __mux_call("rename_pane", title) end,
+    send_text = function(text) return __mux_call("send_text", text) end,
+    info = function() return __mux_call("info") end,
+    clear = function() return __mux_call("clear") end,
+    help = function() return __mux_call("help") end,
+}
+"""
+
+/// Constructs a new sandboxed Lua 5.1 VM with `mux.*` registered and zero host IO.
+pub fn LuaHost.new() -> LuaHost fails { lua.Error } {
+    let vm = lua.Vm.with_limits(sandbox_limits())?
+    vm.register_fn("__mux_call")?
+    let boot_bytes = std.bytes.of_str(BOOTSTRAP_LUA)
+    let _ = vm.eval(boot_bytes)?
+    LuaHost { vm: move vm }
+}
+
+/// Evaluates a Lua 5.1 script or expression against the current workspace snapshot.
+/// Automatically supports bare expressions (like `mux.pane_count()` or `1 + 2`) as well as statements.
+pub fn LuaHost.eval_script(mut host: LuaHost, script: str, snap: LuaSnapshot) -> LuaEvalResult {
+    let trimmed = script.trim()
+    if trimmed == "" {
+        return LuaEvalResult {
+            ok: true
+            value_str: ""
+            prints: []
+            commands: []
+            error: ""
+        }
+    }
+    let bridge_mtx = std.sync.Mutex.new(LuaBridge {
+        pane_count: snap.pane_count
+        focused_id: snap.focused_id
+        focused_title: snap.focused_title.clone()
+        theme_name: snap.theme_mode.name()
+        accent_name: snap.accent.short_name()
+        zoomed: snap.zoomed
+        commands: []
+        prints: []
+    })
+
+    // Try compiling as `return (<expr>)` first so REPL expressions display their return value.
+    let expr_src = "return $trimmed"
+    let expr_bytes = std.bytes.of_str(expr_src)
+    let raw_bytes = std.bytes.of_str(trimmed)
+    let compiled: Result<lua.Chunk, lua.Error> = match (try lua.compile(expr_bytes, sandbox_limits())) {
+        .Ok(ch) => .Ok(move ch)
+        .Err(_) => try lua.compile(raw_bytes, sandbox_limits())
+    }
+
+    let eval_res: Result<lua.Value, lua.Error> = match move compiled {
+        .Err(err) => .Err(move err)
+        .Ok(chunk) => {
+            provide { MuxLuaHost(bridge_mtx) } {
+                try host.vm.run_with_host(chunk)
+            }
+        }
+    }
+
+    let final_bridge = std.sync.Mutex.into_inner(move bridge_mtx)
+    match move eval_res {
+        .Ok(val) => {
+            let vs = if val.is_nil() { "" } else { format_lua_value(val) }
+            LuaEvalResult {
+                ok: true
+                value_str: move vs
+                prints: move final_bridge.prints
+                commands: move final_bridge.commands
+                error: ""
+            }
+        }
+        .Err(err) => {
+            LuaEvalResult {
+                ok: false
+                value_str: ""
+                prints: move final_bridge.prints
+                commands: move final_bridge.commands
+                error: "$err"
+            }
+        }
+    }
+}

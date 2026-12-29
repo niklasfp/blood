@@ -1,0 +1,146 @@
+namespace ui_gallery
+
+@derive(Copy, Eq, Show)
+pub enum LaunchMode {
+    Gui
+    Tui
+    ListScenes
+    Coverage
+    CheckUpdates
+    Snap
+    Audit
+    TuiSnap
+    Help
+}
+
+@derive(Eq, Show)
+pub struct LaunchConfig {
+    pub mode: LaunchMode = .Gui
+    pub story_slug: str = ""
+    pub scene: str = "overview_dark_glass"
+    pub out_path: str = ""
+    pub width: f32 = 1320.0
+    pub height: f32 = 840.0
+}
+
+/// Parses CLI arguments (`--gui`, `--tui`, `--story SLUG`, `--list-scenes`, `--snap PNG --scene NAME`, `--audit DIR`, `--tui-snap DIR`).
+pub fn parse_args(args: [str]) -> LaunchConfig {
+    let cfg = LaunchConfig {}
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "-h" || a == "--help" {
+            return LaunchConfig { mode: .Help }
+        } else if a == "--tui" || a == "-t" {
+            cfg.mode = .Tui
+        } else if a == "--gui" || a == "-g" {
+            cfg.mode = .Gui
+        } else if a == "--list-scenes" {
+            cfg.mode = .ListScenes
+        } else if a == "--coverage" {
+            cfg.mode = .Coverage
+        } else if a == "--check-updates" {
+            cfg.mode = .CheckUpdates
+        } else if a == "--story" && i + 1u64 < args.len() {
+            i += 1u64
+            cfg.story_slug = args[i].clone()
+        } else if a == "--scene" && i + 1u64 < args.len() {
+            i += 1u64
+            cfg.scene = args[i].clone()
+        } else if a == "--snap" && i + 1u64 < args.len() {
+            i += 1u64
+            cfg.mode = .Snap
+            cfg.out_path = args[i].clone()
+        } else if a == "--audit" && i + 1u64 < args.len() {
+            i += 1u64
+            cfg.mode = .Audit
+            cfg.out_path = args[i].clone()
+        } else if a == "--tui-snap" && i + 1u64 < args.len() {
+            i += 1u64
+            cfg.mode = .TuiSnap
+            cfg.out_path = args[i].clone()
+        } else if !a.starts_with("-") && cfg.story_slug == "" {
+            cfg.story_slug = a.clone()
+        }
+        i += 1u64
+    }
+    cfg
+}
+
+priv fn usage_text() -> str {
+    """
+    ui-gallery — Blood 0.0.26 Hybrid GUI (Atlas + Bench + Duet Live Twin) & TUI Gallery
+
+    Usage:
+      blood run -- [--gui | --tui] [--story SLUG]
+      blood run -- --list-scenes
+      blood run -- --snap OUT.png --scene NAME
+      blood run -- --audit OUT_DIR
+      blood run -- --tui-snap OUT_DIR
+
+    Options:
+      --gui, -g          Launch native macOS Metal / Linux Vulkan / Win D3D12 GUI (default)
+      --tui, -t          Launch full-screen terminal UI gallery (pkg/tui + pkg/terminal)
+      --story SLUG       Open directly on a story (e.g. controls/buttons, pkg/pdf-zip)
+      --list-scenes      Print all supported headless audit scene names
+      --coverage         Print machine-readable ui.kit / tui.kit / pkg/* coverage inventory
+      --check-updates    Check `blood update --check` (read-only; never auto-updates)
+      --snap OUT.png     Capture one Retina 2x headless GPU screenshot
+      --audit OUT_DIR    Run the full 20-shot Retina 2x headless GPU visual audit
+      --tui-snap DIR     Capture headless TUI frames across ColorDepth & Glyph modes
+      --help, -h         Show this help message
+    """
+}
+
+/// Unified entrypoint dispatching to native GPU GUI, full-screen TUI, or headless audit modes.
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        std.tasks.PoolTasks,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        terminal.TermWakeSys,
+        ui.WindowHost,
+        ui.desktop.DesktopSys,
+        ui.desktop.Host.Live,
+    } {
+        let cfg = parse_args(std.os.args())
+        match cfg.mode {
+            .Help => {
+                std.sys.Stdio.write_out(usage_text())?
+                0u8
+            }
+            .ListScenes => {
+                for sc in ui_gallery.gui_app.list_scenes() {
+                    std.sys.Stdio.write_out("$sc\n")?
+                }
+                0u8
+            }
+            .Coverage => {
+                std.sys.Stdio.write_out(ui_gallery.state.coverage_report())?
+                0u8
+            }
+            .CheckUpdates => {
+                let status = ui_gallery.gui_app.check_blood_updates_text()
+                std.sys.Stdio.write_out("$status\n")?
+                0u8
+            }
+            .Gui => ui_gallery.gui_app.run_gui(cfg.story_slug)
+            .Tui => ui_gallery.tui_app.run_tui(cfg.story_slug)
+            .Snap => {
+                let out = if cfg.out_path != "" { cfg.out_path } else { "/tmp/ui-gallery-snap.png" }
+                ui_gallery.gui_app.render_single_scene(cfg.scene, out, cfg.width, cfg.height)
+            }
+            .Audit => {
+                let dir = if cfg.out_path != "" { cfg.out_path } else { "/tmp/ui-gallery-audit" }
+                ui_gallery.gui_app.run_audit(dir)?
+            }
+            .TuiSnap => {
+                let dir = if cfg.out_path != "" { cfg.out_path } else { "/tmp/ui-gallery-tui" }
+                ui_gallery.tui_app.render_tui_snapshots(dir)?
+            }
+        }
+    }
+}

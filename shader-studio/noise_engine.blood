@@ -1,0 +1,163 @@
+namespace shader_studio.noise_engine
+
+pub const NOISE_COUNT: u64 = 5
+
+priv fn clamp01(x: f32) -> f32 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+priv fn lerp3(a: math.Vec3, b: math.Vec3, t: f32) -> math.Vec3 {
+    a.lerp(b, clamp01(t))
+}
+
+priv fn srgb_byte(lin: f32) -> u8 {
+    color.to_srgb_u8(clamp01(lin))
+}
+
+/// Evaluates analytical gradient surface lighting using `(gx, gy)` normal perturbation.
+priv fn analytical_light(
+    gx: f32,
+    gy: f32,
+    relief: f32,
+    light_dir: math.Vec3,
+    rim_dir: math.Vec3,
+) -> (f32, f32, f32) {
+    let n = math.Vec3.new(-gx * relief, -gy * relief, 1.0).normalize_or_zero()
+    let diff = clamp01(n.dot(light_dir))
+    let rim = clamp01(n.dot(rim_dir))
+    let view = math.Vec3.new(0.0, 0.0, 1.0)
+    let h = view.add(light_dir).normalize_or_zero()
+    let spec = std.f32.pow(clamp01(n.dot(h)), 26.0)
+    (diff, rim, spec)
+}
+
+/// Renders one of the 5 `pkg/noise` procedural fields with analytical gradient lighting into RGBA8.
+pub fn render_noise_field(
+    kind: shader_studio.model.NoiseKind,
+    np: shader_studio.model.NoiseParams,
+    time_s: f32,
+    w: u64,
+    h: u64,
+    mut out: Vec<u8>,
+) {
+    let total = w * h * 4
+    out.clear()
+    if total == 0 { return }
+
+    let n = noise.Noise { seed: np.seed }
+    let octs = if np.octaves < 1 { 1u32 } else if np.octaves > 8 { 8u32 } else { np.octaves }
+    let aspect = w.to_f32() / h.to_f32()
+    let drift_x = time_s * 0.24
+    let drift_y = time_s * 0.16
+
+    // Rotating key light for dynamic analytical relief
+    let l_ang = 0.72 + time_s * 0.28
+    let key_l = math.Vec3.new(std.f32.cos(l_ang) * 0.68, std.f32.sin(l_ang) * 0.54, 0.72).normalize_or_zero()
+    let rim_l = math.Vec3.new(-0.62, -0.45, 0.64).normalize_or_zero()
+
+    let fbm_spec = noise.Fractal { basis: .Simplex, kind: .Fbm, octaves: octs, lacunarity: 2.05, gain: 0.52 }
+    let ridge_spec = noise.Fractal { basis: .Perlin, kind: .Ridged, octaves: octs, lacunarity: 2.12, gain: 0.54 }
+    let turb_spec = noise.Fractal { basis: .Simplex, kind: .Turbulence, octaves: octs, lacunarity: 2.0, gain: 0.50 }
+
+    for py in 0..h {
+        let v = (py.to_f32() + 0.5) / h.to_f32() - 0.5
+        for px in 0..w {
+            let u = ((px.to_f32() + 0.5) / w.to_f32() - 0.5) * aspect
+            let x = u * np.scale + drift_x
+            let y = v * np.scale + drift_y
+
+            let col = math.Vec3.ZERO
+
+            match kind {
+                .NebulaFbm => {
+                    let wp = n.warp2(x, y, np.warp_strength, 1.15)
+                    let raw = n.fractal2(wp.point.x, wp.point.y, fbm_spec)
+                    let smp = wp.pullback(raw)
+                    let val = clamp01(smp.value * 0.52 + 0.50)
+                    let (diff, rim, spec) = analytical_light(smp.gradient.x, smp.gradient.y, np.relief * 0.85, key_l, rim_l)
+
+                    let c0 = math.Vec3.new(0.025, 0.028, 0.095)
+                    let c1 = math.Vec3.new(0.14, 0.16, 0.46)
+                    let c2 = math.Vec3.new(0.10, 0.72, 0.86)
+                    let c3 = math.Vec3.new(0.95, 0.36, 0.78)
+                    let base = if val < 0.38 {
+                        lerp3(c0, c1, val / 0.38)
+                    } else if val < 0.72 {
+                        lerp3(c1, c2, (val - 0.38) / 0.34)
+                    } else {
+                        lerp3(c2, c3, (val - 0.72) / 0.28)
+                    }
+                    col = base.scale(0.32 + diff * 0.92).add(math.Vec3.new(0.32, 0.78, 1.0).scale(rim * 0.25 + spec * 0.52))
+                }
+                .VolcanicRidged => {
+                    let wp = n.warp2(x * 0.85, y * 0.85, np.warp_strength * 0.45, 0.95)
+                    let raw = n.fractal2(wp.point.x, wp.point.y, ridge_spec)
+                    let smp = wp.pullback(raw)
+                    let ridge = clamp01(smp.value * 0.65)
+                    let (diff, rim, spec) = analytical_light(smp.gradient.x, smp.gradient.y, np.relief * 1.15, key_l, rim_l)
+
+                    let basalt = math.Vec3.new(0.04, 0.04, 0.055)
+                    let ember = math.Vec3.new(0.68, 0.14, 0.04)
+                    let magma = math.Vec3.new(1.0, 0.62, 0.14)
+                    let base = if ridge < 0.52 {
+                        lerp3(basalt, ember, ridge / 0.52)
+                    } else {
+                        lerp3(ember, magma, (ridge - 0.52) / 0.48)
+                    }
+                    let glow = std.f32.pow(ridge, 3.0) * 0.65
+                    col = base.scale(0.28 + diff * 0.95).add(math.Vec3.new(1.0, 0.46, 0.12).scale(glow + spec * 0.45)).add(math.Vec3.new(0.28, 0.34, 0.48).scale(rim * 0.18))
+                }
+                .WorleyCrystal => {
+                    let cell = n.worley2(x * 1.55, y * 1.55)
+                    let edge = clamp01(cell.f2_minus_f1.value * 1.45)
+                    let core = clamp01(1.0 - cell.f1.value * 1.1)
+                    let (diff, rim, spec) = analytical_light(cell.f2_minus_f1.gradient.x, cell.f2_minus_f1.gradient.y, np.relief * 1.4, key_l, rim_l)
+
+                    let crack = std.f32.exp(-edge * 14.0)
+                    let facet = lerp3(math.Vec3.new(0.04, 0.10, 0.22), math.Vec3.new(0.16, 0.64, 0.88), core)
+                    let crystal = facet.scale(0.30 + diff * 0.96).add(math.Vec3.new(0.62, 0.94, 1.0).scale(spec * 0.72 + rim * 0.22))
+                    col = crystal.add(math.Vec3.new(0.95, 0.42, 0.92).scale(crack * 0.85))
+                }
+                .CurlTurbulence => {
+                    let curl = n.curl2(x * 0.8, y * 0.8)
+                    let wx = x + curl.x * np.warp_strength * 0.55
+                    let wy = y + curl.y * np.warp_strength * 0.55
+                    let smp = n.fractal2(wx, wy, turb_spec)
+                    let speed_mag = clamp01(std.f32.sqrt(curl.x * curl.x + curl.y * curl.y) * 0.55)
+                    let val = clamp01(smp.value * 0.72)
+                    let (diff, rim, spec) = analytical_light(smp.gradient.x, smp.gradient.y, np.relief * 0.95, key_l, rim_l)
+
+                    let deep = math.Vec3.new(0.02, 0.05, 0.12)
+                    let teal = math.Vec3.new(0.06, 0.76, 0.68)
+                    let gold = math.Vec3.new(0.96, 0.78, 0.28)
+                    let base = lerp3(lerp3(deep, teal, val), gold, speed_mag * 0.68)
+                    col = base.scale(0.32 + diff * 0.90).add(math.Vec3.new(0.45, 0.95, 0.88).scale(spec * 0.50 + rim * 0.24))
+                }
+                .SimplexMarble => {
+                    let wp = n.warp2(x * 0.9, y * 0.9, np.warp_strength * 0.95, 1.05)
+                    let raw = n.fractal2(wp.point.x, wp.point.y, fbm_spec)
+                    let smp = wp.pullback(raw)
+                    let phase = x * 2.4 + y * 1.1 + smp.value * 4.2
+                    let vein = 0.5 + 0.5 * std.f32.sin(phase)
+                    let sharp_vein = std.f32.pow(1.0 - vein, 4.5)
+                    let (diff, rim, spec) = analytical_light(smp.gradient.x, smp.gradient.y, np.relief * 0.65, key_l, rim_l)
+
+                    let stone = math.Vec3.new(0.84, 0.83, 0.80)
+                    let slate = math.Vec3.new(0.24, 0.27, 0.34)
+                    let gold_v = math.Vec3.new(0.76, 0.58, 0.28)
+                    let base = lerp3(stone, slate, clamp01(sharp_vein * 1.15))
+                    let gilded = lerp3(base, gold_v, clamp01(std.f32.pow(sharp_vein, 2.5) * 0.85))
+                    col = gilded.scale(0.48 + diff * 0.65).add(math.Vec3.new(1.0, 0.97, 0.92).scale(spec * 0.34 + rim * 0.12))
+                }
+            }
+
+            let r_s = col.x / (1.0 + col.x * 0.22)
+            let g_s = col.y / (1.0 + col.y * 0.22)
+            let b_s = col.z / (1.0 + col.z * 0.22)
+            out.push(srgb_byte(r_s))
+            out.push(srgb_byte(g_s))
+            out.push(srgb_byte(b_s))
+            out.push(255u8)
+        }
+    }
+}

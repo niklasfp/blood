@@ -1,0 +1,127 @@
+namespace sql_workbench
+
+@derive(Copy, Eq, Show)
+pub enum LaunchMode {
+    Gui
+    Tui
+    Screenshot
+    TuiDump
+    Help
+}
+
+@derive(Eq, Show)
+pub struct LaunchConfig {
+    pub mode: LaunchMode = .Gui
+    pub path: str = ""
+    pub out_dir: str = ""
+}
+
+/// Parses CLI flags (`[--gui | --tui | --screenshot DIR | --tui-dump DIR | --help] [DB_OR_FILE]`).
+pub fn parse_args(args: [str]) -> LaunchConfig {
+    let mode: LaunchMode = .Gui
+    let path = ""
+    let out_dir = ""
+    let saw_path = false
+    let expect_dir = false
+    for a in args {
+        if expect_dir {
+            out_dir = a.clone()
+            expect_dir = false
+            continue
+        }
+        if a == "-h" || a == "--help" {
+            return LaunchConfig { mode: .Help }
+        } else if a == "--tui" || a == "-t" {
+            mode = .Tui
+        } else if a == "--gui" || a == "-g" {
+            mode = .Gui
+        } else if a == "--screenshot" {
+            mode = .Screenshot
+            expect_dir = true
+        } else if a == "--tui-dump" {
+            mode = .TuiDump
+            expect_dir = true
+        } else if !saw_path {
+            path = a.clone()
+            saw_path = true
+        }
+    }
+    LaunchConfig { mode, path: move path, out_dir: move out_dir }
+}
+
+priv fn usage_text() -> str {
+    """
+    sql-workbench — Dual Metal GPU GUI & Terminal UI SQLite + Parquet + CSV Workbench in Blood
+
+    Usage:
+      blood run -- [--gui | --tui | --screenshot DIR | --tui-dump DIR] [DB_OR_CSV_OR_PARQUET]
+      blood run sql_workbench.gui.main -- [DB_PATH]
+      blood run sql_workbench.tui.main -- [DB_PATH]
+
+    Options:
+      --gui, -g          Launch native Metal GPU desktop window (default)
+      --tui, -t          Launch full-screen 24-bit truecolor terminal UI
+      --screenshot DIR   Render 4 headless Retina 2x Metal GPU PNGs into DIR
+      --tui-dump DIR     Render 2 headless 24-bit ANSI TUI frames into DIR
+      --help, -h         Show this help message
+
+    Keybindings (shared across GUI and TUI):
+      1-4                Switch tabs (Query & Grid, Schema, Analytics Charts, CSV Export)
+      j / k / ↑ / ↓      Navigate rows or tables (g/G/PgUp/PgDn)
+      r / ⌘Enter         Execute active SQL query
+      v / e              Toggle CSV ↔ TSV delimiter / Export CSV to disk
+      t / T / p          Cycle accent preset / Toggle Dark ↔ Light / Theme & Accent Studio
+      / or ⌘P            Fuzzy jump across tables, columns, and SQL presets
+      < / > / { / }      Resize sidebar / editor split (or drag Liquid-Glass handles in GUI)
+      ? / Esc / q        Help / Close modal or toast / Quit
+    """
+}
+
+/// Unified dual-frontend entrypoint.
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        std.tasks.PoolTasks,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        terminal.TermWakeSys,
+        ui.WindowHost,
+    } {
+        let cfg = parse_args(std.os.args())
+        match cfg.mode {
+            .Help => {
+                std.sys.Stdio.write_out(usage_text())?
+                0u8
+            }
+            .Gui => sql_workbench.gui.run_gui(cfg.path)
+            .Tui => sql_workbench.tui.run_tui(cfg.path)
+            .Screenshot => {
+                let dir = if cfg.out_dir != "" { cfg.out_dir } else { "." }
+                sql_workbench.gui.render_screenshots(cfg.path, dir)
+            }
+            .TuiDump => {
+                let dir = if cfg.out_dir != "" { cfg.out_dir } else { "." }
+                sql_workbench.tui.render_tui_snapshots(cfg.path, dir)?
+            }
+        }
+    }
+}
+
+test "parse_args handles gui, tui, screenshot, tui-dump, help, and path" {
+    let c1 = parse_args([])
+    assert c1.mode is .Gui && c1.path == ""
+
+    let c2 = parse_args(["--tui", "/tmp/orders.db"])
+    assert c2.mode is .Tui && c2.path == "/tmp/orders.db"
+
+    let c3 = parse_args(["--screenshot", "/tmp/out"])
+    assert c3.mode is .Screenshot && c3.out_dir == "/tmp/out"
+
+    let c4 = parse_args(["--tui-dump", "/tmp/ansi"])
+    assert c4.mode is .TuiDump && c4.out_dir == "/tmp/ansi"
+
+    let c5 = parse_args(["--help"])
+    assert c5.mode is .Help
+}

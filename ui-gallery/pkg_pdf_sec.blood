@@ -1,0 +1,1493 @@
+namespace ui_gallery.pkg_pdf_sec
+
+// ---------------------------------------------------------------------------
+// Shared Pure Helpers (0 ambient `needs` — safe inside GUI and TUI draw passes)
+// ---------------------------------------------------------------------------
+
+priv fn bytes_equal(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0u64..a.len() {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn str_prefix_safe(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes {
+        return s.clone()
+    }
+    let cut = s.floor_char_boundary(max_bytes)
+    let head: view str = s[0u64..cut]
+    head.to_owned()
+}
+
+priv fn format_u32_hex(v: u32) -> str {
+    let digits: [u8; 16] = [
+        48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8,
+        56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8,
+    ]
+    let out = std.bytes.Bytes.with_capacity(10u64)
+    out.push_str("0x")
+    for i in 0u64..8u64 {
+        let shift = (7u64 - i) * 4u64
+        let nib = ((v >> shift.to_u32()) & 0xFu32).to_u64()
+        out.push_byte(digits[nib])
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+// ---------------------------------------------------------------------------
+// 1. Live pkg/pdf PDF 1.7 Builder, Canonicalizer, Parser & Text Extractor
+// ---------------------------------------------------------------------------
+
+priv struct PdfDemo {
+    preset: u64
+    title: str
+    version_text: str
+    pdf_bytes: u64
+    page_count: u64
+    object_count: u64
+    stream_count: u64
+    header_line: str
+    extracted_lines: Vec<str>
+    ok: bool
+    error_text: str
+}
+
+priv fn push_pdf_escaped(mut out: std.bytes.Bytes, text: str) {
+    let raw = std.bytes.of_str(text)
+    for i in 0u64..raw.len() {
+        let b = raw[i]
+        if b == 40u8 || b == 41u8 || b == 92u8 {
+            out.push_byte(92u8)
+        }
+        out.push_byte(b)
+    }
+}
+
+priv fn build_page_stream(heading: str, lines: [str]) -> std.bytes.Bytes {
+    let st = std.bytes.Bytes.with_capacity(512u64)
+    st.push_str("BT\n/F1 14 Tf\n72 736 Td\n(")
+    push_pdf_escaped(mut st, heading)
+    st.push_str(") Tj\n/F2 10 Tf\n")
+    for i in 0u64..lines.len() {
+        st.push_str("0 -18 Td\n(")
+        push_pdf_escaped(mut st, lines[i])
+        st.push_str(") Tj\n")
+    }
+    st.push_str("ET\n")
+    st
+}
+
+/// Serializes page content streams into a valid PDF 1.7 byte buffer with exact xref offsets.
+priv fn serialize_pdf17(page_streams: Vec<std.bytes.Bytes>) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("%PDF-1.7\n")
+    out.push_byte(37u8)
+    out.push_byte(226u8)
+    out.push_byte(227u8)
+    out.push_byte(207u8)
+    out.push_byte(211u8)
+    out.push_byte(10u8)
+
+    // 1: Catalog, 2: Pages, 3: F1 Helvetica, 4: F2 Courier, 5..: (Page, Stream) pairs
+    let n_pages = page_streams.len()
+    let total_objs: u64 = 5u64 + n_pages * 2u64
+    let offsets: Vec<u64> = Vec.filled<u64>(total_objs, 0u64)
+
+    offsets[1u64] = out.len()
+    out.push_str("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+
+    offsets[2u64] = out.len()
+    out.push_str("2 0 obj\n<< /Type /Pages /Count ")
+    out.push_u64(n_pages)
+    out.push_str(" /Kids [ ")
+    for i in 0u64..n_pages {
+        let page_obj = 5u64 + i * 2u64
+        out.push_u64(page_obj)
+        out.push_str(" 0 R ")
+    }
+    out.push_str("] >>\nendobj\n")
+
+    offsets[3u64] = out.len()
+    out.push_str("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+
+    offsets[4u64] = out.len()
+    out.push_str("4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n")
+
+    for i in 0u64..n_pages {
+        let page_obj = 5u64 + i * 2u64
+        let stream_obj = page_obj + 1u64
+        offsets[page_obj] = out.len()
+        out.push_u64(page_obj)
+        out.push_str(" 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ")
+        out.push_u64(stream_obj)
+        out.push_str(" 0 R >>\nendobj\n")
+
+        let st_bytes = page_streams[i].view_of()
+        offsets[stream_obj] = out.len()
+        out.push_u64(stream_obj)
+        out.push_str(" 0 obj\n<< /Length ")
+        out.push_u64(st_bytes.len())
+        out.push_str(" >>\nstream\n")
+        out.push_bytes(st_bytes)
+        out.push_str("\nendstream\nendobj\n")
+    }
+
+    let xref_off = out.len()
+    out.push_str("xref\n0 ")
+    out.push_u64(total_objs)
+    out.push_str("\n0000000000 65535 f \n")
+    for id in 1u64..total_objs {
+        let off = offsets[id]
+        let pad = ""
+        std.text.push_u64_pad_start(mut pad, off, 10u64, std.text.Char('0'))
+        out.push_str(pad)
+        out.push_str(" 00000 n \n")
+    }
+    out.push_str("trailer\n<< /Size ")
+    out.push_u64(total_objs)
+    out.push_str(" /Root 1 0 R >>\nstartxref\n")
+    out.push_u64(xref_off)
+    out.push_str("\n%%EOF\n")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn pdf_preset_pages(idx: u64) -> (str, Vec<std.bytes.Bytes>) {
+    let streams: Vec<std.bytes.Bytes> = []
+    match idx % 3u64 {
+        0u64 => {
+            let lns: Vec<str> = [
+                "Runtime: Blood 0.0.25 Zero-RC 24B Buffers"
+                "Memory: Arena regions + static @budget checks"
+                "Effects: Algebraic needs/fails without ambient IO"
+                "Pipeline: serialize -> pdf.Writer -> extract_all_text"
+            ]
+            streams.push(build_page_stream("BLOOD 0.0.25 SPEC SHEET", lns.view_of()))
+            ("Spec Sheet", move streams)
+        }
+        1u64 => {
+            let lns: Vec<str> = [
+                "Invoice: #BLD-2026-042  Date: 2026-12-28"
+                "Item 1: pkg/pdf Vector Publisher   $1,850.00"
+                "Item 2: pkg/verify Formal Audit    $2,970.00"
+                "Total Due (USD):                   $4,820.00"
+            ]
+            streams.push(build_page_stream("INVOICE #BLD-2026-042", lns.view_of()))
+            ("Invoice", move streams)
+        }
+        _ => {
+            let p1: Vec<str> = [
+                "Page 1/3: Executive Summary"
+                "29 interactive GUI+TUI gallery stories verified."
+            ]
+            let p2: Vec<str> = [
+                "Page 2/3: Package Audit"
+                "Pure packages: pdf, zip, uint, rational, trie, cache."
+            ]
+            let p3: Vec<str> = [
+                "Page 3/3: Release Footprint"
+                "Zero hidden refcounts; deterministic headless snapshots."
+            ]
+            streams.push(build_page_stream("MULTI-PAGE REPORT - P1", p1.view_of()))
+            streams.push(build_page_stream("MULTI-PAGE REPORT - P2", p2.view_of()))
+            streams.push(build_page_stream("MULTI-PAGE REPORT - P3", p3.view_of()))
+            ("Multi-Page Report", move streams)
+        }
+    }
+}
+
+priv fn run_pdf_demo(preset: u64) -> PdfDemo {
+    let idx = preset % 3u64
+    let (title, page_streams) = pdf_preset_pages(idx)
+    let raw_pdf = serialize_pdf17(page_streams)
+
+    let (version_text, pdf_bytes, page_count, object_count, stream_count, header_line, extracted_lines, ok, error_text) = try {
+        let parsed = pdf.parse_doc(raw_pdf.view_of())?
+        let _ = pdf.check_doc(raw_pdf.view_of(), mut parsed)?
+        let pages = pdf.collect_pages(raw_pdf.view_of(), mut parsed)?
+
+        let selected: Vec<u64> = Vec.with_capacity(pages.len())
+        for i in 0u64..pages.len() {
+            selected.push(i)
+        }
+        let writer = pdf.Writer.new(raw_pdf.len() + 1024u64)
+        pdf.append_doc_pages(mut writer, raw_pdf.view_of(), mut parsed, pages.view_of(), selected.view_of())?
+        pdf.finish_pdf(mut writer)?
+
+        let final_bytes = std.bytes.Bytes.into_vec(move writer.out)
+        let vdoc = pdf.parse_doc(final_bytes.view_of())?
+        let vsum = pdf.check_doc(final_bytes.view_of(), mut vdoc)?
+        let vpages = pdf.collect_pages(final_bytes.view_of(), mut vdoc)?
+
+        let text_buf = std.bytes.Bytes.with_capacity(512u64)
+        pdf.extract_all_text(final_bytes.view_of(), mut vdoc, vpages.view_of(), mut text_buf)?
+        let extracted_raw = std.text.from_utf8_lossy(text_buf.view_of())
+
+        let clean_lines: Vec<str> = []
+        let split_lines = extracted_raw.lines()
+        for li in 0u64..split_lines.len() {
+            let trimmed = split_lines[li].trim()
+            if !trimmed.is_empty() {
+                clean_lines.push(move trimmed)
+            }
+        }
+
+        let hdr_len = if final_bytes.len() >= 8u64 { 8u64 } else { final_bytes.len() }
+        let hdr_buf = std.bytes.Bytes.with_capacity(hdr_len)
+        for hi in 0u64..hdr_len {
+            hdr_buf.push_byte(final_bytes[hi])
+        }
+        let hdr = std.text.from_utf8_lossy(hdr_buf.view_of()).trim()
+
+        (
+            "${vsum.version.major}.${vsum.version.minor}",
+            final_bytes.len(),
+            vsum.pages,
+            vsum.objects,
+            vsum.streams,
+            move hdr,
+            move clean_lines,
+            true,
+            "",
+        )
+    } catch {
+        e => {
+            let empty_lines: Vec<str> = []
+            ("1.7", raw_pdf.len(), 0u64, 0u64, 0u64, "%PDF-1.7", move empty_lines, false, pdf.format_pdf_error(e))
+        }
+    }
+
+    PdfDemo {
+        preset: idx
+        title: move title
+        version_text: move version_text
+        pdf_bytes
+        page_count
+        object_count
+        stream_count
+        header_line: move header_line
+        extracted_lines: move extracted_lines
+        ok
+        error_text: move error_text
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Live pkg/zip In-Memory Archive Builder & Inspector
+// ---------------------------------------------------------------------------
+
+priv struct ZipEntryRow {
+    path: str
+    raw_bytes: u64
+    comp_bytes: u64
+    crc_hex: str
+}
+
+priv struct ZipDemo {
+    deflated: bool
+    method_label: str
+    entry_count: u64
+    raw_total: u64
+    archive_bytes: u64
+    ratio_pct: u64
+    saved_pct: i64
+    roundtrip_ok: bool
+    entries: Vec<ZipEntryRow>
+    error_text: str
+}
+
+priv fn run_zip_demo(zip_level: u64) -> ZipDemo {
+    let deflated = zip_level != 0u64
+    let method: zip.Method = if deflated { .Deflated } else { .Stored }
+    let method_label = if deflated { "Deflated" } else { "Stored" }
+
+    let f0_path = "package.blood"
+    let f0_body = "Package {\n    name: \"blood_archive_demo\"\n    version: \"0.0.25\"\n    deps: [\n        Dep { name: \"pdf\", source: .Blood }\n        Dep { name: \"zip\", source: .Blood }\n        Dep { name: \"uint\", source: .Blood }\n        Dep { name: \"rational\", source: .Blood }\n    ]\n}\n"
+
+    let f1_path = "telemetry.json"
+    let tb = std.bytes.Bytes.with_capacity(640u64)
+    tb.push_str("[\n")
+    for i in 0u64..8u64 {
+        let comma = if i < 7u64 { "," } else { "" }
+        tb.push_str("  {\"frame\":$i,\"gpu_us\":295,\"tris\":2480,\"allocs\":0,\"theme\":\"dark\"}$comma\n")
+    }
+    tb.push_str("]\n")
+    let f1_body = tb.to_str() ?? "[]"
+
+    let f2_path = "README.md"
+    let f2_body = "# Blood 0.0.25 Archive Bundle\n\nPure Blood ZIP encoder/decoder with CRC-32 integrity checks.\nZero C dependencies; verified round-trip inspection in memory.\n"
+
+    let paths: [str; 3] = [f0_path, f1_path, f2_path]
+    let b0 = std.bytes.of_str(f0_body)
+    let b1 = std.bytes.of_str(f1_body)
+    let b2 = std.bytes.of_str(f2_body)
+    let raw_total = b0.len() + b1.len() + b2.len()
+
+    let (entry_count, archive_bytes, roundtrip_ok, rows, error_text) = try {
+        let arch = zip.Archive.new()
+        arch.put(paths[0], b0, method)?
+        arch.put(paths[1], b1, method)?
+        arch.put(paths[2], b2, method)?
+
+        let packed = arch.to_bytes()
+        let parsed = zip.Archive.from_bytes(packed)?
+
+        let out_rows: Vec<ZipEntryRow> = []
+        for ent in parsed.entries() {
+            out_rows.push(ZipEntryRow {
+                path: ent.path.clone()
+                raw_bytes: ent.uncompressed_size
+                comp_bytes: ent.raw_compressed.len()
+                crc_hex: format_u32_hex(ent.crc32)
+            })
+        }
+
+        let opts = zip.Options.default()
+        let r0 = parsed.bytes(paths[0u64], opts)?
+        let r1 = parsed.bytes(paths[1u64], opts)?
+        let r2 = parsed.bytes(paths[2u64], opts)?
+        let n_entries = out_rows.len()
+        let ok = n_entries == 3u64 && bytes_equal(r0, b0) && bytes_equal(r1, b1) && bytes_equal(r2, b2)
+
+        (n_entries, packed.len(), ok, move out_rows, "")
+    } catch {
+        e => {
+            let empty_rows: Vec<ZipEntryRow> = []
+            (0u64, 0u64, false, move empty_rows, "ZIP error: $e")
+        }
+    }
+
+    let ratio_pct = if raw_total > 0u64 { (archive_bytes * 100u64) / raw_total } else { 100u64 }
+    let saved_pct = 100 - ratio_pct.to_i64()
+
+    ZipDemo {
+        deflated
+        method_label
+        entry_count
+        raw_total
+        archive_bytes
+        ratio_pct
+        saved_pct
+        roundtrip_ok
+        entries: move rows
+        error_text: move error_text
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Live pkg/uint (U256) & pkg/rational (Exact Fractions)
+// ---------------------------------------------------------------------------
+
+priv struct BigNumDemo {
+    n: u64
+    next_n: u64
+    u256_expr: str
+    u256_hex: str
+    u256_dec: str
+    u256_bits: u64
+    u256_popcount: u64
+    u256_rem97: u64
+    rat_a_raw: str
+    rat_a_red: str
+    rat_a_exact: str
+    rat_sum: str
+    rat_sum_dec: str
+    rat_prod: str
+    rat_recip: str
+}
+
+priv fn u256_to_hex_compact(x: uint.U256) -> str {
+    let raw = x.to_hex_bytes_lower()
+    let start = 0u64
+    while start < 63u64 && raw[start] == 48u8 {
+        start += 1u64
+    }
+    let out = std.bytes.Bytes.with_capacity(66u64)
+    out.push_str("0x")
+    for i in start..64u64 {
+        out.push_byte(raw[i])
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn u256_to_dec(x: uint.U256) -> str {
+    try {
+        let buf: [u8; 80] = [0u8; 80]
+        let n = x.format_dec_into(mut buf)?
+        let out = std.bytes.Bytes.with_capacity(n)
+        for i in 0u64..n {
+            out.push_byte(buf[i])
+        }
+        std.text.from_utf8_lossy(out.view_of())
+    } catch {
+        std.Overflow => "overflow"
+    }
+}
+
+priv fn run_bignum_demo(rat_num_raw: u64) -> BigNumDemo {
+    let n = if rat_num_raw < 1u64 { 1u64 } else if rat_num_raw > 11u64 { 11u64 } else { rat_num_raw }
+    let next_n = (n % 11u64) + 1u64
+
+    // Live 256-bit arithmetic via pkg/uint
+    let exp = 128u64 + n * 8u64
+    let factor = n * 7u64 + 13u64
+    let p2 = uint.U256.from_u64(2u64).wrapping_pow(exp)
+    let val = p2.wrapping_mul_u64(factor).wrapping_add(uint.U256.from_u64(0xB100_D025u64))
+    let rem97 = try {
+        let (_, r) = val.div_rem_u64(97u64)?
+        r
+    } catch {
+        std.DivByZero => 0u64
+    }
+
+    // Live exact fraction arithmetic via pkg/rational
+    let (a_red, a_exact, sum_s, sum_dec, prod_s, recip_s) = try {
+        let a = rational.Rational.from_ratio(n.to_i64(), 12)?
+        let b = rational.Rational.from_ratio(5, 18)?
+        let sum = a.add(b)
+        let prod = a.mul(b)
+        let recip = sum.recip()?
+        let ex_str = match a.to_exact_decimal_str() {
+            .Some(d) => d
+            .None => "repeating"
+        }
+        (
+            a.to_ratio_str(),
+            move ex_str,
+            sum.to_ratio_str(),
+            sum.to_decimal_str(12u64),
+            prod.to_ratio_str(),
+            recip.to_ratio_str(),
+        )
+    } catch {
+        std.DivByZero => ("err", "err", "err", "0", "err", "err")
+    }
+
+    BigNumDemo {
+        n
+        next_n
+        u256_expr: "2^$exp × $factor + 0xB100D025"
+        u256_hex: u256_to_hex_compact(val)
+        u256_dec: u256_to_dec(val)
+        u256_bits: val.bit_len()
+        u256_popcount: val.popcount()
+        u256_rem97: rem97
+        rat_a_raw: "$n/12"
+        rat_a_red: move a_red
+        rat_a_exact: move a_exact
+        rat_sum: move sum_s
+        rat_sum_dec: move sum_dec
+        rat_prod: move prod_s
+        rat_recip: move recip_s
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Live pkg/merkle Tree & Inclusion Proof (pre-alpha / unaudited)
+// ---------------------------------------------------------------------------
+
+priv struct MerkleDemo {
+    leaf_idx: u64
+    tree_size: u64
+    leaf_payload: str
+    root_prefix: str
+    leaf_hash_prefix: str
+    depth: u64
+    sibling_prefixes: Vec<str>
+    verified: bool
+    error_text: str
+}
+
+priv fn run_merkle_demo(leaf_raw: u64) -> MerkleDemo {
+    let idx = leaf_raw % 8u64
+    let leaves: Vec<str> = [
+        "tx:00 genesis-block"
+        "tx:01 pkg/ui-metal"
+        "tx:02 pkg/tui-grid"
+        "tx:03 pkg/pdf-1.7"
+        "tx:04 pkg/zip-crc32"
+        "tx:05 pkg/trie-cidr"
+        "tx:06 pkg/cache-lfu"
+        "tx:07 pkg/diff-hunk"
+    ]
+    let tree = merkle.Tree.from_strs(.Sha256, leaves.view_of())
+    let head = tree.head()
+    let root_hex = head.root.to_hex()
+    let root_prefix = str_prefix_safe(root_hex, 20u64)
+    let payload = leaves[idx].clone()
+
+    let (leaf_hash_prefix, depth, sibs, verified, error_text) = try {
+        let lh = tree.leaf_hash(idx)?
+        let lh_pre = str_prefix_safe(lh.to_hex(), 16u64)
+        let proof = tree.proof(idx)?
+        let leaf_bytes = std.bytes.of_str(leaves[idx])
+        proof.verify(head, leaf_bytes)?
+        let sib_out: Vec<str> = []
+        for si in 0u64..proof.siblings.len() {
+            sib_out.push(str_prefix_safe(proof.siblings[si].to_hex(), 12u64))
+        }
+        (move lh_pre, proof.depth(), move sib_out, true, "")
+    } catch {
+        e => {
+            let empty_sibs: Vec<str> = []
+            ("", 0u64, move empty_sibs, false, "Merkle error: $e")
+        }
+    }
+
+    MerkleDemo {
+        leaf_idx: idx
+        tree_size: head.tree_size
+        leaf_payload: move payload
+        root_prefix: move root_prefix
+        leaf_hash_prefix: move leaf_hash_prefix
+        depth
+        sibling_prefixes: move sibs
+        verified
+        error_text: move error_text
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Live pkg/trie IPv4 CIDR Longest-Prefix Routing
+// ---------------------------------------------------------------------------
+
+priv struct TrieRouteRow {
+    cidr: str
+    next_hop: str
+    is_winner: bool
+}
+
+priv struct TrieDemo {
+    probe_idx: u64
+    probe_ip: str
+    matched_cidr: str
+    matched_prefix_len: u8
+    next_hop: str
+    matched: bool
+    route_count: u64
+    all_matches_text: str
+    routes: Vec<TrieRouteRow>
+    error_text: str
+}
+
+priv fn trie_probe_addr(idx: u64) -> std.sys.Ipv4Addr {
+    match idx % 4u64 {
+        0u64 => std.sys.Ipv4Addr.from_octets([10u8, 42u8, 8u8, 19u8])
+        1u64 => std.sys.Ipv4Addr.from_octets([10u8, 42u8, 99u8, 5u8])
+        2u64 => std.sys.Ipv4Addr.from_octets([192u8, 168u8, 1u8, 42u8])
+        _ => std.sys.Ipv4Addr.from_octets([1u8, 1u8, 1u8, 1u8])
+    }
+}
+
+priv fn trie_probe_label(idx: u64) -> str {
+    match idx % 4u64 {
+        0u64 => "10.42.8.19"
+        1u64 => "10.42.99.5"
+        2u64 => "192.168.1.42"
+        _ => "1.1.1.1"
+    }
+}
+
+priv fn run_trie_demo(ip_idx_raw: u64) -> TrieDemo {
+    let idx = ip_idx_raw % 4u64
+    let probe = trie_probe_addr(idx)
+    let probe_text = probe.text()
+
+    let cidrs: [str; 6] = [
+        "0.0.0.0/0"
+        "10.0.0.0/8"
+        "10.42.0.0/16"
+        "10.42.8.0/24"
+        "192.168.1.0/24"
+        "172.16.0.0/12"
+    ]
+    let hops: [str; 6] = [
+        "gw-internet (default)"
+        "gw-corp-backbone"
+        "gw-prod-west (k8s)"
+        "gw-db-primary (vlan8)"
+        "gw-office-lan"
+        "gw-staging-vpc"
+    ]
+
+    let (matched_cidr, matched_plen, next_hop, matched, route_count, all_matches_text, rows, error_text) = try {
+        let tbl = trie.Ipv4Table.new<str>()
+        for i in 0u64..6u64 {
+            let net = trie.Ipv4Net.parse(cidrs[i])?
+            tbl.insert(net, hops[i].clone())
+        }
+
+        let (m_cidr, m_plen, m_hop, m_ok) = match tbl.longest_prefix(probe) {
+            .Some((mnet, hop_view)) => (mnet.text(), mnet.prefix_len(), hop_view.to_owned(), true)
+            .None => ("none", 0u8, "drop", false)
+        }
+
+        let match_list: Vec<str> = []
+        tbl.for_each_matching(probe) { net, _ =>
+            match_list.push(net.text())
+        }
+        let all_txt = std.text.join(match_list, " → ")
+
+        let out_rows: Vec<TrieRouteRow> = []
+        for i in 0u64..6u64 {
+            out_rows.push(TrieRouteRow {
+                cidr: cidrs[i].clone()
+                next_hop: hops[i].clone()
+                is_winner: m_ok && cidrs[i] == m_cidr
+            })
+        }
+
+        (move m_cidr, m_plen, move m_hop, m_ok, tbl.len(), move all_txt, move out_rows, "")
+    } catch {
+        e => {
+            let empty_rows: Vec<TrieRouteRow> = []
+            ("none", 0u8, "error", false, 0u64, "", move empty_rows, "Trie error: $e")
+        }
+    }
+
+    TrieDemo {
+        probe_idx: idx
+        probe_ip: move probe_text
+        matched_cidr: move matched_cidr
+        matched_prefix_len: matched_plen
+        next_hop: move next_hop
+        matched
+        route_count
+        all_matches_text: move all_matches_text
+        routes: move rows
+        error_text: move error_text
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Live pkg/bitmap (Roaring) & pkg/cache (LRU vs Window-TinyLFU)
+// ---------------------------------------------------------------------------
+
+priv struct BitmapCacheDemo {
+    a_len: u64
+    b_len: u64
+    union_len: u64
+    inter_len: u64
+    diff_len: u64
+    containers: u64
+    run_containers: u64
+    array_containers: u64
+    portable_bytes: u64
+    lru_hits: u64
+    lru_misses: u64
+    lru_evicted: u64
+    lfu_hits: u64
+    lfu_misses: u64
+    lfu_evicted: u64
+    lfu_rejected: u64
+    ops_total: u64
+    error_text: str
+}
+
+priv fn run_cache_workload(policy: cache.Policy, seq: [u64]) -> cache.Stats fails { cache.Error } {
+    let c = cache.Cache.new<u64, u64>(cache.Config {
+        max_entries: 4u64
+        max_weight: 0u64
+        ttl_ns: 0u64
+        tti_ns: 0u64
+        policy
+    })?
+    for i in 0u64..seq.len() {
+        let k = seq[i]
+        if c.get(k) is .None {
+            let _ = c.put(k, k * 10u64)
+        }
+    }
+    c.stats()
+}
+
+priv fn run_bitmap_cache_demo() -> BitmapCacheDemo {
+    // Live pkg/bitmap Roaring sets with mixed dense ranges + sparse high-bit IDs
+    let a = bitmap.Roaring.new()
+    a.insert_range(0u64, 1000u64)
+    let extra_a: [u32; 4] = [2048u32, 4096u32, 65536u32, 65537u32]
+    for i in 0u64..4u64 {
+        let _ = a.insert(extra_a[i])
+    }
+    let _ = a.run_optimize()
+
+    let b = bitmap.Roaring.new()
+    b.insert_range(500u64, 1500u64)
+    let extra_b: [u32; 3] = [4096u32, 8192u32, 65537u32]
+    for i in 0u64..3u64 {
+        let _ = b.insert(extra_b[i])
+    }
+    let _ = b.run_optimize()
+
+    let u = bitmap.Roaring.union(a, b)
+    let inter = bitmap.Roaring.intersection(a, b)
+    let diff_ab = bitmap.Roaring.difference(a, b)
+    let u_stats = u.stats()
+
+    // Live pkg/cache comparison: hot keys (1..=3) + sequential 1-hit scan (10..=14) + hot re-probe
+    let workload: Vec<u64> = [
+        1u64, 2u64, 3u64, 1u64, 2u64, 3u64, 1u64, 2u64,
+        10u64, 11u64, 12u64, 13u64, 14u64,
+        1u64, 2u64, 3u64, 1u64, 2u64, 3u64, 4u64, 1u64, 2u64, 3u64, 1u64,
+    ]
+    let (lh, lm, le, th, tm, te, tr, cerr) = try {
+        let lru_st = run_cache_workload(.Lru, workload.view_of())?
+        let lfu_st = run_cache_workload(.TinyLfu, workload.view_of())?
+        (
+            lru_st.hits,
+            lru_st.misses,
+            lru_st.evicted_capacity,
+            lfu_st.hits,
+            lfu_st.misses,
+            lfu_st.evicted_capacity,
+            lfu_st.rejected_admission,
+            "",
+        )
+    } catch {
+        e => (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, "Cache error: $e")
+    }
+
+    BitmapCacheDemo {
+        a_len: a.len()
+        b_len: b.len()
+        union_len: u.len()
+        inter_len: inter.len()
+        diff_len: diff_ab.len()
+        containers: u_stats.container_count
+        run_containers: u_stats.run_containers
+        array_containers: u_stats.array_containers
+        portable_bytes: u.portable_size()
+        lru_hits: lh
+        lru_misses: lm
+        lru_evicted: le
+        lfu_hits: th
+        lfu_misses: tm
+        lfu_evicted: te
+        lfu_rejected: tr
+        ops_total: workload.len()
+        error_text: move cerr
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Live pkg/diff Unified Line Diff & Patch Verification
+// ---------------------------------------------------------------------------
+
+priv struct DiffRowView {
+    kind: u64   // 0=Hunk, 1=Context, 2=Add, 3=Delete
+    text: str
+}
+
+priv struct DiffDemo {
+    preset: u64
+    title: str
+    added: u64
+    deleted: u64
+    equal: u64
+    patch_ok: bool
+    error_text: str
+    rows: Vec<DiffRowView>
+}
+
+priv fn diff_preset_inputs(idx: u64) -> (str, str, str, str, str) {
+    match idx % 3u64 {
+        0u64 => (
+            "Manifest",
+            "a/package.blood",
+            "b/package.blood",
+            "Package {\n    name: \"gallery\"\n    version: \"0.0.24\"\n    deps: [\n        Dep { name: \"ui\", source: .Blood }\n    ]\n}\n",
+            "Package {\n    name: \"gallery\"\n    version: \"0.0.25\"\n    deps: [\n        Dep { name: \"ui\", source: .Blood }\n        Dep { name: \"pdf\", source: .Blood }\n    ]\n}\n",
+        )
+        1u64 => (
+            "Effects",
+            "a/loader.blood",
+            "b/loader.blood",
+            "pub fn load_cfg(path: str) -> str {\n    let fallback = \"default\"\n    fallback\n}\n",
+            "pub fn load_cfg(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {\n    std.sys.Fs.read_text(path)?\n}\n",
+        )
+        _ => (
+            "Routes",
+            "a/routes.conf",
+            "b/routes.conf",
+            "0.0.0.0/0 -> gw-internet\n10.0.0.0/8 -> gw-corp\n192.168.1.0/24 -> gw-office\n",
+            "0.0.0.0/0 -> gw-internet\n10.0.0.0/8 -> gw-corp\n10.42.8.0/24 -> gw-db-primary\n192.168.1.0/24 -> gw-office-v2\n",
+        )
+    }
+}
+
+priv fn run_diff_demo(preset: u64) -> DiffDemo {
+    let idx = preset % 3u64
+    let (title, label_a, label_b, old_s, new_s) = diff_preset_inputs(idx)
+    let old_b = std.bytes.of_str(old_s)
+    let new_b = std.bytes.of_str(new_s)
+
+    let edits = diff.diff_lines(old_b, new_b)
+    let st = diff.stats(edits)
+    let patch_buf = diff.format_unified(old_b, new_b, label_a, label_b, 1u64)
+    let patch_slice = patch_buf.view_of()
+
+    let out_rows: Vec<DiffRowView> = []
+    let it = diff.patch_rows(patch_slice)
+    while it.next() is .Some(row) {
+        match row {
+            .HunkHeader { header, .. } => {
+                out_rows.push(DiffRowView {
+                    kind: 0u64
+                    text: "@@ -${header.a_start},${header.a_count} +${header.b_start},${header.b_count} @@"
+                })
+            }
+            .Context { text, .. } => {
+                let s = std.text.from_utf8_lossy(text.slice(patch_slice))
+                out_rows.push(DiffRowView { kind: 1u64, text: "  $s" })
+            }
+            .Add { text, .. } => {
+                let s = std.text.from_utf8_lossy(text.slice(patch_slice))
+                out_rows.push(DiffRowView { kind: 2u64, text: "+ $s" })
+            }
+            .Delete { text, .. } => {
+                let s = std.text.from_utf8_lossy(text.slice(patch_slice))
+                out_rows.push(DiffRowView { kind: 3u64, text: "- $s" })
+            }
+            .OldFile { .. } | .NewFile { .. } | .NoNewline { .. } | .Meta { .. } => {}
+        }
+    }
+
+    let (patch_ok, patch_err) = try {
+        let applied = diff.apply_unified(old_b, patch_slice)?
+        (bytes_equal(applied.view_of(), new_b), "")
+    } catch {
+        e => (false, "Patch error: $e")
+    }
+
+    DiffDemo {
+        preset: idx
+        title: move title
+        added: st.added
+        deleted: st.deleted
+        equal: st.equal
+        patch_ok
+        error_text: move patch_err
+        rows: move out_rows
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PUBLIC API 1: GUI Showcase — StoryId.PkgPdfArchives
+// ---------------------------------------------------------------------------
+
+pub fn draw_gui_pdf_archives(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+) {
+    let th = p.ui_theme
+    let stage_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Squircle
+        radius: 12.0
+        pad: ui.Insets.all(14.0)
+    })
+    let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(12.0))
+    let code_box_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    let lbl_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) })
+    let title_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(12.5), color: .Some(p.text) })
+    let body_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(11.5), color: .Some(p.text_secondary) })
+    let mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.text) })
+    let ok_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.ok) })
+    let acc_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.accent) })
+    let muted_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.0), color: .Some(p.muted) })
+    let err_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.danger) })
+
+    let pdemo = run_pdf_demo(s.knobs.pdf_preset)
+    let zdemo = run_zip_demo(s.knobs.zip_level)
+    let bdemo = run_bignum_demo(s.knobs.rat_num)
+
+    let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
+
+    v.col("pdf_root", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: stage_st }) { mut v =>
+        v.text("pdf_hdr", "PDF 1.7, ARCHIVES & EXACT ARITHMETIC — pkg/pdf · pkg/zip · pkg/uint · pkg/rational", lbl_st)
+
+        v.grid("pdf_top_grid", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols2) { mut v =>
+            // ---- Card 1: Live pkg/pdf PDF 1.7 Builder, Parser & Text Extractor ----
+            v.col("pdf_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("pdf_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("pdf_t", "pkg/pdf · PDF 1.7 Builder & Extractor", title_st)
+                    ui.kit.badge(
+                        mut v,
+                        "pdf_b",
+                        if pdemo.ok { "PDF ${pdemo.version_text} · ${pdemo.page_count}p" } else { "ERROR" },
+                        if pdemo.ok { .Ok } else { .Danger },
+                        th,
+                    )
+                }
+                v.row("pdf_pills", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "pdf_p0", "Spec Sheet", pdemo.preset == 0u64, .SetPdfPreset { idx: 0u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "pdf_p1", "Invoice", pdemo.preset == 1u64, .SetPdfPreset { idx: 1u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "pdf_p2", "Multi-Page Report", pdemo.preset == 2u64, .SetPdfPreset { idx: 2u64 })
+                }
+                if pdemo.ok {
+                    v.text(
+                        "pdf_meta",
+                        "Header: ${pdemo.header_line} · ${pdemo.pdf_bytes} B · ${pdemo.page_count} page(s) · ${pdemo.object_count} objs · ${pdemo.stream_count} streams",
+                        body_st,
+                    )
+                    v.col("pdf_out", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: code_box_st }) { mut v =>
+                        v.text("pdf_olbl", "Extracted via pdf.parse_doc + pdf.Writer + pdf.extract_all_text:", muted_mono)
+                        let lim = if pdemo.extracted_lines.len() > 6u64 { 6u64 } else { pdemo.extracted_lines.len() }
+                        for li in 0u64..lim {
+                            v.text("pdf_ln_$li", pdemo.extracted_lines[li], ok_mono)
+                        }
+                    }
+                } else {
+                    v.text("pdf_err", pdemo.error_text, err_mono)
+                }
+            }
+
+            // ---- Card 2: Live pkg/zip Archive Builder & Inspector ----
+            v.col("zip_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("zip_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("zip_t", "pkg/zip · Archive Builder & Inspector", title_st)
+                    ui.kit.badge(
+                        mut v,
+                        "zip_b",
+                        if zdemo.roundtrip_ok { "ROUND-TRIP VERIFIED" } else { "MISMATCH" },
+                        if zdemo.roundtrip_ok { .Ok } else { .Danger },
+                        th,
+                    )
+                }
+                v.row("zip_pills", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui_gallery.gui_theme.draw_pill(
+                        mut v,
+                        p,
+                        "zip_m_store",
+                        "Store (Raw)",
+                        !zdemo.deflated,
+                        if zdemo.deflated { .ToggleZipCompress } else { .Noop },
+                    )
+                    ui_gallery.gui_theme.draw_pill(
+                        mut v,
+                        p,
+                        "zip_m_def",
+                        "Deflate",
+                        zdemo.deflated,
+                        if zdemo.deflated { .Noop } else { .ToggleZipCompress },
+                    )
+                    v.text("zip_mlbl", "${zdemo.entry_count} files · ${zdemo.method_label}", muted_mono)
+                }
+                if zdemo.error_text != "" {
+                    v.text("zip_err", zdemo.error_text, err_mono)
+                } else {
+                    let savings_txt = if zdemo.saved_pct >= 0 {
+                        "${zdemo.saved_pct}% saved"
+                    } else {
+                        "+${-zdemo.saved_pct}% header overhead"
+                    }
+                    v.text("zip_stat", "Raw: ${zdemo.raw_total} B  →  ZIP: ${zdemo.archive_bytes} B  ($savings_txt)", mono_st)
+                    let bar_raw = zdemo.ratio_pct.to_f64() / 100.0
+                    let bar_frac: f32 = if bar_raw < 0.05 { 0.05 } else if bar_raw > 1.0 { 1.0 } else { bar_raw.to_f32() }
+                    ui.kit.progress_bar(mut v, "zip_pb", bar_frac, 240.0, th)
+                    v.col("zip_list", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: code_box_st }) { mut v =>
+                        for ei in 0u64..zdemo.entries.len() {
+                            v.text(
+                                "zip_e_$ei",
+                                "${zdemo.entries[ei].path}  (${zdemo.entries[ei].raw_bytes} B → ${zdemo.entries[ei].comp_bytes} B · crc ${zdemo.entries[ei].crc_hex})",
+                                acc_mono,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- Bottom Row: pkg/uint (U256) + pkg/rational (Exact Fractions) ----
+        v.grid("pdf_bot_grid", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols2) { mut v =>
+            // Card 3: pkg/uint U256
+            v.col("u256_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("u256_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("u256_t", "pkg/uint · 256-Bit Integer (U256)", title_st)
+                    ui.kit.badge(mut v, "u256_b", "${bdemo.u256_bits} bits · pop=${bdemo.u256_popcount}", .Link, th)
+                }
+                v.text("u256_expr", "x = ${bdemo.u256_expr}   (n=${bdemo.n})", body_st)
+                v.col("u256_box", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: code_box_st }) { mut v =>
+                    v.text("u256_hex", "Hex: ${str_prefix_safe(bdemo.u256_hex, 50u64)}", acc_mono)
+                    v.text("u256_dec", "Dec: ${str_prefix_safe(bdemo.u256_dec, 50u64)}", ok_mono)
+                }
+                v.row("u256_foot", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("u256_mod", "x mod 97 = ${bdemo.u256_rem97}  (4 × u64 limbs)", muted_mono)
+                    ui.kit.button(mut v, "u256_btn", "Step n → ${bdemo.next_n}", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .BumpRatNum)
+                }
+            }
+
+            // Card 4: pkg/rational Exact Fractions
+            v.col("rat_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("rat_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("rat_t", "pkg/rational · Exact Fractions", title_st)
+                    ui.kit.badge(mut v, "rat_b", "${bdemo.rat_a_raw} = ${bdemo.rat_a_red}", .Accent, th)
+                }
+                v.col("rat_box", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: code_box_st }) { mut v =>
+                    v.text("rat_l0", "a = ${bdemo.rat_a_raw}  →  reduced: ${bdemo.rat_a_red}  (exact dec: ${bdemo.rat_a_exact})", mono_st)
+                    v.text("rat_l1", "a + 5/18 = ${bdemo.rat_sum}  ≈  ${bdemo.rat_sum_dec}", ok_mono)
+                    v.text("rat_l2", "a × 5/18 = ${bdemo.rat_prod}   ·   1/(a + 5/18) = ${bdemo.rat_recip}", acc_mono)
+                }
+                v.row("rat_foot", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    ui.kit.button(mut v, "rat_btn", "Bump n (${bdemo.n}/12 → ${bdemo.next_n}/12)", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, th, .BumpRatNum)
+                    v.text("rat_note", "BigInt GCD reduction", muted_mono)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PUBLIC API 2: GUI Showcase — StoryId.PkgSecurityData
+// ---------------------------------------------------------------------------
+
+pub fn draw_gui_security_data(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+) {
+    let th = p.ui_theme
+    let stage_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Squircle
+        radius: 12.0
+        pad: ui.Insets.all(14.0)
+    })
+    let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(12.0))
+    let code_box_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    let lbl_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) })
+    let title_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(12.5), color: .Some(p.text) })
+    let body_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(11.5), color: .Some(p.text_secondary) })
+    let mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.text) })
+    let ok_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.ok) })
+    let acc_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.accent) })
+    let muted_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.0), color: .Some(p.muted) })
+    let err_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.danger) })
+
+    let mdemo = run_merkle_demo(s.knobs.merkle_leaf)
+    let tdemo = run_trie_demo(s.knobs.trie_ip_idx)
+    let bcdemo = run_bitmap_cache_demo()
+    let ddemo = run_diff_demo(s.knobs.diff_preset)
+
+    let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
+
+    v.col("sec_root", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: stage_st }) { mut v =>
+        v.text("sec_hdr", "MERKLE PROOFS, CIDR ROUTING, ROARING BITMAPS, CACHE & DIFF — pkg/merkle · pkg/trie · pkg/bitmap · pkg/cache · pkg/diff", lbl_st)
+
+        // ---- Top Row: pkg/merkle + pkg/trie ----
+        v.grid("sec_top_grid", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols2) { mut v =>
+            // Card 1: pkg/merkle Tree & Inclusion Proof (pre-alpha / unaudited)
+            v.col("mk_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("mk_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("mk_t", "pkg/merkle · Inclusion Proof", title_st)
+                    v.row("mk_badges", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        ui.kit.badge(mut v, "mk_un", "PRE-ALPHA / UNAUDITED", .Warn, th)
+                        ui.kit.badge(
+                            mut v,
+                            "mk_ver",
+                            if mdemo.verified { "VERIFIED" } else { "FAILED" },
+                            if mdemo.verified { .Ok } else { .Danger },
+                            th,
+                        )
+                    }
+                }
+                v.row("mk_leaves", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    for li in 0u64..8u64 {
+                        ui_gallery.gui_theme.draw_pill(mut v, p, "mk_l_$li", "L$li", mdemo.leaf_idx == li, .SetMerkleLeaf { idx: li })
+                    }
+                }
+                if mdemo.error_text != "" {
+                    v.text("mk_err", mdemo.error_text, err_mono)
+                } else {
+                    v.col("mk_box", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: code_box_st }) { mut v =>
+                        v.text("mk_root", "Root (SHA-256): ${mdemo.root_prefix}…  (${mdemo.tree_size} leaves)", acc_mono)
+                        v.text("mk_leaf", "Leaf[${mdemo.leaf_idx}]: \"${mdemo.leaf_payload}\"  (${mdemo.leaf_hash_prefix}…)", ok_mono)
+                        let sib_joined = std.text.join(mdemo.sibling_prefixes, " → ")
+                        v.text("mk_path", "Audit depth ${mdemo.depth}: $sib_joined", muted_mono)
+                    }
+                }
+                v.text("mk_warn", "RFC 6962 SHA-256 demo — pre-alpha / unaudited crypto (not for production)", muted_mono)
+            }
+
+            // Card 2: pkg/trie IPv4 CIDR Longest-Prefix Routing
+            v.col("tr_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("tr_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("tr_t", "pkg/trie · IPv4 CIDR LPM", title_st)
+                    ui.kit.badge(
+                        mut v,
+                        "tr_b",
+                        "${tdemo.route_count} routes · /${tdemo.matched_prefix_len}",
+                        if tdemo.matched { .Accent } else { .Danger },
+                        th,
+                    )
+                }
+                v.row("tr_probes", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                    for pi in 0u64..4u64 {
+                        ui_gallery.gui_theme.draw_pill(mut v, p, "tr_p_$pi", trie_probe_label(pi), tdemo.probe_idx == pi, .SetTrieIp { idx: pi })
+                    }
+                }
+                if tdemo.error_text != "" {
+                    v.text("tr_err", tdemo.error_text, err_mono)
+                } else {
+                    v.text("tr_res", "${tdemo.probe_ip}  →  ${tdemo.matched_cidr}  →  ${tdemo.next_hop}", ok_mono)
+                    v.col("tr_box", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: code_box_st }) { mut v =>
+                        for ri in 0u64..tdemo.routes.len() {
+                            let win = tdemo.routes[ri].is_winner
+                            let mark = if win { "▸ " } else { "  " }
+                            v.text(
+                                "tr_r_$ri",
+                                "$mark${tdemo.routes[ri].cidr}  →  ${tdemo.routes[ri].next_hop}",
+                                if win { acc_mono } else { muted_mono },
+                            )
+                        }
+                    }
+                    v.text("tr_all", "Supernets: ${tdemo.all_matches_text}", muted_mono)
+                }
+            }
+        }
+
+        // ---- Bottom Row: pkg/bitmap + pkg/cache  |  pkg/diff ----
+        v.grid("sec_bot_grid", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols2) { mut v =>
+            // Card 3: pkg/bitmap (Roaring) + pkg/cache (LRU & Window-TinyLFU)
+            v.col("bm_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("bm_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("bm_t", "pkg/bitmap + pkg/cache · Sets & Eviction", title_st)
+                    ui.kit.badge(mut v, "bm_b", "Roaring · TinyLFU", .Link, th)
+                }
+                v.text("bm_lbl", "ROARING BITMAP SET ALGEBRA (run-optimized)", lbl_st)
+                v.col("bm_box", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: code_box_st }) { mut v =>
+                    v.text("bm_l0", "|A|=${bcdemo.a_len}  |B|=${bcdemo.b_len}  |A ∪ B|=${bcdemo.union_len}  |A ∩ B|=${bcdemo.inter_len}  |A \\ B|=${bcdemo.diff_len}", mono_st)
+                    v.text("bm_l1", "Containers: ${bcdemo.containers} (${bcdemo.run_containers} run, ${bcdemo.array_containers} array) · Portable: ${bcdemo.portable_bytes} B", muted_mono)
+                }
+
+                ui.kit.divider_h(mut v, "bm_div", th)
+
+                v.text("ca_lbl", "BOUNDED CACHE EVICTION (cap=4, ${bcdemo.ops_total} skewed+scan ops)", lbl_st)
+                if bcdemo.error_text != "" {
+                    v.text("ca_err", bcdemo.error_text, err_mono)
+                } else {
+                    let lru_pct = if bcdemo.ops_total > 0u64 { (bcdemo.lru_hits * 100u64) / bcdemo.ops_total } else { 0u64 }
+                    let lfu_pct = if bcdemo.ops_total > 0u64 { (bcdemo.lfu_hits * 100u64) / bcdemo.ops_total } else { 0u64 }
+                    v.col("ca_box", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: code_box_st }) { mut v =>
+                        v.text("ca_lru", "LRU     : ${bcdemo.lru_hits} hits / ${bcdemo.lru_misses} misses ($lru_pct%) · evict=${bcdemo.lru_evicted}", body_st)
+                        v.text("ca_lfu", "TinyLFU : ${bcdemo.lfu_hits} hits / ${bcdemo.lfu_misses} misses ($lfu_pct%) · evict=${bcdemo.lfu_evicted} · rej=${bcdemo.lfu_rejected}", ok_mono)
+                    }
+                    let hit_frac: f32 = if bcdemo.ops_total > 0u64 {
+                        (bcdemo.lfu_hits.to_f64() / bcdemo.ops_total.to_f64()).to_f32()
+                    } else {
+                        0.0
+                    }
+                    ui.kit.progress_bar(mut v, "ca_pb", hit_frac, 240.0, th)
+                }
+            }
+
+            // Card 4: pkg/diff Unified Line Diff
+            v.col("df_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("df_top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("df_t", "pkg/diff · Unified Line Diff", title_st)
+                    v.row("df_badges", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        ui.kit.badge(mut v, "df_st", "+${ddemo.added} / -${ddemo.deleted}", .Accent, th)
+                        ui.kit.badge(
+                            mut v,
+                            "df_ok",
+                            if ddemo.patch_ok { "PATCH OK" } else { "ERR" },
+                            if ddemo.patch_ok { .Ok } else { .Danger },
+                            th,
+                        )
+                    }
+                }
+                v.row("df_pills", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "df_p0", "Manifest", ddemo.preset == 0u64, .SetDiffPreset { idx: 0u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "df_p1", "Effects", ddemo.preset == 1u64, .SetDiffPreset { idx: 1u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "df_p2", "Routes", ddemo.preset == 2u64, .SetDiffPreset { idx: 2u64 })
+                }
+
+                let add_row_st = v.style(ui.Style { bg: .Some(p.ok.with_alpha(0.14)), radius: 4.0, pad: ui.Insets.xy(6.0, 2.0) })
+                let del_row_st = v.style(ui.Style { bg: .Some(p.danger.with_alpha(0.14)), radius: 4.0, pad: ui.Insets.xy(6.0, 2.0) })
+                let ctx_row_st = v.style(ui.Style { pad: ui.Insets.xy(6.0, 1.0) })
+
+                v.col("df_box", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: code_box_st }) { mut v =>
+                    let lim = if ddemo.rows.len() > 9u64 { 9u64 } else { ddemo.rows.len() }
+                    for di in 0u64..lim {
+                        match ddemo.rows[di].kind {
+                            0u64 => {
+                                v.row("df_r_$di", ui.Box { w: .Fill, h: .Hug, style: ctx_row_st }) { mut v =>
+                                    v.text("df_rt_$di", ddemo.rows[di].text, acc_mono)
+                                }
+                            }
+                            2u64 => {
+                                v.row("df_r_$di", ui.Box { w: .Fill, h: .Hug, style: add_row_st }) { mut v =>
+                                    v.text("df_rt_$di", ddemo.rows[di].text, ok_mono)
+                                }
+                            }
+                            3u64 => {
+                                v.row("df_r_$di", ui.Box { w: .Fill, h: .Hug, style: del_row_st }) { mut v =>
+                                    v.text("df_rt_$di", ddemo.rows[di].text, err_mono)
+                                }
+                            }
+                            _ => {
+                                v.row("df_r_$di", ui.Box { w: .Fill, h: .Hug, style: ctx_row_st }) { mut v =>
+                                    v.text("df_rt_$di", ddemo.rows[di].text, muted_mono)
+                                }
+                            }
+                        }
+                    }
+                }
+                if ddemo.error_text != "" {
+                    v.text("df_err", ddemo.error_text, err_mono)
+                } else {
+                    v.text("df_note", "Myers line diff · ${ddemo.equal} unchanged · apply_unified round-trip verified", muted_mono)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PUBLIC API 3: TUI Showcase — StoryId.PkgPdfArchives
+// ---------------------------------------------------------------------------
+
+pub fn draw_tui_pdf_archives(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    p: ui_gallery.tui_stories.TuiPalette,
+    compact: bool,
+) {
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    let pdemo = run_pdf_demo(s.knobs.pdf_preset)
+    let zdemo = run_zip_demo(s.knobs.zip_level)
+    let bdemo = run_bignum_demo(s.knobs.rat_num)
+
+    v.text("PACKAGES · PDF 1.7, ZIP ARCHIVES, U256 & RATIONAL (LIVE)", tui.TextOptions { foreground: p.accent, bold: true })
+
+    // Row 1: PDF 1.7 + ZIP Archive
+    v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.text("pkg/pdf · ${pdemo.title} (${pdemo.header_line})", tui.TextOptions { foreground: p.text, bold: true })
+            if pdemo.ok {
+                v.text("${pdemo.pdf_bytes} B · ${pdemo.page_count}p · ${pdemo.object_count} objs · ${pdemo.stream_count} streams", tui.TextOptions { foreground: p.link })
+                let lim = if compact { 2u64 } else { 4u64 }
+                let n = if pdemo.extracted_lines.len() < lim { pdemo.extracted_lines.len() } else { lim }
+                for li in 0u64..n {
+                    v.text("▸ ${pdemo.extracted_lines[li]}", tui.TextOptions { foreground: p.ok })
+                }
+            } else {
+                v.text("err: ${pdemo.error_text}", tui.TextOptions { foreground: p.danger })
+            }
+            if !compact {
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    v.button("tpdf_0", "Spec", .SetPdfPreset { idx: 0u64 }, tui.ButtonOptions { foreground: if pdemo.preset == 0u64 { p.on_accent } else { p.text }, background: if pdemo.preset == 0u64 { p.accent } else { p.raised } })
+                    v.button("tpdf_1", "Invoice", .SetPdfPreset { idx: 1u64 }, tui.ButtonOptions { foreground: if pdemo.preset == 1u64 { p.on_accent } else { p.text }, background: if pdemo.preset == 1u64 { p.accent } else { p.raised } })
+                    v.button("tpdf_2", "Report", .SetPdfPreset { idx: 2u64 }, tui.ButtonOptions { foreground: if pdemo.preset == 2u64 { p.on_accent } else { p.text }, background: if pdemo.preset == 2u64 { p.accent } else { p.raised } })
+                }
+            }
+        }
+
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg/zip · ${zdemo.method_label}", tui.TextOptions { foreground: p.text, bold: true })
+                v.badge(
+                    if zdemo.roundtrip_ok { "VERIFIED" } else { "ERR" },
+                    tui.Style { foreground: if zdemo.roundtrip_ok { p.ok } else { p.danger }, background: p.raised, bold: true },
+                )
+            }
+            v.text("${zdemo.entry_count} files · ${zdemo.raw_total} B → ${zdemo.archive_bytes} B (${zdemo.saved_pct}% saved)", tui.TextOptions { foreground: p.link })
+            let max_e = if compact && zdemo.entries.len() > 2u64 { 2u64 } else { zdemo.entries.len() }
+            for ei in 0u64..max_e {
+                v.text(
+                    "  ${zdemo.entries[ei].path}: ${zdemo.entries[ei].raw_bytes}→${zdemo.entries[ei].comp_bytes}B (${zdemo.entries[ei].crc_hex})",
+                    tui.TextOptions { foreground: p.muted },
+                )
+            }
+            if !compact {
+                v.button("tzip_tog", if zdemo.deflated { "Switch to Store" } else { "Switch to Deflate" }, .ToggleZipCompress, tui.ButtonOptions { foreground: p.on_accent, background: p.accent })
+            }
+        }
+    }
+
+    // Row 2: U256 + Rational
+    v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.text("pkg/uint · U256 (${bdemo.u256_bits}b, pop=${bdemo.u256_popcount})", tui.TextOptions { foreground: p.text, bold: true })
+            v.text("Hex: ${str_prefix_safe(bdemo.u256_hex, 36u64)}", tui.TextOptions { foreground: p.accent })
+            v.text("Dec: ${str_prefix_safe(bdemo.u256_dec, 36u64)} (mod97=${bdemo.u256_rem97})", tui.TextOptions { foreground: p.ok })
+        }
+
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.text("pkg/rational · ${bdemo.rat_a_raw} = ${bdemo.rat_a_red} (${bdemo.rat_a_exact})", tui.TextOptions { foreground: p.text, bold: true })
+            v.text("a+5/18 = ${bdemo.rat_sum} (≈${bdemo.rat_sum_dec})", tui.TextOptions { foreground: p.ok })
+            v.text("a×5/18 = ${bdemo.rat_prod} · recip=${bdemo.rat_recip}", tui.TextOptions { foreground: p.muted })
+            if !compact {
+                v.button("trat_bump", "Bump n → ${bdemo.next_n}/12", .BumpRatNum, tui.ButtonOptions { foreground: p.on_accent, background: p.accent })
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PUBLIC API 4: TUI Showcase — StoryId.PkgSecurityData
+// ---------------------------------------------------------------------------
+
+pub fn draw_tui_security_data(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    p: ui_gallery.tui_stories.TuiPalette,
+    compact: bool,
+) {
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    let mdemo = run_merkle_demo(s.knobs.merkle_leaf)
+    let tdemo = run_trie_demo(s.knobs.trie_ip_idx)
+    let bcdemo = run_bitmap_cache_demo()
+    let ddemo = run_diff_demo(s.knobs.diff_preset)
+
+    v.text("PACKAGES · MERKLE (UNAUDITED), TRIE CIDR, BITMAP, CACHE & DIFF", tui.TextOptions { foreground: p.accent, bold: true })
+
+    // Row 1: Merkle + Trie
+    v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg/merkle · PRE-ALPHA/UNAUDITED", tui.TextOptions { foreground: p.warn, bold: true })
+                v.badge(
+                    if mdemo.verified { "VERIFIED" } else { "FAIL" },
+                    tui.Style { foreground: if mdemo.verified { p.ok } else { p.danger }, background: p.raised, bold: true },
+                )
+            }
+            v.text("Root: ${mdemo.root_prefix}… · depth=${mdemo.depth}", tui.TextOptions { foreground: p.accent })
+            v.text("Leaf[${mdemo.leaf_idx}]: ${mdemo.leaf_payload}", tui.TextOptions { foreground: p.ok })
+            if !compact {
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    for li in 0u64..4u64 {
+                        let on = mdemo.leaf_idx == li
+                        v.button("tmk_a_$li", "L$li", .SetMerkleLeaf { idx: li }, tui.ButtonOptions { foreground: if on { p.on_accent } else { p.text }, background: if on { p.accent } else { p.raised } })
+                    }
+                    for li in 4u64..8u64 {
+                        let on = mdemo.leaf_idx == li
+                        v.button("tmk_b_$li", "L$li", .SetMerkleLeaf { idx: li }, tui.ButtonOptions { foreground: if on { p.on_accent } else { p.text }, background: if on { p.accent } else { p.raised } })
+                    }
+                }
+            }
+        }
+
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.text("pkg/trie · IPv4 LPM (${tdemo.route_count} routes)", tui.TextOptions { foreground: p.text, bold: true })
+            v.text("Probe ${tdemo.probe_ip} → ${tdemo.matched_cidr}", tui.TextOptions { foreground: p.accent, bold: true })
+            v.text("Next-hop: ${tdemo.next_hop}", tui.TextOptions { foreground: p.ok })
+            if !compact {
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    for pi in 0u64..4u64 {
+                        let on = tdemo.probe_idx == pi
+                        v.button("ttr_$pi", "IP$pi", .SetTrieIp { idx: pi }, tui.ButtonOptions { foreground: if on { p.on_accent } else { p.text }, background: if on { p.accent } else { p.raised } })
+                    }
+                }
+            }
+        }
+    }
+
+    // Row 2: Bitmap/Cache + Diff
+    v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.text("pkg/bitmap + pkg/cache", tui.TextOptions { foreground: p.text, bold: true })
+            v.text("Roaring: ∪=${bcdemo.union_len} ∩=${bcdemo.inter_len} \\=${bcdemo.diff_len} (${bcdemo.portable_bytes}B)", tui.TextOptions { foreground: p.link })
+            v.text("LRU(4): ${bcdemo.lru_hits}H/${bcdemo.lru_misses}M ev=${bcdemo.lru_evicted}", tui.TextOptions { foreground: p.muted })
+            v.text("LFU(4): ${bcdemo.lfu_hits}H/${bcdemo.lfu_misses}M ev=${bcdemo.lfu_evicted} rej=${bcdemo.lfu_rejected}", tui.TextOptions { foreground: p.ok })
+        }
+
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg/diff · ${ddemo.title} (+${ddemo.added}/-${ddemo.deleted})", tui.TextOptions { foreground: p.text, bold: true })
+                v.badge(
+                    if ddemo.patch_ok { "PATCH OK" } else { "ERR" },
+                    tui.Style { foreground: if ddemo.patch_ok { p.ok } else { p.danger }, background: p.raised, bold: true },
+                )
+            }
+            let max_r = if compact { 3u64 } else { 5u64 }
+            let n = if ddemo.rows.len() < max_r { ddemo.rows.len() } else { max_r }
+            for di in 0u64..n {
+                let fg = match ddemo.rows[di].kind {
+                    0u64 => p.accent
+                    2u64 => p.ok
+                    3u64 => p.danger
+                    _ => p.muted
+                }
+                v.text(ddemo.rows[di].text, tui.TextOptions { foreground: fg })
+            }
+            if !compact {
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    v.button("tdf_0", "Manifest", .SetDiffPreset { idx: 0u64 }, tui.ButtonOptions { foreground: if ddemo.preset == 0u64 { p.on_accent } else { p.text }, background: if ddemo.preset == 0u64 { p.accent } else { p.raised } })
+                    v.button("tdf_1", "Effects", .SetDiffPreset { idx: 1u64 }, tui.ButtonOptions { foreground: if ddemo.preset == 1u64 { p.on_accent } else { p.text }, background: if ddemo.preset == 1u64 { p.accent } else { p.raised } })
+                    v.button("tdf_2", "Routes", .SetDiffPreset { idx: 2u64 }, tui.ButtonOptions { foreground: if ddemo.preset == 2u64 { p.on_accent } else { p.text }, background: if ddemo.preset == 2u64 { p.accent } else { p.raised } })
+                }
+            }
+        }
+    }
+}

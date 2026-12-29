@@ -1,0 +1,190 @@
+namespace md_studio
+
+priv fn usage_text() -> str {
+    """
+md-studio — Native Editorial Markdown + LaTeX + Mermaid Studio & Vector PDF Publisher
+
+USAGE:
+  md-studio [--gui] [FILE.md]              Launch native macOS studio (with live pkg/watch reload for FILE.md)
+  md-studio --screenshot DIR               Render 4 Retina 2x Metal GPU screenshots into DIR
+  md-studio --export-pdf OUT.pdf [FILE.md] Publish multi-page vector PDF 1.7 verified by pkg/pdf
+  md-studio --export-svg OUT.png [FILE.md] Rasterize first Mermaid diagram via pkg/mermaid + pkg/svg + pkg/image
+  md-studio --help                         Show this help text
+
+KEYBINDINGS (GUI):
+  Click Source         Focus live multiline Markdown editor (Esc to unfocus)
+  Cmd+Z / Shift+Cmd+Z  Undo / Redo inside editor
+  Cmd+S / Cmd+E        Save watched file / Export vector PDF
+  1 / 2 / 3            Switch built-in showcase essays
+  v / V / o            Cycle Split · Preview · Source / Toggle Outline rail
+  T / t / p            Toggle Paper Light ↔ Ink Dark / Cycle accent / Open Theme Studio
+  < / >                Resize source/preview split (or drag splitter bar)
+  ?                    Show keyboard shortcut reference
+"""
+}
+
+priv fn write_stdout_line(s: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(s)?
+        0u8
+    } catch {
+        std.sys.IoError { .. } => 1u8
+    }
+}
+
+priv fn load_source_or_builtin(file_path: str) -> Result<str, str> needs { std.sys.Fs } {
+    if file_path.is_empty() {
+        return .Ok(md_studio.samples.builtin_doc(0).content)
+    }
+    try {
+        .Ok(std.sys.Fs.read_text(file_path)?)
+    } catch {
+        std.sys.IoError { .. } => .Err("I/O error reading ${file_path}")
+        std.Malformed { .. } => .Err("invalid UTF-8 in ${file_path}")
+    }
+}
+
+/// Exports either `file_path` (if non-empty) or built-in document 0 to a verified vector PDF at `out_path`.
+pub fn export_pdf_cli(out_path: str, file_path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let src = match load_source_or_builtin(file_path) {
+        .Ok(s) => move s
+        .Err(reason) => {
+            std.sys.Stdio.eprintln("error: ${reason}")
+            return 1u8
+        }
+    }
+    let parsed = md_studio.parser.parse_document(src, .Light)
+    let pdf_res: Result<md_studio.pdf_export.PdfExportReport, str> = try {
+        .Ok(md_studio.pdf_export.build_vector_pdf(parsed)?)
+    } catch {
+        e => .Err(pdf.format_pdf_error(e))
+    }
+    match move pdf_res {
+        .Ok(rep) => {
+            let n_bytes = rep.bytes.len()
+            let written = try {
+                std.sys.Fs.write(out_path, rep.bytes)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+            if !written {
+                std.sys.Stdio.eprintln("error writing PDF to ${out_path}")
+                return 1u8
+            }
+            write_stdout_line("Published vector PDF: ${out_path} (${rep.page_count} pages, ${rep.object_count} objects, ${n_bytes} bytes, verified by pkg/pdf)\n")
+        }
+        .Err(reason) => {
+            std.sys.Stdio.eprintln("error exporting PDF: ${reason}")
+            1u8
+        }
+    }
+}
+
+/// Rasterizes the first Mermaid diagram in `file_path` (or built-in doc 0) via `pkg/mermaid` + `pkg/svg` + `pkg/image`.
+pub fn export_mermaid_png_cli(out_path: str, file_path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let src = match load_source_or_builtin(file_path) {
+        .Ok(s) => move s
+        .Err(reason) => {
+            std.sys.Stdio.eprintln("error: ${reason}")
+            return 1u8
+        }
+    }
+    let parsed = md_studio.parser.parse_document(src, .Light)
+    let svg_str = ""
+    for blk in parsed.blocks {
+        if blk is .MermaidBlock { data } {
+            if !data.svg.is_empty() {
+                svg_str = data.svg.clone()
+                break
+            }
+        }
+    }
+    if svg_str.is_empty() {
+        std.sys.Stdio.eprintln("no Mermaid diagram found in document")
+        return 1u8
+    }
+    match md_studio.parser.rasterize_svg(svg_str, 960, 420, svg.rgba(250, 248, 243, 255)) {
+        .Ok(surf) => {
+            let img = image.Image {
+                w: surf.width.to_u32()
+                h: surf.height.to_u32()
+                pixels: move surf.pixels
+            }
+            let png_res: Result<Vec<u8>, str> = try {
+                .Ok(image.png_encode(img)?)
+            } catch {
+                e => .Err(std.text.show(e))
+            }
+            match move png_res {
+                .Ok(bytes) => {
+                    let n_bytes = bytes.len()
+                    let wrote = try {
+                        std.sys.Fs.write(out_path, bytes)?
+                        true
+                    } catch {
+                        std.sys.IoError { .. } => false
+                    }
+                    if !wrote {
+                        std.sys.Stdio.eprintln("error writing PNG to ${out_path}")
+                        return 1u8
+                    }
+                    write_stdout_line("Rasterized Mermaid SVG → PNG: ${out_path} (${n_bytes} bytes)\n")
+                }
+                .Err(reason) => {
+                    std.sys.Stdio.eprintln("PNG encode error: ${reason}")
+                    1u8
+                }
+            }
+        }
+        .Err(reason) => {
+            std.sys.Stdio.eprintln("SVG rasterize error: ${reason}")
+            1u8
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost } {
+        let args = std.os.args()
+        if args.len() == 0 {
+            return md_studio.gui.run_gui("")
+        }
+        let cmd = args[0].clone()
+        if cmd == "--help" || cmd == "-h" {
+            return write_stdout_line(usage_text())
+        }
+        if cmd == "--screenshot" {
+            let out_dir = if args.len() >= 2 { args[1].clone() } else { "assets" }
+            let rc = md_studio.gui.render_screenshots(out_dir)
+            if rc == 0u8 {
+                return write_stdout_line("Captured 4 Retina 2x PNG screenshots in ${out_dir}/\n")
+            }
+            return rc
+        }
+        if cmd == "--export-pdf" {
+            if args.len() < 2 {
+                std.sys.Stdio.eprintln("usage: md-studio --export-pdf OUT.pdf [FILE.md]")
+                return 2u8
+            }
+            let out_pdf = args[1].clone()
+            let src_file = if args.len() >= 3 { args[2].clone() } else { "" }
+            return export_pdf_cli(out_pdf, src_file)
+        }
+        if cmd == "--export-svg" {
+            if args.len() < 2 {
+                std.sys.Stdio.eprintln("usage: md-studio --export-svg OUT.png [FILE.md]")
+                return 2u8
+            }
+            let out_png = args[1].clone()
+            let src_file = if args.len() >= 3 { args[2].clone() } else { "" }
+            return export_mermaid_png_cli(out_png, src_file)
+        }
+        if cmd == "--gui" {
+            let src_file = if args.len() >= 2 { args[1].clone() } else { "" }
+            return md_studio.gui.run_gui(src_file)
+        }
+        // Treat bare positional argument as a `.md` file path to open and live-watch.
+        md_studio.gui.run_gui(cmd)
+    }
+}

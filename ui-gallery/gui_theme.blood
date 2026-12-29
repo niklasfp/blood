@@ -1,0 +1,360 @@
+namespace ui_gallery.gui_theme
+
+/// Resolved GUI palette for the native Metal/Vulkan/D3D12 shell and all 18 stories.
+pub struct GuiPalette {
+    pub is_light: bool
+    pub is_glass: bool
+    pub is_hc: bool
+    pub bg_hex: u32
+    pub surface_hex: u32
+    pub raised_hex: u32
+    pub text_hex: u32
+    pub muted_hex: u32
+    pub accent_hex: u32
+    pub bg: ui.Color
+    pub sidebar_bg: ui.Color
+    pub surface: ui.Color
+    pub raised: ui.Color
+    pub stage_bg: ui.Color
+    pub toolbar_bg: ui.Color
+    pub border: ui.Color
+    pub border_strong: ui.Color
+    pub text: ui.Color
+    pub text_secondary: ui.Color
+    pub muted: ui.Color
+    pub accent: ui.Color
+    pub accent_alt: ui.Color
+    pub accent_soft: ui.Color
+    pub on_accent: ui.Color
+    pub ok: ui.Color
+    pub warn: ui.Color
+    pub danger: ui.Color
+    pub link: ui.Color
+    pub purple: ui.Color
+    pub hover: ui.Color
+    pub pressed: ui.Color
+    pub ui_theme: ui.tokens.Theme
+}
+
+/// Converts pure `ThemePreset` into `ui.tokens.Theme`.
+pub fn to_ui_theme(t: ui_gallery.model.ThemePreset) -> ui.tokens.Theme {
+    if t.is_light() { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
+}
+
+/// Converts pure `GlassMode` into `ui.Glass`.
+pub fn to_ui_glass(g: ui_gallery.model.GlassMode) -> ui.Glass {
+    match g {
+        .Flat => ui.Glass.Flat
+        .Surface => ui.Glass.Surface
+        .Pill => ui.Glass.Pill
+    }
+}
+
+/// Converts pure `CornerMode` into `ui.CornerShape`.
+pub fn to_ui_corners(c: ui_gallery.model.CornerMode) -> ui.CornerShape {
+    match c {
+        .Sharp => ui.CornerShape.Sharp
+        .Rounded => ui.CornerShape.Rounded
+        .Squircle => ui.CornerShape.Squircle
+        .Capsule => ui.CornerShape.Capsule
+        .Circle => ui.CornerShape.Circle
+    }
+}
+
+/// Converts pure `MotionMode` into `ui.MotionPref`.
+pub fn to_ui_motion_pref(m: ui_gallery.model.MotionMode) -> ui.MotionPref {
+    match m {
+        .Full => ui.MotionPref.Full
+        .Reduced => ui.MotionPref.Reduced
+        .Instant => ui.MotionPref.Instant
+    }
+}
+
+/// Converts motion token index (`0..12`) into the corresponding `motion.Token`.
+pub fn to_motion_token(idx: u64) -> motion.Token {
+    match idx % 12u64 {
+        0u64 => motion.SNAP
+        1u64 => motion.SWIFT
+        2u64 => motion.POP
+        3u64 => motion.MORPH
+        4u64 => motion.GLIDE
+        5u64 => motion.SETTLE
+        6u64 => motion.CAMERA
+        7u64 => motion.REFLOW
+        8u64 => motion.LEAD
+        9u64 => motion.TRAIL
+        10u64 => motion.DRIFT
+        _ => motion.INSTANT
+    }
+}
+
+/// Returns secondary gradient companion hex for each accent.
+priv fn accent_companion_hex(a: ui_gallery.model.AccentPreset) -> u32 {
+    match a {
+        .Cobalt => 0x7C5CFFu32
+        .Blood => 0xF97316u32
+        .Emerald => 0x14B8A6u32
+        .Amber => 0xFB7185u32
+        .Violet => 0xEC4899u32
+        .Cyan => 0x6366F1u32
+    }
+}
+
+/// Resolves the complete GUI color palette from `EnvState`.
+pub fn resolve_palette(env: ui_gallery.model.EnvState) -> GuiPalette {
+    let is_glass = !(env.glass is .Flat)
+    let is_hc = env.theme is .HighContrast
+    let acc_h = if is_hc { 0xFFE14Au32 } else { env.accent.hex() }
+    let alt_h = if is_hc { 0xFFF099u32 } else { accent_companion_hex(env.accent) }
+    let acc = ui.Color.from_rgb(acc_h, 1.0)
+    let acc_alt = ui.Color.from_rgb(alt_h, 1.0)
+
+    match env.theme {
+        .Dark => GuiPalette {
+            is_light: false
+            is_glass
+            is_hc: false
+            bg_hex: 0x111318u32
+            surface_hex: 0x1B1E27u32
+            raised_hex: 0x242936u32
+            text_hex: 0xEEF1F7u32
+            muted_hex: 0x8B95ACu32
+            accent_hex: acc_h
+            bg: ui.Color.from_rgb(0x111318u32, 1.0)
+            sidebar_bg: ui.Color.from_rgb(0x16181Fu32, if is_glass { 0.90 } else { 1.0 })
+            surface: ui.Color.from_rgb(0x1B1E27u32, if is_glass { 0.86 } else { 1.0 })
+            raised: ui.Color.from_rgb(0x242936u32, if is_glass { 0.88 } else { 1.0 })
+            stage_bg: ui.Color.from_rgb(0x0D0F14u32, 1.0)
+            toolbar_bg: ui.Color.from_rgb(0x16181Fu32, if is_glass { 0.92 } else { 1.0 })
+            border: ui.Color.from_rgb(0xFFFFFFu32, 0.09)
+            border_strong: ui.Color.from_rgb(0xFFFFFFu32, 0.17)
+            text: ui.Color.from_rgb(0xEEF1F7u32, 1.0)
+            text_secondary: ui.Color.from_rgb(0xB8C1D4u32, 1.0)
+            muted: ui.Color.from_rgb(0x8B95ACu32, 1.0)
+            accent: acc
+            accent_alt: acc_alt
+            accent_soft: acc.with_alpha(0.18)
+            on_accent: ui.Color.from_rgb(0xFFFFFFu32, 1.0)
+            ok: ui.Color.from_rgb(0x4ADE80u32, 1.0)
+            warn: ui.Color.from_rgb(0xFBBF24u32, 1.0)
+            danger: ui.Color.from_rgb(0xF87171u32, 1.0)
+            link: ui.Color.from_rgb(0x60A5FAu32, 1.0)
+            purple: ui.Color.from_rgb(0xC084FCu32, 1.0)
+            hover: ui.Color.from_rgb(0xFFFFFFu32, 0.08)
+            pressed: ui.Color.from_rgb(0xFFFFFFu32, 0.14)
+            ui_theme: .Dark
+        }
+        .Light => GuiPalette {
+            is_light: true
+            is_glass
+            is_hc: false
+            bg_hex: 0xF3F5FAu32
+            surface_hex: 0xFFFFFFu32
+            raised_hex: 0xEAEFF7u32
+            text_hex: 0x161B26u32
+            muted_hex: 0x5A657Cu32
+            accent_hex: acc_h
+            bg: ui.Color.from_rgb(0xF3F5FAu32, 1.0)
+            sidebar_bg: ui.Color.from_rgb(0xE9EDF5u32, if is_glass { 0.92 } else { 1.0 })
+            surface: ui.Color.from_rgb(0xFFFFFFu32, if is_glass { 0.90 } else { 1.0 })
+            raised: ui.Color.from_rgb(0xEAEFF7u32, 1.0)
+            stage_bg: ui.Color.from_rgb(0xECEFF6u32, 1.0)
+            toolbar_bg: ui.Color.from_rgb(0xF6F8FCu32, if is_glass { 0.92 } else { 1.0 })
+            border: ui.Color.from_rgb(0x0F172Au32, 0.11)
+            border_strong: ui.Color.from_rgb(0x0F172Au32, 0.20)
+            text: ui.Color.from_rgb(0x161B26u32, 1.0)
+            text_secondary: ui.Color.from_rgb(0x3C475Cu32, 1.0)
+            muted: ui.Color.from_rgb(0x5A657Cu32, 1.0)
+            accent: acc
+            accent_alt: acc_alt
+            accent_soft: acc.with_alpha(0.14)
+            on_accent: ui.Color.from_rgb(0xFFFFFFu32, 1.0)
+            ok: ui.Color.from_rgb(0x16A34Au32, 1.0)
+            warn: ui.Color.from_rgb(0xD97706u32, 1.0)
+            danger: ui.Color.from_rgb(0xDC2626u32, 1.0)
+            link: ui.Color.from_rgb(0x2563EBu32, 1.0)
+            purple: ui.Color.from_rgb(0x7C3AEDu32, 1.0)
+            hover: ui.Color.from_rgb(0x0F172Au32, 0.06)
+            pressed: ui.Color.from_rgb(0x0F172Au32, 0.11)
+            ui_theme: .Light
+        }
+        .NeutralDark => GuiPalette {
+            is_light: false
+            is_glass
+            is_hc: false
+            bg_hex: 0x161617u32
+            surface_hex: 0x1E1E20u32
+            raised_hex: 0x2A2A2Du32
+            text_hex: 0xEDEDEEu32
+            muted_hex: 0x94949Cu32
+            accent_hex: acc_h
+            bg: ui.Color.from_rgb(0x161617u32, 1.0)
+            sidebar_bg: ui.Color.from_rgb(0x1B1B1Du32, 1.0)
+            surface: ui.Color.from_rgb(0x202023u32, if is_glass { 0.88 } else { 1.0 })
+            raised: ui.Color.from_rgb(0x2A2A2Du32, 1.0)
+            stage_bg: ui.Color.from_rgb(0x111112u32, 1.0)
+            toolbar_bg: ui.Color.from_rgb(0x1C1C1Eu32, 1.0)
+            border: ui.Color.from_rgb(0xFFFFFFu32, 0.11)
+            border_strong: ui.Color.from_rgb(0xFFFFFFu32, 0.20)
+            text: ui.Color.from_rgb(0xEDEDEEu32, 1.0)
+            text_secondary: ui.Color.from_rgb(0xBDBDC4u32, 1.0)
+            muted: ui.Color.from_rgb(0x94949Cu32, 1.0)
+            accent: acc
+            accent_alt: acc_alt
+            accent_soft: acc.with_alpha(0.18)
+            on_accent: ui.Color.from_rgb(0xFFFFFFu32, 1.0)
+            ok: ui.Color.from_rgb(0x4ADE80u32, 1.0)
+            warn: ui.Color.from_rgb(0xFBBF24u32, 1.0)
+            danger: ui.Color.from_rgb(0xF87171u32, 1.0)
+            link: ui.Color.from_rgb(0x60A5FAu32, 1.0)
+            purple: ui.Color.from_rgb(0xC084FCu32, 1.0)
+            hover: ui.Color.from_rgb(0xFFFFFFu32, 0.08)
+            pressed: ui.Color.from_rgb(0xFFFFFFu32, 0.15)
+            ui_theme: .Dark
+        }
+        .HighContrast => GuiPalette {
+            is_light: false
+            is_glass: false
+            is_hc: true
+            bg_hex: 0x000000u32
+            surface_hex: 0x080808u32
+            raised_hex: 0x161616u32
+            text_hex: 0xFFFFFFu32
+            muted_hex: 0xDCDCDCu32
+            accent_hex: 0xFFE14Au32
+            bg: ui.Color.from_rgb(0x000000u32, 1.0)
+            sidebar_bg: ui.Color.from_rgb(0x000000u32, 1.0)
+            surface: ui.Color.from_rgb(0x080808u32, 1.0)
+            raised: ui.Color.from_rgb(0x161616u32, 1.0)
+            stage_bg: ui.Color.from_rgb(0x000000u32, 1.0)
+            toolbar_bg: ui.Color.from_rgb(0x000000u32, 1.0)
+            border: ui.Color.from_rgb(0xFFFFFFu32, 0.85)
+            border_strong: ui.Color.from_rgb(0xFFFFFFu32, 1.0)
+            text: ui.Color.from_rgb(0xFFFFFFu32, 1.0)
+            text_secondary: ui.Color.from_rgb(0xF0F0F0u32, 1.0)
+            muted: ui.Color.from_rgb(0xDCDCDCu32, 1.0)
+            accent: acc
+            accent_alt: acc_alt
+            accent_soft: acc.with_alpha(0.24)
+            on_accent: ui.Color.from_rgb(0x000000u32, 1.0)
+            ok: ui.Color.from_rgb(0x6BFF8Eu32, 1.0)
+            warn: ui.Color.from_rgb(0xFFE14Au32, 1.0)
+            danger: ui.Color.from_rgb(0xFF7B7Bu32, 1.0)
+            link: ui.Color.from_rgb(0x7CC4FFu32, 1.0)
+            purple: ui.Color.from_rgb(0xD8A8FFu32, 1.0)
+            hover: ui.Color.from_rgb(0xFFFFFFu32, 0.16)
+            pressed: ui.Color.from_rgb(0xFFFFFFu32, 0.28)
+            ui_theme: .Dark
+        }
+    }
+}
+
+pub fn font_regular(pt: f32) -> ui.Font { ui.Font { size_pt: pt, face: ui.FACE_REGULAR } }
+pub fn font_medium(pt: f32) -> ui.Font { ui.Font { size_pt: pt, face: ui.FACE_MEDIUM } }
+pub fn font_semibold(pt: f32) -> ui.Font { ui.Font { size_pt: pt, face: ui.FACE_SEMIBOLD } }
+pub fn font_bold(pt: f32) -> ui.Font { ui.Font { size_pt: pt, face: ui.FACE_BOLD } }
+pub fn font_light(pt: f32) -> ui.Font { ui.Font { size_pt: pt, face: ui.FACE_LIGHT } }
+pub fn font_mono(pt: f32) -> ui.Font { ui.Font { size_pt: pt, face: ui.FACE_MONO } }
+pub fn font_tabular(pt: f32) -> ui.Font { ui.Font { size_pt: pt, face: ui.FACE_TABULAR_MONO, tabular_digits: true } }
+
+pub fn font_by_index(idx: u64, pt: f32) -> ui.Font {
+    match idx % 7u64 {
+        0u64 => font_regular(pt)
+        1u64 => font_medium(pt)
+        2u64 => font_semibold(pt)
+        3u64 => font_bold(pt)
+        4u64 => font_light(pt)
+        5u64 => font_mono(pt)
+        _ => font_tabular(pt)
+    }
+}
+
+/// Builds a Liquid Glass / Matte card style honoring the live `EnvState` renderer parameters.
+pub fn specimen_surface_style(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: GuiPalette,
+    env: ui_gallery.model.EnvState,
+    pad: ui.Insets,
+) -> ui.StyleId {
+    let rim: Option<ui.GlassRim> = if p.is_glass {
+        .Some(ui.GlassRim {
+            width: env.glass_rim_width
+            glow_spread: 14.0
+            glow: env.glass_glow
+            prism: env.glass_prism
+            sheen: env.glass_sheen
+            corner: 0.55
+            wash: 0.05
+        })
+    } else {
+        .None
+    }
+    v.style(ui.Style {
+        bg: .Some(p.surface)
+        border_w: env.border_w
+        border: .Some(if p.is_hc { p.border_strong } else { p.border })
+        corners: to_ui_corners(env.corners)
+        radius: env.radius
+        pad
+        glass: if p.is_hc { ui.Glass.Flat } else { to_ui_glass(env.glass) }
+        glass_rim: rim
+        vibrancy: env.vibrancy && !p.is_hc
+        shadow_blur: if p.is_hc { 0.0 } else { env.shadow_blur }
+        shadow_dy: if p.is_hc { 0.0 } else if p.is_glass { 3.0 } else { 1.0 }
+        shadow_alpha: if p.is_hc { 0.0 } else if p.is_light { env.shadow_alpha * 0.45 } else if p.is_glass { env.shadow_alpha } else { env.shadow_alpha * 0.70 }
+        animate: true
+    })
+}
+
+/// Renders an SF Symbol (macOS) with clean ink tint.
+pub fn sf_icon(mut v: ui.View<ui_gallery.model.Msg>, key: str, sym: str, pt: f32, color: ui.Color, weight: u8 = 1u8) {
+    let st = v.style(ui.Style { color: .Some(color) })
+    v.system_symbol_styled(key, sym, pt + 4.0, pt, weight, ui.IconTint.StyleInk, st)
+}
+
+/// Draws a compact capsule pill button.
+pub fn draw_pill(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    label: str,
+    active: bool,
+    move msg: ui_gallery.model.Msg,
+) {
+    let st = if active {
+        v.style(ui.Style {
+            bg: .Some(p.accent)
+            border_w: 1.0
+            border: .Some(p.accent)
+            corners: .Capsule
+            pad: ui.Insets.xy(9.0, 4.0)
+            animate: true
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.raised)
+            hover_bg: .Some(p.hover)
+            border_w: 1.0
+            border: .Some(p.border)
+            corners: .Capsule
+            pad: ui.Insets.xy(9.0, 4.0)
+            animate: true
+        })
+    }
+    let txt_st = v.style(ui.Style {
+        font: if active { font_semibold(11.0) } else { font_medium(11.0) }
+        color: .Some(if active { p.on_accent } else { p.text_secondary })
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.text("${key}_t", label, txt_st)
+    }
+}
+
+/// Formats a WCAG 2.1 contrast ratio (e.g. `12.4:1`) with zero heap traps.
+pub fn format_ratio(r: f32) -> str {
+    let tenths = (r * 10.0 + 0.5).to_i64()
+    let whole = tenths / 10
+    let frac = tenths % 10
+    "$whole.$frac:1"
+}

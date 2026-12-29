@@ -1,0 +1,1445 @@
+namespace ui_gallery.pkg_media
+
+// ============================================================================
+// Pure Formatting & Numeric Helpers
+// ============================================================================
+
+priv fn clamp01_f32(x: f32) -> f32 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+priv fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    let k = clamp01_f32(t)
+    a + (b - a) * k
+}
+
+priv fn lerp_rgb(a: color.Rgb, b: color.Rgb, t: f32) -> color.Rgb {
+    color.Rgb.new(
+        lerp_f32(a.r, b.r, t),
+        lerp_f32(a.g, b.g, t),
+        lerp_f32(a.b, b.b, t),
+    )
+}
+
+priv fn fmt_f1(v: f32) -> str {
+    let neg = v < 0.0
+    let av = if neg { -v } else { v }
+    let scaled = std.f32.round(av * 10.0).to_u64()
+    let whole = scaled / 10u64
+    let frac = scaled % 10u64
+    if neg { "-$whole.$frac" } else { "$whole.$frac" }
+}
+
+priv fn fmt_f2(v: f32) -> str {
+    let neg = v < 0.0
+    let av = if neg { -v } else { v }
+    let scaled = std.f32.round(av * 100.0).to_u64()
+    let whole = scaled / 100u64
+    let frac = scaled % 100u64
+    let pad = if frac < 10u64 { "0$frac" } else { "$frac" }
+    if neg { "-$whole.$pad" } else { "$whole.$pad" }
+}
+
+priv fn fmt_f3(v: f32) -> str {
+    let neg = v < 0.0
+    let av = if neg { -v } else { v }
+    let scaled = std.f32.round(av * 1000.0).to_u64()
+    let whole = scaled / 1000u64
+    let frac = scaled % 1000u64
+    let pad = if frac < 10u64 {
+        "00$frac"
+    } else if frac < 100u64 {
+        "0$frac"
+    } else {
+        "$frac"
+    }
+    if neg { "-$whole.$pad" } else { "$whole.$pad" }
+}
+
+priv fn hex_nibble(n: u8) -> str {
+    match n & 0x0Fu8 {
+        0u8 => "0"
+        1u8 => "1"
+        2u8 => "2"
+        3u8 => "3"
+        4u8 => "4"
+        5u8 => "5"
+        6u8 => "6"
+        7u8 => "7"
+        8u8 => "8"
+        9u8 => "9"
+        10u8 => "A"
+        11u8 => "B"
+        12u8 => "C"
+        13u8 => "D"
+        14u8 => "E"
+        _ => "F"
+    }
+}
+
+priv fn hex_byte(b: u8) -> str {
+    let hi = hex_nibble((b >> 4) & 0x0Fu8)
+    let lo = hex_nibble(b & 0x0Fu8)
+    "$hi$lo"
+}
+
+priv fn fmt_hex_rgb(r: u8, g: u8, b: u8) -> str {
+    "#${hex_byte(r)}${hex_byte(g)}${hex_byte(b)}"
+}
+
+/// Strips ANSI CSI escape sequences (`ESC [ ... <final>`) so `md.to_ansi` output
+/// renders cleanly in cell-based `tui.View.text` without raw control bytes.
+priv fn strip_ansi_csi(raw: str) -> str {
+    let n = raw.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0u64
+    while i < n {
+        let b = raw.byte(i)
+        if b == 27u8 && i + 1u64 < n && raw.byte(i + 1u64) == 91u8 {
+            let j = i + 2u64
+            while j < n {
+                let c = raw.byte(j)
+                j += 1u64
+                if c >= 64u8 && c <= 126u8 {
+                    break
+                }
+            }
+            i = j
+        } else {
+            out.push_byte(b)
+            i += 1u64
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Truncates `s` on a valid UTF-8 boundary to at most `max_bytes` bytes.
+priv fn clip_str(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes {
+        return s.clone()
+    }
+    let lim = if max_bytes > 3u64 { max_bytes - 3u64 } else { max_bytes }
+    let cut = s.floor_char_boundary(lim)
+    let head: view str = s[0u64..cut]
+    "${head.to_owned()}..."
+}
+
+// ============================================================================
+// Preset Content: Markdown (`pkg/md`), Mermaid (`pkg/mermaid`), TeX (`pkg/math.tex`)
+// ============================================================================
+
+priv fn md_preset_name(preset: u64) -> str {
+    match preset % 3u64 {
+        0u64 => "Release"
+        1u64 => "GFM Table"
+        _ => "Code & Quote"
+    }
+}
+
+priv fn md_preset_source(preset: u64) -> str {
+    match preset % 3u64 {
+        0u64 => "# Blood 0.0.25 Release\nZero-RC buffers with **linear** ownership and `pkg/md` streaming.\n\n- Fast zero-copy event stream parser\n- [x] GFM tables, task lists & ANSI renderer\n\n> Deterministic layout across GUI and TUI."
+        1u64 => "## Package Matrix\nCommonMark + GFM table parsing in `pkg/md`.\n\n| Package | Role | Output |\n|---|---|---|\n| pkg/md | Parser | Events / HTML / ANSI |\n| pkg/mermaid | Layout | Scene / SVG |\n| pkg/svg | Raster | RGBA8 Surface |"
+        _ => "### Streaming Pipeline\n```blood\nlet html = md.to_html(src)\nlet ansi = md.to_ansi(src, 64u64)\n```\n\n> Renders **identically** from one shared `AppState`."
+    }
+}
+
+priv fn mermaid_preset_name(preset: u64) -> str {
+    if preset % 2u64 == 0u64 { "Flowchart" } else { "Sequence" }
+}
+
+priv fn mermaid_preset_source(preset: u64) -> str {
+    if preset % 2u64 == 0u64 {
+        "flowchart LR\n    A[Markdown] --> B[Parse AST]\n    B --> C{Diagram / TeX}\n    C -->|SVG| D[Raster RGBA]\n    C -->|MathBox| E[Glyph Layout]"
+    } else {
+        "sequenceDiagram\n    participant App\n    participant Mermaid\n    participant Svg\n    App->>Mermaid: parse & layout\n    Mermaid-->>App: Scene + SVG\n    App->>Svg: render RGBA8\n    Svg-->>App: Surface"
+    }
+}
+
+priv fn tex_preset_info(preset: u64) -> (str, str, str) {
+    match preset % 3u64 {
+        0u64 => (
+            "Quadratic",
+            r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}",
+            "x = (-b ± √(b² − 4ac)) / 2a",
+        )
+        1u64 => (
+            "Gaussian",
+            r"\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}",
+            "∫₋∞^∞ e^(−x²) dx = √π",
+        )
+        _ => (
+            "Euler",
+            r"e^{i\pi} + 1 = 0",
+            "e^(iπ) + 1 = 0",
+        )
+    }
+}
+
+// ============================================================================
+// Mermaid + SVG Rasterization (`pub fn render_mermaid_rgba`)
+// ============================================================================
+
+priv fn mermaid_dark_style() -> mermaid.Style {
+    let base = mermaid.Style.dark()
+    mermaid.Style {
+        text: color.Rgba { r: 0.90, g: 0.93, b: 0.98, a: 1.0 }
+        muted: color.Rgba { r: 0.56, g: 0.62, b: 0.74, a: 1.0 }
+        surface: color.Rgba { r: 0.018, g: 0.022, b: 0.036, a: 1.0 }
+        surface_border: color.Rgba { r: 0.14, g: 0.18, b: 0.28, a: 1.0 }
+        node_fill: color.Rgba { r: 0.042, g: 0.058, b: 0.105, a: 1.0 }
+        node_border: color.Rgba { r: 0.26, g: 0.52, b: 0.98, a: 1.0 }
+        line: color.Rgba { r: 0.42, g: 0.68, b: 0.98, a: 1.0 }
+        cluster_fill: color.Rgba { r: 0.026, g: 0.032, b: 0.052, a: 1.0 }
+        cluster_border: color.Rgba { r: 0.20, g: 0.26, b: 0.40, a: 1.0 }
+        label_bg: color.Rgba { r: 0.030, g: 0.038, b: 0.064, a: 1.0 }
+        font_pt: 12.5
+        edge_font_pt: 10.5
+        title_font_pt: 13.5
+        max_width: 600.0
+        padding: 16.0
+        ..base
+    }
+}
+
+/// Deterministic fallback gradient RGBA8 surface when Mermaid layout or SVG rasterization fails.
+priv fn fallback_gradient_rgba(w: u64, h: u64, preset: u64, err_tag: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4u64)
+    let is_seq = (preset % 2u64) == 1u64
+    let shift = ((err_tag % 7u64).to_f32()) * 0.04
+    let c0 = if is_seq {
+        color.Rgb.new(0.03 + shift, 0.06, 0.16)
+    } else {
+        color.Rgb.new(0.04 + shift, 0.05, 0.14)
+    }
+    let c1 = if is_seq {
+        color.Rgb.new(0.10, 0.36, 0.54)
+    } else {
+        color.Rgb.new(0.18, 0.30, 0.68)
+    }
+    for py in 0u64..h {
+        let ty = py.to_f32() / (if h > 1u64 { (h - 1u64).to_f32() } else { 1.0 })
+        for px in 0u64..w {
+            let tx = px.to_f32() / (if w > 1u64 { (w - 1u64).to_f32() } else { 1.0 })
+            let k = clamp01_f32(tx * 0.65 + ty * 0.35)
+            let rgb = lerp_rgb(c0, c1, k)
+            let srgb = rgb.to_srgb_u8()
+            out.push(srgb[0])
+            out.push(srgb[1])
+            out.push(srgb[2])
+            out.push(255u8)
+        }
+    }
+    move out
+}
+
+/// Lays out a Mermaid Flowchart (`preset == 0`) or Sequence Diagram (`preset == 1`)
+/// via `pkg/mermaid` and rasterizes the generated SVG into RGBA8 pixels via `pkg/svg`.
+pub fn render_mermaid_rgba(preset: u64) -> (Vec<u8>, u64, u64) {
+    let w: u64 = 640u64
+    let h: u64 = 300u64
+    let src = mermaid_preset_source(preset)
+    let st = mermaid_dark_style()
+
+    let svg_res: Result<str, u64> = try {
+        let diagram = mermaid.parse(src)?
+        let scene = mermaid.layout(diagram, st)?
+        .Ok(mermaid.to_svg(scene, st))
+    } catch {
+        e => {
+            let code: u64 = e.line().to_u64() + e.col().to_u64() + 1u64
+            .Err(code)
+        }
+    }
+
+    match svg_res {
+        .Err(code) => (fallback_gradient_rgba(w, h, preset, code), w, h)
+        .Ok(svg_str) => {
+            if svg_str.is_empty() {
+                return (fallback_gradient_rgba(w, h, preset, 2u64), w, h)
+            }
+            let raw = std.bytes.of_str(svg_str)
+            let bg = svg.rgba(22u8, 26u8, 38u8, 255u8)
+            let rast_res: Result<svg.Surface, str> = try {
+                let surf = svg.render_with_background(raw.view_of(), w, h, bg)?
+                .Ok(move surf)
+            } catch {
+                e => .Err(svg.error_message(e))
+            }
+            match rast_res {
+                .Ok(surf) => {
+                    let sw = surf.width
+                    let sh = surf.height
+                    if surf.pixels.len() == sw * sh * 4u64 && !surf.pixels.is_empty() {
+                        (move surf.pixels, sw, sh)
+                    } else {
+                        (fallback_gradient_rgba(w, h, preset, 3u64), w, h)
+                    }
+                }
+                .Err(msg) => (fallback_gradient_rgba(w, h, preset, msg.len() + 4u64), w, h)
+            }
+        }
+    }
+}
+
+priv struct MermaidStats {
+    kind_name: str
+    nodes: u64
+    edges: u64
+    labels: u64
+    svg_bytes: u64
+    width_pt: f32
+    height_pt: f32
+    status: str
+}
+
+priv fn analyze_mermaid(preset: u64) -> MermaidStats {
+    let src = mermaid_preset_source(preset)
+    let st = mermaid_dark_style()
+    let kind_name = mermaid_preset_name(preset)
+    try {
+        let diagram = mermaid.parse(src)?
+        let scene = mermaid.layout(diagram, st)?
+        let svg_str = mermaid.to_svg(scene, st)
+        MermaidStats {
+            kind_name
+            nodes: scene.nodes.len()
+            edges: scene.edges.len()
+            labels: scene.labels.len()
+            svg_bytes: svg_str.len()
+            width_pt: scene.width
+            height_pt: scene.height
+            status: "ok"
+        }
+    } catch {
+        e => MermaidStats {
+            kind_name
+            nodes: 0u64
+            edges: 0u64
+            labels: 0u64
+            svg_bytes: 0u64
+            width_pt: 0.0
+            height_pt: 0.0
+            status: "err ${e.line()}:${e.col()}"
+        }
+    }
+}
+
+// ============================================================================
+// Procedural Noise Rasterization (`pub fn render_noise_rgba`)
+// ============================================================================
+
+priv fn noise_kind_name(kind: u64) -> str {
+    match kind % 4u64 {
+        0u64 => "fBm Perlin"
+        1u64 => "Simplex/Val"
+        2u64 => "Worley"
+        _ => "Ridged"
+    }
+}
+
+/// Evaluates analytical surface shading `(diffuse, spec)` from 2D noise derivatives `(gx, gy)`.
+priv fn shade_gradient(gx: f32, gy: f32, relief: f32) -> (f32, f32) {
+    let nx = -gx * relief
+    let ny = -gy * relief
+    let nz: f32 = 1.0
+    let inv_len = 1.0 / std.f32.sqrt(nx * nx + ny * ny + nz * nz + 0.0001)
+    let ux = nx * inv_len
+    let uy = ny * inv_len
+    let uz = nz * inv_len
+    // Key light direction normalized ~(0.52, 0.44, 0.73)
+    let diff = clamp01_f32(ux * 0.52 + uy * 0.44 + uz * 0.73)
+    // Half-vector with view (0, 0, 1) -> normalized ~(0.29, 0.25, 0.92)
+    let ndh = clamp01_f32(ux * 0.29 + uy * 0.25 + uz * 0.92)
+    let spec = std.f32.pow(ndh, 22.0)
+    (diff, spec)
+}
+
+/// Evaluates one normalized procedural intensity value in `[0, 1]` for ASCII/block previews.
+priv fn sample_noise_scalar(n: noise.Noise, kind: u64, u: f32, v: f32) -> f32 {
+    match kind % 4u64 {
+        0u64 => {
+            let spec = noise.Fractal { basis: .Perlin, kind: .Fbm, octaves: 5u32, lacunarity: 2.05, gain: 0.52 }
+            clamp01_f32(n.fractal2(u, v, spec).value * 0.55 + 0.50)
+        }
+        1u64 => {
+            let s1 = n.simplex2(u, v).value
+            let s2 = n.value2(u * 1.9, v * 1.9).value
+            clamp01_f32((s1 * 0.65 + s2 * 0.35) * 0.55 + 0.50)
+        }
+        2u64 => {
+            let cell = n.worley2(u * 1.35, v * 1.35)
+            clamp01_f32(1.0 - cell.f1.value * 0.95)
+        }
+        _ => {
+            let spec = noise.Fractal { basis: .Perlin, kind: .Ridged, octaves: 5u32, lacunarity: 2.1, gain: 0.54 }
+            clamp01_f32(n.fractal2(u, v, spec).value * 0.68)
+        }
+    }
+}
+
+/// Generates a crisp `160x104` RGBA8 procedural texture using `pkg/noise` + `pkg/color`.
+/// `kind`: 0 = fBm Perlin, 1 = Simplex/Value, 2 = Worley/Cellular, 3 = Ridged.
+pub fn render_noise_rgba(kind: u64, seed: u64, freq: f32) -> (Vec<u8>, u64, u64) {
+    let w: u64 = 160u64
+    let h: u64 = 104u64
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4u64)
+    let n = noise.Noise { seed: (seed & 0xFFFFFFFFu64).to_u32() }
+    let eff_freq = if freq < 0.5 { 0.5 } else if freq > 16.0 { 16.0 } else { freq }
+    let aspect = w.to_f32() / h.to_f32()
+    let mode = kind % 4u64
+
+    let fbm_spec = noise.Fractal { basis: .Perlin, kind: .Fbm, octaves: 5u32, lacunarity: 2.05, gain: 0.52 }
+    let ridge_spec = noise.Fractal { basis: .Perlin, kind: .Ridged, octaves: 5u32, lacunarity: 2.12, gain: 0.54 }
+
+    for py in 0u64..h {
+        let ny = ((py.to_f32() + 0.5) / h.to_f32() - 0.5) * eff_freq
+        for px in 0u64..w {
+            let nx = ((px.to_f32() + 0.5) / w.to_f32() - 0.5) * aspect * eff_freq
+            let lin = color.Rgb.new(0.0, 0.0, 0.0)
+
+            match mode {
+                0u64 => {
+                    // fBm Perlin — deep cobalt / electric cyan / violet nebula
+                    let smp = n.fractal2(nx, ny, fbm_spec)
+                    let val = clamp01_f32(smp.value * 0.54 + 0.50)
+                    let (diff, spec) = shade_gradient(smp.gradient.x, smp.gradient.y, 0.55)
+                    let c0 = color.Rgb.new(0.02, 0.03, 0.11)
+                    let c1 = color.Rgb.new(0.09, 0.24, 0.62)
+                    let c2 = color.Rgb.new(0.08, 0.72, 0.88)
+                    let c3 = color.Rgb.new(0.86, 0.34, 0.80)
+                    let base = if val < 0.38 {
+                        lerp_rgb(c0, c1, val / 0.38)
+                    } else if val < 0.72 {
+                        lerp_rgb(c1, c2, (val - 0.38) / 0.34)
+                    } else {
+                        lerp_rgb(c2, c3, (val - 0.72) / 0.28)
+                    }
+                    let lit = 0.36 + diff * 0.78
+                    lin = color.Rgb.new(
+                        base.r * lit + spec * 0.28,
+                        base.g * lit + spec * 0.48,
+                        base.b * lit + spec * 0.60,
+                    )
+                }
+                1u64 => {
+                    // Simplex + Value blend — emerald / teal / warm gold contour bands
+                    let s1 = n.simplex2(nx, ny)
+                    let s2 = n.value2(nx * 1.9, ny * 1.9)
+                    let val = clamp01_f32((s1.value * 0.66 + s2.value * 0.34) * 0.55 + 0.50)
+                    let gx = s1.gradient.x * 0.66 + s2.gradient.x * 0.64
+                    let gy = s1.gradient.y * 0.66 + s2.gradient.y * 0.64
+                    let (diff, spec) = shade_gradient(gx, gy, 0.48)
+                    let c0 = color.Rgb.new(0.02, 0.07, 0.09)
+                    let c1 = color.Rgb.new(0.05, 0.42, 0.36)
+                    let c2 = color.Rgb.new(0.24, 0.78, 0.52)
+                    let c3 = color.Rgb.new(0.95, 0.78, 0.26)
+                    let base = if val < 0.40 {
+                        lerp_rgb(c0, c1, val / 0.40)
+                    } else if val < 0.75 {
+                        lerp_rgb(c1, c2, (val - 0.40) / 0.35)
+                    } else {
+                        lerp_rgb(c2, c3, (val - 0.75) / 0.25)
+                    }
+                    let lit = 0.38 + diff * 0.74
+                    lin = color.Rgb.new(
+                        base.r * lit + spec * 0.36,
+                        base.g * lit + spec * 0.44,
+                        base.b * lit + spec * 0.24,
+                    )
+                }
+                2u64 => {
+                    // Worley / Cellular — crystalline Voronoi facets + glowing fissures
+                    let cell = n.worley2(nx * 1.35, ny * 1.35)
+                    let edge = clamp01_f32(cell.f2_minus_f1.value * 1.45)
+                    let core = clamp01_f32(1.0 - cell.f1.value * 1.05)
+                    let (diff, spec) = shade_gradient(cell.f2_minus_f1.gradient.x, cell.f2_minus_f1.gradient.y, 0.85)
+                    let crack = std.f32.exp(-edge * 13.0)
+                    let facet = lerp_rgb(color.Rgb.new(0.03, 0.08, 0.20), color.Rgb.new(0.14, 0.62, 0.88), core)
+                    let lit = 0.34 + diff * 0.82
+                    lin = color.Rgb.new(
+                        facet.r * lit + spec * 0.42 + crack * 0.88,
+                        facet.g * lit + spec * 0.62 + crack * 0.38,
+                        facet.b * lit + spec * 0.74 + crack * 0.86,
+                    )
+                }
+                _ => {
+                    // Ridged Multifractal — basalt / crimson ember / molten gold ridges
+                    let smp = n.fractal2(nx, ny, ridge_spec)
+                    let ridge = clamp01_f32(smp.value * 0.68)
+                    let (diff, spec) = shade_gradient(smp.gradient.x, smp.gradient.y, 0.80)
+                    let basalt = color.Rgb.new(0.04, 0.04, 0.06)
+                    let ember = color.Rgb.new(0.66, 0.14, 0.04)
+                    let magma = color.Rgb.new(1.00, 0.66, 0.16)
+                    let base = if ridge < 0.52 {
+                        lerp_rgb(basalt, ember, ridge / 0.52)
+                    } else {
+                        lerp_rgb(ember, magma, (ridge - 0.52) / 0.48)
+                    }
+                    let glow = ridge * ridge * ridge * 0.48
+                    let lit = 0.30 + diff * 0.86
+                    lin = color.Rgb.new(
+                        base.r * lit + glow + spec * 0.42,
+                        base.g * lit + glow * 0.48 + spec * 0.30,
+                        base.b * lit + glow * 0.14 + spec * 0.18,
+                    )
+                }
+            }
+
+            let srgb = lin.clean().to_srgb_u8()
+            out.push(srgb[0])
+            out.push(srgb[1])
+            out.push(srgb[2])
+            out.push(255u8)
+        }
+    }
+
+    (move out, w, h)
+}
+
+// ============================================================================
+// Markdown, TeX, Materials & Color Analysis Models
+// ============================================================================
+
+priv struct MdPreviewRow {
+    tag: str
+    kind: u64       // 1=H1, 2=H2/H3, 3=Para, 4=List, 5=Code, 6=Quote, 7=Table, 8=Rule
+    text: str
+}
+
+priv struct MdAnalysis {
+    block_count: u64
+    heading_count: u64
+    list_count: u64
+    code_count: u64
+    table_count: u64
+    inline_count: u64
+    html_bytes: u64
+    rows: Vec<MdPreviewRow>
+}
+
+priv fn analyze_markdown(src: str) -> MdAnalysis {
+    let block_count: u64 = 0u64
+    let heading_count: u64 = 0u64
+    let list_count: u64 = 0u64
+    let code_count: u64 = 0u64
+    let table_count: u64 = 0u64
+    let inline_count: u64 = 0u64
+    let in_quote: u64 = 0u64
+    let in_item = false
+    let pending_task: md.TaskState = .None
+    let rows: Vec<MdPreviewRow> = []
+
+    md.parse_events(src, .Gfm) { batch, mut inlines =>
+        let evs = batch.events
+        for i in 0u64..evs.len() {
+            match evs[i] {
+                .Quote { count } => {
+                    in_quote += count
+                }
+                .EndQuote { count } => {
+                    in_quote = if in_quote > count { in_quote - count } else { 0u64 }
+                }
+                .Item { task, .. } => {
+                    in_item = true
+                    pending_task = task
+                    list_count += 1u64
+                }
+                .EndItem => {
+                    in_item = false
+                }
+                .EndList { .. } => {
+                    in_item = false
+                }
+                .Heading { level, text } => {
+                    block_count += 1u64
+                    heading_count += 1u64
+                    let bytes = text.slice(batch.text)
+                    let plain = ""
+                    inlines.parse(bytes) { iv =>
+                        match iv {
+                            .Text { text } | .Code { text } | .Autolink { text, .. } => {
+                                inline_count += 1u64
+                                plain.push(std.text.from_utf8_lossy(text))
+                            }
+                            .Open { .. } => {
+                                inline_count += 1u64
+                            }
+                            _ => {}
+                        }
+                    }
+                    let k: u64 = if level == 1u64 { 1u64 } else { 2u64 }
+                    rows.push(MdPreviewRow { tag: "H$level", kind: k, text: plain.trim() })
+                }
+                .Para { text, .. } => {
+                    block_count += 1u64
+                    let bytes = text.slice(batch.text)
+                    let plain = ""
+                    inlines.parse(bytes) { iv =>
+                        match iv {
+                            .Text { text } | .Code { text } | .Autolink { text, .. } => {
+                                inline_count += 1u64
+                                plain.push(std.text.from_utf8_lossy(text))
+                            }
+                            .Open { .. } => {
+                                inline_count += 1u64
+                            }
+                            .Break { .. } => {
+                                plain.push(" ")
+                            }
+                            _ => {}
+                        }
+                    }
+                    if in_item {
+                        let prefix = match pending_task {
+                            .Checked => "[x] "
+                            .Unchecked => "[ ] "
+                            .None => "• "
+                        }
+                        rows.push(MdPreviewRow { tag: "LI", kind: 4u64, text: "$prefix${plain.trim()}" })
+                        in_item = false
+                    } else if in_quote > 0u64 {
+                        rows.push(MdPreviewRow { tag: "QT", kind: 6u64, text: plain.trim() })
+                    } else {
+                        rows.push(MdPreviewRow { tag: "P", kind: 3u64, text: plain.trim() })
+                    }
+                }
+                .Code { info, text } => {
+                    block_count += 1u64
+                    code_count += 1u64
+                    let lang = std.text.from_utf8_lossy(info.slice(batch.text)).trim()
+                    let body = std.text.from_utf8_lossy(text.slice(batch.text)).trim()
+                    let lines = body.lines()
+                    let first = if lines.len() > 0u64 { lines[0].clone() } else { body }
+                    let tag = if lang.is_empty() { "CODE" } else { lang }
+                    rows.push(MdPreviewRow { tag, kind: 5u64, text: first })
+                }
+                .Table { text, .. } => {
+                    block_count += 1u64
+                    table_count += 1u64
+                    let raw_t = std.text.from_utf8_lossy(text.slice(batch.text)).trim()
+                    let tlines = raw_t.lines()
+                    let ncols = batch.columns.len()
+                    let summary = "${ncols} cols · ${tlines.len()} rows"
+                    rows.push(MdPreviewRow { tag: "TBL", kind: 7u64, text: summary })
+                }
+                .Rule => {
+                    block_count += 1u64
+                    rows.push(MdPreviewRow { tag: "HR", kind: 8u64, text: "────────" })
+                }
+                .Raw { text } => {
+                    block_count += 1u64
+                    let raw_s = std.text.from_utf8_lossy(text.slice(batch.text)).trim()
+                    rows.push(MdPreviewRow { tag: "RAW", kind: 3u64, text: raw_s })
+                }
+            }
+        }
+    }
+
+    let html_bytes = md.to_html_with(src, md.Options.gfm()).len()
+    MdAnalysis {
+        block_count
+        heading_count
+        list_count
+        code_count
+        table_count
+        inline_count
+        html_bytes
+        rows: move rows
+    }
+}
+
+priv struct TexAnalysis {
+    title: str
+    source: str
+    pretty: str
+    ast_nodes: u64
+    placed_items: u64
+    glyphs: u64
+    rules: u64
+    width_pt: f32
+    height_pt: f32
+    depth_pt: f32
+    status: str
+}
+
+priv fn analyze_tex(preset: u64) -> TexAnalysis {
+    let (title, source, pretty) = tex_preset_info(preset)
+    let parse_status = "ok"
+    let ast_nodes: u64 = try {
+        let doc = math.tex.parse(source)?
+        doc.nodes.len()
+    } catch {
+        e => {
+            parse_status = "parse: ${std.text.show(e)}"
+            0u64
+        }
+    }
+
+    let opts = math.tex.LayoutOptions.display(18.0)
+    try {
+        let mb = math.tex.typeset(source, opts)?
+        let glyphs: u64 = 0u64
+        let rules: u64 = 0u64
+        for item in mb.items {
+            match item {
+                .Glyph { .. } | .Text { .. } => glyphs += 1u64
+                .Rule { .. } | .Line { .. } => rules += 1u64
+            }
+        }
+        TexAnalysis {
+            title
+            source
+            pretty
+            ast_nodes
+            placed_items: mb.items.len()
+            glyphs
+            rules
+            width_pt: mb.width
+            height_pt: mb.height
+            depth_pt: mb.depth
+            status: parse_status
+        }
+    } catch {
+        e => TexAnalysis {
+            title
+            source
+            pretty
+            ast_nodes
+            placed_items: 0u64
+            glyphs: 0u64
+            rules: 0u64
+            width_pt: 0.0
+            height_pt: 0.0
+            depth_pt: 0.0
+            status: "err: ${std.text.show(e)}"
+        }
+    }
+}
+
+priv struct MatInfo {
+    label: str
+    family: str
+    slug: str
+    srgb_r: u8
+    srgb_g: u8
+    srgb_b: u8
+    hex: str
+    metallic: f32
+    roughness: f32
+    base_ior: f32
+    coat_weight: f32
+    subsurface: f32
+    is_physical: bool
+    sample_rough: f32
+    sample_ao: f32
+    sample_height_m: f32
+    catalog_count: u64
+}
+
+/// Evaluates one of 6 curated OpenPBR materials directly from `materials.catalog()`.
+priv fn pick_material_info(idx: u64, seed: u64) -> MatInfo {
+    let cat = materials.catalog()
+    let total = cat.len()
+    let picks: [u64; 6] = [0u64, 3u64, 4u64, 7u64, 10u64, 16u64]
+    let slot = idx % 6u64
+    let ci = picks[slot]
+    let safe_ci = if ci < total { ci } else { 0u64 }
+    let srgb = color.Rgb.new(
+        cat[safe_ci].albedo.r,
+        cat[safe_ci].albedo.g,
+        cat[safe_ci].albedo.b,
+    ).clean().to_srgb_u8()
+    let smp = materials.eval_recipe(
+        cat[safe_ci].recipe,
+        0.12,
+        0.08,
+        (seed & 0xFFFFFFFFu64).to_u32(),
+    )
+    MatInfo {
+        label: cat[safe_ci].label.clone()
+        family: cat[safe_ci].family.clone()
+        slug: cat[safe_ci].slug.clone()
+        srgb_r: srgb[0]
+        srgb_g: srgb[1]
+        srgb_b: srgb[2]
+        hex: fmt_hex_rgb(srgb[0], srgb[1], srgb[2])
+        metallic: cat[safe_ci].metallic
+        roughness: cat[safe_ci].roughness
+        base_ior: cat[safe_ci].base_ior
+        coat_weight: cat[safe_ci].coat_weight
+        subsurface: cat[safe_ci].subsurface
+        is_physical: cat[safe_ci].is_physical()
+        sample_rough: smp.roughness
+        sample_ao: smp.ao
+        sample_height_m: smp.height_m
+        catalog_count: total
+    }
+}
+
+priv fn material_short_label(slot: u64) -> str {
+    match slot % 6u64 {
+        0u64 => "Enamel"
+        1u64 => "Brass"
+        2u64 => "Steel"
+        3u64 => "Velvet"
+        4u64 => "Oak"
+        _ => "Marble"
+    }
+}
+
+priv struct ColorReadout {
+    hue_deg: u64
+    oklch_css: str
+    srgb_r: u8
+    srgb_g: u8
+    srgb_b: u8
+    hex: str
+    lin: color.Rgb
+    p3: color.Rgb
+    luma: f64
+    contrast_black: f64
+    contrast_white: f64
+}
+
+priv fn eval_oklch_hue(hue_raw: f32) -> ColorReadout {
+    let wrapped = std.f32.rem_euclid(hue_raw, 360.0)
+    let hue_deg = std.f32.round(wrapped).to_u64() % 360u64
+    let oklch_css = "oklch(0.68 0.17 ${hue_deg}deg)"
+    let css_bytes = std.bytes.of_str(oklch_css)
+    let packed: u32 = color.parse_oklch(css_bytes.view_of()) ?? 0x4C8DFFFFu32
+    let sr = ((packed >> 24) & 0xFFu32).to_u8()
+    let sg = ((packed >> 16) & 0xFFu32).to_u8()
+    let sb = ((packed >> 8) & 0xFFu32).to_u8()
+    let lin = color.from_rgba_u32(packed).rgb()
+    let p3 = color.convert_space(lin, .LinearSrgb, .LinearDisplayP3)
+    let luma = lin.relative_luminance()
+    let cb = color.contrast_ratio(lin, color.Rgb.new(0.0, 0.0, 0.0))
+    let cw = color.contrast_ratio(lin, color.Rgb.new(1.0, 1.0, 1.0))
+    ColorReadout {
+        hue_deg
+        oklch_css
+        srgb_r: sr
+        srgb_g: sg
+        srgb_b: sb
+        hex: fmt_hex_rgb(sr, sg, sb)
+        lin
+        p3
+        luma
+        contrast_black: cb
+        contrast_white: cw
+    }
+}
+
+// ============================================================================
+// GUI Showcase 1: StoryId.PkgMarkdown (`md` + `mermaid` + `svg` + `math.tex`)
+// ============================================================================
+
+pub fn draw_gui_markdown(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+    mermaid_img: ui.ImageId,
+) {
+    let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(12.0))
+    let lbl_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) })
+    let title_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_bold(15.0), color: .Some(p.text) })
+    let h2_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(13.0), color: .Some(p.accent) })
+    let body_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(12.0), color: .Some(p.text_secondary) })
+    let mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.0), color: .Some(p.text_secondary) })
+    let stat_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_tabular(10.5), color: .Some(p.muted) })
+    let tag_st = v.style(ui.Style {
+        bg: .Some(p.accent_soft)
+        corners: .Capsule
+        pad: ui.Insets.xy(6.0, 2.0)
+        font: ui_gallery.gui_theme.font_mono(9.5)
+        color: .Some(p.accent)
+    })
+    let code_box_st = v.style(ui.Style {
+        bg: .Some(p.raised)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 5.0)
+    })
+    let quote_box_st = v.style(ui.Style {
+        bg: .Some(p.accent_soft)
+        border_w: 1.0
+        border: .Some(p.accent)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 5.0)
+    })
+    let img_st = v.style(ui.Style {
+        border_w: 1.0
+        border: .Some(p.border_strong)
+        corners: .Rounded
+        radius: 8.0
+    })
+
+    let md_src = md_preset_source(s.knobs.md_preset)
+    let md_info = analyze_markdown(md_src)
+    let mmd_info = analyze_mermaid(s.knobs.mermaid_preset)
+    let tex_info = analyze_tex(s.knobs.tex_preset)
+
+    let cols: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.08 }]
+    v.grid("pkg_md_grid", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols) { mut v =>
+        // Left column: Real `pkg/md` streaming event parser & styled block preview
+        v.col("pkg_md_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+            v.row("md_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("md_lbl", "MARKDOWN · pkg/md", lbl_st)
+                ui.kit.badge(mut v, "md_b", "${md_info.block_count} blocks", .Accent, p.ui_theme)
+            }
+            v.row("md_pills", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                for i in 0u64..3u64 {
+                    ui_gallery.gui_theme.draw_pill(
+                        mut v,
+                        p,
+                        "md_p_$i",
+                        md_preset_name(i),
+                        (s.knobs.md_preset % 3u64) == i,
+                        .SetMdPreset { idx: i },
+                    )
+                }
+            }
+            v.text(
+                "md_stats",
+                "AST: ${md_info.heading_count}H · ${md_info.list_count}L · ${md_info.code_count}C · ${md_info.table_count}T · ${md_info.inline_count} inlines · HTML ${md_info.html_bytes} B",
+                stat_st,
+            )
+            ui.kit.divider_h(mut v, "md_div", p.ui_theme)
+            v.col("md_preview", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                let limit = if md_info.rows.len() > 7u64 { 7u64 } else { md_info.rows.len() }
+                for ri in 0u64..limit {
+                    let r_kind = md_info.rows[ri].kind
+                    let r_tag = md_info.rows[ri].tag.clone()
+                    let r_text = md_info.rows[ri].text.clone()
+                    match r_kind {
+                        1u64 => {
+                            v.row("md_r_$ri", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                v.text("md_tg_$ri", r_tag, tag_st)
+                                v.text("md_tx_$ri", clip_str(r_text, 44u64), title_st)
+                            }
+                        }
+                        2u64 => {
+                            v.row("md_r_$ri", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                v.text("md_tg_$ri", r_tag, tag_st)
+                                v.text("md_tx_$ri", clip_str(r_text, 44u64), h2_st)
+                            }
+                        }
+                        5u64 => {
+                            v.row("md_r_$ri", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: code_box_st }) { mut v =>
+                                v.text("md_tg_$ri", r_tag, tag_st)
+                                v.text("md_tx_$ri", clip_str(r_text, 42u64), mono_st)
+                            }
+                        }
+                        6u64 => {
+                            v.row("md_r_$ri", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: quote_box_st }) { mut v =>
+                                v.text("md_tx_$ri", clip_str(r_text, 48u64), body_st)
+                            }
+                        }
+                        _ => {
+                            v.row("md_r_$ri", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                v.text("md_tg_$ri", r_tag, tag_st)
+                                v.text("md_tx_$ri", clip_str(r_text, 46u64), body_st)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right column: Real `pkg/mermaid` + `pkg/svg` RGBA diagram + `pkg/math.tex` equation
+        v.col("pkg_md_right", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+            // Mermaid + SVG card
+            v.col("mmd_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("mmd_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("mmd_lbl", "MERMAID + SVG · pkg/mermaid · pkg/svg", lbl_st)
+                    v.row("mmd_pills", ui.Box { w: .Hug, h: .Hug, gap: 5.0 }) { mut v =>
+                        for i in 0u64..2u64 {
+                            ui_gallery.gui_theme.draw_pill(
+                                mut v,
+                                p,
+                                "mmd_p_$i",
+                                mermaid_preset_name(i),
+                                (s.knobs.mermaid_preset % 2u64) == i,
+                                .SetMermaidPreset { idx: i },
+                            )
+                        }
+                    }
+                }
+                v.image_styled("mmd_img", ui.Size { w: 320.0, h: 150.0 }, mermaid_img, img_st)
+                v.text(
+                    "mmd_stat",
+                    "${mmd_info.kind_name} · ${mmd_info.nodes} nodes · ${mmd_info.edges} edges · ${mmd_info.labels} labels · SVG ${mmd_info.svg_bytes} B (${fmt_f1(mmd_info.width_pt)}×${fmt_f1(mmd_info.height_pt)}pt)",
+                    stat_st,
+                )
+            }
+
+            // TeX Math card
+            v.col("tex_card", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: card_st }) { mut v =>
+                v.row("tex_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("tex_lbl", "TEX MATH · pkg/math.tex · ${tex_info.title}", lbl_st)
+                    v.row("tex_pills", ui.Box { w: .Hug, h: .Hug, gap: 5.0 }) { mut v =>
+                        for i in 0u64..3u64 {
+                            let (t_name, _, _) = tex_preset_info(i)
+                            ui_gallery.gui_theme.draw_pill(
+                                mut v,
+                                p,
+                                "tex_p_$i",
+                                t_name,
+                                (s.knobs.tex_preset % 3u64) == i,
+                                .SetTexPreset { idx: i },
+                            )
+                        }
+                    }
+                }
+                let eq_st = v.style(ui.Style {
+                    font: ui_gallery.gui_theme.font_bold(15.5)
+                    color: .Some(p.accent)
+                })
+                v.text("tex_pretty", tex_info.pretty, eq_st)
+                v.row("tex_src_box", ui.Box { w: .Fill, h: .Hug, style: code_box_st }) { mut v =>
+                    v.text("tex_src", clip_str(tex_info.source, 52u64), mono_st)
+                }
+                v.text(
+                    "tex_stat",
+                    "AST ${tex_info.ast_nodes} nodes · MathBox ${fmt_f1(tex_info.width_pt)}×${fmt_f1(tex_info.height_pt + tex_info.depth_pt)}pt · ${tex_info.placed_items} items (${tex_info.glyphs} glyphs, ${tex_info.rules} rules) · ${tex_info.status}",
+                    stat_st,
+                )
+            }
+        }
+    }
+}
+
+priv struct ImageCodecSummary {
+    tga_bytes: u64
+    tga_ok: bool
+    tiff16_bytes: u64
+    tiff16_ok: bool
+    err_note: str
+}
+
+/// Runs live `pkg/image` (0.0.26) TGA RLE & 16-bit Deflate TIFF (`Image16`) round-trip verification.
+priv fn run_image16_codec_demo(seed: u64) -> ImageCodecSummary {
+    let w: u32 = 24u32
+    let h: u32 = 24u32
+    let px8: Vec<u8> = Vec.with_capacity(24u64 * 24u64 * 4u64)
+    let px16: Vec<u16> = Vec.with_capacity(24u64 * 24u64 * 4u64)
+    let s8 = (seed % 251u64).to_u32()
+    for y in 0u32..h {
+        for x in 0u32..w {
+            let r = ((x * 10u32 + s8) % 256u32).to_u8()
+            let g = ((y * 10u32 + 40u32) % 256u32).to_u8()
+            let b = (((x + y) * 5u32 + 90u32) % 256u32).to_u8()
+            px8.push(r)
+            px8.push(g)
+            px8.push(b)
+            px8.push(255u8)
+            px16.push(r.to_u16() * 257u16)
+            px16.push(g.to_u16() * 257u16)
+            px16.push(b.to_u16() * 257u16)
+            px16.push(65535u16)
+        }
+    }
+    let img8 = image.Image { w, h, pixels: move px8 }
+    let img16 = image.Image16 { width: w, height: h, color: .Rgba, samples: move px16 }
+    let caps = image.Caps { max_pixels: 4096u64, max_chunks: 128u64 }
+
+    let (tga_bytes, tga_ok, tga_err) = try {
+        let enc = image.tga_encode(img8, image.TgaEncodeOptions { color: .Rgba, compression: .Rle, origin: .TopLeft })?
+        let dec = image.tga_decode(enc, caps)?
+        (enc.len(), dec.w == w && dec.h == h && dec.pixels.len() == img8.pixels.len(), "")
+    } catch {
+        e => (0u64, false, "TGA: $e")
+    }
+
+    let (tiff16_bytes, tiff16_ok, tiff_err) = try {
+        let enc = image.tiff_encode_16(img16, image.TiffEncodeOptions { byte_order: .Little, compression: .Deflate, planar: .Chunky })?
+        let dec = image.tiff_decode_16(enc, caps)?
+        let down = dec.to_rgba8()?
+        (enc.len(), dec.width == w && dec.height == h && down.w == w && down.h == h, "")
+    } catch {
+        e => (0u64, false, "TIFF16: $e")
+    }
+
+    let err_note = if tga_err != "" { tga_err } else { tiff_err }
+    ImageCodecSummary { tga_bytes, tga_ok, tiff16_bytes, tiff16_ok, err_note }
+}
+
+// ============================================================================
+// GUI Showcase 2: StoryId.PkgProcedural (`noise` + `materials` + `color` + `image`)
+// ============================================================================
+
+pub fn draw_gui_procedural(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+    noise_img: ui.ImageId,
+) {
+    let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(12.0))
+    let lbl_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) })
+    let h_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(13.5), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.0), color: .Some(p.text_secondary) })
+    let stat_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_tabular(10.5), color: .Some(p.muted) })
+    let img_st = v.style(ui.Style {
+        border_w: 1.0
+        border: .Some(p.border_strong)
+        corners: .Rounded
+        radius: 8.0
+    })
+
+    let mat = pick_material_info(s.knobs.material_idx, s.knobs.noise_seed)
+    let mat_swatch_col = ui.Color.srgb(mat.srgb_r, mat.srgb_g, mat.srgb_b, 1.0)
+
+    let col_info = eval_oklch_hue(s.knobs.color_hue)
+    let oklch_ui_col = ui.Color.srgb(col_info.srgb_r, col_info.srgb_g, col_info.srgb_b, 1.0)
+
+    v.col("pkg_proc_root", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        let cols: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.1 }]
+        v.grid("pkg_proc_top", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols) { mut v =>
+            // Left: Procedural Noise (`pkg/noise` + `pkg/color`)
+            v.col("noise_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("ns_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("ns_lbl", "PROCEDURAL NOISE · pkg/noise", lbl_st)
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "ns_seed", "Seed #${s.knobs.noise_seed} ↻", false, .BumpNoiseSeed)
+                }
+                v.row("ns_kinds", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                    for i in 0u64..4u64 {
+                        ui_gallery.gui_theme.draw_pill(
+                            mut v,
+                            p,
+                            "ns_k_$i",
+                            noise_kind_name(i),
+                            (s.knobs.noise_kind % 4u64) == i,
+                            .SetNoiseKind { kind: i },
+                        )
+                    }
+                }
+                v.image_styled("noise_img", ui.Size { w: 260.0, h: 168.0 }, noise_img, img_st)
+                v.row("ns_freq_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("ns_meta", "160×104 RGBA8 · freq ${fmt_f1(s.knobs.noise_freq)}x", stat_st)
+                    v.row("ns_freqs", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                        ui_gallery.gui_theme.draw_pill(mut v, p, "nf_2", "2x", s.knobs.noise_freq < 3.0, .SetNoiseFreq { freq: 2.0 })
+                        ui_gallery.gui_theme.draw_pill(mut v, p, "nf_4", "4x", s.knobs.noise_freq >= 3.0 && s.knobs.noise_freq < 6.0, .SetNoiseFreq { freq: 4.0 })
+                        ui_gallery.gui_theme.draw_pill(mut v, p, "nf_8", "8x", s.knobs.noise_freq >= 6.0, .SetNoiseFreq { freq: 8.0 })
+                    }
+                }
+            }
+
+            // Right: OpenPBR Materials (`pkg/materials`)
+            v.col("mat_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("mat_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("mat_lbl", "OPENPBR MATERIALS · pkg/materials", lbl_st)
+                    ui.kit.badge(mut v, "mat_phy", if mat.is_physical { "Physical" } else { "Stylized" }, .Ok, p.ui_theme)
+                }
+                v.row("mat_pills", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    for i in 0u64..6u64 {
+                        ui_gallery.gui_theme.draw_pill(
+                            mut v,
+                            p,
+                            "mat_p_$i",
+                            material_short_label(i),
+                            (s.knobs.material_idx % 6u64) == i,
+                            .SetMaterialIdx { idx: i },
+                        )
+                    }
+                }
+                let swatch_st = v.style(ui.Style {
+                    bg: .Some(mat_swatch_col)
+                    border_w: 1.0
+                    border: .Some(p.border_strong)
+                    corners: .Squircle
+                    radius: 10.0
+                })
+                v.row("mat_hero", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    v.spacer_styled("mat_sw", .Fixed { pt: 46.0 }, .Fixed { pt: 46.0 }, swatch_st)
+                    v.col("mat_id", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                        v.text("mat_name", mat.label, h_st)
+                        v.text("mat_fam", "${mat.family} · ${mat.slug} · Base ${mat.hex}", stat_st)
+                    }
+                }
+                v.row("mat_m_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("mat_m_l", "Metallic  ${fmt_f2(mat.metallic)}", mono_st)
+                    ui.kit.progress_bar(mut v, "mat_m_b", clamp01_f32(mat.metallic), 130.0, p.ui_theme)
+                }
+                v.row("mat_r_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("mat_r_l", "Roughness ${fmt_f2(mat.roughness)}", mono_st)
+                    ui.kit.progress_bar(mut v, "mat_r_b", clamp01_f32(mat.roughness), 130.0, p.ui_theme)
+                }
+                v.text(
+                    "mat_props",
+                    "IOR ${fmt_f2(mat.base_ior)} · Coat ${fmt_f2(mat.coat_weight)} · SSS ${fmt_f2(mat.subsurface)} · Catalog ${mat.catalog_count} specs",
+                    stat_st,
+                )
+                v.text(
+                    "mat_smp",
+                    "eval_recipe(0.12m, 0.08m): rough=${fmt_f2(mat.sample_rough)} · ao=${fmt_f2(mat.sample_ao)} · h=${fmt_f3(mat.sample_height_m)}m",
+                    mono_st,
+                )
+            }
+        }
+
+        // Bottom: Real `pkg/color` OKLCH -> sRGB -> Linear -> Display P3 conversion card
+        v.col("color_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+            v.row("col_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("col_lbl", "COLOR PIPELINE · pkg/color (OKLCH → sRGB → Linear → Display P3)", lbl_st)
+                v.row("col_hues", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "ch_0", "25°", col_info.hue_deg < 60u64, .SetColorHue { hue: 25.0 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "ch_1", "145°", col_info.hue_deg >= 100u64 && col_info.hue_deg < 180u64, .SetColorHue { hue: 145.0 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "ch_2", "215°", col_info.hue_deg >= 180u64 && col_info.hue_deg < 260u64, .SetColorHue { hue: 215.0 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "ch_3", "305°", col_info.hue_deg >= 260u64, .SetColorHue { hue: 305.0 })
+                }
+            }
+            let cswatch_st = v.style(ui.Style {
+                bg: .Some(oklch_ui_col)
+                border_w: 1.0
+                border: .Some(p.border_strong)
+                corners: .Squircle
+                radius: 8.0
+            })
+            v.row("col_body", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                v.spacer_styled("col_sw", .Fixed { pt: 52.0 }, .Fixed { pt: 40.0 }, cswatch_st)
+                v.col("col_sl_col", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                    ui.kit.slider(mut v, "col_hue_sl", "OKLCH Hue", s.knobs.color_hue, ui.kit.SliderSpec {
+                        min: 0.0, max: 360.0, step: 5.0, width: 175.0
+                    }, p.ui_theme) { val => ui_gallery.model.Msg.SetColorHue { hue: val } }
+                    v.text("col_css", col_info.oklch_css, mono_st)
+                }
+                v.col("col_vals", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                    v.text(
+                        "col_srgb",
+                        "sRGB: ${col_info.hex}  rgb(${col_info.srgb_r}, ${col_info.srgb_g}, ${col_info.srgb_b})  ·  Y=${fmt_f3(col_info.luma.to_f32())}",
+                        mono_st,
+                    )
+                    v.text(
+                        "col_lin",
+                        "Linear sRGB: (${fmt_f3(col_info.lin.r)}, ${fmt_f3(col_info.lin.g)}, ${fmt_f3(col_info.lin.b)})  ·  P3: (${fmt_f3(col_info.p3.r)}, ${fmt_f3(col_info.p3.g)}, ${fmt_f3(col_info.p3.b)})",
+                        stat_st,
+                    )
+                    v.text(
+                        "col_wcag",
+                        "WCAG 2.1 contrast: ${ui_gallery.gui_theme.format_ratio(col_info.contrast_black.to_f32())} on #000  ·  ${ui_gallery.gui_theme.format_ratio(col_info.contrast_white.to_f32())} on #FFF",
+                        stat_st,
+                    )
+                }
+            }
+            let img_codec = run_image16_codec_demo(s.knobs.noise_seed)
+            ui.kit.divider_h(mut v, "col_img_div", p.ui_theme)
+            v.row("col_img_row", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text(
+                    "col_img_txt",
+                    "pkg/image (0.0.26): 24×24 TGA-RLE ${img_codec.tga_bytes} B  ·  16-bit Image16 Deflate TIFF ${img_codec.tiff16_bytes} B → RGBA8",
+                    mono_st,
+                )
+                ui.kit.badge(
+                    mut v,
+                    "col_img_bdg",
+                    if img_codec.tga_ok && img_codec.tiff16_ok { "TGA + TIFF16 OK" } else { "ERR" },
+                    if img_codec.tga_ok && img_codec.tiff16_ok { .Ok } else { .Danger },
+                    p.ui_theme,
+                )
+            }
+        }
+    }
+}
+
+// ============================================================================
+// TUI Showcase 1: StoryId.PkgMarkdown (`md.to_ansi` + `mermaid` + `math.tex`)
+// ============================================================================
+
+pub fn draw_tui_markdown(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    p: ui_gallery.tui_stories.TuiPalette,
+    compact: bool,
+) {
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    let md_src = md_preset_source(s.knobs.md_preset)
+    let term_w: u64 = if compact { 44u64 } else { 64u64 }
+    let ansi_out = md.to_ansi(md_src, term_w)
+    let clean_md = strip_ansi_csi(ansi_out)
+    let md_lines = clean_md.lines()
+    let md_info = analyze_markdown(md_src)
+    let mmd_info = analyze_mermaid(s.knobs.mermaid_preset)
+    let tex_info = analyze_tex(s.knobs.tex_preset)
+
+    v.text("PKG/MD · PKG/MERMAID · PKG/MATH.TEX", tui.TextOptions { foreground: p.accent, bold: true })
+
+    // Markdown terminal renderer panel
+    v.col(tui.Box {
+        width: .Fill
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, gap: 1u8, justify: .SpaceBetween }) { mut v =>
+            v.row(tui.Box { gap: 1u8 }) { mut v =>
+                for i in 0u64..3u64 {
+                    let on = (s.knobs.md_preset % 3u64) == i
+                    v.button("tmd_$i", md_preset_name(i), .SetMdPreset { idx: i }, tui.ButtonOptions {
+                        foreground: if on { p.on_accent } else { p.text }
+                        background: if on { p.accent } else { p.raised }
+                    })
+                }
+            }
+            v.text("${md_info.block_count} blk · ANSI ${ansi_out.len()}B", tui.TextOptions { foreground: p.muted })
+        }
+        v.divider(tui.DividerOptions { foreground: p.border })
+        let max_lines: u64 = if compact { 4u64 } else { 6u64 }
+        let shown: u64 = 0u64
+        for ln in md_lines {
+            if shown >= max_lines { break }
+            let trimmed = ln.trim()
+            if trimmed.is_empty() { continue }
+            let fg = if shown == 0u64 { p.text } else { p.muted }
+            v.text(clip_str(trimmed, if compact { 42u64 } else { 64u64 }), tui.TextOptions { foreground: fg, bold: shown == 0u64 })
+            shown += 1u64
+        }
+    }
+
+    // Mermaid & TeX summary panel
+    v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.row(tui.Box { gap: 1u8 }) { mut v =>
+                for i in 0u64..2u64 {
+                    let on = (s.knobs.mermaid_preset % 2u64) == i
+                    v.button("tmmd_$i", mermaid_preset_name(i), .SetMermaidPreset { idx: i }, tui.ButtonOptions {
+                        foreground: if on { p.on_accent } else { p.text }
+                        background: if on { p.accent } else { p.raised }
+                    })
+                }
+            }
+            v.text("Nodes ${mmd_info.nodes} · Edges ${mmd_info.edges} · SVG ${mmd_info.svg_bytes}B", tui.TextOptions { foreground: p.ok })
+            v.text("Scene ${fmt_f1(mmd_info.width_pt)}×${fmt_f1(mmd_info.height_pt)}pt (${mmd_info.status})", tui.TextOptions { foreground: p.muted })
+        }
+
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.row(tui.Box { gap: 1u8 }) { mut v =>
+                for i in 0u64..3u64 {
+                    let (tn, _, _) = tex_preset_info(i)
+                    let on = (s.knobs.tex_preset % 3u64) == i
+                    v.button("ttex_$i", tn, .SetTexPreset { idx: i }, tui.ButtonOptions {
+                        foreground: if on { p.on_accent } else { p.text }
+                        background: if on { p.accent } else { p.raised }
+                    })
+                }
+            }
+            v.text(tex_info.pretty, tui.TextOptions { foreground: p.accent, bold: true })
+            v.text("AST ${tex_info.ast_nodes} · ${tex_info.placed_items} items · ${fmt_f1(tex_info.width_pt)}×${fmt_f1(tex_info.height_pt + tex_info.depth_pt)}pt", tui.TextOptions { foreground: p.muted })
+        }
+    }
+}
+
+// ============================================================================
+// TUI Showcase 2: StoryId.PkgProcedural (`noise` grid + `materials` + `color`)
+// ============================================================================
+
+pub fn draw_tui_procedural(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    p: ui_gallery.tui_stories.TuiPalette,
+    compact: bool,
+) {
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    let n = noise.Noise { seed: (s.knobs.noise_seed & 0xFFFFFFFFu64).to_u32() }
+    let eff_freq = if s.knobs.noise_freq < 0.5 { 0.5 } else if s.knobs.noise_freq > 16.0 { 16.0 } else { s.knobs.noise_freq }
+    let use_ascii = s.env.tui_glyphs is .Ascii
+    let gw: u64 = if compact { 26u64 } else { 36u64 }
+    let gh: u64 = if compact { 4u64 } else { 6u64 }
+
+    let mat = pick_material_info(s.knobs.material_idx, s.knobs.noise_seed)
+    let col_info = eval_oklch_hue(s.knobs.color_hue)
+
+    v.text("PKG/NOISE · PKG/MATERIALS · PKG/COLOR", tui.TextOptions { foreground: p.accent, bold: true })
+
+    // Noise ASCII / Shade block intensity grid
+    v.col(tui.Box {
+        width: .Fill
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, gap: 1u8, justify: .SpaceBetween }) { mut v =>
+            v.row(tui.Box { gap: 1u8 }) { mut v =>
+                for i in 0u64..4u64 {
+                    let on = (s.knobs.noise_kind % 4u64) == i
+                    v.button("tns_$i", noise_kind_name(i), .SetNoiseKind { kind: i }, tui.ButtonOptions {
+                        foreground: if on { p.on_accent } else { p.text }
+                        background: if on { p.accent } else { p.raised }
+                    })
+                }
+            }
+            v.button("tns_sd", "Seed #${s.knobs.noise_seed}", .BumpNoiseSeed, tui.ButtonOptions {
+                foreground: p.ok
+                background: p.raised
+            })
+        }
+        for ry in 0u64..gh {
+            let fy = ((ry.to_f32() + 0.5) / gh.to_f32() - 0.5) * eff_freq
+            let line = ""
+            for rx in 0u64..gw {
+                let fx = ((rx.to_f32() + 0.5) / gw.to_f32() - 0.5) * eff_freq * 1.6
+                let val = sample_noise_scalar(n, s.knobs.noise_kind, fx, fy)
+                let ch = if use_ascii {
+                    if val < 0.20 { " " } else if val < 0.40 { "." } else if val < 0.60 { ":" } else if val < 0.80 { "+" } else { "#" }
+                } else {
+                    if val < 0.20 { " " } else if val < 0.40 { "░" } else if val < 0.60 { "▒" } else if val < 0.80 { "▓" } else { "█" }
+                }
+                line.push(ch)
+            }
+            v.text(line, tui.TextOptions { foreground: p.accent })
+        }
+    }
+
+    // Bottom split: OpenPBR Material + Color OKLCH readout
+    v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.row(tui.Box { gap: 1u8 }) { mut v =>
+                let m_lim: u64 = if compact { 3u64 } else { 6u64 }
+                for i in 0u64..m_lim {
+                    let on = (s.knobs.material_idx % 6u64) == i
+                    v.button("tmat_$i", material_short_label(i), .SetMaterialIdx { idx: i }, tui.ButtonOptions {
+                        foreground: if on { p.on_accent } else { p.text }
+                        background: if on { p.accent } else { p.raised }
+                    })
+                }
+            }
+            v.text("${mat.label} (${mat.hex})", tui.TextOptions { foreground: p.text, bold: true })
+            v.text("Metal ${fmt_f2(mat.metallic)} · Rough ${fmt_f2(mat.roughness)} · IOR ${fmt_f2(mat.base_ior)}", tui.TextOptions { foreground: p.muted })
+        }
+
+        v.col(tui.Box {
+            width: .Fill
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+        }) { mut v =>
+            v.text("OKLCH · ${col_info.oklch_css}", tui.TextOptions { foreground: p.accent, bold: true })
+            v.text("sRGB ${col_info.hex} · rgb(${col_info.srgb_r},${col_info.srgb_g},${col_info.srgb_b})", tui.TextOptions { foreground: p.ok })
+            v.text("Lin (${fmt_f2(col_info.lin.r)},${fmt_f2(col_info.lin.g)},${fmt_f2(col_info.lin.b)}) · Y=${fmt_f2(col_info.luma.to_f32())}", tui.TextOptions { foreground: p.muted })
+        }
+    }
+}

@@ -1,0 +1,585 @@
+namespace pdf_viewer.sample_pdf
+
+/// Escapes parentheses and backslashes for PDF literal string syntax `(...)`.
+priv fn pdf_escape(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 8u64)
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b == 40u8 || b == 41u8 || b == 92u8 {
+            out.push_byte(92u8)
+        }
+        out.push_byte(b)
+    }
+    out.to_str() catch { std.Malformed { .. } => "(escaped)" }
+}
+
+/// Appends a single-line PDF text command (`BT /Font Size Tf x y Td (text) Tj ET`).
+priv fn push_text(mut b: std.bytes.Bytes, font: str, size: u64, x: i64, y: i64, text: str) {
+    b.push_str("BT /")
+    b.push_str(font)
+    b.push_str(" ")
+    b.push_u64(size)
+    b.push_str(" Tf ")
+    b.push_i64(x)
+    b.push_str(" ")
+    b.push_i64(y)
+    b.push_str(" Td (")
+    b.push_str(pdf_escape(text))
+    b.push_str(") Tj ET\n")
+}
+
+/// Appends a filled rectangle (`r g b rg x y w h re f`).
+priv fn push_fill_rect(mut b: std.bytes.Bytes, rgb: str, x: i64, y: i64, w: i64, h: i64) {
+    b.push_str(rgb)
+    b.push_str(" rg ")
+    b.push_i64(x)
+    b.push_str(" ")
+    b.push_i64(y)
+    b.push_str(" ")
+    b.push_i64(w)
+    b.push_str(" ")
+    b.push_i64(h)
+    b.push_str(" re f\n")
+}
+
+/// Appends a stroked rectangle (`r g b RG lw w x y w h re S`).
+priv fn push_stroke_rect(mut b: std.bytes.Bytes, rgb: str, lw: str, x: i64, y: i64, w: i64, h: i64) {
+    b.push_str(rgb)
+    b.push_str(" RG ")
+    b.push_str(lw)
+    b.push_str(" w ")
+    b.push_i64(x)
+    b.push_str(" ")
+    b.push_i64(y)
+    b.push_str(" ")
+    b.push_i64(w)
+    b.push_str(" ")
+    b.push_i64(h)
+    b.push_str(" re S\n")
+}
+
+/// Appends a straight vector line segment (`r g b RG lw w x1 y1 m x2 y2 l S`).
+priv fn push_line(mut b: std.bytes.Bytes, rgb: str, lw: str, x1: i64, y1: i64, x2: i64, y2: i64) {
+    b.push_str(rgb)
+    b.push_str(" RG ")
+    b.push_str(lw)
+    b.push_str(" w ")
+    b.push_i64(x1)
+    b.push_str(" ")
+    b.push_i64(y1)
+    b.push_str(" m ")
+    b.push_i64(x2)
+    b.push_str(" ")
+    b.push_i64(y2)
+    b.push_str(" l S\n")
+}
+
+/// Appends a shared header/footer chrome to each page of the built-in sample PDF.
+priv fn push_page_chrome(mut b: std.bytes.Bytes, section: str, page_num: u64, total_pages: u64) {
+    // Top rule and subtle running header
+    push_fill_rect(mut b, "0.965 0.972 0.985", 0i64, 742i64, 612i64, 50i64)
+    push_line(mut b, "0.84 0.87 0.92", "0.75", 48i64, 742i64, 564i64, 742i64)
+    b.push_str("0.22 0.28 0.40 rg\n")
+    push_text(mut b, "F2", 9u64, 48i64, 763i64, "BLOOD + DARKLINE TECHNICAL REPORT")
+    b.push_str("0.42 0.47 0.56 rg\n")
+    push_text(mut b, "F1", 9u64, 388i64, 763i64, section)
+
+    // Footer rule & page counter
+    push_line(mut b, "0.86 0.88 0.92", "0.75", 48i64, 52i64, 564i64, 52i64)
+    b.push_str("0.45 0.49 0.56 rg\n")
+    push_text(mut b, "F1", 8u64, 48i64, 34i64, "Generated purely in Blood v0.0.25  |  Rendered via Anomaly Darkline C ABI -> Metal pkg/ui")
+    push_text(mut b, "F2", 8u64, 508i64, 34i64, "Page $page_num of $total_pages")
+}
+
+/// Builds Page 1: Cover Banner, Executive Overview, and 3-Stage Vector Architecture Diagram.
+priv fn page1_stream() -> str {
+    let b = std.bytes.Bytes.with_capacity(4096u64)
+
+    // Hero dark-slate banner at top of Letter page (612 x 792 pt)
+    push_fill_rect(mut b, "0.095 0.125 0.195", 0i64, 622i64, 612i64, 170i64)
+    push_fill_rect(mut b, "0.310 0.450 0.940", 0i64, 622i64, 612i64, 5i64)
+
+    b.push_str("0.60 0.72 0.98 rg\n")
+    push_text(mut b, "F2", 10u64, 48i64, 748i64, "BLOOD NATIVE DESKTOP EXPERIMENT  /  PDF-VIEWER")
+    b.push_str("0.98 0.99 1.00 rg\n")
+    push_text(mut b, "F2", 26u64, 48i64, 712i64, "Native PDF Rendering in Blood")
+    b.push_str("0.82 0.87 0.95 rg\n")
+    push_text(mut b, "F1", 12u64, 48i64, 682i64, "Anomaly Darkline (libreader C ABI) + Blood pkg/pdf Structural Inspector + Metal pkg/ui")
+    b.push_str("0.64 0.71 0.84 rg\n")
+    push_text(mut b, "F3", 9u64, 48i64, 650i64, "Built-in 4-page PDF 1.4 fixture  |  Helvetica + Courier  |  Vectors + Tables + Outlines")
+
+    // Section 1 heading
+    b.push_str("0.11 0.14 0.20 rg\n")
+    push_text(mut b, "F2", 15u64, 48i64, 584i64, "1. Dual-Engine Rendering & Inspection Architecture")
+    push_line(mut b, "0.31 0.45 0.94", "1.5", 48i64, 574i64, 180i64, 574i64)
+
+    b.push_str("0.22 0.26 0.33 rg\n")
+    push_text(mut b, "F1", 10u64, 48i64, 550i64, "This native macOS desktop application combines two complementary engines inside one standalone")
+    push_text(mut b, "F1", 10u64, 48i64, 534i64, "Blood package. Anomaly's Darkline engine (crates/ffi -> libreader.dylib) rasterizes full PDF")
+    push_text(mut b, "F1", 10u64, 48i64, 518i64, "pages, Retina thumbnails, outlines, and text directly into Blood-owned RGBA8 buffers uploaded")
+    push_text(mut b, "F1", 10u64, 48i64, 502i64, "straight to Metal textures. In parallel, Blood's pure-Blood pkg/pdf parser validates the xref")
+    push_text(mut b, "F1", 10u64, 48i64, 486i64, "table, counts objects and streams, and inspects per-page MediaBox and resource dictionaries.")
+
+    // Vector Pipeline Diagram (3 connected boxes with arrowheads)
+    push_fill_rect(mut b, "0.965 0.972 0.990", 48i64, 344i64, 516i64, 120i64)
+    push_stroke_rect(mut b, "0.82 0.86 0.93", "1.0", 48i64, 344i64, 516i64, 120i64)
+    b.push_str("0.32 0.38 0.50 rg\n")
+    push_text(mut b, "F2", 9u64, 62i64, 446i64, "DATAFLOW PIPELINE  (ZERO-COPY RGBA8 UPLOAD)")
+
+    // Box 1: PDF File
+    push_fill_rect(mut b, "1.0 1.0 1.0", 60i64, 366i64, 134i64, 66i64)
+    push_stroke_rect(mut b, "0.31 0.45 0.94", "1.2", 60i64, 366i64, 134i64, 66i64)
+    push_fill_rect(mut b, "0.31 0.45 0.94", 60i64, 416i64, 134i64, 16i64)
+    b.push_str("1.0 1.0 1.0 rg\n")
+    push_text(mut b, "F2", 8u64, 70i64, 421i64, "1. PDF 1.4 SOURCE")
+    b.push_str("0.18 0.22 0.29 rg\n")
+    push_text(mut b, "F1", 8u64, 70i64, 398i64, "Local file, Cmd+O, or")
+    push_text(mut b, "F1", 8u64, 70i64, 385i64, "built-in sample fixture")
+    push_text(mut b, "F3", 8u64, 70i64, 372i64, "xref + pages + outlines")
+
+    // Arrow 1 -> 2
+    push_line(mut b, "0.31 0.45 0.94", "1.4", 194i64, 399i64, 224i64, 399i64)
+    b.push_str("0.31 0.45 0.94 rg 224 399 m 217 403 l 217 395 l f\n")
+
+    // Box 2: Darkline + pkg/pdf
+    push_fill_rect(mut b, "1.0 1.0 1.0", 228i64, 366i64, 162i64, 66i64)
+    push_stroke_rect(mut b, "0.14 0.56 0.48", "1.2", 228i64, 366i64, 162i64, 66i64)
+    push_fill_rect(mut b, "0.14 0.56 0.48", 228i64, 416i64, 162i64, 16i64)
+    b.push_str("1.0 1.0 1.0 rg\n")
+    push_text(mut b, "F2", 8u64, 238i64, 421i64, "2. DARKLINE + PKG/PDF")
+    b.push_str("0.18 0.22 0.29 rg\n")
+    push_text(mut b, "F1", 8u64, 238i64, 398i64, "reader_render() -> RGBA8")
+    push_text(mut b, "F1", 8u64, 238i64, 385i64, "READER_RENDER_DARK_PAGES")
+    push_text(mut b, "F3", 8u64, 238i64, 372i64, "pdf.check_doc() audit")
+
+    // Arrow 2 -> 3
+    push_line(mut b, "0.14 0.56 0.48", "1.4", 390i64, 399i64, 420i64, 399i64)
+    b.push_str("0.14 0.56 0.48 rg 420 399 m 413 403 l 413 395 l f\n")
+
+    // Box 3: Metal pkg/ui
+    push_fill_rect(mut b, "1.0 1.0 1.0", 424i64, 366i64, 128i64, 66i64)
+    push_stroke_rect(mut b, "0.49 0.34 0.88", "1.2", 424i64, 366i64, 128i64, 66i64)
+    push_fill_rect(mut b, "0.49 0.34 0.88", 424i64, 416i64, 128i64, 16i64)
+    b.push_str("1.0 1.0 1.0 rg\n")
+    push_text(mut b, "F2", 8u64, 434i64, 421i64, "3. METAL PKG/UI")
+    b.push_str("0.18 0.22 0.29 rg\n")
+    push_text(mut b, "F1", 8u64, 434i64, 398i64, "Window.upload_image()")
+    push_text(mut b, "F1", 8u64, 434i64, 385i64, "Matte Dark Glass.Flat UI")
+    push_text(mut b, "F3", 8u64, 434i64, 372i64, "Retina 2x GPU surface")
+
+    // 3 Metric Summary Cards
+    b.push_str("0.11 0.14 0.20 rg\n")
+    push_text(mut b, "F2", 13u64, 48i64, 310i64, "Key Capabilities Verified in This Experiment")
+
+    // Card 1
+    push_fill_rect(mut b, "0.975 0.980 0.990", 48i64, 212i64, 160i64, 84i64)
+    push_stroke_rect(mut b, "0.84 0.87 0.92", "0.8", 48i64, 212i64, 160i64, 84i64)
+    b.push_str("0.31 0.45 0.94 rg\n")
+    push_text(mut b, "F2", 18u64, 62i64, 266i64, "ABI v52")
+    b.push_str("0.15 0.18 0.24 rg\n")
+    push_text(mut b, "F2", 9u64, 62i64, 246i64, "Darkline C FFI")
+    b.push_str("0.38 0.43 0.51 rg\n")
+    push_text(mut b, "F1", 8u64, 62i64, 229i64, "Panic-safe libreader.dylib")
+
+    // Card 2
+    push_fill_rect(mut b, "0.975 0.980 0.990", 226i64, 212i64, 160i64, 84i64)
+    push_stroke_rect(mut b, "0.84 0.87 0.92", "0.8", 226i64, 212i64, 160i64, 84i64)
+    b.push_str("0.14 0.56 0.48 rg\n")
+    push_text(mut b, "F2", 18u64, 240i64, 266i64, "Dark Mode")
+    b.push_str("0.15 0.18 0.24 rg\n")
+    push_text(mut b, "F2", 9u64, 240i64, 246i64, "Invert-Free Paper")
+    b.push_str("0.38 0.43 0.51 rg\n")
+    push_text(mut b, "F1", 8u64, 240i64, 229i64, "READER_RENDER_DARK_PAGES")
+
+    // Card 3
+    push_fill_rect(mut b, "0.975 0.980 0.990", 404i64, 212i64, 160i64, 84i64)
+    push_stroke_rect(mut b, "0.84 0.87 0.92", "0.8", 404i64, 212i64, 160i64, 84i64)
+    b.push_str("0.49 0.34 0.88 rg\n")
+    push_text(mut b, "F2", 18u64, 418i64, 266i64, "pkg/verify")
+    b.push_str("0.15 0.18 0.24 rg\n")
+    push_text(mut b, "F2", 9u64, 418i64, 246i64, "Exhaustive Proof")
+    b.push_str("0.38 0.43 0.51 rg\n")
+    push_text(mut b, "F1", 8u64, 418i64, 229i64, "Zoom & page invariants")
+
+    // Bottom Callout
+    push_fill_rect(mut b, "0.945 0.962 0.998", 48i64, 108i64, 516i64, 78i64)
+    push_fill_rect(mut b, "0.310 0.450 0.940", 48i64, 108i64, 4i64, 78i64)
+    b.push_str("0.15 0.22 0.42 rg\n")
+    push_text(mut b, "F2", 10u64, 66i64, 166i64, "Quick Keyboard Navigation")
+    b.push_str("0.22 0.27 0.36 rg\n")
+    push_text(mut b, "F3", 9u64, 66i64, 146i64, "Left / Right : Prev / Next Page     Cmd+O : Open Local PDF")
+    push_text(mut b, "F3", 9u64, 66i64, 130i64, "Cmd++ / Cmd+- / Cmd+0 : Zoom        D : Dark Pages    I : Inspector")
+    push_text(mut b, "F3", 9u64, 66i64, 114i64, "T : Thumbnails Sidebar              M : Matte Dark / Light Chrome")
+
+    // Footer
+    push_line(mut b, "0.86 0.88 0.92", "0.75", 48i64, 52i64, 564i64, 52i64)
+    b.push_str("0.45 0.49 0.56 rg\n")
+    push_text(mut b, "F1", 8u64, 48i64, 34i64, "Generated purely in Blood v0.0.25  |  Rendered via Anomaly Darkline C ABI -> Metal pkg/ui")
+    push_text(mut b, "F2", 8u64, 508i64, 34i64, "Page 1 of 4")
+
+    b.to_str() catch { std.Malformed { .. } => "% stream encoding error\n" }
+}
+
+/// Builds Page 2: Styled Data Table and Vector Bar Chart.
+priv fn page2_stream() -> str {
+    let b = std.bytes.Bytes.with_capacity(4096u64)
+    push_page_chrome(mut b, "Section 2: Benchmarks & Data Table", 2u64, 4u64)
+
+    b.push_str("0.11 0.14 0.20 rg\n")
+    push_text(mut b, "F2", 18u64, 48i64, 704i64, "2. Rendering Pipeline & Memory Profile")
+    b.push_str("0.32 0.36 0.44 rg\n")
+    push_text(mut b, "F1", 10u64, 48i64, 682i64, "Comparison of Darkline C ABI stages and Blood pkg/pdf inspection operations on a multi-page")
+    push_text(mut b, "F1", 10u64, 48i64, 667i64, "technical PDF document rendered at Retina 2x backing scale on Apple Silicon.")
+
+    // Styled Table Header
+    let ty = 618i64
+    push_fill_rect(mut b, "0.14 0.18 0.26", 48i64, ty, 516i64, 26i64)
+    b.push_str("0.97 0.98 1.00 rg\n")
+    push_text(mut b, "F2", 9u64, 60i64, ty + 9i64, "PIPELINE STAGE")
+    push_text(mut b, "F2", 9u64, 232i64, ty + 9i64, "ENGINE")
+    push_text(mut b, "F2", 9u64, 346i64, ty + 9i64, "OUTPUT FORMAT")
+    push_text(mut b, "F2", 9u64, 474i64, ty + 9i64, "ZERO-COPY")
+
+    let rows: Vec<(str, str, str, str)> = [
+        ("reader_open_path()", "Darkline C ABI", "ReaderDocument*", "mmap > 4 MiB"),
+        ("reader_page_sizes()", "Darkline C ABI", "ReaderSize[N]", "In-place slice"),
+        ("reader_render() 2x", "Darkline / Vello", "RGBA8 (RGBX)", "Direct Vec<u8>"),
+        ("READER_RENDER_DARK_PAGES", "Darkline Theme", "Dark Paper RGBA8", "Direct Vec<u8>"),
+        ("reader_text_open()", "Darkline Core", "UTF-8 + Quads", "Arena read"),
+        ("reader_outline_open()", "Darkline Core", "Outline Tree", "Flat C array"),
+        ("pdf.check_doc()", "Blood pkg/pdf", "CheckSummary", "Pure Blood"),
+        ("pdf.extract_all_text()", "Blood pkg/pdf", "std.bytes.Bytes", "Pure Blood"),
+    ]
+
+    for idx in 0u64..rows.len() {
+        let ry = ty - ((idx + 1u64).to_i64() * 24i64)
+        let (c0, c1, c2, c3) = rows[idx]
+        if idx % 2u64 == 0u64 {
+            push_fill_rect(mut b, "0.972 0.978 0.990", 48i64, ry, 516i64, 24i64)
+        } else {
+            push_fill_rect(mut b, "1.0 1.0 1.0", 48i64, ry, 516i64, 24i64)
+        }
+        push_line(mut b, "0.88 0.90 0.94", "0.5", 48i64, ry, 564i64, ry)
+        b.push_str("0.14 0.17 0.23 rg\n")
+        push_text(mut b, "F3", 8u64, 60i64, ry + 8i64, c0)
+        b.push_str("0.28 0.34 0.44 rg\n")
+        push_text(mut b, "F1", 9u64, 232i64, ry + 8i64, c1)
+        push_text(mut b, "F3", 8u64, 346i64, ry + 8i64, c2)
+        b.push_str("0.12 0.48 0.38 rg\n")
+        push_text(mut b, "F2", 8u64, 474i64, ry + 8i64, c3)
+    }
+    push_stroke_rect(mut b, "0.80 0.84 0.90", "0.8", 48i64, ty - 192i64, 516i64, 218i64)
+
+    // Vector Horizontal Bar Chart
+    b.push_str("0.11 0.14 0.20 rg\n")
+    push_text(mut b, "F2", 14u64, 48i64, 386i64, "Relative Page-Zoom Raster Resolution (Retina 2x)")
+    b.push_str("0.42 0.46 0.54 rg\n")
+    push_text(mut b, "F1", 9u64, 48i64, 369i64, "Pixel buffer dimensions uploaded to Metal per US Letter page (612 x 792 pt):")
+
+    push_fill_rect(mut b, "0.975 0.980 0.990", 48i64, 152i64, 516i64, 204i64)
+    push_stroke_rect(mut b, "0.84 0.87 0.92", "0.8", 48i64, 152i64, 516i64, 204i64)
+
+    let bars: Vec<(str, i64, str, str)> = [
+        ("50% Zoom", 74i64, "0.42 0.56 0.92", "612 x 792 px  (1.9 MB)"),
+        ("75% Zoom", 111i64, "0.34 0.50 0.94", "918 x 1188 px  (4.4 MB)"),
+        ("100% Zoom", 148i64, "0.26 0.44 0.95", "1224 x 1584 px  (7.8 MB)"),
+        ("125% Zoom", 185i64, "0.18 0.58 0.52", "1530 x 1980 px  (12.1 MB)"),
+        ("150% Zoom", 222i64, "0.49 0.36 0.88", "1836 x 2376 px  (17.4 MB)"),
+        ("200% Zoom", 262i64, "0.78 0.34 0.42", "2448 x 3168 px  (31.0 MB)"),
+    ]
+    for i in 0u64..bars.len() {
+        let by = 322i64 - (i.to_i64() * 29i64)
+        let (lbl, bw, color, meta) = bars[i]
+        b.push_str("0.18 0.22 0.29 rg\n")
+        push_text(mut b, "F2", 9u64, 62i64, by + 5i64, lbl)
+        push_fill_rect(mut b, "0.90 0.92 0.96", 132i64, by, 264i64, 16i64)
+        push_fill_rect(mut b, color, 132i64, by, bw, 16i64)
+        b.push_str("0.34 0.39 0.47 rg\n")
+        push_text(mut b, "F3", 8u64, 408i64, by + 5i64, meta)
+    }
+
+    // Bottom note
+    b.push_str("0.28 0.33 0.40 rg\n")
+    push_text(mut b, "F1", 9u64, 48i64, 118i64, "Note: All raster buffers are capped safely at 4096 px per edge and immediately released when")
+    push_text(mut b, "F1", 9u64, 48i64, 103i64, "switching pages or zoom levels via ui.Window.release_image / replace_image.")
+
+    b.to_str() catch { std.Malformed { .. } => "% stream encoding error\n" }
+}
+
+/// Builds Page 3: Vector Graphics, Cubic Beziers, Color Swatches, and Code Listing.
+priv fn page3_stream() -> str {
+    let b = std.bytes.Bytes.with_capacity(4096u64)
+    push_page_chrome(mut b, "Section 3: Vector Curves & Typography", 3u64, 4u64)
+
+    b.push_str("0.11 0.14 0.20 rg\n")
+    push_text(mut b, "F2", 18u64, 48i64, 704i64, "3. Vector Primitives & Typography Fidelity")
+    b.push_str("0.32 0.36 0.44 rg\n")
+    push_text(mut b, "F1", 10u64, 48i64, 682i64, "This page exercises Darkline's Vello vector rasterizer with smooth cubic Bezier curves,")
+    push_text(mut b, "F1", 10u64, 48i64, 667i64, "geometric overlays, color swatches, and multi-scale sans/monospace typography.")
+
+    // Vector Waveform / Cubic Bezier Showcase Box
+    push_fill_rect(mut b, "0.095 0.115 0.165", 48i64, 492i64, 516i64, 152i64)
+    push_stroke_rect(mut b, "0.24 0.30 0.42", "1.0", 48i64, 492i64, 516i64, 152i64)
+
+    // Subtle grid lines inside canvas
+    for gx in 0i64..8i64 {
+        let x = 96i64 + gx * 60i64
+        push_line(mut b, "0.16 0.20 0.28", "0.5", x, 496i64, x, 640i64)
+    }
+    for gy in 0i64..4i64 {
+        let y = 522i64 + gy * 30i64
+        push_line(mut b, "0.16 0.20 0.28", "0.5", 52i64, y, 560i64, y)
+    }
+
+    // Cubic Bezier Wave 1 (Indigo)
+    b.push_str("0.42 0.56 1.00 RG 2.6 w ")
+    b.push_str("64 562 m 128 634 192 496 256 568 c 320 640 384 504 448 576 c 492 612 522 590 548 548 c S\n")
+    // Cubic Bezier Wave 2 (Emerald)
+    b.push_str("0.22 0.84 0.66 RG 2.2 w ")
+    b.push_str("64 544 m 140 500 212 630 292 560 c 372 490 444 628 548 574 c S\n")
+    // Cubic Bezier Wave 3 (Amber)
+    b.push_str("0.98 0.72 0.26 RG 1.8 w ")
+    b.push_str("64 584 m 168 598 228 522 316 552 c 404 582 468 518 548 594 c S\n")
+
+    b.push_str("0.82 0.87 0.96 rg\n")
+    push_text(mut b, "F2", 9u64, 62i64, 626i64, "CUBIC BEZIER PATHS (PDF 'c' OPERATOR)")
+    b.push_str("0.58 0.66 0.78 rg\n")
+    push_text(mut b, "F3", 8u64, 62i64, 502i64, "3 anti-aliased splines over dark viewport grid  |  Sub-pixel Vello CPU rasterization")
+
+    // Palette Swatches
+    b.push_str("0.11 0.14 0.20 rg\n")
+    push_text(mut b, "F2", 13u64, 48i64, 456i64, "Matte UI Surface & Accent Palette")
+
+    let swatches: Vec<(str, str, str)> = [
+        ("0.105 0.115 0.140", "Canvas", "#1B1D24"),
+        ("0.140 0.155 0.190", "Panel", "#242730"),
+        ("0.200 0.220 0.265", "Hairline", "#333844"),
+        ("0.360 0.490 0.960", "Accent", "#5C7DF5"),
+        ("0.220 0.740 0.560", "Verified", "#38BD8F"),
+    ]
+    for i in 0u64..swatches.len() {
+        let sx = 48i64 + i.to_i64() * 106i64
+        let (rgb, name, hex) = swatches[i]
+        push_fill_rect(mut b, rgb, sx, 404i64, 92i64, 38i64)
+        push_stroke_rect(mut b, "0.78 0.81 0.87", "0.6", sx, 404i64, 92i64, 38i64)
+        b.push_str("0.15 0.18 0.24 rg\n")
+        push_text(mut b, "F2", 8u64, sx + 4i64, 390i64, name)
+        b.push_str("0.42 0.46 0.54 rg\n")
+        push_text(mut b, "F3", 8u64, sx + 4i64, 378i64, hex)
+    }
+
+    // Blood FFI Code Listing Box
+    b.push_str("0.11 0.14 0.20 rg\n")
+    push_text(mut b, "F2", 13u64, 48i64, 342i64, "Blood extern service Binding to Darkline")
+    push_fill_rect(mut b, "0.955 0.962 0.978", 48i64, 152i64, 516i64, 178i64)
+    push_stroke_rect(mut b, "0.82 0.85 0.91", "0.8", 48i64, 152i64, 516i64, 178i64)
+
+    let code_lines: Vec<str> = [
+        "pub extern service DarklineSys {",
+        "    fn open_path(path: std.ffi.CStr, pw: Option<Ptr<u8>>, pw_len: CSize,",
+        "                 mut out: MutPtr<u8>) -> i32 = \"reader_open_path\"",
+        "    fn render(doc: Ptr<u8>, page: u32, scale: f32, x: u32, y: u32,",
+        "              w: u32, h: u32, @ptr mut pixels: [u8], stride: CSize,",
+        "              cap: CSize, cancel: Option<Ptr<u8>>, flags: u32,",
+        "              mut rendered: u32) -> i32 = \"reader_render\"",
+        "}",
+        "// Upload rendered RGBA8 pixels straight to Metal:",
+        "let tex = sh.upload_image(bmp.rgba, bmp.width.to_u64(), bmp.height.to_u64())",
+    ]
+    b.push_str("0.14 0.19 0.30 rg\n")
+    for i in 0u64..code_lines.len() {
+        let cy = 308i64 - (i.to_i64() * 15i64)
+        push_text(mut b, "F3", 8u64, 62i64, cy, code_lines[i])
+    }
+
+    b.push_str("0.32 0.37 0.46 rg\n")
+    push_text(mut b, "F1", 9u64, 48i64, 114i64, "Toggle 'Dark Pages' (key D) in the top toolbar to see Darkline re-render this page")
+    push_text(mut b, "F1", 9u64, 48i64, 99i64, "with native dark-paper tone mapping via READER_RENDER_DARK_PAGES.")
+
+    b.to_str() catch { std.Malformed { .. } => "% stream encoding error\n" }
+}
+
+/// Builds Page 4: Two-Column Structural Verification & Formal Model-Checking Summary.
+priv fn page4_stream() -> str {
+    let b = std.bytes.Bytes.with_capacity(4096u64)
+    push_page_chrome(mut b, "Section 4: Inspection & Formal Proof", 4u64, 4u64)
+
+    b.push_str("0.11 0.14 0.20 rg\n")
+    push_text(mut b, "F2", 18u64, 48i64, 704i64, "4. Pure-Blood Inspection & Formal Verification")
+    b.push_str("0.32 0.36 0.44 rg\n")
+    push_text(mut b, "F1", 10u64, 48i64, 682i64, "Every opened PDF is simultaneously analyzed by Blood's memory-safe pkg/pdf parser and")
+    push_text(mut b, "F1", 10u64, 48i64, 667i64, "cross-checked against Darkline's page tree while viewer invariants are proved with pkg/verify.")
+
+    // Left Column: pkg/pdf Structural Inspector
+    push_fill_rect(mut b, "0.975 0.980 0.990", 48i64, 344i64, 248i64, 298i64)
+    push_stroke_rect(mut b, "0.84 0.87 0.92", "0.8", 48i64, 344i64, 248i64, 298i64)
+    push_fill_rect(mut b, "0.31 0.45 0.94", 48i64, 616i64, 248i64, 26i64)
+    b.push_str("1.0 1.0 1.0 rg\n")
+    push_text(mut b, "F2", 10u64, 62i64, 625i64, "BLOOD PKG/PDF INSPECTOR")
+
+    let col1: Vec<str> = [
+        "Pure-Blood PDF 1.4-2.0 parser with zero",
+        "unsafe blocks and strict resource limits:",
+        "",
+        "  * pdf.parse_doc(bytes)",
+        "    Validates header, trailer, and xref",
+        "    entries without hidden allocations.",
+        "",
+        "  * pdf.check_doc(bytes, mut doc)",
+        "    Reports version, page count, total",
+        "    objects, streams, and compressed",
+        "    object streams (ObjStm).",
+        "",
+        "  * pdf.collect_pages(bytes, mut doc)",
+        "    Extracts per-page object numbers,",
+        "    MediaBox, CropBox, Resources, and",
+        "    inherited page rotation.",
+        "",
+        "  * pdf.extract_all_text(...)",
+        "    Decodes content streams into UTF-8",
+        "    for side-by-side text auditing.",
+    ]
+    b.push_str("0.20 0.24 0.31 rg\n")
+    for i in 0u64..col1.len() {
+        push_text(mut b, "F1", 8u64, 60i64, 596i64 - i.to_i64() * 12i64, col1[i])
+    }
+
+    // Right Column: pkg/verify Formal Proofs
+    push_fill_rect(mut b, "0.975 0.980 0.990", 316i64, 344i64, 248i64, 298i64)
+    push_stroke_rect(mut b, "0.84 0.87 0.92", "0.8", 316i64, 344i64, 248i64, 298i64)
+    push_fill_rect(mut b, "0.14 0.56 0.48", 316i64, 616i64, 248i64, 26i64)
+    b.push_str("1.0 1.0 1.0 rg\n")
+    push_text(mut b, "F2", 10u64, 330i64, 625i64, "PKG/VERIFY MODEL CHECKING")
+
+    let col2: Vec<str> = [
+        "Exhaustive BFS state-space exploration",
+        "proves viewer state invariants hold for",
+        "every reachable sequence of UI actions:",
+        "",
+        "  1. Page Bounds Invariant:",
+        "     0 <= current_page < page_count",
+        "     for all non-empty documents.",
+        "",
+        "  2. Zoom Clamp Invariant:",
+        "     50 <= zoom_pct <= 200 across all",
+        "     ZoomIn, ZoomOut, and SetZoom steps.",
+        "",
+        "  3. Panel & Mode Determinism:",
+        "     Dark Pages, Inspector tab, and",
+        "     Outline jumps preserve valid state.",
+        "",
+        "  4. Property-Based Scale Tests:",
+        "     Randomized Fit-Width and Fit-Page",
+        "     dimensions never yield NaN or <= 0.",
+    ]
+    b.push_str("0.20 0.24 0.31 rg\n")
+    for i in 0u64..col2.len() {
+        push_text(mut b, "F1", 8u64, 328i64, 596i64 - i.to_i64() * 12i64, col2[i])
+    }
+
+    // Closing Summary Banner
+    push_fill_rect(mut b, "0.105 0.125 0.180", 48i64, 152i64, 516i64, 150i64)
+    push_fill_rect(mut b, "0.22 0.74 0.56", 48i64, 298i64, 516i64, 4i64)
+    b.push_str("0.98 0.99 1.00 rg\n")
+    push_text(mut b, "F2", 13u64, 68i64, 268i64, "End of Built-in Sample Document")
+    b.push_str("0.78 0.84 0.94 rg\n")
+    push_text(mut b, "F1", 10u64, 68i64, 244i64, "Use Cmd+O or click 'Open PDF' in the toolbar to load any local PDF document from disk,")
+    push_text(mut b, "F1", 10u64, 68i64, 228i64, "or launch from the terminal with:  blood run -- /path/to/your/document.pdf")
+    b.push_str("0.56 0.84 0.72 rg\n")
+    push_text(mut b, "F3", 9u64, 68i64, 196i64, "Inspector Panel -> Structure tab shows live pkg/pdf check_doc() & Darkline conformance.")
+    push_text(mut b, "F3", 9u64, 68i64, 178i64, "Inspector Panel -> Outline tab lists the 4 PDF bookmarks embedded in this document.")
+
+    b.to_str() catch { std.Malformed { .. } => "% stream encoding error\n" }
+}
+
+/// Formats a 10-digit zero-padded byte offset for the PDF xref table.
+priv fn push_xref_offset(mut b: std.bytes.Bytes, offset: u64) {
+    let digits = "$offset"
+    let pad = if digits.len() < 10u64 { 10u64 - digits.len() } else { 0u64 }
+    for _ in 0u64..pad {
+        b.push_byte(48u8)
+    }
+    b.push_str(digits)
+    b.push_str(" 00000 n \n")
+}
+
+/// Generates a complete, valid 4-page PDF 1.4 document in memory with vector diagrams,
+/// tables, Bezier curves, multi-font text, `/Info` metadata, and `/Outlines` bookmarks.
+pub fn generate_sample_pdf() -> Vec<u8> {
+    let p1 = page1_stream()
+    let p2 = page2_stream()
+    let p3 = page3_stream()
+    let p4 = page4_stream()
+
+    // Object layout (1..=19):
+    // 1: Catalog (/Pages 2 0 R /Outlines 14 0 R)
+    // 2: Pages (/Kids [6 0 R 8 0 R 10 0 R 12 0 R] /Count 4)
+    // 3: Font F1 Helvetica
+    // 4: Font F2 Helvetica-Bold
+    // 5: Font F3 Courier
+    // 6: Page 1, 7: Content 1
+    // 8: Page 2, 9: Content 2
+    // 10: Page 3, 11: Content 3
+    // 12: Page 4, 13: Content 4
+    // 14: Outlines root
+    // 15..18: Outline items for pages 1..4
+    // 19: Document /Info dictionary
+
+    let objs: Vec<str> = [
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 14 0 R >>",
+        "<< /Type /Pages /Kids [6 0 R 8 0 R 10 0 R 12 0 R] /Count 4 >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 7 0 R >>",
+        "<< /Length ${p1.len()} >>\nstream\n${p1}endstream",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 9 0 R >>",
+        "<< /Length ${p2.len()} >>\nstream\n${p2}endstream",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 11 0 R >>",
+        "<< /Length ${p3.len()} >>\nstream\n${p3}endstream",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 13 0 R >>",
+        "<< /Length ${p4.len()} >>\nstream\n${p4}endstream",
+        "<< /Type /Outlines /First 15 0 R /Last 18 0 R /Count 4 >>",
+        "<< /Title (1. Architecture Overview) /Parent 14 0 R /Next 16 0 R /Dest [6 0 R /XYZ 0 792 0] >>",
+        "<< /Title (2. Benchmarks & Data Table) /Parent 14 0 R /Prev 15 0 R /Next 17 0 R /Dest [8 0 R /XYZ 0 792 0] >>",
+        "<< /Title (3. Vector Curves & Typography) /Parent 14 0 R /Prev 16 0 R /Next 18 0 R /Dest [10 0 R /XYZ 0 792 0] >>",
+        "<< /Title (4. Inspection & Formal Proof) /Parent 14 0 R /Prev 17 0 R /Dest [12 0 R /XYZ 0 792 0] >>",
+        "<< /Title (Blood + Darkline Native PDF Report) /Author (Blood v0.0.25) /Creator (pdf-viewer sample generator) >>",
+    ]
+
+    let out = std.bytes.Bytes.with_capacity(20480u64)
+    out.push_str("%PDF-1.4\n")
+    // Binary comment line recommended by PDF spec
+    out.push_byte(37u8)
+    out.push_byte(226u8)
+    out.push_byte(227u8)
+    out.push_byte(207u8)
+    out.push_byte(211u8)
+    out.push_byte(10u8)
+
+    let offsets: Vec<u64> = Vec.with_capacity(objs.len())
+    for i in 0u64..objs.len() {
+        offsets.push(out.len())
+        let obj_num = i + 1u64
+        out.push_u64(obj_num)
+        out.push_str(" 0 obj\n")
+        out.push_str(objs[i])
+        out.push_str("\nendobj\n")
+    }
+
+    let xref_offset = out.len()
+    let total_entries = objs.len() + 1u64
+    out.push_str("xref\n0 ")
+    out.push_u64(total_entries)
+    out.push_str("\n0000000000 65535 f \n")
+    for off in offsets {
+        push_xref_offset(mut out, off)
+    }
+    out.push_str("trailer\n<< /Size ")
+    out.push_u64(total_entries)
+    out.push_str(" /Root 1 0 R /Info 19 0 R >>\nstartxref\n")
+    out.push_u64(xref_offset)
+    out.push_str("\n%%EOF\n")
+
+    std.bytes.Bytes.into_vec(move out)
+}

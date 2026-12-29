@@ -1,0 +1,379 @@
+namespace md_studio.model
+
+/// Visual reading theme: Warm Editorial Paper (Light, default) or Editorial Obsidian Ink (Dark).
+@derive(Copy, Eq, Hash, Show)
+pub enum ThemeMode {
+    Light
+    Dark
+}
+
+pub fn ThemeMode.toggle(m: ThemeMode) -> ThemeMode {
+    match m {
+        .Light => .Dark
+        .Dark => .Light
+    }
+}
+
+pub fn ThemeMode.label(m: ThemeMode) -> str {
+    match m {
+        .Light => "Paper Light"
+        .Dark => "Ink Dark"
+    }
+}
+
+/// Six curated editorial ink accent presets for the Theme & Accent Studio.
+@derive(Copy, Eq, Hash, Show)
+pub enum AccentPreset {
+    Terracotta
+    Cobalt
+    Forest
+    Ochre
+    Plum
+    Slate
+}
+
+pub fn AccentPreset.next(a: AccentPreset) -> AccentPreset {
+    match a {
+        .Terracotta => .Cobalt
+        .Cobalt => .Forest
+        .Forest => .Ochre
+        .Ochre => .Plum
+        .Plum => .Slate
+        .Slate => .Terracotta
+    }
+}
+
+pub fn AccentPreset.prev(a: AccentPreset) -> AccentPreset {
+    match a {
+        .Terracotta => .Slate
+        .Cobalt => .Terracotta
+        .Forest => .Cobalt
+        .Ochre => .Forest
+        .Plum => .Ochre
+        .Slate => .Plum
+    }
+}
+
+pub fn AccentPreset.label(a: AccentPreset) -> str {
+    match a {
+        .Terracotta => "Terracotta"
+        .Cobalt => "Cobalt Ink"
+        .Forest => "Forest Moss"
+        .Ochre => "Warm Ochre"
+        .Plum => "Burgundy Plum"
+        .Slate => "Graphite Slate"
+    }
+}
+
+pub fn AccentPreset.subtitle(a: AccentPreset) -> str {
+    match a {
+        .Terracotta => "Letterpress sienna & vermilion"
+        .Cobalt => "Fountain-pen indigo & cerulean"
+        .Forest => "Botanical sage & deep pine"
+        .Ochre => "Archival gold & burnt amber"
+        .Plum => "Bookcloth claret & mulberry"
+        .Slate => "Minimalist charcoal & steel"
+    }
+}
+
+/// Studio workspace layout mode.
+@derive(Copy, Eq, Hash, Show)
+pub enum ViewMode {
+    Split
+    Preview
+    Source
+}
+
+pub fn ViewMode.next(m: ViewMode) -> ViewMode {
+    match m {
+        .Split => .Preview
+        .Preview => .Source
+        .Source => .Split
+    }
+}
+
+pub fn ViewMode.prev(m: ViewMode) -> ViewMode {
+    match m {
+        .Split => .Source
+        .Preview => .Split
+        .Source => .Preview
+    }
+}
+
+pub fn ViewMode.index(m: ViewMode) -> u64 {
+    match m {
+        .Split => 0u64
+        .Preview => 1u64
+        .Source => 2u64
+    }
+}
+
+pub fn ViewMode.from_index(idx: u64) -> ViewMode {
+    match idx % 3u64 {
+        0u64 => .Split
+        1u64 => .Preview
+        _ => .Source
+    }
+}
+
+pub fn ViewMode.label(m: ViewMode) -> str {
+    match m {
+        .Split => "Split"
+        .Preview => "Preview"
+        .Source => "Source"
+    }
+}
+
+/// Active modal sheet.
+@derive(Copy, Eq, Hash, Show)
+pub enum Modal {
+    None
+    ThemeStudio
+    Help
+}
+
+/// Toast notification severity.
+@derive(Copy, Eq, Hash, Show)
+pub enum ToastLevel {
+    None
+    Info
+    Success
+    Error
+}
+
+/// Inline formatting span kind inside paragraphs and list items.
+@derive(Copy, Eq, Hash, Show)
+pub enum InlineKind {
+    Plain
+    Bold
+    Italic
+    Code
+    Link
+    Strike
+    MathInline
+}
+
+/// Owned, laid-out TeX math result produced by `pkg/math.tex`.
+pub struct MathLayout {
+    pub source: str = ""
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    pub depth: f32 = 0.0
+    pub axis: f32 = 0.0
+    pub items: Vec<math.tex.PlacedItem> = []
+    pub text: str = ""
+    pub error: str = ""
+}
+
+/// One inline text or inline-math run inside a paragraph or list item.
+pub struct InlineRun {
+    pub kind: InlineKind = .Plain
+    pub text: str = ""
+    pub math_box: Option<MathLayout> = .None
+}
+
+/// One syntax-highlighted line inside a fenced code block.
+pub struct CodeLine {
+    pub line_no: u64 = 1
+    pub text: str = ""
+    pub spans: Vec<syntax.Span> = []
+}
+
+/// Owned copy of one positioned Mermaid label.
+pub struct MermaidLabel {
+    pub text: str = ""
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub size_pt: f32 = 12.0
+    pub weight: u16 = 400
+    pub mono: bool = false
+    pub align: mermaid.TextAlign = .Center
+    pub color: color.Rgba = color.Rgba { r: 0.1, g: 0.1, b: 0.1, a: 1.0 }
+}
+
+/// One parsed and laid-out Mermaid diagram (`pkg/mermaid` + `pkg/svg`).
+pub struct MermaidData {
+    pub source: str = ""
+    pub svg: str = ""
+    pub has_scene: bool = false
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    pub fills: Vec<mermaid.Fill> = []
+    pub tris: Vec<mermaid.SceneTri> = []
+    pub strokes: Vec<mermaid.Stroke> = []
+    pub labels: Vec<MermaidLabel> = []
+    pub error: str = ""
+    pub node_count: u64 = 0
+    pub edge_count: u64 = 0
+}
+
+/// Parsed GFM table.
+pub struct TableData {
+    pub headers: Vec<str> = []
+    pub aligns: Vec<md.Align> = []
+    pub rows: Vec<Vec<str>> = []
+}
+
+/// One parsed top-level document block ready for GUI preview and vector PDF publishing.
+pub enum DocBlock {
+    Heading { level: u64, title: str, source_line: u64 }
+    Paragraph { text: str, runs: Vec<InlineRun>, quote_depth: u64 }
+    ListItem { ordered: bool, ordinal: u64, task: md.TaskState, text: str, runs: Vec<InlineRun>, depth: u64 }
+    CodeBlock { lang: str, raw: str, lines: Vec<CodeLine> }
+    MathBlock { source: str, layout: MathLayout }
+    MermaidBlock { data: MermaidData }
+    Table { table: TableData }
+    Rule
+}
+
+/// Entry in the document Table of Contents / Outline rail.
+pub struct TocEntry {
+    pub title: str = ""
+    pub level: u64 = 1
+    pub block_idx: u64 = 0
+    pub source_line: u64 = 1
+}
+
+/// Complete parsed representation of the active Markdown + LaTeX + Mermaid document.
+pub struct ParsedDocument {
+    pub title: str = ""
+    pub blocks: Vec<DocBlock> = []
+    pub toc: Vec<TocEntry> = []
+    pub word_count: u64 = 0
+    pub line_count: u64 = 0
+    pub math_count: u64 = 0
+    pub mermaid_count: u64 = 0
+    pub code_block_count: u64 = 0
+}
+
+/// One built-in technical showcase document.
+pub struct BuiltinDoc {
+    pub id: u64
+    pub filename: str
+    pub title: str
+    pub subtitle: str
+    pub content: str
+}
+
+/// Live multiline editor action translated to `ui.doc.Edit` + `SharedDocument` sync.
+pub enum EditorEditOp {
+    InsertText { text: str }
+    Newline
+    Tab
+    Backspace
+    Delete
+    MoveCaret { delta: i64 }
+    MoveLine { delta: i64 }
+    LineHome
+    LineEnd
+    Undo
+    Redo
+    SelectAll
+    SetCaret { pos: u64 }
+}
+
+/// Elm/TEA message enum driving `md-studio`.
+pub enum Msg {
+    SelectBuiltin { idx: u64 }
+    NextDoc
+    PrevDoc
+    SetViewMode { mode: ViewMode }
+    CycleViewMode
+    PrevViewMode
+    ToggleOutline
+    SelectToc { idx: u64 }
+    SetThemeMode { mode: ThemeMode }
+    ToggleThemeMode
+    SetAccent { accent: AccentPreset }
+    CycleAccent
+    OpenThemeModal
+    OpenHelpModal
+    CloseModal
+    StartSplitDrag
+    DragSplitTo { pct: u64 }
+    NudgeSplit { delta: i64 }
+    ScrollPreview { delta: i64 }
+    ScrollPreviewTo { idx: u64 }
+    ScrollSource { delta: i64 }
+    ScrollSourceTo { line: u64 }
+    EditorOp { op: EditorEditOp }
+    EditorFocusChanged { focused: bool }
+    LoadExternalContent { path: str, content: str, from_watch: bool }
+    SaveFile
+    ExportPdf
+    PdfExportDone { path: str, pages: u64, bytes: u64 }
+    PdfExportFailed { reason: str }
+    PollWatch
+    DismissToast
+    Quit
+}
+
+/// Side effects emitted by the pure reducer `md_studio.state.reduce`.
+pub enum AppEffect {
+    SyncSharedDoc { full_reset: bool }
+    ExportPdf { out_path: str }
+    SaveFile { path: str }
+    Quit
+}
+
+/// Authoritative application state shared across GUI, CLI, and formal verification.
+pub struct AppState {
+    pub doc_idx: u64 = 0
+    pub file_path: str = ""
+    pub doc_name: str = ""
+    pub doc: ui.doc.Document
+    pub caret: u64 = 0
+    pub anchor: u64 = 0
+    pub editor_focused: bool = false
+    pub dirty: bool = false
+    pub parsed: ParsedDocument = ParsedDocument {}
+    pub view_mode: ViewMode = .Split
+    pub show_outline: bool = true
+    pub split_pct: u64 = 46
+    pub drag_split_anchor: u64 = 46
+    pub toc_sel: u64 = 0
+    pub preview_scroll: u64 = 0
+    pub source_scroll: u64 = 0
+    pub theme_mode: ThemeMode = .Light
+    pub accent: AccentPreset = .Terracotta
+    pub modal: Modal = .None
+    pub toast_level: ToastLevel = .None
+    pub toast_text: str = ""
+    pub watch_active: bool = false
+    pub watch_reloads: u64 = 0
+    pub pdf_exports: u64 = 0
+    pub last_pdf_path: str = ""
+}
+
+pub fn AppState.duplicate(s: AppState) -> AppState {
+    let text_copy = s.doc.to_str()
+    AppState {
+        doc_idx: s.doc_idx
+        file_path: s.file_path.clone()
+        doc_name: s.doc_name.clone()
+        doc: ui.doc.Document.new(move text_copy, ui.doc.HistoryLimit { edits: 256, bytes: 4_194_304 })
+        caret: s.caret
+        anchor: s.anchor
+        editor_focused: s.editor_focused
+        dirty: s.dirty
+        parsed: s.parsed.clone()
+        view_mode: s.view_mode
+        show_outline: s.show_outline
+        split_pct: s.split_pct
+        drag_split_anchor: s.drag_split_anchor
+        toc_sel: s.toc_sel
+        preview_scroll: s.preview_scroll
+        source_scroll: s.source_scroll
+        theme_mode: s.theme_mode
+        accent: s.accent
+        modal: s.modal
+        toast_level: s.toast_level
+        toast_text: s.toast_text.clone()
+        watch_active: s.watch_active
+        watch_reloads: s.watch_reloads
+        pdf_exports: s.pdf_exports
+        last_pdf_path: s.last_pdf_path.clone()
+    }
+}

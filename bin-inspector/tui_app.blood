@@ -1,0 +1,842 @@
+namespace bin_inspector.tui
+
+/// TUI wrapper holding shared `AppState` plus terminal-specific text input buffer.
+pub struct TuiState {
+    pub app: bin_inspector.model.AppState
+    pub fuzzy_input: tui.TextInputState
+}
+
+pub fn TuiState.new(start_path: str) -> TuiState {
+    TuiState {
+        app: bin_inspector.state.initial_state(start_path)
+        fuzzy_input: tui.TextInputState.single_line()
+    }
+}
+
+/// Dynamic 16-slot Copy palette resolved from `(ThemeMode, AccentPreset)`.
+@derive(Copy)
+priv struct TuiPalette {
+    bg: ui.tokens.PackedColor
+    surface: ui.tokens.PackedColor
+    raised: ui.tokens.PackedColor
+    selected: ui.tokens.PackedColor
+    border: ui.tokens.PackedColor
+    accent: ui.tokens.PackedColor
+    text: ui.tokens.PackedColor
+    muted: ui.tokens.PackedColor
+    purple: ui.tokens.PackedColor
+    green: ui.tokens.PackedColor
+    red: ui.tokens.PackedColor
+    amber: ui.tokens.PackedColor
+    cyan: ui.tokens.PackedColor
+    orange: ui.tokens.PackedColor
+    pink: ui.tokens.PackedColor
+    on_accent: ui.tokens.PackedColor
+}
+
+priv fn resolve_palette(mode: bin_inspector.model.ThemeMode, accent: bin_inspector.model.AccentPreset) -> TuiPalette {
+    let acc = ui.tokens.PackedColor.hex(accent.hex())
+    match mode {
+        .Dark => TuiPalette {
+            bg: ui.tokens.PackedColor.hex(0x0B0E17)
+            surface: ui.tokens.PackedColor.hex(0x131724)
+            raised: ui.tokens.PackedColor.hex(0x1D2336)
+            selected: ui.tokens.PackedColor.tint(ui.tokens.PackedColor.hex(0x131724), acc, 62u8)
+            border: ui.tokens.PackedColor.hex(0x2F3752)
+            accent: acc
+            text: ui.tokens.PackedColor.hex(0xE8ECF6)
+            muted: ui.tokens.PackedColor.hex(0x808AA8)
+            purple: ui.tokens.PackedColor.hex(0xB996FF)
+            green: ui.tokens.PackedColor.hex(0x58E0A2)
+            red: ui.tokens.PackedColor.hex(0xFF728E)
+            amber: ui.tokens.PackedColor.hex(0xF8C05C)
+            cyan: ui.tokens.PackedColor.hex(0x6CD6FF)
+            orange: ui.tokens.PackedColor.hex(0xFF9A5C)
+            pink: ui.tokens.PackedColor.hex(0xFF76A8)
+            on_accent: ui.tokens.PackedColor.hex(0x0B0E17)
+        }
+        .Light => TuiPalette {
+            bg: ui.tokens.PackedColor.hex(0xEEF2F9)
+            surface: ui.tokens.PackedColor.hex(0xFAFBFD)
+            raised: ui.tokens.PackedColor.hex(0xE1E7F4)
+            selected: ui.tokens.PackedColor.tint(ui.tokens.PackedColor.hex(0xFAFBFD), acc, 44u8)
+            border: ui.tokens.PackedColor.hex(0xC0CBE0)
+            accent: ui.tokens.PackedColor.tint(acc, ui.tokens.PackedColor.hex(0x0F172A), 48u8)
+            text: ui.tokens.PackedColor.hex(0x161D30)
+            muted: ui.tokens.PackedColor.hex(0x5A6788)
+            purple: ui.tokens.PackedColor.hex(0x7C3AED)
+            green: ui.tokens.PackedColor.hex(0x15803D)
+            red: ui.tokens.PackedColor.hex(0xBE123C)
+            amber: ui.tokens.PackedColor.hex(0xB45309)
+            cyan: ui.tokens.PackedColor.hex(0x0369A1)
+            orange: ui.tokens.PackedColor.hex(0xC2410C)
+            pink: ui.tokens.PackedColor.hex(0xDB2777)
+            on_accent: ui.tokens.PackedColor.hex(0xFFFFFF)
+        }
+    }
+}
+
+priv fn section_color(p: TuiPalette, k: bin_inspector.model.SectionKind) -> ui.tokens.PackedColor {
+    match k {
+        .Code => p.accent
+        .ConstData => p.cyan
+        .Data => p.green
+        .Unwind => p.purple
+        .Linkedit => p.amber
+        .Debug => p.pink
+        .Zero => p.muted
+        .Other => p.orange
+    }
+}
+
+priv fn symbol_color(p: TuiPalette, k: bin_inspector.model.SymbolKind) -> ui.tokens.PackedColor {
+    match k {
+        .Func => p.accent
+        .Data => p.green
+        .Export => p.cyan
+        .Import => p.amber
+        .Debug => p.pink
+        .Other => p.muted
+    }
+}
+
+priv fn clean_text(s: str) -> str {
+    if terminal.has_term_hazard(s) {
+        terminal.sanitize(s)
+    } else {
+        s.clone()
+    }
+}
+
+priv fn pad_right(s: str, width: u64) -> str {
+    let clean = clean_text(s)
+    let fitted = ui.tokens.fit(clean, width, .Right)
+    if fitted.len() >= width { return move fitted }
+    let out = std.bytes.Bytes.with_capacity(width)
+    out.push_str(fitted)
+    let rem = width - fitted.len()
+    for _ in 0..rem {
+        out.push_byte(32u8)
+    }
+    out.to_str() catch { std.Malformed { .. } => fitted }
+}
+
+priv fn pad_left(s: str, width: u64) -> str {
+    let clean = clean_text(s)
+    let fitted = ui.tokens.fit(clean, width, .Right)
+    if fitted.len() >= width { return move fitted }
+    let out = std.bytes.Bytes.with_capacity(width)
+    let rem = width - fitted.len()
+    for _ in 0..rem {
+        out.push_byte(32u8)
+    }
+    out.push_str(fitted)
+    out.to_str() catch { std.Malformed { .. } => fitted }
+}
+
+priv fn mini_bar(value: u64, max_val: u64, width: u64) -> str {
+    if width == 0 { return "" }
+    let filled = if max_val == 0 || value == 0 {
+        0u64
+    } else {
+        let raw = (value * width + max_val - 1) / max_val
+        if raw > width { width } else { raw }
+    }
+    let out = ""
+    for i in 0..width {
+        if i < filled {
+            out.push("█")
+        } else {
+            out.push("░")
+        }
+    }
+    move out
+}
+
+priv fn window_bounds(total: u64, selected: u64, visible: u64) -> (u64, u64) {
+    if total == 0 || visible == 0 { return (0, 0) }
+    let half = visible / 2
+    let start = if selected > half { selected - half } else { 0 }
+    let end = if start + visible < total { start + visible } else { total }
+    let adj_start = if end - start < visible && end > visible { end - visible } else { start }
+    (adj_start, end)
+}
+
+/// Computes the proportional vertical scrollbar glyph (`┃` thumb vs `│` track) for row `row_idx`.
+priv fn scrollbar_glyph(row_idx: u64, visible: u64, total: u64, start: u64) -> (str, bool) {
+    if total <= visible || visible == 0 {
+        return ("┃", true)
+    }
+    let thumb_len = (visible * visible) / total
+    let adj_thumb = if thumb_len == 0 { 1u64 } else if thumb_len > visible { visible } else { thumb_len }
+    let max_start = total - visible
+    let max_top = visible - adj_thumb
+    let thumb_top = if max_start == 0 { 0u64 } else { (start * max_top) / max_start }
+    let is_thumb = row_idx >= thumb_top && row_idx < thumb_top + adj_thumb
+    if is_thumb { ("┃", true) } else { ("│", false) }
+}
+
+/// Draws the top Precision Proportional Memory-Map & Block Treemap Strip.
+priv fn draw_memory_map_band(mut v: tui.View<bin_inspector.model.Msg>, p: TuiPalette, s: bin_inspector.model.AppState) {
+    let inputs = bin_inspector.treemap.inputs_from_report(s.report)
+    let rects = bin_inspector.treemap.compute_squarified(inputs, 0.0, 0.0, 120.0, 10.0)
+    let total_sz: u64 = if s.report.total_mapped_size > 0 { s.report.total_mapped_size } else { 1 }
+
+    let filter_lbl = if s.selected_sec is .Some(si) && si < s.report.sections.len() {
+        "Drilled: ${s.report.sections[si].full_name} (${s.report.sections[si].symbol_count} syms) [0=All]"
+    } else if s.selected_seg != "" {
+        "Segment: ${s.selected_seg} [0=All]"
+    } else {
+        "All ${s.report.sections.len()} sections · ${bin_inspector.analyzer.format_bytes(s.report.total_mapped_size)}"
+    }
+
+    v.col_keyed("mem_map", tui.Box {
+        width: .Fill
+        height: .Fixed { cells: 6 }
+        background: p.surface
+        border_color: p.border
+        border: .Rounded
+        clip: true
+        padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+    }) { mut v =>
+        // Header line.
+        v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+            v.span("MEMORY MAP & SQUARIFIED TREEMAP ", tui.Style { foreground: p.accent, background: p.surface, bold: true })
+            v.span("│ ", tui.Style { foreground: p.border, background: p.surface })
+            v.span(filter_lbl, tui.Style { foreground: p.text, background: p.surface, bold: s.selected_sec is .Some(_) })
+        }
+
+        // Proportional color-coded Treemap bar (134 cells wide).
+        let bar_cols: u64 = 134
+        v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+            let used: u64 = 0
+            let lim = if rects.len() > 8 { 8 } else { rects.len() }
+            for i in 0..lim {
+                let r = rects[i].clone()
+                let is_last = i + 1 == lim
+                let w_cells: u64 = if is_last {
+                    if bar_cols > used { bar_cols - used } else { 0 }
+                } else {
+                    let raw = (r.size * bar_cols) / total_sz
+                    if raw < 2 { 2 } else if used + raw > bar_cols { bar_cols - used } else { raw }
+                }
+                if w_cells == 0 { continue }
+                used += w_cells
+                let col = section_color(p, r.kind)
+                let is_sel = if s.selected_sec is .Some(si) { si == r.sec_idx } else { false }
+                let blk = ""
+                for _ in 0..w_cells {
+                    blk.push(if is_sel { "▓" } else { "█" })
+                }
+                v.span(blk, tui.Style { foreground: col, background: p.surface, bold: is_sel })
+            }
+            if used == 0 {
+                v.span("No mapped sections", tui.Style { foreground: p.muted, background: p.surface })
+            }
+        }
+
+        // Top-6 section legend with exact sizes and percentages.
+        v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+            let leg_lim = if rects.len() > 6 { 6 } else { rects.len() }
+            for i in 0..leg_lim {
+                let r = rects[i].clone()
+                let col = section_color(p, r.kind)
+                let pct_w = r.pct_x10 / 10
+                let pct_d = r.pct_x10 % 10
+                let is_sel = if s.selected_sec is .Some(si) { si == r.sec_idx } else { false }
+                v.span("■ ", tui.Style { foreground: col, background: p.surface, bold: true })
+                v.span("${ui.tokens.fit(r.label, 18, .Right)} ", tui.Style { foreground: if is_sel { p.accent } else { p.text }, background: p.surface, bold: is_sel })
+                v.span("${pct_w}.${pct_d}%  ", tui.Style { foreground: p.muted, background: p.surface })
+            }
+        }
+
+        // VM Address-Space Segment Ruler summary.
+        v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+            v.span("VM ", tui.Style { foreground: p.muted, background: p.surface, bold: true })
+            let seg_lim = if s.report.segments.len() > 5 { 5 } else { s.report.segments.len() }
+            for i in 0..seg_lim {
+                let seg = s.report.segments[i].clone()
+                let col = section_color(p, seg.kind)
+                v.span("${seg.name}", tui.Style { foreground: col, background: p.surface, bold: true })
+                v.span("@${bin_inspector.analyzer.format_hex(seg.vmaddr, 9)}[${seg.prot}] ", tui.Style { foreground: p.muted, background: p.surface })
+            }
+        }
+    }
+}
+
+/// Draws the Bottom-Left Drill-Down Pane (Symbols / Sections / DWARF & Deps) with proportional scrollbar.
+priv fn draw_left_pane(
+    mut v: tui.View<bin_inspector.model.Msg>,
+    p: TuiPalette,
+    s: bin_inspector.model.AppState,
+    left_pct: u64,
+) {
+    let vis_rows: u64 = 20
+    let tab_syms = if s.active_tab is .Symbols { "[1:Symbols]" } else { " 1:Symbols " }
+    let tab_secs = if s.active_tab is .Sections { "[2:Sections]" } else { " 2:Sections " }
+    let tab_dw = if s.active_tab is .DwarfDeps { "[3:DWARF&Deps]" } else { " 3:DWARF&Deps " }
+
+    v.col_keyed("left_pane", tui.Box {
+        width: .Percent { percent: left_pct.to_u8() }
+        height: .Fill
+        background: p.surface
+        border_color: p.border
+        border: .Rounded
+        clip: true
+        padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+    }) { mut v =>
+        // Mode tabs + Sort + Position header.
+        v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+            v.span(tab_syms, tui.Style { foreground: if s.active_tab is .Symbols { p.accent } else { p.muted }, background: p.surface, bold: s.active_tab is .Symbols })
+            v.span(" ", tui.Style { background: p.surface })
+            v.span(tab_secs, tui.Style { foreground: if s.active_tab is .Sections { p.accent } else { p.muted }, background: p.surface, bold: s.active_tab is .Sections })
+            v.span(" ", tui.Style { background: p.surface })
+            v.span(tab_dw, tui.Style { foreground: if s.active_tab is .DwarfDeps { p.accent } else { p.muted }, background: p.surface, bold: s.active_tab is .DwarfDeps })
+            if s.active_tab is .Symbols {
+                v.span("  Sort:${s.sort_mode.label()}", tui.Style { foreground: p.amber, background: p.surface })
+            }
+        }
+
+        match s.active_tab {
+            .Symbols => {
+                let total = s.visible_sym_ids.len()
+                let max_sz: u64 = 1
+                for sid in s.visible_sym_ids {
+                    if s.report.symbols[sid].size > max_sz { max_sz = s.report.symbols[sid].size }
+                }
+                let (start, end) = window_bounds(total, s.sym_sel, vis_rows)
+                v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+                    v.span(" VM ADDR      KND SYMBOL                SIZE    BAR    #${if total > 0 { s.sym_sel + 1 } else { 0 }}/$total", tui.Style { foreground: p.muted, background: p.raised, bold: true })
+                }
+                if total == 0 {
+                    v.text("No symbols in current section filter. Press 0 for all.", tui.TextOptions { foreground: p.muted, background: p.surface })
+                } else {
+                    for row_i in 0..vis_rows {
+                        let i = start + row_i
+                        let (sb_g, sb_hi) = scrollbar_glyph(row_i, vis_rows, total, start)
+                        if i >= end {
+                            v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                                v.span(pad_right("", 59), tui.Style { background: p.surface })
+                                v.span(sb_g, tui.Style { foreground: if sb_hi { p.accent } else { p.border }, background: p.surface })
+                            }
+                            continue
+                        }
+                        let sym = s.report.symbols[s.visible_sym_ids[i]].clone()
+                        let is_sel = i == s.sym_sel
+                        let rbg = if is_sel { p.selected } else { p.surface }
+                        let kc = symbol_color(p, sym.kind)
+                        let addr_s = pad_right(bin_inspector.analyzer.format_hex(sym.addr, 9), 11)
+                        let knd_s = pad_right(sym.kind.badge(), 3)
+                        let nm_s = pad_right(sym.short_name, 21)
+                        let sz_s = pad_left(bin_inspector.analyzer.format_bytes(sym.size), 8)
+                        let bar_s = mini_bar(sym.size, max_sz, 6)
+                        v.rich(tui.TextOptions { width: .Fill, background: rbg }) { mut v =>
+                            v.span(if is_sel { "▸" } else { " " }, tui.Style { foreground: p.accent, background: rbg, bold: true })
+                            v.span("$addr_s ", tui.Style { foreground: p.amber, background: rbg })
+                            v.span("$knd_s ", tui.Style { foreground: kc, background: rbg, bold: true })
+                            v.span("$nm_s ", tui.Style { foreground: p.text, background: rbg, bold: is_sel })
+                            v.span("$sz_s ", tui.Style { foreground: p.cyan, background: rbg })
+                            v.span("$bar_s ", tui.Style { foreground: kc, background: rbg })
+                            v.span(sb_g, tui.Style { foreground: if sb_hi { p.accent } else { p.border }, background: rbg })
+                        }
+                    }
+                }
+            }
+            .Sections => {
+                let total = s.report.sections.len()
+                let total_sz: u64 = if s.report.total_mapped_size > 0 { s.report.total_mapped_size } else { 1 }
+                let (start, end) = window_bounds(total, s.sec_sel, vis_rows)
+                v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+                    v.span(" SECTION              VM ADDR     SIZE     SYM BAR   #${if total > 0 { s.sec_sel + 1 } else { 0 }}/$total", tui.Style { foreground: p.muted, background: p.raised, bold: true })
+                }
+                for row_i in 0..vis_rows {
+                    let i = start + row_i
+                    let (sb_g, sb_hi) = scrollbar_glyph(row_i, vis_rows, total, start)
+                    if i >= end {
+                        v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                            v.span(pad_right("", 59), tui.Style { background: p.surface })
+                            v.span(sb_g, tui.Style { foreground: if sb_hi { p.accent } else { p.border }, background: p.surface })
+                        }
+                        continue
+                    }
+                    let sec = s.report.sections[i].clone()
+                    let is_sel = i == s.sec_sel
+                    let rbg = if is_sel { p.selected } else { p.surface }
+                    let kc = section_color(p, sec.kind)
+                    let nm_s = pad_right(sec.full_name, 20)
+                    let va_s = pad_right(bin_inspector.analyzer.format_hex(sec.addr, 9), 11)
+                    let sz_s = pad_left(bin_inspector.analyzer.format_bytes(sec.size), 8)
+                    let sy_s = pad_left("${sec.symbol_count}", 4)
+                    let bar_s = mini_bar(sec.size, total_sz, 6)
+                    v.rich(tui.TextOptions { width: .Fill, background: rbg }) { mut v =>
+                        v.span(if is_sel { "▸" } else { " " }, tui.Style { foreground: p.accent, background: rbg, bold: true })
+                        v.span("$nm_s ", tui.Style { foreground: kc, background: rbg, bold: is_sel })
+                        v.span("$va_s ", tui.Style { foreground: p.amber, background: rbg })
+                        v.span("$sz_s ", tui.Style { foreground: p.cyan, background: rbg })
+                        v.span("$sy_s ", tui.Style { foreground: p.muted, background: rbg })
+                        v.span("$bar_s ", tui.Style { foreground: kc, background: rbg })
+                        v.span(sb_g, tui.Style { foreground: if sb_hi { p.accent } else { p.border }, background: rbg })
+                    }
+                }
+            }
+            .DwarfDeps => {
+                v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+                    v.span("Sig: ${ui.tokens.fit(s.report.code_sign_info, 44, .Right)}  ", tui.Style { foreground: if s.report.code_signed { p.green } else { p.amber }, background: p.raised, bold: true })
+                    v.span("Graph ${s.report.graph_nodes}V/${s.report.graph_edges}E", tui.Style { foreground: p.muted, background: p.raised })
+                }
+                let has_dw = s.report.dwarf_lines.len() > 0
+                let total = if has_dw { s.report.dwarf_lines.len() } else { s.report.dylibs.len() }
+                let (start, end) = window_bounds(total, s.dwarf_sel, vis_rows - 1)
+                if total == 0 {
+                    v.text("No embedded DWARF lines or dynamic libraries.", tui.TextOptions { foreground: p.muted, background: p.surface })
+                } else {
+                    for row_i in 0..(vis_rows - 1) {
+                        let i = start + row_i
+                        let (sb_g, sb_hi) = scrollbar_glyph(row_i, vis_rows - 1, total, start)
+                        if i >= end { continue }
+                        let is_sel = i == s.dwarf_sel
+                        let rbg = if is_sel { p.selected } else { p.surface }
+                        if has_dw {
+                            let row = s.report.dwarf_lines[i].clone()
+                            v.rich(tui.TextOptions { width: .Fill, background: rbg }) { mut v =>
+                                v.span(if is_sel { "▸" } else { " " }, tui.Style { foreground: p.accent, background: rbg, bold: true })
+                                v.span("${pad_right(bin_inspector.analyzer.format_hex(row.address, 9), 12)} ", tui.Style { foreground: p.amber, background: rbg })
+                                v.span("${pad_right(row.file_path, 38)} ", tui.Style { foreground: p.text, background: rbg })
+                                v.span("${pad_left("${row.line}:${row.column}", 8)} ", tui.Style { foreground: p.pink, background: rbg })
+                                v.span(sb_g, tui.Style { foreground: if sb_hi { p.accent } else { p.border }, background: rbg })
+                            }
+                        } else {
+                            let dep = s.report.dylibs[i].clone()
+                            v.rich(tui.TextOptions { width: .Fill, background: rbg }) { mut v =>
+                                v.span(if is_sel { "▸" } else { " " }, tui.Style { foreground: p.accent, background: rbg, bold: true })
+                                v.span("${pad_right(dep.kind, 6)} ", tui.Style { foreground: p.green, background: rbg, bold: true })
+                                v.span("${pad_right(dep.name, 46)} ", tui.Style { foreground: p.text, background: rbg })
+                                v.span("${pad_left(dep.version, 8)} ", tui.Style { foreground: p.muted, background: rbg })
+                                v.span(sb_g, tui.Style { foreground: if sb_hi { p.accent } else { p.border }, background: rbg })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Draws the Bottom-Right Real Hex + ASCII Byte Inspector synced to the selected symbol or section.
+priv fn draw_hex_pane(mut v: tui.View<bin_inspector.model.Msg>, p: TuiPalette, s: bin_inspector.model.AppState) {
+    let vis_rows: u64 = 19
+    let total_rows = if s.report.raw_bytes.len() > 0 { (s.report.raw_bytes.len() / 16) + 1 } else { 1 }
+    let cur_row = s.hex_file_offset / 16
+
+    v.col_keyed("hex_pane", tui.Box {
+        width: .Fill
+        height: .Fill
+        background: p.surface
+        border_color: p.border
+        border: .Rounded
+        clip: true
+        padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+    }) { mut v =>
+        v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+            v.span("HEX ", tui.Style { foreground: p.cyan, background: p.surface, bold: true })
+            v.span("${ui.tokens.fit(clean_text(s.hex_title), 28, .Right)} ", tui.Style { foreground: p.text, background: p.surface, bold: true })
+            v.span("off ${bin_inspector.analyzer.format_hex(s.hex_file_offset, 6)}", tui.Style { foreground: p.amber, background: p.surface })
+        }
+        v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+            v.span("OFFSET   00 01 02 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F  ASCII", tui.Style { foreground: p.muted, background: p.raised, bold: true })
+        }
+        if s.hex_rows.len() == 0 {
+            v.text("No bytes available at offset.", tui.TextOptions { foreground: p.muted, background: p.surface })
+        } else {
+            for row_i in 0..vis_rows {
+                let (sb_g, sb_hi) = scrollbar_glyph(row_i, vis_rows, total_rows, cur_row)
+                if row_i >= s.hex_rows.len() { break }
+                let r = s.hex_rows[row_i].clone()
+                let rbg = if row_i % 2 == 0 { p.surface } else { p.bg }
+                v.rich(tui.TextOptions { width: .Fill, background: rbg }) { mut v =>
+                    v.span("${pad_right(bin_inspector.analyzer.format_hex(r.file_offset, 6), 8)} ", tui.Style { foreground: p.amber, background: rbg })
+                    v.span("${r.hex_left}  ", tui.Style { foreground: if row_i == 0 { p.accent } else { p.text }, background: rbg, bold: row_i == 0 })
+                    v.span("${r.hex_right}  ", tui.Style { foreground: p.text, background: rbg })
+                    v.span("${pad_right(r.ascii, 16)} ", tui.Style { foreground: p.cyan, background: rbg })
+                    v.span(sb_g, tui.Style { foreground: if sb_hi { p.accent } else { p.border }, background: rbg })
+                }
+            }
+        }
+        v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+            v.span("VA ${bin_inspector.analyzer.format_hex(s.hex_vaddr, 9)} · [/] ±256B · Target ${bin_inspector.analyzer.format_bytes(s.hex_target_size)}", tui.Style { foreground: p.muted, background: p.raised })
+        }
+    }
+}
+
+priv fn draw_modals(mut ts: TuiState, p: TuiPalette, mut v: tui.View<bin_inspector.model.Msg>) {
+    let s = ts.app.clone()
+    match s.modal {
+        .None => {}
+        .FuzzyJump => {
+            v.overlay("fuzzy_modal", tui.Overlay {
+                width: .Fixed { cells: 78 }
+                height: .Fixed { cells: 18 }
+                background: p.surface
+                border: .Rounded
+                border_color: p.accent
+                padding: tui.Insets.all(1)
+            }) { mut v =>
+                v.text("Fuzzy Symbol & Section Jump (pkg/fuzzy)", tui.TextOptions { foreground: p.accent, background: p.surface, bold: true })
+                tui.text_input(mut v, "fuzzy_in", mut ts.fuzzy_input, "Filter symbols & sections...", tui.TextInputOptions {
+                    width: .Fill
+                    border: .Single
+                    border_color: p.accent
+                    background: p.bg
+                })
+                let lim = if s.fuzzy_hits.len() > 11 { 11 } else { s.fuzzy_hits.len() }
+                for i in 0..lim {
+                    let it = s.fuzzy_hits[i].clone()
+                    let is_sel = i == s.fuzzy_sel
+                    let rbg = if is_sel { p.selected } else { p.surface }
+                    v.rich(tui.TextOptions { width: .Fill, background: rbg }) { mut v =>
+                        v.span(if is_sel { "▸ " } else { "  " }, tui.Style { foreground: p.accent, background: rbg, bold: true })
+                        v.span(if it.is_section { "[SEC] " } else { "[SYM] " }, tui.Style { foreground: if it.is_section { p.cyan } else { p.accent }, background: rbg, bold: true })
+                        v.span("${pad_right(it.label, 34)} ", tui.Style { foreground: p.text, background: rbg, bold: is_sel })
+                        v.span(ui.tokens.fit(it.detail, 28, .Right), tui.Style { foreground: p.muted, background: rbg })
+                    }
+                }
+            }
+        }
+        .ThemePicker => {
+            v.overlay("theme_modal", tui.Overlay {
+                width: .Fixed { cells: 62 }
+                height: .Fixed { cells: 14 }
+                background: p.surface
+                border: .Rounded
+                border_color: p.accent
+                padding: tui.Insets.all(1)
+            }) { mut v =>
+                v.text("Theme & Accent Studio", tui.TextOptions { foreground: p.accent, background: p.surface, bold: true })
+                v.text("Surface: ${s.theme_mode.label()} (T)   Accent: ${s.accent.label()} (t)", tui.TextOptions { foreground: p.text, background: p.surface })
+                let presets: [bin_inspector.model.AccentPreset; 6] = [.Indigo, .Emerald, .Crimson, .Amber, .Cyan, .Rose]
+                for i in 0..6u64 {
+                    let pr = presets[i]
+                    let is_sel = pr == s.accent
+                    let col = ui.tokens.PackedColor.hex(pr.hex())
+                    v.rich(tui.TextOptions { width: .Fill, background: if is_sel { p.selected } else { p.surface } }) { mut v =>
+                        v.span(if is_sel { " ▸ ● " } else { "   ● " }, tui.Style { foreground: col, background: if is_sel { p.selected } else { p.surface }, bold: true })
+                        v.span(pr.label(), tui.Style { foreground: if is_sel { p.text } else { p.muted }, background: if is_sel { p.selected } else { p.surface }, bold: is_sel })
+                    }
+                }
+                v.text("Press t to cycle accent, T to toggle Dark/Light, Esc to close.", tui.TextOptions { foreground: p.muted, background: p.surface })
+            }
+        }
+        .Help => {
+            v.overlay("help_modal", tui.Overlay {
+                width: .Fixed { cells: 68 }
+                height: .Fixed { cells: 15 }
+                background: p.surface
+                border: .Rounded
+                border_color: p.accent
+                padding: tui.Insets.all(1)
+            }) { mut v =>
+                v.text("bin-inspector — TUI Keybindings", tui.TextOptions { foreground: p.accent, background: p.surface, bold: true })
+                v.text("1 / 2 / 3       Switch Symbols / Sections / DWARF & Deps", tui.TextOptions { foreground: p.text, background: p.surface })
+                v.text("j / k / ↑ / ↓   Move selection (g / G / PgUp / PgDn)", tui.TextOptions { foreground: p.text, background: p.surface })
+                v.text("Enter / 0       Drill into selected section / Clear filter", tui.TextOptions { foreground: p.text, background: p.surface })
+                v.text("s               Cycle symbol sort (Size ↓ / Addr ↑ / Name)", tui.TextOptions { foreground: p.text, background: p.surface })
+                v.text("[ / ]           Page Hex + ASCII inspector −256B / +256B", tui.TextOptions { foreground: p.text, background: p.surface })
+                v.text("< / >           Resize left vs. hex inspector split", tui.TextOptions { foreground: p.text, background: p.surface })
+                v.text("/ or Ctrl+P     Fuzzy Symbol & Section Jump", tui.TextOptions { foreground: p.text, background: p.surface })
+                v.text("t / T / p       Cycle accent / Dark ↔ Light / Theme Studio", tui.TextOptions { foreground: p.text, background: p.surface })
+                v.text("r / ? / q       Reload / Help / Quit", tui.TextOptions { foreground: p.text, background: p.surface })
+            }
+        }
+    }
+}
+
+/// Top-level 24-bit truecolor TUI declarative renderer.
+pub fn draw(mut ts: TuiState, mut v: tui.View<bin_inspector.model.Msg>) {
+    let s = ts.app.clone()
+    let p = resolve_palette(s.theme_mode, s.accent)
+
+    v.col_keyed("tui_root", tui.Box {
+        width: .Fill
+        height: .Fill
+        background: p.bg
+    }) { mut v =>
+        // Top Precision Instrument Status Bar.
+        v.row_keyed("top_bar", tui.Box {
+            width: .Fill
+            height: .Fixed { cells: 1 }
+            background: p.raised
+            padding: tui.Insets { left: 1, right: 1 }
+        }) { mut v =>
+            v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+                v.span("◈ bin-inspector ", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span("${clean_text(s.report.display_name)} ", tui.Style { foreground: p.text, background: p.raised, bold: true })
+                v.span("[${s.report.format.label()} · ${s.report.arch}] ", tui.Style { foreground: p.cyan, background: p.raised })
+                v.span("${bin_inspector.analyzer.format_bytes(s.report.file_size)} ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("entry ${bin_inspector.analyzer.format_hex(s.report.entry_point, 9)} ", tui.Style { foreground: p.amber, background: p.raised })
+                if s.report.code_signed {
+                    v.span("✓Signed ", tui.Style { foreground: p.green, background: p.raised, bold: true })
+                }
+                v.span("│ ${s.accent.label()}", tui.Style { foreground: p.muted, background: p.raised })
+            }
+        }
+
+        // Top Instrument Band: Proportional Memory-Map & Block Treemap.
+        draw_memory_map_band(mut v, p, s)
+
+        // Bottom Dual-Pane Drill-Down + Live Hex/ASCII Inspector.
+        v.row_keyed("body_split", tui.Box {
+            width: .Fill
+            height: .Fill
+            background: p.bg
+        }) { mut v =>
+            draw_left_pane(mut v, p, s, s.split_pct)
+            draw_hex_pane(mut v, p, s)
+        }
+
+        // Bottom Keybinding Hint Strip.
+        let hints: [tui.kit.KeyHint; 8] = [
+            tui.kit.KeyHint { key: "1-3", label: "view" }
+            tui.kit.KeyHint { key: "j/k", label: "nav" }
+            tui.kit.KeyHint { key: "Enter/0", label: "drill/all" }
+            tui.kit.KeyHint { key: "s", label: "sort" }
+            tui.kit.KeyHint { key: "[/]", label: "hex" }
+            tui.kit.KeyHint { key: "/", label: "fuzzy" }
+            tui.kit.KeyHint { key: "t/T/p", label: "theme" }
+            tui.kit.KeyHint { key: "q", label: "quit" }
+        ]
+        v.row_keyed("hints_row", tui.Box {
+            width: .Fill
+            height: .Fixed { cells: 1 }
+            background: p.raised
+            padding: tui.Insets { left: 1, right: 1 }
+        }) { mut v =>
+            v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+                for h in hints {
+                    v.span(h.key, tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                    v.span(" ${h.label}  ", tui.Style { foreground: p.muted, background: p.raised })
+                }
+            }
+        }
+    }
+
+    draw_modals(mut ts, p, mut v)
+}
+
+/// Translates a terminal input event into zero or one `Msg`.
+pub fn handle_event(mut ts: TuiState, ev: terminal.Event) -> Option<bin_inspector.model.Msg> {
+    let terminal.Event.Key { code, mods, kind, .. } = ev else { return .None }
+    if kind == terminal.KEY_RELEASE { return .None }
+
+    match ts.app.modal {
+        .FuzzyJump => {
+            if code == terminal.KEY_UP { return .Some(.FuzzyMove { delta: -1 }) }
+            if code == terminal.KEY_DOWN { return .Some(.FuzzyMove { delta: 1 }) }
+            let act = ts.fuzzy_input.handle_key(tui.KeyEvent { code, mods, kind })
+            match act {
+                .Cancel => return .Some(.CloseModal)
+                .Submit => return .Some(.FuzzyAccept)
+                .Changed => return .Some(.FuzzyQueryChanged { query: ts.fuzzy_input.text() })
+                .None => return .None
+            }
+        }
+        .ThemePicker => {
+            if code == terminal.KEY_ESCAPE || code == 'q' || code == 'p' { return .Some(.CloseModal) }
+            if code == 't' { return .Some(.CycleAccent) }
+            if code == 'T' { return .Some(.ToggleThemeMode) }
+            return .None
+        }
+        .Help => {
+            if code == terminal.KEY_ESCAPE || code == '?' || code == 'q' { return .Some(.CloseModal) }
+            return .None
+        }
+        .None => {}
+    }
+
+    if (mods & terminal.MOD_CTRL) != 0 {
+        if code == 'p' || code == 'P' { return .Some(.OpenFuzzyModal) }
+        return .None
+    }
+
+    if code == 'q' { return .Some(.Quit) }
+    if code == '1' { return .Some(.SelectTab { tab: .Symbols }) }
+    if code == '2' { return .Some(.SelectTab { tab: .Sections }) }
+    if code == '3' { return .Some(.SelectTab { tab: .DwarfDeps }) }
+    if code == '0' { return .Some(.ClearSectionFilter) }
+    if code == terminal.KEY_TAB { return .Some(.NextTab) }
+    if code == 'j' || code == terminal.KEY_DOWN { return .Some(.MoveDown) }
+    if code == 'k' || code == terminal.KEY_UP { return .Some(.MoveUp) }
+    if code == terminal.KEY_PAGE_DOWN { return .Some(.PageDown) }
+    if code == terminal.KEY_PAGE_UP { return .Some(.PageUp) }
+    if code == 'g' { return .Some(.JumpTop) }
+    if code == 'G' { return .Some(.JumpBottom) }
+    if code == 's' { return .Some(.CycleSort) }
+    if code == '[' { return .Some(.HexPageUp) }
+    if code == ']' { return .Some(.HexPageDown) }
+    if code == '<' { return .Some(.NudgeSplit { delta: -4 }) }
+    if code == '>' { return .Some(.NudgeSplit { delta: 4 }) }
+    if code == 't' { return .Some(.CycleAccent) }
+    if code == 'T' { return .Some(.ToggleThemeMode) }
+    if code == 'p' { return .Some(.OpenThemeModal) }
+    if code == '/' { return .Some(.OpenFuzzyModal) }
+    if code == '?' { return .Some(.OpenHelpModal) }
+    if code == 'r' { return .Some(.ReloadBinary) }
+    if code == terminal.KEY_ENTER && ts.app.active_tab is .Sections {
+        return .Some(.SelectTab { tab: .Symbols })
+    }
+    if code == terminal.KEY_ESCAPE {
+        if ts.app.selected_sec is .Some(_) || ts.app.selected_seg != "" {
+            return .Some(.ClearSectionFilter)
+        }
+        return .Some(.DismissToast)
+    }
+    .None
+}
+
+priv fn apply_tui_msg(
+    mut ts: TuiState,
+    move msg: bin_inspector.model.Msg,
+    req_ch: std.sync.Channel<bin_inspector.model.AppEffect>,
+) -> tui.Action {
+    if msg is .OpenFuzzyModal {
+        ts.fuzzy_input.clear()
+    }
+    let effs = bin_inspector.state.reduce(mut ts.app, move msg)
+    let quit = false
+    for eff in move effs {
+        if eff is .Quit {
+            quit = true
+        } else {
+            let _ = req_ch.try_send(move eff)
+        }
+    }
+    if quit { tui.Action.Quit } else { tui.Action.Redraw }
+}
+
+priv fn loader_worker(
+    req_ch: std.sync.Channel<bin_inspector.model.AppEffect>,
+    res_ch: std.sync.Channel<bin_inspector.model.Msg>,
+    waker: terminal.Waker,
+) needs { std.sys.Fs, terminal.TermWakeSys } {
+    loop {
+        let req_opt = try { Option.Some(req_ch.recv()?) } catch { std.sync.ChannelClosed {} => .None }
+        let .Some(eff) = req_opt else { break }
+        if eff is .LoadBinary { path } {
+            let reply: bin_inspector.model.Msg = match bin_inspector.analyzer.load_binary(path) {
+                .Ok(report) => .ReportLoaded { report: move report }
+                .Err(message) => .LoadFailed { message: move message }
+            }
+            let _ = res_ch.send(move reply)
+            let _ = waker.wake()
+        }
+    }
+}
+
+/// Renders 2 authentic headless 24-bit truecolor ANSI TUI snapshots into `out_dir`:
+/// 1. `tui-overview.ansi` (Dark + Electric Indigo: Memory Map + Sections + Live Hex)
+/// 2. `tui-symbols.ansi` (Dark + Solar Amber: Drilled `__text` Symbols + Live Hex)
+pub fn render_tui_snapshots(path: str, out_dir: str) -> u8 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let ts = TuiState.new(path)
+    match bin_inspector.analyzer.load_binary(path) {
+        .Ok(report) => {
+            let _ = bin_inspector.state.reduce(mut ts.app, .ReportLoaded { report: move report })
+        }
+        .Err(message) => {
+            let _ = bin_inspector.state.reduce(mut ts.app, .LoadFailed { message: move message })
+        }
+    }
+
+    // 1. Overview (Sections + Memory-Map Treemap Strip + Real Hex Inspector, Electric Indigo).
+    let _ = bin_inspector.state.reduce(mut ts.app, .SelectTab { tab: .Sections })
+    let _ = bin_inspector.state.reduce(mut ts.app, .DragSplitTo { pct: 44 })
+    let app1 = tui.TestApp.new<bin_inspector.model.Msg>(144, 34)
+    let _ = app1.draw { mut v => draw(mut ts, mut v) }
+    std.sys.write_text(std.path.join(out_dir, "tui-overview.ansi"), app1.ansi_str())?
+
+    // 2. Symbols drilled into `__text` + Solar Amber accent + Live Hex/ASCII Inspector.
+    let _ = bin_inspector.state.reduce(mut ts.app, .SetAccent { accent: .Amber })
+    let _ = bin_inspector.state.reduce(mut ts.app, .DismissToast)
+    let text_idx: u64 = 0
+    for i in 0..ts.app.report.sections.len() {
+        if ts.app.report.sections[i].sec_name == "__text" || ts.app.report.sections[i].sec_name == ".text" {
+            text_idx = i
+            break
+        }
+    }
+    let _ = bin_inspector.state.reduce(mut ts.app, .SelectTreemapSection { sec_idx: text_idx })
+    let _ = bin_inspector.state.reduce(mut ts.app, .SelectTab { tab: .Symbols })
+    if ts.app.visible_sym_ids.len() > 2 {
+        let _ = bin_inspector.state.reduce(mut ts.app, .SelectSymbolRow { idx: 1 })
+    }
+    let app2 = tui.TestApp.new<bin_inspector.model.Msg>(144, 34)
+    let _ = app2.draw { mut v => draw(mut ts, mut v) }
+    std.sys.write_text(std.path.join(out_dir, "tui-symbols.ansi"), app2.ansi_str())?
+
+    0u8
+}
+
+/// Runs the interactive full-screen 24-bit truecolor terminal inspector.
+pub fn run_tui(path: str) -> u8 needs {
+    std.sys.Host,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.tasks.Tasks,
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    terminal.TermWakeSys,
+} {
+    let config = tui.RunConfig { title: "bin-inspector", mouse: true }
+    let rt = tui.Runtime.new<bin_inspector.model.Msg>(124, 36, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+    let wake = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let waker = wake.waker()
+
+    let req_ch = std.sync.Channel.new<bin_inspector.model.AppEffect>(32)
+    defer std.sync.Channel.release(move req_ch)
+    let res_ch = std.sync.Channel.new<bin_inspector.model.Msg>(32)
+    defer std.sync.Channel.release(move res_ch)
+
+    let state = TuiState.new(path)
+    let _ = req_ch.try_send(.LoadBinary { path: state.app.start_path.clone() })
+
+    let exit_code: i32 = 0
+    scope {
+        let worker = fork { loader_worker(req_ch, res_ch, waker) }
+        exit_code = tui.run(
+            mut rt,
+            mut state,
+            config,
+            wake,
+            res_ch,
+            { mut ts, mut v => draw(mut ts, mut v) },
+            { mut ts, move msg => apply_tui_msg(mut ts, move msg, req_ch) },
+            { mut ts, ev, _ =>
+                if handle_event(mut ts, ev) is .Some(msg) {
+                    apply_tui_msg(mut ts, move msg, req_ch)
+                } else {
+                    tui.Action.None
+                }
+            },
+        )
+        std.sync.Channel.close(req_ch)
+        std.sync.Channel.close(res_ch)
+        let _ = worker.join()
+    }
+    if exit_code == 0 { 0u8 } else { 1u8 }
+}
+
+/// Standalone TUI entrypoint (`blood run bin_inspector.tui.main -- [BIN]`).
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        std.tasks.PoolTasks,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        terminal.TermWakeSys,
+    } {
+        let args = std.os.args()
+        let path = if args.len() > 0 { args[0].clone() } else { "" }
+        run_tui(path)
+    }
+}

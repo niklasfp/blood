@@ -1,0 +1,1597 @@
+namespace synth_daw.gui
+
+/// Hardware faceplate & OLED palette resolved from `(ThemeMode, AccentPreset)`.
+/// Dark mode renders a matte anodized Roland/Elektron chassis; Light mode renders a
+/// Teenage Engineering OP-1 brushed-aluminum faceplate with an authentic dark recessed OLED screen.
+priv struct GuiPalette {
+    kit_theme: ui.tokens.Theme
+    is_light: bool
+    chassis_top: ui.Color
+    chassis_bot: ui.Color
+    bezel_bg: ui.Color
+    bezel_border: ui.Color
+    panel_bg: ui.Color
+    panel_active: ui.Color
+    oled_bg: ui.Color
+    oled_border: ui.Color
+    oled_grid: ui.Color
+    oled_text: ui.Color
+    oled_muted: ui.Color
+    trough_bg: ui.Color
+    knob_well: ui.Color
+    knob_cap: ui.Color
+    knob_track: ui.Color
+    pad_off: ui.Color
+    pad_beat: ui.Color
+    pad_hover: ui.Color
+    glass_pill: ui.Color
+    glass_modal: ui.Color
+    input_bg: ui.Color
+    border: ui.Color
+    border_glow: ui.Color
+    accent: ui.Color
+    accent_alt: ui.Color
+    violet: ui.Color
+    pink: ui.Color
+    emerald: ui.Color
+    rose: ui.Color
+    amber: ui.Color
+    cyan: ui.Color
+    orange: ui.Color
+    text: ui.Color
+    muted: ui.Color
+    on_accent: ui.Color
+    backdrop: ui.Color
+}
+
+priv fn accent_pair(a: synth_daw.model.AccentPreset) -> (ui.Color, ui.Color) {
+    match a {
+        .Indigo => (ui.Color.srgb(122, 168, 255, 1.0), ui.Color.srgb(186, 138, 255, 1.0))
+        .Emerald => (ui.Color.srgb(52, 211, 153, 1.0), ui.Color.srgb(45, 212, 191, 1.0))
+        .Crimson => (ui.Color.srgb(242, 78, 72, 1.0), ui.Color.srgb(255, 132, 62, 1.0))
+        .Amber => (ui.Color.srgb(245, 158, 11, 1.0), ui.Color.srgb(251, 146, 60, 1.0))
+        .Cyan => (ui.Color.srgb(56, 189, 248, 1.0), ui.Color.srgb(129, 140, 248, 1.0))
+        .Rose => (ui.Color.srgb(251, 113, 133, 1.0), ui.Color.srgb(232, 121, 249, 1.0))
+    }
+}
+
+priv fn resolve_palette(mode: synth_daw.model.ThemeMode, accent: synth_daw.model.AccentPreset) -> GuiPalette {
+    let (acc, acc_alt) = accent_pair(accent)
+    match mode {
+        .Dark => GuiPalette {
+            kit_theme: .Dark
+            is_light: false
+            chassis_top: ui.Color.srgb(14, 16, 23, 1.0)
+            chassis_bot: ui.Color.srgb(19, 22, 31, 1.0)
+            bezel_bg: ui.Color.srgb(20, 23, 33, 0.96)
+            bezel_border: ui.Color.srgb(92, 106, 144, 0.28)
+            panel_bg: ui.Color.srgb(23, 27, 38, 0.90)
+            panel_active: ui.Color.srgb(26, 31, 44, 0.94)
+            oled_bg: ui.Color.srgb(7, 10, 16, 0.98)
+            oled_border: ui.Color.srgb(76, 92, 130, 0.44)
+            oled_grid: ui.Color.srgb(112, 138, 196, 0.16)
+            oled_text: ui.Color.srgb(234, 240, 252, 1.0)
+            oled_muted: ui.Color.srgb(132, 148, 182, 1.0)
+            trough_bg: ui.Color.srgb(11, 14, 21, 0.92)
+            knob_well: ui.Color.srgb(15, 18, 27, 0.94)
+            knob_cap: ui.Color.srgb(38, 44, 62, 1.0)
+            knob_track: ui.Color.srgb(58, 68, 96, 0.55)
+            pad_off: ui.Color.srgb(31, 36, 50, 0.94)
+            pad_beat: ui.Color.srgb(41, 48, 68, 0.96)
+            pad_hover: ui.Color.srgb(52, 61, 88, 0.85)
+            glass_pill: ui.Color.srgb(36, 42, 60, 0.86)
+            glass_modal: ui.Color.srgb(22, 26, 40, 0.92)
+            input_bg: ui.Color.srgb(12, 15, 24, 0.96)
+            border: ui.Color.srgb(104, 120, 164, 0.24)
+            border_glow: acc.with_alpha(0.76)
+            accent: acc
+            accent_alt: acc_alt
+            violet: ui.Color.srgb(188, 148, 255, 1.0)
+            pink: ui.Color.srgb(255, 118, 168, 1.0)
+            emerald: ui.Color.srgb(68, 224, 154, 1.0)
+            rose: ui.Color.srgb(255, 96, 118, 1.0)
+            amber: ui.Color.srgb(252, 188, 72, 1.0)
+            cyan: ui.Color.srgb(84, 212, 255, 1.0)
+            orange: ui.Color.srgb(255, 126, 58, 1.0)
+            text: ui.Color.srgb(238, 242, 250, 1.0)
+            muted: ui.Color.srgb(142, 154, 182, 1.0)
+            on_accent: ui.Color.srgb(250, 252, 255, 1.0)
+            backdrop: ui.Color.srgb(5, 7, 13, 0.68)
+        }
+        .Light => GuiPalette {
+            kit_theme: .Light
+            is_light: true
+            chassis_top: ui.Color.srgb(235, 237, 242, 1.0)
+            chassis_bot: ui.Color.srgb(220, 224, 232, 1.0)
+            bezel_bg: ui.Color.srgb(242, 244, 248, 0.96)
+            bezel_border: ui.Color.srgb(154, 164, 184, 0.45)
+            panel_bg: ui.Color.srgb(246, 248, 252, 0.92)
+            panel_active: ui.Color.srgb(250, 251, 254, 0.96)
+            // Authentic OP-1 / hardware recessed OLED screen stays high-contrast obsidian!
+            oled_bg: ui.Color.srgb(13, 16, 25, 0.98)
+            oled_border: ui.Color.srgb(110, 122, 148, 0.65)
+            oled_grid: ui.Color.srgb(112, 138, 196, 0.18)
+            oled_text: ui.Color.srgb(236, 242, 252, 1.0)
+            oled_muted: ui.Color.srgb(146, 162, 194, 1.0)
+            trough_bg: ui.Color.srgb(212, 218, 230, 0.92)
+            knob_well: ui.Color.srgb(232, 236, 244, 0.94)
+            knob_cap: ui.Color.srgb(248, 250, 254, 1.0)
+            knob_track: ui.Color.srgb(164, 174, 196, 0.60)
+            pad_off: ui.Color.srgb(226, 231, 240, 0.96)
+            pad_beat: ui.Color.srgb(212, 219, 234, 0.98)
+            pad_hover: ui.Color.srgb(202, 212, 232, 0.92)
+            glass_pill: ui.Color.srgb(226, 231, 242, 0.92)
+            glass_modal: ui.Color.srgb(250, 252, 255, 0.95)
+            input_bg: ui.Color.srgb(255, 255, 255, 0.98)
+            border: ui.Color.srgb(144, 156, 182, 0.40)
+            border_glow: acc.with_alpha(0.86)
+            accent: acc
+            accent_alt: acc_alt
+            violet: ui.Color.srgb(124, 58, 237, 1.0)
+            pink: ui.Color.srgb(219, 39, 119, 1.0)
+            emerald: ui.Color.srgb(16, 164, 108, 1.0)
+            rose: ui.Color.srgb(216, 42, 74, 1.0)
+            amber: ui.Color.srgb(212, 118, 14, 1.0)
+            cyan: ui.Color.srgb(12, 142, 206, 1.0)
+            orange: ui.Color.srgb(232, 86, 24, 1.0)
+            text: ui.Color.srgb(22, 27, 40, 1.0)
+            muted: ui.Color.srgb(88, 98, 122, 1.0)
+            on_accent: ui.Color.srgb(255, 255, 255, 1.0)
+            backdrop: ui.Color.srgb(18, 24, 40, 0.40)
+        }
+    }
+}
+
+/// Distinct luminous hardware LED colors for all 8 instrument channels.
+priv fn track_colors(p: GuiPalette, track_idx: u64) -> (ui.Color, ui.Color) {
+    match track_idx % 8 {
+        0 => (p.orange, p.rose)         // Kick (TR-808 warm orange-red)
+        1 => (p.amber, p.orange)        // Snare (amber-gold)
+        2 => (p.cyan, p.accent)         // Hi-Hat (electric cyan)
+        3 => (p.pink, p.violet)         // Clap (magenta-violet)
+        4 => (p.accent, p.accent_alt)   // Acid Bass (active studio accent!)
+        5 => (p.emerald, p.cyan)        // Lead (phosphor emerald)
+        6 => (p.violet, p.accent)       // Pad (deep ultraviolet)
+        _ => (p.accent_alt, p.pink)     // Arp (neon shimmer)
+    }
+}
+
+/// Roland TR-808/909-inspired beat-bank rail accent across the 4 groups of 4 steps.
+priv fn beat_bank_color(p: GuiPalette, step: u64) -> ui.Color {
+    if step < 4 {
+        p.orange
+    } else if step < 8 {
+        p.amber
+    } else if step < 12 {
+        p.cyan
+    } else {
+        p.emerald
+    }
+}
+
+priv fn font_mono(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MONO) }
+priv fn font_sans(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_REGULAR) }
+priv fn font_medium(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MEDIUM) }
+priv fn font_semibold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_SEMIBOLD) }
+priv fn font_bold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_BOLD) }
+
+priv fn sf_icon(mut v: ui.View<synth_daw.model.Msg>, key: str, symbol: str, size: f32, color: ui.Color) {
+    v.icon(
+        key,
+        symbol,
+        ui.Size { w: size, h: size },
+        ui.IconSpec {
+            kind: .Symbol
+            weight: 1u8
+            pt_size: size
+            tint: .Color { color }
+        },
+    )
+}
+
+priv fn hardware_panel_style(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, active: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(if active { p.panel_active } else { p.panel_bg })
+        border_w: if active { 1.2 } else { 1.0 }
+        border: .Some(if active { p.border_glow.with_alpha(0.55) } else { p.border })
+        radius: 12.0
+        corners: .Squircle
+        pad: ui.Insets.all(10.0)
+        shadow_blur: if p.is_light { 12.0 } else { 18.0 }
+        shadow_dy: 4.0
+        shadow_alpha: if p.is_light { 0.10 } else { 0.32 }
+        clip_children: true
+        animate: true
+    })
+}
+
+priv fn hardware_key_button(
+    mut v: ui.View<synth_daw.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    label: str,
+    from: ui.Color,
+    to: ui.Color,
+    border: ui.Color,
+    move msg: synth_daw.model.Msg,
+) {
+    let st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from, to, vertical: true, rim_alpha: 0.34 })
+        border_w: 1.0
+        border: .Some(border)
+        radius: 8.0
+        corners: .Squircle
+        pad: ui.Insets.xy(11.0, 5.5)
+        shadow_blur: 10.0
+        shadow_dy: 2.0
+        shadow_alpha: if p.is_light { 0.16 } else { 0.34 }
+        animate: true
+    })
+    let lbl_st = v.style(ui.Style { font: font_bold(11.5), color: .Some(p.on_accent) })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.text("lbl", label, lbl_st)
+    }
+}
+
+priv fn step_label(step: u64) -> str {
+    let s1 = step + 1
+    if s1 < 10 { "0$s1" } else { "$s1" }
+}
+
+priv fn top_console_height_pt(v: ui.View<synth_daw.model.Msg>, split_pct: u64) -> f32 {
+    let vp_h = v.vp().h
+    let usable = if vp_h > 420.0 { vp_h - 102.0 } else { 778.0 }
+    let top_pct = if split_pct >= 90 { 10u64 } else { 100u64 - split_pct }
+    let raw = usable * (top_pct.to_f64() / 100.0).to_f32()
+    if raw < 270.0 { 270.0 } else if raw > usable - 320.0 { usable - 320.0 } else { raw }
+}
+
+/// Animated GPU hardware clock/synth rotor emblem.
+priv fn draw_brand_emblem(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, playing: bool) {
+    let spin: f32 = if playing { 3.4 } else { 0.45 }
+    let outer_c = p.accent
+    let inner_c = p.orange
+    let core_c = if playing { p.emerald } else { p.amber }
+    v.canvas("synth_orb", ui.Size { w: 28.0, h: 28.0 }) { mut c, _ =>
+        let ctr = ui.canvas.Pt.new(14.0, 14.0)
+        c.arc(ctr, 11.5, 0.0, 6.283185, ui.canvas.StrokeStyle {
+            width: 2.2
+            ink: outer_c
+            s0: 0.0
+            s1: 0.65
+            tail_feather_px: 7.0
+            drift: .Spin { rad_per_s: spin }
+        })
+        c.arc(ctr, 7.6, 1.0, 7.283185, ui.canvas.StrokeStyle {
+            width: 1.8
+            ink: inner_c
+            s0: 0.0
+            s1: 0.48
+            tail_feather_px: 5.0
+            drift: .Spin { rad_per_s: -spin * 0.8 }
+        })
+        c.ring(ctr, 3.0, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle {
+            width: 2.6
+            ink: core_c
+            drift: .Breathe { period_ns: 1_500_000_000, low: 0.40 }
+        })
+    }
+}
+
+/// Draggable anodized hardware rack divider resizing the OLED/Rotary Console vs. 8x16 Pad Matrix.
+priv fn draw_h_splitter(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, s: synth_daw.model.AppState) {
+    let vp_h = v.vp().h
+    let usable = if vp_h > 420.0 { vp_h - 102.0 } else { 778.0 }
+    let anchor = s.drag_split_anchor
+    let track_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.accent.with_alpha(0.14))
+        pressed_bg: .Some(p.accent.with_alpha(0.24))
+        corners: .Capsule
+        animate: true
+    })
+    let grip_st = v.style(ui.Style {
+        bg: .Some(p.muted.with_alpha(0.42))
+        hover_bg: .Some(p.accent)
+        pressed_bg: .Some(p.accent_alt)
+        corners: .Capsule
+        inherit_hover: true
+        animate: true
+    })
+    v.row("studio_h_split", ui.Box { w: .Fill, h: .Fixed { pt: 10.0 }, align: .Center, justify: .Center, style: track_st }) { mut v =>
+        v.on_drag { ev =>
+            match ev.kind {
+                .Start => .Some(.StartSplitDrag)
+                .Move => {
+                    // Dragging down grows the top OLED console (reduces bottom matrix split_pct).
+                    let dp = ((ev.dy / usable) * 100.0).to_i64()
+                    let raw = anchor.to_i64() - dp
+                    let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+                    .Some(.DragSplitTo { pct: next })
+                }
+                .End | .Cancel => .None
+            }
+        }
+        v.rect("grip", ui.Box { w: .Fixed { pt: 76.0 }, h: .Fixed { pt: 4.0 }, style: grip_st })
+    }
+}
+
+/// Renders one physical Roland/TE-style bank selector key with top LED strip.
+priv fn draw_bank_key(
+    mut v: ui.View<synth_daw.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    bank_num: str,
+    preset: synth_daw.model.PresetId,
+    active: bool,
+) {
+    let st = if active {
+        v.style(ui.Style {
+            bg: .Some(p.panel_active)
+            border_w: 1.2
+            border: .Some(p.border_glow)
+            radius: 7.0
+            corners: .Squircle
+            pad: ui.Insets.xy(10.0, 4.0)
+            shadow_blur: 8.0
+            shadow_dy: 1.0
+            shadow_alpha: if p.is_light { 0.10 } else { 0.30 }
+            animate: true
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(p.pad_hover)
+            radius: 7.0
+            corners: .Squircle
+            pad: ui.Insets.xy(10.0, 4.0)
+            animate: true
+        })
+    }
+    let led_st = v.style(ui.Style {
+        bg: .Some(if active { p.accent } else { p.muted.with_alpha(0.32) })
+        corners: .Capsule
+    })
+    let num_st = v.style(ui.Style {
+        font: font_mono(10.0)
+        color: .Some(if active { p.accent } else { p.muted })
+    })
+    let lbl_st = v.style(ui.Style {
+        font: if active { font_bold(11.0) } else { font_medium(11.0) }
+        color: .Some(if active { p.text } else { p.muted })
+    })
+    v.col(key, ui.Box { w: .Hug, h: .Hug, gap: 2.5, align: .Center, style: st }) { mut v =>
+        v.on_click(.LoadPreset { preset })
+        v.rect("led", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 2.5 }, style: led_st })
+        v.row("txt", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            v.text("n", bank_num, num_st)
+            v.text("l", preset.short_label(), lbl_st)
+        }
+    }
+}
+
+/// Renders the unified Recessed Hardware OLED Analyzer Module (Oscilloscope + 24-Band FFT Spectrum).
+priv fn draw_oled_console(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, s: synth_daw.model.AppState) {
+    let bezel_st = v.style(ui.Style {
+        bg: .Some(p.oled_bg)
+        border_w: 1.6
+        border: .Some(p.oled_border)
+        radius: 12.0
+        corners: .Squircle
+        pad: ui.Insets.all(12.0)
+        shadow_blur: if p.is_light { 14.0 } else { 24.0 }
+        shadow_dy: 4.0
+        shadow_alpha: if p.is_light { 0.22 } else { 0.45 }
+        clip_children: true
+    })
+    let hud_ttl = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.accent) })
+    let hud_sub = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.oled_muted) })
+    let hud_val = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.oled_text) })
+    let pane_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(4, 6, 11, 0.90))
+        border_w: 1.0
+        border: .Some(ui.Color.srgb(88, 108, 154, 0.24))
+        radius: 8.0
+        corners: .Squircle
+        pad: ui.Insets.all(6.0)
+        clip_children: true
+    })
+
+    let scope = s.telemetry.scope
+    let bins = s.telemetry.spectrum
+    let trace_c = p.accent
+    let glow_c = p.accent.with_alpha(0.34)
+    let fill_top = p.accent.with_alpha(0.28)
+    let fill_zero = p.accent_alt.with_alpha(0.03)
+    let grid_c = p.oled_grid
+    let zero_c = p.oled_muted.with_alpha(0.36)
+    let peak_dot = p.emerald
+    let c_low = p.accent
+    let c_mid = p.accent_alt
+    let c_hi = p.cyan
+    let cap_col = p.oled_text
+    let lufs_int = s.telemetry.lufs_db.to_i64()
+
+    v.col("oled_module", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: bezel_st }) { mut v =>
+        // Recessed OLED Phosphor HUD Header.
+        v.row("oled_hud", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.row("oh_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                let led_c = if s.playing { p.emerald } else { p.amber }
+                v.rect("oled_led", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(led_c), corners: .Circle }) })
+                v.text("ot", "OLED // BANK 0${s.preset.index() + 1}", hud_ttl)
+                v.text("os", "·  ${s.preset.subtitle()}", hud_sub)
+            }
+            v.row("oh_r", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                v.text("ost", "STEP ${step_label(s.playhead)}/16", hud_val)
+                v.text("olf", "${lufs_int} LUFS", hud_val)
+                v.text("ocut", "LPF ${s.cutoff_hz}Hz", hud_sub)
+            }
+        }
+
+        // Dual Side-by-Side Live Vector OLED Scopes.
+        v.row("oled_scopes", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            // Left: Live Trigger-Aligned Oscilloscope.
+            v.col("oled_scope_col", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: pane_st }) { mut v =>
+                v.row("os_h", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("osl", "WAVEFORM SCOPE", hud_sub)
+                    v.text("osr", "TRIGGER +0.0V", hud_sub)
+                }
+                v.col("os_cv", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    // 48 samples -> 94 tris (< 128) & 101 strokes (< 256).
+                    let cw: f32 = 420.0
+                    let ch: f32 = 190.0
+                    v.canvas("scope_canvas", ui.Size { w: cw, h: ch }) { mut c, _ =>
+                        let mid_y = ch * 0.5
+                        let amp_y = ch * 0.43
+                        let grid_st = ui.canvas.StrokeStyle { width: 1.0, ink: grid_c }
+                        c.line(ui.canvas.Pt.new(0.0, ch * 0.25), ui.canvas.Pt.new(cw, ch * 0.25), grid_st)
+                        c.line(ui.canvas.Pt.new(0.0, ch * 0.75), ui.canvas.Pt.new(cw, ch * 0.75), grid_st)
+                        c.line(ui.canvas.Pt.new(cw * 0.25, 0.0), ui.canvas.Pt.new(cw * 0.25, ch), grid_st)
+                        c.line(ui.canvas.Pt.new(cw * 0.50, 0.0), ui.canvas.Pt.new(cw * 0.50, ch), grid_st)
+                        c.line(ui.canvas.Pt.new(cw * 0.75, 0.0), ui.canvas.Pt.new(cw * 0.75, ch), grid_st)
+                        c.line(ui.canvas.Pt.new(0.0, mid_y), ui.canvas.Pt.new(cw, mid_y), ui.canvas.StrokeStyle { width: 1.2, ink: zero_c })
+
+                        let dx = cw / 47.0
+                        let glow_st = ui.canvas.StrokeStyle { width: 6.5, ink: glow_c }
+                        let core_st = ui.canvas.StrokeStyle { width: 2.3, ink: trace_c }
+                        let max_i: u64 = 0
+                        let max_abs: f32 = 0.0
+
+                        for i in 0..47u64 {
+                            let s0 = scope[i]
+                            let s1 = scope[i + 1]
+                            let a0 = if s0 < 0.0 { -s0 } else { s0 }
+                            if a0 > max_abs {
+                                max_abs = a0
+                                max_i = i
+                            }
+                            let x0 = i.to_f32() * dx
+                            let x1 = (i + 1).to_f32() * dx
+                            let y0 = mid_y - s0 * amp_y
+                            let y1 = mid_y - s1 * amp_y
+                            let p0 = ui.canvas.Pt.new(x0, y0)
+                            let p1 = ui.canvas.Pt.new(x1, y1)
+                            let b0 = ui.canvas.Pt.new(x0, mid_y)
+                            let b1 = ui.canvas.Pt.new(x1, mid_y)
+                            c.tri(p0, p1, b0, fill_top, fill_top, fill_zero, 0u32)
+                            c.tri(p1, b1, b0, fill_top, fill_zero, fill_zero, 0u32)
+                            c.line(p0, p1, glow_st)
+                            c.line(p0, p1, core_st)
+                        }
+                        let px = max_i.to_f32() * dx
+                        let py = mid_y - scope[max_i] * amp_y
+                        c.ring(ui.canvas.Pt.new(px, py), 5.0, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle {
+                            width: 2.2
+                            ink: peak_dot
+                            drift: .Breathe { period_ns: 1_200_000_000, low: 0.35 }
+                        })
+                    }
+                }
+            }
+
+            // Right: Live 24-Band Radix-2 FFT Spectrum Analyzer.
+            v.col("oled_spec_col", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: pane_st }) { mut v =>
+                v.row("sp_h", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("spl", "24-BAND FFT SPECTRUM", hud_sub)
+                    v.text("spr", "60Hz — 16kHz", hud_sub)
+                }
+                v.col("sp_cv", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    // 24 bars -> 48 tris (< 128) & 27 strokes (< 256).
+                    let cw: f32 = 420.0
+                    let ch: f32 = 190.0
+                    v.canvas("spec_canvas", ui.Size { w: cw, h: ch }) { mut c, _ =>
+                        let grid_st = ui.canvas.StrokeStyle { width: 1.0, ink: grid_c }
+                        c.line(ui.canvas.Pt.new(0.0, ch * 0.25), ui.canvas.Pt.new(cw, ch * 0.25), grid_st)
+                        c.line(ui.canvas.Pt.new(0.0, ch * 0.50), ui.canvas.Pt.new(cw, ch * 0.50), grid_st)
+                        c.line(ui.canvas.Pt.new(0.0, ch * 0.75), ui.canvas.Pt.new(cw, ch * 0.75), grid_st)
+
+                        let slot_w = cw / 24.0
+                        let bar_w = slot_w - 4.5
+                        let base_y = ch - 4.0
+                        let max_h = ch - 14.0
+
+                        for i in 0..24u64 {
+                            let lvl = motion.ease_at(motion.Ease.glide(), audio.clamp_f32(bins[i], 0.03, 1.0))
+                            let bh = lvl * max_h
+                            let x0 = i.to_f32() * slot_w + 2.2
+                            let x1 = x0 + bar_w
+                            let y0 = base_y - bh
+                            let top_col = if i < 8 { c_low } else if i < 16 { c_mid } else { c_hi }
+                            let bot_col = top_col.with_alpha(0.24)
+                            let tl = ui.canvas.Pt.new(x0, y0)
+                            let tr = ui.canvas.Pt.new(x1, y0)
+                            let bl = ui.canvas.Pt.new(x0, base_y)
+                            let br = ui.canvas.Pt.new(x1, base_y)
+                            c.tri(tl, tr, bl, top_col, top_col, bot_col, 0u32)
+                            c.tri(tr, br, bl, top_col, bot_col, bot_col, 0u32)
+                            c.line(ui.canvas.Pt.new(x0, y0 - 2.0), ui.canvas.Pt.new(x1, y0 - 2.0), ui.canvas.StrokeStyle {
+                                width: 2.2
+                                ink: cap_col.with_alpha(0.90)
+                            })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Renders one tactile hardware rotary encoder knob (`v.canvas` 270° LED collar + dial pointer + `−`/`+` micro-switches).
+priv fn draw_rotary_knob(
+    mut v: ui.View<synth_daw.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    label: str,
+    val_text: str,
+    frac: f32,
+    led_col: ui.Color,
+    move dec_msg: synth_daw.model.Msg,
+    move inc_msg: synth_daw.model.Msg,
+) {
+    let clamped = audio.clamp_f32(frac, 0.0, 1.0)
+    let well_st = v.style(ui.Style {
+        bg: .Some(p.knob_well)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 10.0
+        corners: .Squircle
+        pad: ui.Insets.xy(8.0, 6.0)
+    })
+    let lbl_st = v.style(ui.Style { font: font_bold(10.0), color: .Some(p.muted) })
+    let val_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(if p.is_light { p.text } else { led_col }) })
+    let btn_st = v.style(ui.Style {
+        bg: .Some(p.glass_pill)
+        hover_bg: .Some(p.pad_hover)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 5.0
+        pad: ui.Insets.xy(6.5, 1.5)
+    })
+    let btn_txt = v.style(ui.Style { font: font_bold(11.0), color: .Some(p.text) })
+
+    let track_c = p.knob_track
+    let cap_c = p.knob_cap
+    let rim_c = p.border
+    let ptr_c = if p.is_light { p.text } else { p.on_accent }
+
+    v.col(key, ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .SpaceBetween, style: well_st }) { mut v =>
+        v.text("kl", label, lbl_st)
+        // Vector GPU rotary potentiometer (270° sweep from 7:30 to 4:30 o'clock).
+        v.canvas("knob_cv", ui.Size { w: 48.0, h: 48.0 }) { mut c, _ =>
+            let ctr = ui.canvas.Pt.new(24.0, 24.0)
+            let start_rad: f32 = 2.3561945
+            let sweep_rad: f32 = 4.7123890
+            let val_rad = start_rad + (if clamped < 0.02 { 0.02 } else { clamped }) * sweep_rad
+            // Recessed 270° track ring.
+            c.arc(ctr, 20.0, start_rad, start_rad + sweep_rad, ui.canvas.StrokeStyle {
+                width: 3.2
+                ink: track_c
+            })
+            // Illuminated LED value collar arc.
+            c.arc(ctr, 20.0, start_rad, val_rad, ui.canvas.StrokeStyle {
+                width: 3.6
+                ink: led_col
+            })
+            // Machined rotary dial cap.
+            c.ring(ctr, 13.5, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle {
+                width: 11.0
+                ink: cap_c
+            })
+            c.arc(ctr, 14.2, 0.0, 6.283185, ui.canvas.StrokeStyle {
+                width: 1.2
+                ink: rim_c
+            })
+            // Exact radial pointer indicator line.
+            let turns = 0.375 + clamped * 0.75
+            let dx = audio.fast_sin01(audio.wrap01(turns + 0.25))
+            let dy = audio.fast_sin01(audio.wrap01(turns))
+            c.line(
+                ui.canvas.Pt.new(24.0 + dx * 4.5, 24.0 + dy * 4.5),
+                ui.canvas.Pt.new(24.0 + dx * 13.0, 24.0 + dy * 13.0),
+                ui.canvas.StrokeStyle { width: 2.4, ink: ptr_c },
+            )
+        }
+        v.row("kctl", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 4.0 }) { mut v =>
+            v.row("dec", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                v.on_click(move dec_msg)
+                v.text("t", "−", btn_txt)
+            }
+            v.text("val", val_text, val_st)
+            v.row("inc", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                v.on_click(move inc_msg)
+                v.text("t", "+", btn_txt)
+            }
+        }
+    }
+}
+
+/// Renders the Right Hardware Rotary Encoder Console (2x2 Knobs + Master Stereo LED Ladder).
+priv fn draw_rotary_console(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, s: synth_daw.model.AppState) {
+    let card_st = hardware_panel_style(mut v, p, false)
+    let hdr_st = v.style(ui.Style { font: font_bold(11.5), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) })
+
+    let cut_frac = ((s.cutoff_hz - 180).to_f32()) / (14000.0 - 180.0)
+    let res_frac = s.resonance_pct.to_f32() / 92.0
+    let rev_frac = s.reverb_pct.to_f32() / 80.0
+    let drv_frac = s.drive_pct.to_f32() / 100.0
+
+    v.col("rack_card", ui.Box { w: .Fixed { pt: 396.0 }, h: .Fill, gap: 8.0, style: card_st }) { mut v =>
+        v.row("rk_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.row("rk_ttl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                sf_icon(mut v, "rk_ic", "dial.high.fill", 13.5, p.orange)
+                v.text("rk_t", "LADDER FILTER & MASTER", hdr_st)
+            }
+            v.text("rk_fmt", "4-POLE ZDF", sub_st)
+        }
+
+        // 2x2 Tactile Hardware Rotary Encoder Grid.
+        v.row("knob_r1", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            draw_rotary_knob(mut v, p, "k_cut", "CUTOFF", "${s.cutoff_hz}Hz", cut_frac, p.accent, .NudgeCutoff { delta: -350 }, .NudgeCutoff { delta: 350 })
+            draw_rotary_knob(mut v, p, "k_res", "RESONANCE", "${s.resonance_pct}%", res_frac, p.pink, .NudgeResonance { delta: -6 }, .NudgeResonance { delta: 6 })
+        }
+        v.row("knob_r2", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            draw_rotary_knob(mut v, p, "k_rev", "SPACE REV", "${s.reverb_pct}%", rev_frac, p.emerald, .NudgeReverb { delta: -6 }, .NudgeReverb { delta: 6 })
+            draw_rotary_knob(mut v, p, "k_drv", "TAPE DRIVE", "${s.drive_pct}%", drv_frac, p.orange, .NudgeDrive { delta: -6 }, .NudgeDrive { delta: 6 })
+        }
+
+        // Master Stereo Peak L/R LED Bridge.
+        let vu_tray = v.style(ui.Style {
+            bg: .Some(p.trough_bg)
+            border_w: 1.0
+            border: .Some(p.border)
+            corners: .Capsule
+            pad: ui.Insets.all(2.0)
+        })
+        let l_w = audio.clamp_f32(s.telemetry.peak_l, 0.03, 1.0) * 316.0
+        let r_w = audio.clamp_f32(s.telemetry.peak_r, 0.03, 1.0) * 316.0
+        let m_fill = v.style(ui.Style {
+            gradient: .Some(ui.Gradient { from: p.emerald, to: p.orange, vertical: false })
+            corners: .Capsule
+            animate: true
+        })
+        v.col("master_vu", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            v.row("vu_l", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                v.text("ll", "OUT L", sub_st)
+                v.row("tr_l", ui.Box { w: .Fill, h: .Fixed { pt: 9.0 }, align: .Center, style: vu_tray }) { mut v =>
+                    v.rect("fl", ui.Box { w: .Fixed { pt: l_w }, h: .Fixed { pt: 5.0 }, style: m_fill })
+                    v.spring_size()
+                }
+            }
+            v.row("vu_r", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                v.text("lr", "OUT R", sub_st)
+                v.row("tr_r", ui.Box { w: .Fill, h: .Fixed { pt: 9.0 }, align: .Center, style: vu_tray }) { mut v =>
+                    v.rect("fr", ui.Box { w: .Fixed { pt: r_w }, h: .Fixed { pt: 5.0 }, style: m_fill })
+                    v.spring_size()
+                }
+            }
+        }
+    }
+}
+
+/// Renders the Bottom Tactile 8x16 Drum-Machine & Poly-Synth Illuminated Step Pad Matrix.
+priv fn draw_sequencer_deck(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, s: synth_daw.model.AppState) {
+    let card_st = hardware_panel_style(mut v, p, true)
+    let hdr_st = v.style(ui.Style { font: font_bold(11.5), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+    let any_solo = synth_daw.state.any_track_solo(s)
+
+    v.col("seq_card", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: card_st }) { mut v =>
+        // Roland-style Beat-Group Color Rail & Playhead Step Counter Header.
+        v.row("seq_hdr_row", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 6.0, align: .Center }) { mut v =>
+            v.row("tr_col_hdr", ui.Box { w: .Fixed { pt: 288.0 }, h: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.row("tr_ttl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    sf_icon(mut v, "sq_ic", "square.grid.4x3.fill", 13.0, p.accent)
+                    v.text("sq_t", "8-CH STEP SEQUENCER", hdr_st)
+                }
+                v.text("vu_lbl", "M / S · LVL · VU", sub_st)
+            }
+            v.row("step_nums", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                for st in 0..16u64 {
+                    let is_play = st == s.playhead
+                    let is_beat = (st % 4) == 0
+                    let bank_c = beat_bank_color(p, st)
+                    let pill_st = if is_play {
+                        v.style(ui.Style {
+                            gradient: .Some(ui.Gradient { from: bank_c, to: p.accent, vertical: false })
+                            radius: 6.0
+                            corners: .Squircle
+                            pad: ui.Insets.xy(2.0, 1.5)
+                        })
+                    } else if is_beat {
+                        v.style(ui.Style {
+                            bg: .Some(bank_c.with_alpha(if p.is_light { 0.18 } else { 0.20 }))
+                            border_w: 1.0
+                            border: .Some(bank_c.with_alpha(0.45))
+                            radius: 6.0
+                            corners: .Squircle
+                            pad: ui.Insets.xy(2.0, 1.5)
+                        })
+                    } else {
+                        v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+                    }
+                    let txt_st = v.style(ui.Style {
+                        font: if is_play || is_beat { font_bold(10.5) } else { font_mono(10.0) }
+                        color: .Some(if is_play { p.on_accent } else if is_beat { p.text } else { p.muted })
+                    })
+                    v.row("sh_$st", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: pill_st }) { mut v =>
+                        v.on_click(.JumpPlayhead { step: st })
+                        v.text("n", step_label(st), txt_st)
+                    }
+                    if st == 3 || st == 7 || st == 11 {
+                        v.rect("bgap_$st", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 1.0 } })
+                    }
+                }
+            }
+        }
+
+        // 8 Hardware Instrument Channel Lanes.
+        for ti in 0..8u64 {
+            let role = s.tracks[ti].role
+            let muted = s.tracks[ti].muted
+            let solo = s.tracks[ti].solo
+            let gain_pct = s.tracks[ti].gain_pct
+            let peak_vu = s.tracks[ti].peak_vu
+            let steps = s.tracks[ti].steps
+            let (c1, c2) = track_colors(p, ti)
+            let is_sel_track = ti == s.selected_track
+            let audible = !muted && (!any_solo || solo)
+            let row_bg = if is_sel_track {
+                p.accent.with_alpha(if p.is_light { 0.08 } else { 0.10 })
+            } else {
+                ui.Color.clear()
+            }
+            let row_st = v.style(ui.Style {
+                bg: .Some(row_bg)
+                radius: 8.0
+                corners: .Squircle
+                pad: ui.Insets.xy(4.0, 2.0)
+            })
+            let name_st = v.style(ui.Style {
+                font: if is_sel_track { font_bold(11.5) } else { font_semibold(11.5) }
+                color: .Some(if audible { p.text } else { p.muted })
+            })
+            let gain_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+
+            v.row("tr_$ti", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, style: row_st }) { mut v =>
+                // Left Channel Strip (LED color rail, icon, label, M/S switches, gain trim, live VU bar).
+                v.row("strip", ui.Box { w: .Fixed { pt: 284.0 }, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    let bar_st = v.style(ui.Style {
+                        gradient: .Some(ui.Gradient { from: c1, to: c2, vertical: true })
+                        corners: .Capsule
+                        opacity: if audible { 1.0 } else { 0.25 }
+                    })
+                    v.rect("col_bar", ui.Box { w: .Fixed { pt: 4.5 }, h: .Fixed { pt: 24.0 }, style: bar_st })
+                    sf_icon(mut v, "tic", role.symbol(), 13.0, if audible { c1 } else { p.muted })
+                    v.text_box("tname", role.name(), .Fixed { pt: 66.0 }, .Hug, name_st)
+
+                    // Tactile MUTE key
+                    let m_st = v.style(ui.Style {
+                        bg: .Some(if muted { p.rose } else { p.glass_pill })
+                        border_w: 1.0
+                        border: .Some(if muted { p.rose } else { p.border })
+                        radius: 5.0
+                        pad: ui.Insets.xy(6.0, 2.5)
+                    })
+                    let m_txt = v.style(ui.Style { font: font_bold(10.0), color: .Some(if muted { p.on_accent } else { p.muted }) })
+                    v.row("m_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, style: m_st }) { mut v =>
+                        v.on_click(.ToggleMute { track: ti })
+                        v.text("ml", "M", m_txt)
+                    }
+
+                    // Tactile SOLO key
+                    let s_st = v.style(ui.Style {
+                        bg: .Some(if solo { p.amber } else { p.glass_pill })
+                        border_w: 1.0
+                        border: .Some(if solo { p.amber } else { p.border })
+                        radius: 5.0
+                        pad: ui.Insets.xy(6.0, 2.5)
+                    })
+                    let s_txt = v.style(ui.Style { font: font_bold(10.0), color: .Some(if solo { p.on_accent } else { p.muted }) })
+                    v.row("s_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, style: s_st }) { mut v =>
+                        v.on_click(.ToggleSolo { track: ti })
+                        v.text("sl", "S", s_txt)
+                    }
+
+                    v.text_box("g_txt", "$gain_pct%", .Fixed { pt: 30.0 }, .Hug, gain_st)
+
+                    // Live audio-reactive VU bar shaped with `motion.ease_at(Ease.glide())`.
+                    let vu_eased = motion.ease_at(motion.Ease.glide(), audio.clamp_f32(peak_vu, 0.0, 1.0))
+                    let max_vu: f32 = 82.0
+                    let vu_w = if audible { vu_eased * max_vu } else { 0.0 }
+                    let vu_tray = v.style(ui.Style {
+                        bg: .Some(p.trough_bg)
+                        border_w: 1.0
+                        border: .Some(p.border)
+                        corners: .Capsule
+                        pad: ui.Insets.all(2.0)
+                    })
+                    let vu_fill = v.style(ui.Style {
+                        gradient: .Some(ui.Gradient { from: c1, to: c2, vertical: false })
+                        corners: .Capsule
+                        animate: true
+                    })
+                    v.row("vu_bar", ui.Box { w: .Fixed { pt: max_vu + 6.0 }, h: .Fixed { pt: 11.0 }, align: .Center, style: vu_tray }) { mut v =>
+                        if vu_w > 1.5 {
+                            v.rect("vu_f", ui.Box { w: .Fixed { pt: vu_w }, h: .Fixed { pt: 6.0 }, style: vu_fill })
+                            v.spring_size()
+                        }
+                    }
+                }
+
+                // 16 Tactile Backlit Silicone Step Pads (grouped 4+4+4+4).
+                v.row("pads", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                    for st in 0..16u64 {
+                        let on = steps[st]
+                        let is_play = st == s.playhead
+                        let is_cur = is_sel_track && st == s.selected_step
+                        let is_beat = (st % 4) == 0
+                        let pad_st = if on {
+                            let bdr = if is_play {
+                                p.on_accent
+                            } else if is_cur {
+                                p.text
+                            } else {
+                                c1.with_alpha(0.92)
+                            }
+                            v.style(ui.Style {
+                                gradient: .Some(ui.Gradient {
+                                    from: if audible { c1 } else { c1.with_alpha(0.32) }
+                                    to: if audible { c2 } else { c2.with_alpha(0.32) }
+                                    vertical: true
+                                    rim_alpha: if is_play { 0.72 } else { 0.32 }
+                                })
+                                border_w: if is_play || is_cur { 1.8 } else { 1.0 }
+                                border: .Some(bdr)
+                                radius: 6.5
+                                corners: .Squircle
+                                pad: ui.Insets { top: 4.5, right: 0.0, bottom: 0.0, left: 0.0 }
+                                shadow_blur: if is_play { 14.0 } else { 6.0 }
+                                shadow_dy: 2.0
+                                shadow_alpha: if p.is_light { 0.16 } else if is_play { 0.45 } else { 0.30 }
+                                animate: true
+                            })
+                        } else {
+                            let bg_col = if is_play {
+                                p.accent.with_alpha(if p.is_light { 0.24 } else { 0.28 })
+                            } else if is_beat {
+                                p.pad_beat
+                            } else {
+                                p.pad_off
+                            }
+                            let bdr = if is_cur {
+                                p.accent
+                            } else if is_play {
+                                p.border_glow
+                            } else {
+                                p.border
+                            }
+                            v.style(ui.Style {
+                                bg: .Some(bg_col)
+                                hover_bg: .Some(p.pad_hover)
+                                border_w: if is_cur || is_play { 1.4 } else { 1.0 }
+                                border: .Some(bdr)
+                                radius: 6.5
+                                corners: .Squircle
+                                pad: ui.Insets { top: 4.5, right: 0.0, bottom: 0.0, left: 0.0 }
+                                animate: true
+                            })
+                        }
+                        v.col("p_$st", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Start, style: pad_st }) { mut v =>
+                            v.on_click(.ToggleStep { track: ti, step: st })
+                            // Elektron / TR-8S top silicone keycap LED slit.
+                            let slit_col = if on {
+                                p.on_accent.with_alpha(if is_play { 0.98 } else { 0.65 })
+                            } else if is_play {
+                                p.accent.with_alpha(0.75)
+                            } else {
+                                p.muted.with_alpha(if is_beat { 0.28 } else { 0.14 })
+                            }
+                            let slit_st = v.style(ui.Style {
+                                bg: .Some(slit_col)
+                                corners: .Capsule
+                            })
+                            v.rect("led", ui.Box {
+                                w: .Fixed { pt: if on && is_play { 18.0 } else { 13.0 } }
+                                h: .Fixed { pt: if on && is_play { 3.5 } else { 2.8 } }
+                                style: slit_st
+                            })
+                        }
+                        if st == 3 || st == 7 || st == 11 {
+                            v.rect("pgap_$st", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 1.0 } })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_swatch_card(
+    mut v: ui.View<synth_daw.model.Msg>,
+    p: GuiPalette,
+    key: str,
+    preset: synth_daw.model.AccentPreset,
+    selected: bool,
+) {
+    let (c1, c2) = accent_pair(preset)
+    let card_st = if selected {
+        v.style(ui.Style {
+            gradient: .Some(ui.Gradient { from: c1.with_alpha(0.28), to: c2.with_alpha(0.22), vertical: false, rim_alpha: 0.35 })
+            border_w: 1.4
+            border: .Some(c1)
+            radius: 10.0
+            corners: .Squircle
+            pad: ui.Insets.xy(12.0, 9.0)
+            animate: true
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.glass_pill)
+            hover_bg: .Some(p.pad_hover)
+            border_w: 1.0
+            border: .Some(p.border)
+            radius: 10.0
+            corners: .Squircle
+            pad: ui.Insets.xy(12.0, 9.0)
+            animate: true
+        })
+    }
+    let dot_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: c1, to: c2, vertical: false })
+        corners: .Circle
+        shadow_blur: 8.0
+        shadow_alpha: 0.45
+    })
+    let lbl_st = v.style(ui.Style { font: if selected { font_semibold(12.5) } else { font_medium(12.5) }, color: .Some(p.text) })
+
+    v.row(key, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0, style: card_st }) { mut v =>
+        v.on_click(.SetAccent { accent: preset })
+        v.row("sw_l", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            v.rect("dot", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: dot_st })
+            v.text("name", preset.label(), lbl_st)
+        }
+        if selected {
+            sf_icon(mut v, "chk", "checkmark.circle.fill", 15.0, c1)
+        }
+    }
+}
+
+priv fn draw_modal_overlay(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, s: synth_daw.model.AppState) {
+    if s.modal is .None { return }
+    let backdrop_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(p.backdrop)
+        pad: ui.Insets.all(40.0)
+        fade_enter: true
+        animate: true
+    })
+    let dialog_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        frost: 0.82
+        bg: .Some(p.glass_modal)
+        border_w: 1.4
+        border: .Some(p.border_glow)
+        radius: 16.0
+        corners: .Squircle
+        glass: .Surface
+        glass_rim: .Some(ui.GlassRim {
+            width: 1.4
+            glow_spread: 24.0
+            glow: 0.22
+            prism: 0.55
+            sheen: 0.85
+            corner: 0.75
+            wash: 0.06
+        })
+        pad: ui.Insets.all(20.0)
+        shadow_blur: 36.0
+        shadow_dy: 14.0
+        shadow_alpha: if p.is_light { 0.24 } else { 0.55 }
+        fade_enter: true
+        enter_dy: 16.0
+        animate: true
+    })
+    let title_st = v.style(ui.Style { font: font_bold(15.5), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_sans(12.5), color: .Some(p.muted) })
+    let field_st = v.style(ui.Style {
+        bg: .Some(p.input_bg)
+        border_w: 1.2
+        border: .Some(p.border_glow)
+        radius: 10.0
+        corners: .Squircle
+        color: .Some(p.text)
+        font: font_mono(13.0)
+        pad: ui.Insets.xy(12.0, 8.0)
+    })
+
+    v.col("modal_backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop_st }) { mut v =>
+        match s.modal {
+            .ThemePicker => {
+                let mode_idx: u64 = match s.theme_mode {
+                    .Dark => 0
+                    .Light => 1
+                }
+                v.col("theme_dlg", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: 14.0, style: dialog_st }) { mut v =>
+                    v.row("th_row", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("th_l", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                            sf_icon(mut v, "th_ic", "paintbrush.fill", 18.0, p.accent)
+                            v.text("tht", "Theme & Accent Studio", title_st)
+                        }
+                        let m_labels: [str; 2] = ["Dark", "Light"]
+                        ui.kit.segments(mut v, "mode_seg", m_labels, mode_idx, 160.0, p.kit_theme, { idx =>
+                            .SetThemeMode { mode: if idx == 0 { .Dark } else { .Light } }
+                        })
+                    }
+                    v.text("ths", "Choose a studio faceplate finish & LED accent (or press t / T anytime):", sub_st)
+                    v.row("sw_r1", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        draw_swatch_card(mut v, p, "sw_indigo", .Indigo, s.accent is .Indigo)
+                        draw_swatch_card(mut v, p, "sw_emerald", .Emerald, s.accent is .Emerald)
+                    }
+                    v.row("sw_r2", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        draw_swatch_card(mut v, p, "sw_crimson", .Crimson, s.accent is .Crimson)
+                        draw_swatch_card(mut v, p, "sw_amber", .Amber, s.accent is .Amber)
+                    }
+                    v.row("sw_r3", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        draw_swatch_card(mut v, p, "sw_cyan", .Cyan, s.accent is .Cyan)
+                        draw_swatch_card(mut v, p, "sw_rose", .Rose, s.accent is .Rose)
+                    }
+                    v.row("th_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                        hardware_key_button(mut v, p, "th_done", "Done (Esc)", p.accent, p.accent_alt, p.border_glow, .CloseModal)
+                    }
+                }
+            }
+            .ExportFlac => {
+                v.col("exp_dlg", ui.Box { w: .Fixed { pt: 540.0 }, h: .Hug, gap: 14.0, style: dialog_st }) { mut v =>
+                    v.row("et_row", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "et_ic", "waveform.badge.plus", 18.0, p.emerald)
+                        v.text("et", "Export Lossless FLAC Master (pkg/flac)", title_st)
+                    }
+                    v.text("es", "Renders 2 seamless bars at 48,000 Hz · 16-bit Stereo via pure-Blood DSP + RFC 9639 FLAC:", sub_st)
+                    v.field("exp_field", "Output .flac path", s.export_path, ui.FieldSpec { style: field_st }, { move txt => .SetExportPath { path: move txt } })
+                    v.row("e_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                        ui.kit.button(mut v, "e_cancel", "Cancel", ui.kit.ButtonStyle { kind: .Secondary }, p.kit_theme, .CloseModal)
+                        hardware_key_button(
+                            mut v,
+                            p,
+                            "e_ok",
+                            "Render & Write FLAC",
+                            ui.Color.srgb(22, 152, 104, 0.96),
+                            ui.Color.srgb(16, 134, 152, 0.94),
+                            p.emerald,
+                            .ConfirmExportFlac,
+                        )
+                    }
+                }
+            }
+            .Help => {
+                let mono_st = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
+                v.col("help_dlg", ui.Box { w: .Fixed { pt: 560.0 }, h: .Hug, gap: 8.0, style: dialog_st }) { mut v =>
+                    v.row("ht_row", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "ht_ic", "keyboard", 18.0, p.accent)
+                        v.text("ht", "SYNTH-DAW MK-I Hardware Shortcuts", title_st)
+                    }
+                    v.text("h1", "Space         Play / Pause live CoreAudio output", mono_st)
+                    v.text("h2", "n / b         Step playhead forward / backward", mono_st)
+                    v.text("h3", "1 / 2 / 3     Switch Bank (Synthwave / Acid 303 / Ambient)", mono_st)
+                    v.text("h4", "Arrows / hjkl Move pad cursor · Enter toggles step pad", mono_st)
+                    v.text("h5", "m / s         Mute / Solo selected track", mono_st)
+                    v.text("h6", "[ / ]         Decrease / Increase BPM (60..200)", mono_st)
+                    v.text("h7", "f / F         Sweep Master Filter Cutoff down / up", mono_st)
+                    v.text("h8", "r / R         Decrease / Increase Ladder Resonance", mono_st)
+                    v.text("h9", "e             Export lossless 48kHz Stereo .flac file", mono_st)
+                    v.text("h10", "t / T / p     Cycle accent / Dark-Light / Theme Studio", mono_st)
+                    v.text("h11", "q             Stop audio cleanly & quit", mono_st)
+                    v.row("h_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                        hardware_key_button(mut v, p, "h_done", "Done", p.accent, p.accent_alt, p.border_glow, .CloseModal)
+                    }
+                }
+            }
+            .None => {}
+        }
+    }
+}
+
+/// Top-level native Metal GPU Hardware-Synth Faceplate declarative view builder.
+pub fn draw(s: synth_daw.model.AppState, mut v: ui.View<synth_daw.model.Msg>) {
+    let p = resolve_palette(s.theme_mode, s.accent)
+    // Full-bleed root container: top macOS unified toolbar sits flush against window edges.
+    let root_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: p.chassis_top, to: p.chassis_bot, vertical: true })
+        pad: ui.Insets.zero()
+    })
+    // Full-bleed macOS unified hardware titlebar with 84pt left traffic-light safe inset.
+    let bar_st = v.style(ui.Style {
+        bg: .Some(p.bezel_bg)
+        border_w: 1.0
+        border: .Some(p.bezel_border)
+        radius: 0.0
+        pad: ui.Insets { left: 84.0, top: 10.0, right: 16.0, bottom: 10.0 }
+    })
+    let body_st = v.style(ui.Style {
+        pad: ui.Insets { left: 14.0, top: 10.0, right: 14.0, bottom: 14.0 }
+    })
+    let brand_st = v.style(ui.Style { font: font_bold(13.5), color: .Some(p.text) })
+    let mk_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.orange) })
+    let metric_lbl = v.style(ui.Style { font: font_bold(10.0), color: .Some(p.muted) })
+    let metric_val = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) })
+    let lcd_st = v.style(ui.Style {
+        bg: .Some(p.oled_bg)
+        border_w: 1.0
+        border: .Some(p.oled_border)
+        radius: 7.0
+        corners: .Squircle
+        pad: ui.Insets.xy(9.0, 4.5)
+    })
+    let lcd_lbl = v.style(ui.Style { font: font_mono(9.5), color: .Some(p.oled_muted) })
+    let lcd_val = v.style(ui.Style { font: font_mono(12.0), color: .Some(p.accent) })
+    let micro_btn = v.style(ui.Style {
+        bg: .Some(p.glass_pill)
+        hover_bg: .Some(p.pad_hover)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 5.0
+        pad: ui.Insets.xy(6.0, 2.5)
+    })
+    let micro_txt = v.style(ui.Style { font: font_bold(11.0), color: .Some(p.text) })
+    let top_h = top_console_height_pt(v, s.split_pct)
+
+    v.stack("window_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_st }) { mut v =>
+            // Full-bleed macOS Hardware Top Bezel (84pt left traffic-light safe inset).
+            v.row("transport", ui.Box { w: .Fill, h: .Fixed { pt: 56.0 }, justify: .SpaceBetween, align: .Center, gap: 10.0, style: bar_st }) { mut v =>
+                // Left: Brand Nameplate + Live CoreAudio LED + Tactile Play/Stop + Step LCD.
+                v.row("brand_grp", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    draw_brand_emblem(mut v, p, s.playing)
+                    v.col("title_col", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
+                        v.row("nm_row", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                            v.text("brand", "SYNTH-DAW", brand_st)
+                            v.text("mk", "MK-I", mk_st)
+                        }
+                        let audio_lbl = if s.playing && s.audio_active {
+                            "● 48kHz COREAUDIO"
+                        } else if s.playing {
+                            "● 48kHz LIVE DSP"
+                        } else {
+                            "○ STANDBY"
+                        }
+                        let audio_col = if s.playing { p.emerald } else { p.amber }
+                        v.text("audio_st", audio_lbl, v.style(ui.Style { font: font_mono(9.5), color: .Some(audio_col) }))
+                    }
+
+                    let play_from = if s.playing { ui.Color.srgb(22, 162, 108, 0.96) } else { p.orange }
+                    let play_to = if s.playing { ui.Color.srgb(14, 132, 138, 0.94) } else { p.rose }
+                    hardware_key_button(
+                        mut v,
+                        p,
+                        "play_btn",
+                        if s.playing { "⏸ STOP" } else { "▶ PLAY" },
+                        play_from,
+                        play_to,
+                        if s.playing { p.emerald } else { p.orange },
+                        .TogglePlay,
+                    )
+
+                    v.row("step_ctl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: lcd_st }) { mut v =>
+                        v.on_click(.StepForward)
+                        v.text("sl", "STEP", lcd_lbl)
+                        v.text("sv", "${step_label(s.playhead)}/16", lcd_val)
+                    }
+                }
+
+                // Center: Tactile Hardware Bank Switches (01 / 02 / 03).
+                let tray_st = v.style(ui.Style {
+                    bg: .Some(p.trough_bg)
+                    border_w: 1.0
+                    border: .Some(p.border)
+                    radius: 9.0
+                    corners: .Squircle
+                    pad: ui.Insets.all(3.0)
+                })
+                v.row("preset_tray", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: tray_st }) { mut v =>
+                    draw_bank_key(mut v, p, "pr_sw", "01", .SynthwaveDrive, s.preset is .SynthwaveDrive)
+                    draw_bank_key(mut v, p, "pr_ac", "02", .AcidTechno, s.preset is .AcidTechno)
+                    draw_bank_key(mut v, p, "pr_am", "03", .AmbientGlass, s.preset is .AmbientGlass)
+                }
+
+                // Right: Hardware Tempo Control + Swing + Export FLAC + Theme Key + Help.
+                v.row("right_grp", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                    v.row("bpm_grp", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                        v.row("bpm_dec", ui.Box { w: .Hug, h: .Hug, style: micro_btn }) { mut v =>
+                            v.on_click(.NudgeBpm { delta: -4 })
+                            v.text("t", "−", micro_txt)
+                        }
+                        v.row("bpm_lcd", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: lcd_st }) { mut v =>
+                            v.text("bl", "BPM", lcd_lbl)
+                            v.text("bv", "${s.bpm}", lcd_val)
+                        }
+                        v.row("bpm_inc", ui.Box { w: .Hug, h: .Hug, style: micro_btn }) { mut v =>
+                            v.on_click(.NudgeBpm { delta: 4 })
+                            v.text("t", "+", micro_txt)
+                        }
+                    }
+
+                    let sw_st = v.style(ui.Style {
+                        bg: .Some(p.glass_pill)
+                        hover_bg: .Some(p.pad_hover)
+                        border_w: 1.0
+                        border: .Some(p.border)
+                        radius: 7.0
+                        corners: .Squircle
+                        pad: ui.Insets.xy(8.0, 4.5)
+                    })
+                    v.row("sw_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: sw_st }) { mut v =>
+                        v.on_click(.NudgeSwing { delta: 2 })
+                        v.text("wl", "SWG", metric_lbl)
+                        v.text("wv", "${s.swing_pct}%", metric_val)
+                    }
+
+                    hardware_key_button(
+                        mut v,
+                        p,
+                        "flac_btn",
+                        "FLAC",
+                        ui.Color.srgb(22, 152, 104, 0.95),
+                        ui.Color.srgb(16, 134, 152, 0.92),
+                        p.emerald,
+                        .OpenExportModal,
+                    )
+
+                    let theme_st = v.style(ui.Style {
+                        bg: .Some(p.accent.with_alpha(0.16))
+                        hover_bg: .Some(p.accent.with_alpha(0.28))
+                        border_w: 1.0
+                        border: .Some(p.border_glow)
+                        radius: 7.0
+                        corners: .Squircle
+                        pad: ui.Insets.xy(8.0, 5.0)
+                    })
+                    let dot_st = v.style(ui.Style {
+                        gradient: .Some(ui.Gradient { from: p.accent, to: p.accent_alt, vertical: false })
+                        corners: .Circle
+                    })
+                    v.row("theme_pill", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: theme_st }) { mut v =>
+                        v.on_click(.OpenThemeModal)
+                        v.rect("acc_dot", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: dot_st })
+                        sf_icon(mut v, "th_sym", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 12.0, p.accent)
+                    }
+                    ui.kit.button(mut v, "help_btn", "?", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenHelpModal)
+                }
+            }
+
+            // Hardware Faceplate Body: Recessed OLED + Rotary Console on TOP, Tactile 8x16 Step Pads on BOTTOM.
+            v.col("faceplate_body", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: body_st }) { mut v =>
+                // Top Deck: Recessed OLED Screen (Oscilloscope + 24-Band FFT) + 2x2 Rotary Hardware Filter Console.
+                v.row("analyzer_deck", ui.Box { w: .Fill, h: .Fixed { pt: top_h }, gap: 10.0 }) { mut v =>
+                    draw_oled_console(mut v, p, s)
+                    draw_rotary_console(mut v, p, s)
+                }
+
+                // Draggable Hardware Rack Divider.
+                draw_h_splitter(mut v, p, s)
+
+                // Bottom Deck: Tactile 8x16 Drum-Machine & Synth Step-Sequencer Pad Matrix.
+                draw_sequencer_deck(mut v, p, s)
+            }
+        }
+
+        // Toast Banner.
+        if !(s.toast_level is .None) && s.toast_text != "" {
+            let tone: ui.kit.FeedbackTone = match s.toast_level {
+                .Success => .Ok
+                .Error => .Danger
+                .Info | .None => .Info
+            }
+            v.col("toast_wrap", ui.Box {
+                w: .Fill
+                h: .Fill
+                align: .End
+                justify: .End
+                style: v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.all(22.0) })
+            }) { mut v =>
+                ui.kit.toast(mut v, "toast_banner", tone, s.toast_text, "Dismiss", p.kit_theme, .Some(.DismissToast))
+            }
+        }
+
+        // Frosted Modal Overlay.
+        draw_modal_overlay(mut v, p, s)
+    }
+
+    // Keyboard shortcuts matching TUI.
+    let no_mod = ui.Mods {}
+    v.key(ui.KeyIn.Escape, no_mod, if !(s.modal is .None) { .CloseModal } else { .DismissToast })
+    if s.modal is .None {
+        v.key(ui.KeyIn.Char { ch: 'q' }, no_mod, .Quit)
+        v.key(ui.KeyIn.Char { ch: ' ' }, no_mod, .TogglePlay)
+        v.key(ui.KeyIn.Char { ch: 'n' }, no_mod, .StepForward)
+        v.key(ui.KeyIn.Char { ch: 'b' }, no_mod, .StepBackward)
+        v.key(ui.KeyIn.Char { ch: '1' }, no_mod, .LoadPreset { preset: .SynthwaveDrive })
+        v.key(ui.KeyIn.Char { ch: '2' }, no_mod, .LoadPreset { preset: .AcidTechno })
+        v.key(ui.KeyIn.Char { ch: '3' }, no_mod, .LoadPreset { preset: .AmbientGlass })
+        v.key(ui.KeyIn.Up, no_mod, .MoveCursor { d_track: -1, d_step: 0 })
+        v.key(ui.KeyIn.Down, no_mod, .MoveCursor { d_track: 1, d_step: 0 })
+        v.key(ui.KeyIn.Left, no_mod, .MoveCursor { d_track: 0, d_step: -1 })
+        v.key(ui.KeyIn.Right, no_mod, .MoveCursor { d_track: 0, d_step: 1 })
+        v.key(ui.KeyIn.Char { ch: 'k' }, no_mod, .MoveCursor { d_track: -1, d_step: 0 })
+        v.key(ui.KeyIn.Char { ch: 'j' }, no_mod, .MoveCursor { d_track: 1, d_step: 0 })
+        v.key(ui.KeyIn.Char { ch: 'h' }, no_mod, .MoveCursor { d_track: 0, d_step: -1 })
+        v.key(ui.KeyIn.Char { ch: 'l' }, no_mod, .MoveCursor { d_track: 0, d_step: 1 })
+        v.key(ui.KeyIn.Enter, no_mod, .ToggleSelectedStep)
+        v.key(ui.KeyIn.Char { ch: 'm' }, no_mod, .ToggleSelectedMute)
+        v.key(ui.KeyIn.Char { ch: 's' }, no_mod, .ToggleSelectedSolo)
+        v.key(ui.KeyIn.Char { ch: '[' }, no_mod, .NudgeBpm { delta: -4 })
+        v.key(ui.KeyIn.Char { ch: ']' }, no_mod, .NudgeBpm { delta: 4 })
+        v.key(ui.KeyIn.Char { ch: 'f' }, no_mod, .NudgeCutoff { delta: -400 })
+        v.key(ui.KeyIn.Char { ch: 'F' }, no_mod, .NudgeCutoff { delta: 400 })
+        v.key(ui.KeyIn.Char { ch: 'r' }, no_mod, .NudgeResonance { delta: -6 })
+        v.key(ui.KeyIn.Char { ch: 'R' }, no_mod, .NudgeResonance { delta: 6 })
+        v.key(ui.KeyIn.Char { ch: 'e' }, no_mod, .OpenExportModal)
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+        v.key(ui.KeyIn.Char { ch: 'p' }, no_mod, .OpenThemeModal)
+        v.key(ui.KeyIn.Char { ch: '?' }, no_mod, .OpenHelpModal)
+    } else if s.modal is .ThemePicker {
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+    } else if s.modal is .ExportFlac {
+        v.key(ui.KeyIn.Enter, no_mod, .ConfirmExportFlac)
+    }
+}
+
+priv fn is_gui_jump_msg(msg: synth_daw.model.Msg) -> bool {
+    match msg {
+        .StepForward | .StepBackward | .JumpPlayhead { .. } | .LoadPreset { .. } | .NextPreset => true
+        _ => false
+    }
+}
+
+priv fn apply_gui_msg(
+    mut s: synth_daw.model.AppState,
+    move msg: synth_daw.model.Msg,
+    move cmds: ui.Cmds<synth_daw.model.Msg>,
+    params_shared: view std.sync.Shared<std.sync.Mutex<synth_daw.audio_engine.AudioParams>>,
+    meters_shared: view std.sync.Shared<std.sync.Mutex<synth_daw.audio_engine.LiveMeterFrame>>,
+    mut param_ver: u64,
+    mut jump_seq: u64,
+    mut last_meter_seq: u64,
+) -> ui.Cmds<synth_daw.model.Msg> needs { std.sys.Fs } {
+    if msg is .AudioTick {
+        let frame = std.sync.Shared.with_mutex(meters_shared) { mut m => m.clone() }
+        if frame.seq != last_meter_seq {
+            last_meter_seq = frame.seq
+            synth_daw.audio_engine.apply_live_meters(mut s, frame, jump_seq)
+        }
+        let next_ms: i64 = if s.playing { 25i64 } else { 80i64 }
+        cmds.after(std.time.millis(next_ms), .AudioTick)
+        return move cmds
+    }
+
+    let jumped = is_gui_jump_msg(msg)
+    let reset_step_zero = msg is .LoadPreset { .. } || msg is .NextPreset
+    let effs = synth_daw.state.reduce(mut s, move msg)
+    if reset_step_zero {
+        s.playhead = 0u64
+    }
+    if jumped {
+        jump_seq += 1u64
+    }
+    param_ver += 1u64
+    let next_p = synth_daw.audio_engine.params_from_state(s, param_ver, jump_seq, s.playhead)
+    std.sync.Shared.with_mutex(params_shared) { mut cur => cur = move next_p }
+
+    for eff in move effs {
+        match move eff {
+            .Quit => cmds.quit()
+            .ExportFlac { path } => {
+                let res = try {
+                    let exp = synth_daw.dsp.export_pattern_flac_file(s, path, 2)?
+                    synth_daw.model.Msg.ExportCompleted {
+                        path: path.clone()
+                        flac_bytes: exp.flac_bytes.len()
+                        raw_bytes: exp.pcm_bytes_len
+                    }
+                } catch {
+                    flac.Error.Truncated
+                    | flac.Error.Malformed
+                    | flac.Error.ChecksumMismatch
+                    | flac.Error.Unsupported
+                    | flac.Error.OutputTooLarge
+                    | flac.Error.InvalidInput => synth_daw.model.Msg.ExportFailed { reason: "FLAC encoder error" }
+                    std.sys.IoError { .. } => synth_daw.model.Msg.ExportFailed { reason: "could not write output file" }
+                }
+                let _ = synth_daw.state.reduce(mut s, move res)
+            }
+        }
+    }
+    move cmds
+}
+
+/// Runs the native Metal GPU desktop SYNTH-DAW window with live macOS CoreAudio playback.
+pub fn run_gui() -> u8 needs {
+    ui.WindowHost,
+    std.sys.Fs,
+    std.tasks.Tasks,
+    synth_daw.audio_engine.CoreAudioSys,
+} {
+    let state = synth_daw.state.initial_state()
+    state.playhead = 0u64
+
+    let mode = ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: 1120.0, min_h_pt: 700.0 }
+    let sh = ui.Window.open(1420.0, 880.0, "SYNTH-DAW MK-I — Blood Metal GPU Synth & Sequencer", ui.tokens.Theme.Dark, mode)
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    if sh.has_cap(ui.CAP_GLASS) {
+        let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
+    }
+
+    let param_ver: u64 = 1u64
+    let jump_seq: u64 = 0u64
+    let last_meter_seq: u64 = 0u64
+    let init_params = synth_daw.audio_engine.params_from_state(state, param_ver, jump_seq, state.playhead)
+    let params_shared = std.sync.Shared.new_mutex(move init_params)
+    defer std.sync.Shared.release_mutex(move params_shared)
+    let meters_shared = std.sync.Shared.new_mutex(synth_daw.audio_engine.LiveMeterFrame {})
+    defer std.sync.Shared.release_mutex(move meters_shared)
+    let stop_flag = std.sync.Shared.new_atomic(false)
+    defer std.sync.Shared.release_atomic(move stop_flag)
+
+    scope {
+        let audio_task = fork {
+            let p_w = std.sync.Shared.share(params_shared)
+            defer std.sync.Shared.release_mutex(move p_w)
+            let m_w = std.sync.Shared.share(meters_shared)
+            defer std.sync.Shared.release_mutex(move m_w)
+            let s_w = std.sync.Shared.share(stop_flag)
+            defer std.sync.Shared.release_atomic(move s_w)
+            synth_daw.audio_engine.run_audio_worker_gui(p_w, m_w, s_w)
+        }
+        defer {
+            std.sync.Shared.with(stop_flag) { a => a.store(true, .SeqCst) }
+            let _ = std.tasks.Task.join_ok(move audio_task)
+        }
+
+        let scene = ui.Scene.new<synth_daw.model.Msg>(1420.0, 880.0)
+        // Arm the periodic 25ms live audio-meter & playhead sync timer before entering the loop.
+        let init_sink = ui.dispatch_prepare(mut scene)
+        init_sink.after(std.time.millis(25), .AudioTick)
+        ui.dispatch_enqueue(mut scene, move init_sink)
+
+        let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
+        let done = false
+        defer { if !done { drv.abort(mut scene) } }
+        loop {
+            match move pump {
+                .Done => break
+                .Draw => {
+                    let frame = std.sync.Shared.with_mutex(meters_shared) { mut m => m.clone() }
+                    if frame.seq != last_meter_seq {
+                        last_meter_seq = frame.seq
+                        synth_daw.audio_engine.apply_live_meters(mut state, frame, jump_seq)
+                    }
+                    draw(state, mut scene.draft)
+                    let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
+                    drv = move next_d
+                    pump = move next_p
+                }
+                .On { msg } => {
+                    let sink = ui.dispatch_prepare(mut scene)
+                    let sink2 = apply_gui_msg(
+                        mut state,
+                        move msg,
+                        move sink,
+                        params_shared,
+                        meters_shared,
+                        mut param_ver,
+                        mut jump_seq,
+                        mut last_meter_seq,
+                    )
+                    ui.dispatch_enqueue(mut scene, move sink2)
+                    pump = drv.after_on(mut scene)
+                }
+            }
+        }
+        done = true
+    }
+    0u8
+}
+
+priv fn pure_on_test(
+    mut s: synth_daw.model.AppState,
+    move msg: synth_daw.model.Msg,
+    move cmds: ui.Cmds<synth_daw.model.Msg>,
+) -> ui.Cmds<synth_daw.model.Msg> {
+    let _ = synth_daw.state.reduce(mut s, move msg)
+    move cmds
+}
+
+priv fn capture_view_png(
+    mut sh: ui.Window,
+    state: synth_daw.model.AppState,
+    out_path: str,
+) -> bool needs { ui.WindowHost } {
+    let scene = ui.Scene.new<synth_daw.model.Msg>(1420.0, 880.0)
+    let k1 = scene.step_host_with(state, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k1, true)
+    let st_copy = state.clone()
+    scene.input_with(mut st_copy, .Tick { now_ns: 650_000_000u64 }, draw, pure_on_test)
+    let k2 = scene.step_host_with(st_copy, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k2, true)
+    sh.screenshot(out_path)
+}
+
+/// Renders 4 headless Retina 2x Metal GPU screenshots into `out_dir` (completely silent, no audio hardware).
+pub fn render_screenshots(out_dir: str) -> u8 needs { ui.WindowHost } {
+    let sh = ui.Window.open(1420.0, 880.0, "SYNTH-DAW", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Retina2x })
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    if sh.has_cap(ui.CAP_GLASS) {
+        let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
+    }
+
+    // 1. Dark Anodized Hardware + Electric Indigo — Synthwave Drive (Step 04 active).
+    let s = synth_daw.state.initial_state()
+    s.audio_active = true
+    let _ = synth_daw.state.reduce(mut s, .JumpPlayhead { step: 4 })
+    let ok1 = capture_view_png(mut sh, s, std.path.join(out_dir, "gui-sequencer-dark.png"))
+
+    // 2. Dark Anodized Hardware + Blood Crimson — Acid Techno (Step 08 active, high resonance).
+    let _ = synth_daw.state.reduce(mut s, .LoadPreset { preset: .AcidTechno })
+    let _ = synth_daw.state.reduce(mut s, .SetAccent { accent: .Crimson })
+    let _ = synth_daw.state.reduce(mut s, .JumpPlayhead { step: 8 })
+    let _ = synth_daw.state.reduce(mut s, .DismissToast)
+    let ok2 = capture_view_png(mut sh, s, std.path.join(out_dir, "gui-crimson-acid.png"))
+
+    // 3. Teenage Engineering Light Brushed-Aluminum Faceplate + Dark OLED + Mint Emerald — Ambient Glass.
+    let _ = synth_daw.state.reduce(mut s, .LoadPreset { preset: .AmbientGlass })
+    let _ = synth_daw.state.reduce(mut s, .SetThemeMode { mode: .Light })
+    let _ = synth_daw.state.reduce(mut s, .SetAccent { accent: .Emerald })
+    let _ = synth_daw.state.reduce(mut s, .JumpPlayhead { step: 12 })
+    let _ = synth_daw.state.reduce(mut s, .DismissToast)
+    let ok3 = capture_view_png(mut sh, s, std.path.join(out_dir, "gui-light-emerald.png"))
+
+    // 4. Frosted Liquid-Glass Theme & Accent Studio over Synthwave Drive (Dark + Neon Rose).
+    let _ = synth_daw.state.reduce(mut s, .LoadPreset { preset: .SynthwaveDrive })
+    let _ = synth_daw.state.reduce(mut s, .SetThemeMode { mode: .Dark })
+    let _ = synth_daw.state.reduce(mut s, .SetAccent { accent: .Rose })
+    let _ = synth_daw.state.reduce(mut s, .JumpPlayhead { step: 0 })
+    let _ = synth_daw.state.reduce(mut s, .DismissToast)
+    let _ = synth_daw.state.reduce(mut s, .OpenThemeModal)
+    let ok4 = capture_view_png(mut sh, s, std.path.join(out_dir, "gui-theme-studio.png"))
+
+    if ok1 && ok2 && ok3 && ok4 { 0u8 } else { 3u8 }
+}
+
+/// Standalone GUI entrypoint (`blood run synth_daw.gui.main`).
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        std.tasks.PoolTasks,
+        ui.WindowHost,
+        synth_daw.audio_engine.CoreAudioSys,
+    } {
+        run_gui()
+    }
+}

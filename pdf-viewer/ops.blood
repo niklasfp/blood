@@ -1,0 +1,237 @@
+namespace pdf_viewer.ops
+
+/// Pure helper: parses a 1-based page specification like `"1-3,5"` or `"all"` into 0-based `u32` indices.
+pub fn parse_page_ranges(spec: str, total_pages: u64) -> Vec<u32> {
+    if total_pages == 0u64 {
+        return []
+    }
+    let trimmed = spec.trim()
+    if trimmed == "" || trimmed == "all" || trimmed == "*" {
+        let all: Vec<u32> = Vec.with_capacity(total_pages)
+        for i in 0u64..total_pages {
+            all.push(i.to_u32())
+        }
+        return move all
+    }
+    let out: Vec<u32> = []
+    let parts = trimmed.split(",")
+    for part in parts {
+        let p = part.trim()
+        if p == "" {
+            continue
+        }
+        let dash = p.find("-") catch { std.NotFound { .. } => p.len() }
+        if dash < p.len() {
+            let av: view str = p[0u64..dash]
+            let bv: view str = p[(dash + 1u64)..p.len()]
+            let a = parse_pos_u64(av.to_owned().trim())
+            let b = parse_pos_u64(bv.to_owned().trim())
+            if a >= 1u64 && b >= 1u64 {
+                let lo = if a <= b { a } else { b }
+                let hi = if a <= b { b } else { a }
+                let clamped_hi = if hi > total_pages { total_pages } else { hi }
+                if lo <= clamped_hi {
+                    for pg in lo..=clamped_hi {
+                        out.push((pg - 1u64).to_u32())
+                    }
+                }
+            }
+        } else {
+            let pg = parse_pos_u64(p)
+            if pg >= 1u64 && pg <= total_pages {
+                out.push((pg - 1u64).to_u32())
+            }
+        }
+    }
+    move out
+}
+
+priv fn parse_pos_u64(s: str) -> u64 {
+    try {
+        std.num.parse_u64(s)?
+    } catch {
+        std.Malformed { .. } => 0u64
+        std.Overflow { .. } => 0u64
+    }
+}
+
+/// Pure helper: builds a new page order removing `remove_idx` (returns unchanged if `total <= 1`).
+pub fn order_after_delete(total: u64, remove_idx: u64) -> Vec<u32>
+    ensures { r => (total <= 1u64 && r.len() == total) || (total > 1u64 && remove_idx < total && r.len() == total - 1u64) || (remove_idx >= total && r.len() == total) }
+{
+    let out: Vec<u32> = Vec.with_capacity(total)
+    if total <= 1u64 || remove_idx >= total {
+        for i in 0u64..total {
+            out.push(i.to_u32())
+        }
+        return move out
+    }
+    for i in 0u64..total {
+        if i != remove_idx {
+            out.push(i.to_u32())
+        }
+    }
+    move out
+}
+
+/// Pure helper: builds a new page order swapping indices `a` and `b` when both are in bounds.
+pub fn order_after_swap(total: u64, a: u64, b: u64) -> Vec<u32>
+    ensures { r => r.len() == total }
+{
+    let out: Vec<u32> = Vec.with_capacity(total)
+    for i in 0u64..total {
+        if a < total && b < total {
+            if i == a {
+                out.push(b.to_u32())
+            } else if i == b {
+                out.push(a.to_u32())
+            } else {
+                out.push(i.to_u32())
+            }
+        } else {
+            out.push(i.to_u32())
+        }
+    }
+    move out
+}
+
+/// Pure helper: builds a new page order duplicating `dup_idx` immediately after itself.
+pub fn order_after_duplicate(total: u64, dup_idx: u64) -> Vec<u32>
+    ensures { r => (dup_idx < total && r.len() == total + 1u64) || (dup_idx >= total && r.len() == total) }
+{
+    let out: Vec<u32> = Vec.with_capacity(total + 1u64)
+    for i in 0u64..total {
+        out.push(i.to_u32())
+        if i == dup_idx {
+            out.push(i.to_u32())
+        }
+    }
+    move out
+}
+
+/// Merges two or more PDF files in order into `out_path` using Darkline's `reader_edit_insert_file`.
+/// Returns `(total_pages, saved_bytes)`.
+pub fn merge_pdfs_to_file(
+    inputs: [str],
+    out_path: str,
+) -> (u64, u64) needs { pdf_viewer.darkline.DarklineSys } fails { pdf_viewer.darkline.DarklineError } {
+    if inputs.len() == 0u64 {
+        fail pdf_viewer.darkline.DarklineError.EmptyDocument
+    }
+    let base_doc = pdf_viewer.darkline.ReaderDoc.open_path(inputs[0u64])?
+    defer base_doc.close()
+
+    let ed = pdf_viewer.darkline.EditSession.begin(base_doc)?
+    defer ed.close()
+
+    let total = base_doc.page_count()
+    for i in 1u64..inputs.len() {
+        let st = ed.insert_file_at(inputs[i], total)?
+        total = st.page_count
+    }
+    let (save_rep, final_st) = ed.save_as(out_path)?
+    (final_st.page_count.to_u64(), save_rep.bytes)
+}
+
+/// Splits / extracts the 1-based page specification `spec` (e.g. `"1-2,4"`) from `in_path`
+/// into a standalone PDF at `out_path`. Returns the extracted page count.
+pub fn split_pdf_ranges(
+    in_path: str,
+    spec: str,
+    out_path: str,
+) -> u64 needs { pdf_viewer.darkline.DarklineSys } fails { pdf_viewer.darkline.DarklineError } {
+    let doc = pdf_viewer.darkline.ReaderDoc.open_path(in_path)?
+    defer doc.close()
+
+    let pages = parse_page_ranges(spec, doc.page_count().to_u64())
+    if pages.len() == 0u64 {
+        fail pdf_viewer.darkline.DarklineError.InvalidPath { message: "page range \"$spec\" matched 0 pages" }
+    }
+    let ed = pdf_viewer.darkline.EditSession.begin(doc)?
+    defer ed.close()
+
+    ed.extract_pages(pages.view_of(), out_path)?
+    pages.len()
+}
+
+/// Rotates pages matching `spec` (`"all"` or `"1,3-4"`) clockwise by `degrees` (multiple of 90)
+/// and writes the result to `out_path`. Returns `(rotated_count, saved_bytes)`.
+pub fn rotate_pdf_file(
+    in_path: str,
+    spec: str,
+    degrees: i32,
+    out_path: str,
+) -> (u64, u64) needs { pdf_viewer.darkline.DarklineSys } fails { pdf_viewer.darkline.DarklineError } {
+    let doc = pdf_viewer.darkline.ReaderDoc.open_path(in_path)?
+    defer doc.close()
+
+    let pages = parse_page_ranges(spec, doc.page_count().to_u64())
+    if pages.len() == 0u64 {
+        fail pdf_viewer.darkline.DarklineError.InvalidPath { message: "page range \"$spec\" matched 0 pages" }
+    }
+    let ed = pdf_viewer.darkline.EditSession.begin(doc)?
+    defer ed.close()
+
+    let _ = ed.rotate_pages(pages.view_of(), degrees)?
+    let (rep, _) = ed.save_as(out_path)?
+    (pages.len(), rep.bytes)
+}
+
+/// Maps a human compression preset name (`lossless`, `balanced`, `smallest`) to Darkline's level constant.
+pub fn parse_reduce_level(name: str) -> u32 {
+    if name == "lossless" {
+        return pdf_viewer.darkline.REDUCE_LOSSLESS
+    }
+    if name == "smallest" || name == "small" {
+        return pdf_viewer.darkline.REDUCE_SMALLEST
+    }
+    pdf_viewer.darkline.REDUCE_BALANCED
+}
+
+/// Compresses `in_path` into `out_path` via Darkline's `reader_edit_reduce` (or `reduce_to_target`
+/// when `target_kb > 0`) and returns `(before_bytes, after_bytes, smaller)`.
+pub fn compress_pdf_file(
+    in_path: str,
+    level_name: str,
+    target_kb: u64,
+    out_path: str,
+) -> (u64, u64, bool) needs { pdf_viewer.darkline.DarklineSys } fails { pdf_viewer.darkline.DarklineError } {
+    let doc = pdf_viewer.darkline.ReaderDoc.open_path(in_path)?
+    defer doc.close()
+
+    let ed = pdf_viewer.darkline.EditSession.begin(doc)?
+    defer ed.close()
+
+    if target_kb > 0u64 {
+        let rep = ed.reduce_to_target(target_kb * 1024u64, out_path)?
+        return (rep.before, rep.after, rep.smaller != 0u32)
+    }
+    let lvl = parse_reduce_level(level_name)
+    let rep = ed.reduce(lvl, out_path)?
+    (rep.before, rep.after, rep.smaller != 0u32)
+}
+
+/// Formats a readable CLI summary of Darkline's PDF/A & PDF/UA standards report.
+pub fn format_pdfa_cli_report(title: str, r: pdf_viewer.darkline.PdfaReport) -> str {
+    let out = "=== Darkline PDF/A & Standards Audit ===\n"
+    out.push("Document      : $title\n")
+    out.push("PDF/A Claim   : ${r.pdfa_claim}\n")
+    out.push("PDF/UA Claim  : ${r.pdfua_claim}\n")
+    let xmp_s = if r.xmp_present { "Present" } else { "Missing" }
+    let enc_s = if r.encrypted { "Yes" } else { "No" }
+    let sig_s = if r.signed { "Yes" } else { "No" }
+    out.push("XMP Metadata  : $xmp_s\n")
+    out.push("OutputIntent  : ${r.output_intent}\n")
+    out.push("Checks        : ${r.pass_count} pass, ${r.warn_count} warn, ${r.fail_count} fail\n")
+    out.push("Fonts         : ${r.total_fonts} total (${r.unembedded_fonts} unembedded)\n")
+    out.push("Scripts       : ${r.scripts_count}  |  Attachments: ${r.attachments_count}\n")
+    out.push("Encrypted     : $enc_s  |  Signed: $sig_s\n")
+    if r.issues.len() > 0u64 {
+        out.push("Findings      :\n")
+        let cap = if r.issues.len() > 16u64 { 16u64 } else { r.issues.len() }
+        for i in 0u64..cap {
+            out.push("  - ${r.issues[i]}\n")
+        }
+    }
+    out
+}

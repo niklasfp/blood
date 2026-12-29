@@ -1,0 +1,2074 @@
+namespace pdf_viewer.gui
+
+/// GPU texture cache tracking the active rendered PDF page and sidebar thumbnails.
+pub struct GpuCache {
+    pub page_tex: Option<ui.ImageId> = .None
+    pub page_tex_w: u32 = 0u32
+    pub page_tex_h: u32 = 0u32
+    pub thumb_texs: Vec<ui.ImageId> = []
+    pub thumb_ws: Vec<u32> = []
+    pub thumb_hs: Vec<u32> = []
+    pub rendered_rev: u64 = 0u64
+    pub thumbs_ready: bool = false
+    pub thumbs_dark: bool = false
+}
+
+/// Snapshot of texture IDs passed to pure `draw()` (copyable handles only, zero mutation).
+pub struct DrawTextures {
+    pub page_tex: Option<ui.ImageId> = .None
+    pub thumb_texs: Vec<ui.ImageId> = []
+    pub thumb_ws: Vec<u32> = []
+    pub thumb_hs: Vec<u32> = []
+}
+
+/// Extracts an immutable view of uploaded Metal texture IDs for `draw()`.
+priv fn snapshot_textures(c: GpuCache) -> DrawTextures {
+    DrawTextures {
+        page_tex: c.page_tex
+        thumb_texs: c.thumb_texs.clone()
+        thumb_ws: c.thumb_ws.clone()
+        thumb_hs: c.thumb_hs.clone()
+    }
+}
+
+/// Releases all uploaded Metal textures cleanly when closing a window or switching documents.
+pub fn release_gpu_cache(mut sh: ui.Window, mut c: GpuCache) needs { ui.WindowHost } {
+    if c.page_tex is .Some(id) {
+        sh.release_image(id)
+        c.page_tex = .None
+    }
+    for tid in c.thumb_texs {
+        sh.release_image(tid)
+    }
+    c.thumb_texs.clear()
+    c.thumb_ws.clear()
+    c.thumb_hs.clear()
+    c.thumbs_ready = false
+}
+
+/// Returns a deterministic scratch path for the built-in sample PDF so Darkline can open it.
+priv fn builtin_sample_path() -> str needs { std.sys.Env } {
+    let base = match std.sys.Env.var("TMPDIR") {
+        .Some(d) => if d != "" { d } else { "/tmp" }
+        .None => "/tmp"
+    }
+    std.path.join(base, "blood-pdf-viewer-sample-v1.pdf")
+}
+
+/// Truncates a string to at most `max_chars` ASCII-safe characters with an ellipsis.
+priv fn truncate_label(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes {
+        return s.clone()
+    }
+    if max_bytes <= 3u64 {
+        return "..."
+    }
+    let cut = s.floor_char_boundary(max_bytes - 3u64)
+    let sub: view str = s[0u64..cut]
+    "${sub}..."
+}
+
+/// Formats a byte count nicely (`12.4 KB`, `1.8 MB`, etc.).
+priv fn format_bytes(n: u64) -> str {
+    if n < 1024u64 {
+        return "$n B"
+    }
+    if n < 1024u64 * 1024u64 {
+        let kb10 = (n * 10u64) / 1024u64
+        return "${kb10 / 10u64}.${kb10 % 10u64} KB"
+    }
+    let mb10 = (n * 10u64) / (1024u64 * 1024u64)
+    "${mb10 / 10u64}.${mb10 % 10u64} MB"
+}
+
+/// Formats microseconds as milliseconds with one decimal place (`1.4 ms`).
+priv fn format_render_us(us: u64) -> str {
+    let ms10 = (us + 50u64) / 100u64
+    "${ms10 / 10u64}.${ms10 % 10u64} ms"
+}
+
+/// Extracts the filename component from a path for toolbar display.
+priv fn basename_of(path: str) -> str {
+    let last_slash: i64 = -1i64
+    for i in 0u64..path.len() {
+        if path.byte(i) == 47u8 {
+            last_slash = i.to_i64()
+        }
+    }
+    if last_slash >= 0i64 {
+        let start = (last_slash + 1i64).to_u64()
+        if start < path.len() {
+            let sub: view str = path[start..path.len()]
+            return sub.to_owned()
+        }
+    }
+    path.clone()
+}
+
+/// Active viewer session holding logical `AppState`, open Darkline doc, and live edit session.
+pub struct ViewerSession {
+    pub state: pdf_viewer.model.AppState = pdf_viewer.model.AppState {}
+    pub doc: Option<pdf_viewer.darkline.ReaderDoc> = .None
+    pub edit: Option<pdf_viewer.darkline.EditSession> = .None
+    pub staged_path: str = ""
+}
+
+/// Closes any open Darkline document and edit session inside `session`.
+pub fn close_session(mut sess: ViewerSession) needs { pdf_viewer.darkline.DarklineSys } {
+    if sess.edit is .Some(ed) {
+        let ed_mut = ed
+        ed_mut.close()
+        sess.edit = .None
+    }
+    if sess.doc is .Some(d) {
+        let doc_mut = d
+        doc_mut.close()
+        sess.doc = .None
+    }
+}
+
+/// Refreshes the live `ReaderDoc` + page metrics after an in-memory `EditSession` mutation.
+priv fn refresh_from_edit(
+    mut sess: ViewerSession,
+    ed_state: pdf_viewer.darkline.CEditState,
+    target_page: u64,
+    toast_msg: str,
+) needs { pdf_viewer.darkline.DarklineSys, std.Unsafe } {
+    let .Some(ed) = sess.edit else { return }
+    let live_doc = ed.live_document() catch {
+        e => {
+            sess.state.toast = "Could not refresh edited preview: $e"
+            return
+        }
+    }
+    if sess.doc is .Some(old_d) {
+        let od = old_d
+        od.close()
+    }
+    let pcount = live_doc.page_count().to_u64()
+    let clamped = pdf_viewer.model.clamp_page(target_page, pcount)
+    let sizes = live_doc.page_sizes() catch {
+        pdf_viewer.darkline.DarklineError.Status { .. }
+        | pdf_viewer.darkline.DarklineError.InvalidPath { .. }
+        | pdf_viewer.darkline.DarklineError.EmptyDocument => []
+    }
+    let outline = live_doc.read_outline() catch {
+        pdf_viewer.darkline.DarklineError.Status { .. }
+        | pdf_viewer.darkline.DarklineError.InvalidPath { .. }
+        | pdf_viewer.darkline.DarklineError.EmptyDocument => []
+    }
+    let pg_txt = if pcount > 0u64 {
+        live_doc.extract_page_text(clamped.to_u32()) catch {
+            pdf_viewer.darkline.DarklineError.Status { .. }
+            | pdf_viewer.darkline.DarklineError.InvalidPath { .. }
+            | pdf_viewer.darkline.DarklineError.EmptyDocument => "(text unavailable)"
+        }
+    } else {
+        ""
+    }
+    sess.doc = .Some(move live_doc)
+    sess.state.page_count = pcount
+    sess.state.current_page = clamped
+    sess.state.page_sizes = move sizes
+    sess.state.outline = move outline
+    sess.state.darkline_page_text = move pg_txt
+    sess.state.can_undo = ed_state.can_undo != 0u32
+    sess.state.can_redo = ed_state.can_redo != 0u32
+    sess.state.unsaved_edits = ed_state.unsaved != 0u32
+    sess.state.edit_rev = ed_state.revision
+    sess.state.render_rev += 1u64
+    sess.state.toast = toast_msg.clone()
+}
+
+/// Returns a deterministic scratch path for converted Markdown/HTML PDFs.
+priv fn converted_pdf_path() -> str needs { std.sys.Env } {
+    let base = match std.sys.Env.var("TMPDIR") {
+        .Some(d) => if d != "" { d } else { "/tmp" }
+        .None => "/tmp"
+    }
+    std.path.join(base, "blood-pdf-viewer-converted.pdf")
+}
+
+/// Loads a PDF, Markdown (`.md`), or HTML (`.html`) file from disk (or the built-in sample if
+/// `path == ""`) into both Darkline and `pkg/pdf`. Markdown and HTML inputs are converted to
+/// multi-page PDF 1.4 in pure Blood before opening.
+pub fn load_document(
+    mut sess: ViewerSession,
+    path: str,
+    is_sample: bool,
+) -> bool needs {
+    pdf_viewer.darkline.DarklineSys,
+    pdf_viewer.darkline.PdfaSys,
+    std.Unsafe,
+    std.sys.Fs,
+    std.sys.Env,
+} {
+    let display_title = "Built-in Technical Report"
+    let converted_note = ""
+    let actual_path = if is_sample || path == "" {
+        let sp = builtin_sample_path()
+        let sample_bytes = pdf_viewer.sample_pdf.generate_sample_pdf()
+        let wrote = try {
+            std.sys.Fs.write(sp, sample_bytes)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if !wrote {
+            sess.state.toast = "Failed to write built-in sample PDF"
+            return false
+        }
+        sp
+    } else {
+        let kind = pdf_viewer.convert.detect_input_kind(path)
+        let fname = basename_of(path)
+        display_title = fname.clone()
+        match kind {
+            .Pdf => path.clone()
+            .Markdown => {
+                let src = std.sys.Fs.read_text(path) catch {
+                    std.sys.IoError { .. } => {
+                        sess.state.toast = "Could not read Markdown: $path"
+                        return false
+                    }
+                    std.Malformed { .. } => {
+                        sess.state.toast = "Markdown file is not valid UTF-8: $path"
+                        return false
+                    }
+                }
+                let pdf_bytes = pdf_viewer.convert.markdown_to_pdf_bytes(fname, src)
+                let out_p = converted_pdf_path()
+                std.sys.Fs.write(out_p, pdf_bytes) catch {
+                    std.sys.IoError { .. } => {
+                        sess.state.toast = "Failed to stage converted Markdown PDF"
+                        return false
+                    }
+                }
+                converted_note = "Converted Markdown -> PDF"
+                out_p
+            }
+            .Html => {
+                let src = std.sys.Fs.read_text(path) catch {
+                    std.sys.IoError { .. } => {
+                        sess.state.toast = "Could not read HTML: $path"
+                        return false
+                    }
+                    std.Malformed { .. } => {
+                        sess.state.toast = "HTML file is not valid UTF-8: $path"
+                        return false
+                    }
+                }
+                let pdf_bytes = pdf_viewer.convert.html_to_pdf_bytes(fname, src)
+                let out_p = converted_pdf_path()
+                std.sys.Fs.write(out_p, pdf_bytes) catch {
+                    std.sys.IoError { .. } => {
+                        sess.state.toast = "Failed to stage converted HTML PDF"
+                        return false
+                    }
+                }
+                converted_note = "Converted HTML -> PDF"
+                out_p
+            }
+        }
+    }
+
+    let raw_bytes = std.sys.Fs.read(actual_path) catch {
+        std.sys.IoError { .. } => {
+            sess.state.toast = "Could not read file: $actual_path"
+            return false
+        }
+    }
+
+    let opened = pdf_viewer.darkline.ReaderDoc.open_path(actual_path) catch {
+        e => {
+            sess.state.toast = "Darkline open failed: $e"
+            return false
+        }
+    }
+
+    // Close previous document only after the new one opens cleanly
+    close_session(mut sess)
+
+    let pcount = opened.page_count().to_u64()
+    let sizes = opened.page_sizes() catch {
+        pdf_viewer.darkline.DarklineError.Status { message, .. } => {
+            sess.state.toast = "Page sizes note: $message"
+            []
+        }
+        pdf_viewer.darkline.DarklineError.InvalidPath { .. } | pdf_viewer.darkline.DarklineError.EmptyDocument => []
+    }
+    let outline = opened.read_outline() catch {
+        pdf_viewer.darkline.DarklineError.Status { .. }
+        | pdf_viewer.darkline.DarklineError.InvalidPath { .. }
+        | pdf_viewer.darkline.DarklineError.EmptyDocument => []
+    }
+    let page0_text = if pcount > 0u64 {
+        opened.extract_page_text(0u32) catch {
+            pdf_viewer.darkline.DarklineError.Status { message, .. } => "(text unavailable: $message)"
+            pdf_viewer.darkline.DarklineError.InvalidPath { .. }
+            | pdf_viewer.darkline.DarklineError.EmptyDocument => "(text unavailable)"
+        }
+    } else {
+        ""
+    }
+    let dossier = pdf_viewer.inspector.inspect_pdf_bytes(raw_bytes.view_of())
+    let pdfa_rep = pdf_viewer.darkline.check_pdfa_standards(actual_path) catch {
+        pdf_viewer.darkline.DarklineError.Status { .. }
+        | pdf_viewer.darkline.DarklineError.InvalidPath { .. }
+        | pdf_viewer.darkline.DarklineError.EmptyDocument => pdf_viewer.darkline.PdfaReport {}
+    }
+    let ed_opt: Option<pdf_viewer.darkline.EditSession> = try {
+        .Some(pdf_viewer.darkline.EditSession.begin(opened)?)
+    } catch {
+        pdf_viewer.darkline.DarklineError.Status { .. }
+        | pdf_viewer.darkline.DarklineError.InvalidPath { .. }
+        | pdf_viewer.darkline.DarklineError.EmptyDocument => .None
+    }
+
+    sess.state.darkline_abi = pdf_viewer.darkline.abi_version()
+    sess.state.doc_path = if is_sample || path == "" { actual_path.clone() } else { path.clone() }
+    sess.staged_path = move actual_path
+    sess.state.is_builtin_sample = is_sample || path == ""
+    sess.state.doc_title = move display_title
+    sess.state.page_count = pcount
+    sess.state.current_page = 0u64
+    sess.state.page_sizes = move sizes
+    sess.state.outline = move outline
+    sess.state.darkline_page_text = move page0_text
+    sess.state.dossier = move dossier
+    sess.state.pdfa = move pdfa_rep
+    sess.state.can_undo = false
+    sess.state.can_redo = false
+    sess.state.unsaved_edits = false
+    sess.state.edit_rev = 0u64
+    sess.state.render_rev += 1u64
+    sess.state.toast = move converted_note
+    sess.doc = .Some(move opened)
+    sess.edit = move ed_opt
+    true
+}
+
+/// Renders the active page via Darkline at Retina 2x resolution and uploads it to Metal.
+pub fn sync_active_page(
+    mut sh: ui.Window,
+    mut sess: ViewerSession,
+    mut cache: GpuCache,
+    backing_scale: f32,
+) needs { ui.WindowHost, pdf_viewer.darkline.DarklineSys, std.Unsafe } {
+    let .Some(doc) = sess.doc else { return }
+    if sess.state.page_count == 0u64 {
+        return
+    }
+    if cache.rendered_rev == sess.state.render_rev && cache.page_tex.is_some() {
+        return
+    }
+
+    let page_idx = sess.state.current_page.to_u32()
+    let (pw, ph) = pdf_viewer.model.current_page_size_pt(sess.state)
+    let disp_scale = pdf_viewer.model.compute_display_scale(sess.state)
+    let hi_scale = disp_scale * backing_scale
+    let max_edge = if pw > ph { pw } else { ph }
+    let cap_scale = if max_edge * hi_scale > 2800.0 { 2800.0 / max_edge } else { hi_scale }
+
+    let t0 = std.perf.now_ns()
+    let bmp_res = try {
+        doc.render_page(page_idx, cap_scale, pw, ph, sess.state.dark_pages)?
+    }
+    let dt_ns = std.perf.now_ns() - t0
+    if bmp_res is .Ok(bmp) {
+        let next_tex = match cache.page_tex {
+            .Some(old_id) => sh.replace_image(old_id, bmp.rgba.view_of(), bmp.width.to_u64(), bmp.height.to_u64())
+            .None => sh.upload_image(bmp.rgba.view_of(), bmp.width.to_u64(), bmp.height.to_u64())
+        }
+        cache.page_tex = .Some(next_tex)
+        cache.page_tex_w = bmp.width
+        cache.page_tex_h = bmp.height
+        cache.rendered_rev = sess.state.render_rev
+        sess.state.rendered_w_px = bmp.width
+        sess.state.rendered_h_px = bmp.height
+        sess.state.render_us = dt_ns / 1000u64
+    }
+    // Keep active page's extracted Darkline text in sync for the Text Inspector tab
+    sess.state.darkline_page_text = doc.extract_page_text(page_idx) catch {
+        pdf_viewer.darkline.DarklineError.Status { message, .. } => "(text unavailable: $message)"
+        pdf_viewer.darkline.DarklineError.InvalidPath { .. }
+        | pdf_viewer.darkline.DarklineError.EmptyDocument => "(text unavailable)"
+    }
+}
+
+/// Renders up to 24 sidebar Retina thumbnails via Darkline and uploads them to Metal.
+pub fn sync_thumbnails(
+    mut sh: ui.Window,
+    sess: ViewerSession,
+    mut cache: GpuCache,
+) needs { ui.WindowHost, pdf_viewer.darkline.DarklineSys } {
+    let .Some(doc) = sess.doc else { return }
+    if cache.thumbs_ready && cache.thumbs_dark == sess.state.dark_pages {
+        return
+    }
+    for tid in cache.thumb_texs {
+        sh.release_image(tid)
+    }
+    cache.thumb_texs.clear()
+    cache.thumb_ws.clear()
+    cache.thumb_hs.clear()
+
+    let max_thumbs = if sess.state.page_count > 24u64 { 24u64 } else { sess.state.page_count }
+    for i in 0u64..max_thumbs {
+        let (pw, ph) = if i < sess.state.page_sizes.len() {
+            (sess.state.page_sizes[i].width, sess.state.page_sizes[i].height)
+        } else {
+            (612.0f32, 792.0f32)
+        }
+        let bmp_res = try {
+            doc.render_thumbnail(i.to_u32(), pw, ph, 240u32, 320u32, sess.state.dark_pages)?
+        }
+        if bmp_res is .Ok(bmp) {
+            let tid = sh.upload_image(bmp.rgba.view_of(), bmp.width.to_u64(), bmp.height.to_u64())
+            cache.thumb_texs.push(tid)
+            cache.thumb_ws.push(bmp.width)
+            cache.thumb_hs.push(bmp.height)
+        }
+    }
+    cache.thumbs_ready = true
+    cache.thumbs_dark = sess.state.dark_pages
+}
+
+/// Helper: compact matte button (strictly `Glass.Flat`, crisp 1px border, subtle hover).
+priv fn draw_matte_btn(
+    mut v: ui.View<pdf_viewer.model.Msg>,
+    p: pdf_viewer.theme.Palette,
+    key: str,
+    label: str,
+    active: bool,
+    disabled: bool,
+    msg: pdf_viewer.model.Msg,
+) {
+    let bg_col = if active {
+        p.accent_soft
+    } else {
+        p.card_bg
+    }
+    let bdr_col = if active {
+        p.accent
+    } else {
+        p.border
+    }
+    let st = v.style(ui.Style {
+        bg: .Some(bg_col)
+        hover_bg: if disabled { .None } else if active { .Some(p.accent_soft) } else { .Some(p.hover_bg) }
+        pressed_bg: if disabled { .None } else { .Some(p.pressed_bg) }
+        border_w: 1.0
+        border: .Some(bdr_col)
+        radius: 6.0
+        pad: ui.Insets.xy(8.5, 4.0)
+        glass: .Flat
+        opacity: if disabled { 0.45 } else { 1.0 }
+    })
+    let lbl_col = if active { p.accent } else { p.text }
+    let txt_st = v.style(ui.Style {
+        font: if active { pdf_viewer.theme.font_semibold(11.5) } else { pdf_viewer.theme.font_medium(11.5) }
+        color: .Some(lbl_col)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: st }) { mut v =>
+        if !disabled {
+            v.on_click(move msg)
+        }
+        v.text("${key}_lbl", label, txt_st)
+    }
+}
+
+/// Helper: segmented matte button inside a recessed toolbar tray.
+priv fn draw_tray_btn(
+    mut v: ui.View<pdf_viewer.model.Msg>,
+    p: pdf_viewer.theme.Palette,
+    key: str,
+    label: str,
+    active: bool,
+    disabled: bool,
+    msg: pdf_viewer.model.Msg,
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(if active { p.accent } else { ui.Color.clear() })
+        hover_bg: if disabled { .None } else if active { .Some(p.accent) } else { .Some(p.hover_bg) }
+        pressed_bg: if disabled { .None } else { .Some(p.pressed_bg) }
+        radius: 4.5
+        pad: ui.Insets.xy(7.0, 3.0)
+        glass: .Flat
+        opacity: if disabled { 0.38 } else { 1.0 }
+    })
+    let txt_st = v.style(ui.Style {
+        font: if active { pdf_viewer.theme.font_semibold(11.0) } else { pdf_viewer.theme.font_medium(11.0) }
+        color: .Some(if active { p.on_accent } else { p.text })
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: st }) { mut v =>
+        if !disabled {
+            v.on_click(move msg)
+        }
+        v.text("${key}_t", label, txt_st)
+    }
+}
+
+/// Renders the full-bleed unified macOS titlebar/toolbar with `84pt` left traffic-light inset.
+priv fn draw_toolbar(
+    mut v: ui.View<pdf_viewer.model.Msg>,
+    s: pdf_viewer.model.AppState,
+    p: pdf_viewer.theme.Palette,
+) {
+    let bar_st = v.style(ui.Style {
+        bg: .Some(p.toolbar_bg)
+        glass: .Flat
+    })
+    let div_st = v.style(ui.Style { bg: .Some(p.border), glass: .Flat })
+    let tray_st = v.style(ui.Style {
+        bg: .Some(p.tray_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 7.0
+        pad: ui.Insets.xy(3.0, 2.5)
+        glass: .Flat
+    })
+    let title_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_semibold(12.0)
+        color: .Some(p.text)
+    })
+    let page_lbl_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_mono(11.0)
+        color: .Some(p.text)
+        pad: ui.Insets.xy(6.0, 0.0)
+    })
+    let zoom_lbl_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_mono(11.0)
+        color: .Some(p.text)
+        pad: ui.Insets.xy(4.0, 0.0)
+    })
+
+    let compact = s.win_w_pt < 1140.0
+    let title_cap = if compact { 18u64 } else { 30u64 }
+    let shown_page = if s.page_count > 0u64 { s.current_page + 1u64 } else { 0u64 }
+    let zoom_pct = pdf_viewer.model.effective_zoom_pct(s)
+
+    v.col("toolbar_wrap", ui.Box { w: .Fill, h: .Fixed { pt: pdf_viewer.model.TOOLBAR_H_PT }, style: bar_st }) { mut v =>
+        v.row(
+            "toolbar_row",
+            ui.Box {
+                w: .Fill
+                h: .Fixed { pt: pdf_viewer.model.TOOLBAR_H_PT - 1.0 }
+                align: .Center
+                justify: .SpaceBetween
+                pad: ui.Insets { left: 0.0, top: 0.0, right: 12.0, bottom: 0.0, specified: true }
+            },
+        ) { mut v =>
+            // Left cluster: 84pt macOS traffic-light safe inset + Thumbs + Open + Title
+            v.row("tb_left", ui.Box { w: .Hug, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.rect(
+                    "traffic_light_inset",
+                    ui.Box { w: .Fixed { pt: pdf_viewer.model.TRAFFIC_LIGHT_INSET_PT }, h: .Fixed { pt: 1.0 } },
+                )
+                draw_matte_btn(mut v, p, "btn_thumbs", "Pages", s.show_thumbs, false, .ToggleThumbs)
+                draw_matte_btn(mut v, p, "btn_open", "Open", false, false, .RequestOpenFile)
+                if !compact {
+                    v.text("doc_title", truncate_label(s.doc_title, title_cap), title_st)
+                }
+            }
+
+            // Center cluster: Page navigation tray
+            v.row("tb_center", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center, style: tray_st }) { mut v =>
+                draw_tray_btn(mut v, p, "btn_prev", "<", false, s.current_page == 0u64, .PrevPage)
+                v.text("page_counter", "$shown_page / ${s.page_count}", page_lbl_st)
+                let at_end = s.page_count == 0u64 || s.current_page + 1u64 >= s.page_count
+                draw_tray_btn(mut v, p, "btn_next", ">", false, at_end, .NextPage)
+            }
+
+            // Right cluster: Zoom controls + Dark Pages + Theme + Inspector
+            v.row("tb_right", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                v.row("zoom_tray", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center, style: tray_st }) { mut v =>
+                    draw_tray_btn(
+                        mut v,
+                        p,
+                        "btn_zout",
+                        "-",
+                        false,
+                        s.zoom_mode is .Custom && s.zoom_pct <= pdf_viewer.model.MIN_ZOOM_PCT,
+                        .ZoomOut,
+                    )
+                    v.text("zoom_pct_lbl", "$zoom_pct%", zoom_lbl_st)
+                    draw_tray_btn(
+                        mut v,
+                        p,
+                        "btn_zin",
+                        "+",
+                        false,
+                        s.zoom_mode is .Custom && s.zoom_pct >= pdf_viewer.model.MAX_ZOOM_PCT,
+                        .ZoomIn,
+                    )
+                    draw_tray_btn(mut v, p, "btn_fitw", "Fit W", s.zoom_mode is .FitWidth, false, .SetZoomMode { mode: .FitWidth })
+                    draw_tray_btn(mut v, p, "btn_fitp", "Fit P", s.zoom_mode is .FitPage, false, .SetZoomMode { mode: .FitPage })
+                }
+
+                draw_matte_btn(
+                    mut v,
+                    p,
+                    "btn_dark_pages",
+                    if compact { "Dark Pg" } else { "Dark Pages" },
+                    s.dark_pages,
+                    false,
+                    .ToggleDarkPages,
+                )
+                draw_matte_btn(
+                    mut v,
+                    p,
+                    "btn_theme",
+                    if p.is_light { "Dark" } else { "Light" },
+                    false,
+                    false,
+                    .ToggleChromeTheme,
+                )
+                draw_matte_btn(
+                    mut v,
+                    p,
+                    "btn_inspector",
+                    if compact { "Inspect" } else { "Inspector" },
+                    s.show_inspector,
+                    false,
+                    .ToggleInspector,
+                )
+            }
+        }
+        v.rect("tb_divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
+    }
+}
+
+/// Renders the left collapsible thumbnail sidebar with real Darkline-rendered page previews.
+priv fn draw_thumbs_sidebar(
+    mut v: ui.View<pdf_viewer.model.Msg>,
+    s: pdf_viewer.model.AppState,
+    texs: DrawTextures,
+    p: pdf_viewer.theme.Palette,
+) {
+    let side_st = v.style(ui.Style { bg: .Some(p.sidebar_bg), glass: .Flat })
+    let div_st = v.style(ui.Style { bg: .Some(p.border), glass: .Flat })
+    let hdr_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_semibold(10.5)
+        color: .Some(p.text_muted)
+    })
+    let count_bg_st = v.style(ui.Style {
+        bg: .Some(p.tray_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Capsule
+        pad: ui.Insets.xy(7.5, 1.5)
+        glass: .Flat
+    })
+    let count_txt_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_mono(10.0)
+        color: .Some(p.text_secondary)
+    })
+    let lbl_active_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_semibold(10.5)
+        color: .Some(p.accent)
+    })
+    let lbl_norm_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_medium(10.5)
+        color: .Some(p.text_secondary)
+    })
+    let card_active_st = v.style(ui.Style {
+        bg: .Some(p.accent_soft)
+        border_w: 1.5
+        border: .Some(p.accent)
+        radius: 8.0
+        pad: ui.Insets.all(8.0)
+        glass: .Flat
+    })
+    let card_idle_st = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        hover_bg: .Some(p.hover_bg)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+        radius: 8.0
+        pad: ui.Insets.all(8.0)
+        glass: .Flat
+    })
+    let img_frame_st = v.style(ui.Style {
+        border_w: 1.0
+        border: .Some(p.page_frame_border)
+        radius: 3.0
+        clip_children: true
+        glass: .Flat
+    })
+
+    v.row(
+        "thumbs_panel_wrap",
+        ui.Box { w: .Fixed { pt: pdf_viewer.model.THUMB_SIDEBAR_W_PT }, h: .Fill },
+    ) { mut v =>
+        v.col("thumbs_col", ui.Box { w: .Fill, h: .Fill, style: side_st }) { mut v =>
+            v.row(
+                "thumbs_hdr",
+                ui.Box {
+                    w: .Fill
+                    h: .Hug
+                    align: .Center
+                    justify: .SpaceBetween
+                    pad: ui.Insets { left: 12.0, top: 10.0, right: 12.0, bottom: 8.0, specified: true }
+                },
+            ) { mut v =>
+                v.text("thumbs_title", "PAGES", hdr_st)
+                v.row("thumbs_count_pill", ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: count_bg_st }) { mut v =>
+                    v.text("thumbs_count", "${s.page_count}", count_txt_st)
+                }
+            }
+            v.rect("thumbs_hdr_div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
+
+            v.scroll(
+                "thumbs_scroll",
+                ui.Box {
+                    w: .Fill
+                    h: .Fill
+                    gap: 10.0
+                    align: .Center
+                    pad: ui.Insets.xy(12.0, 12.0)
+                },
+            ) { mut v =>
+                for i in 0u64..s.page_count {
+                    let active = i == s.current_page
+                    let cst = if active { card_active_st } else { card_idle_st }
+                    v.col(
+                        "th_card_$i",
+                        ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: cst },
+                    ) { mut v =>
+                        v.on_click(.GoToPage { index: i })
+                        if i < texs.thumb_texs.len() {
+                            let tw_px = texs.thumb_ws[i]
+                            let th_px = texs.thumb_hs[i]
+                            let aspect = if tw_px > 0u32 { th_px.to_f32() / tw_px.to_f32() } else { 1.294f32 }
+                            let disp_w: f32 = 122.0
+                            let disp_h = (disp_w * aspect).clamp(64.0, 180.0)
+                            v.col("th_frame_$i", ui.Box { w: .Hug, h: .Hug, style: img_frame_st }) { mut v =>
+                                v.image("th_img_$i", ui.Size { w: disp_w, h: disp_h }, texs.thumb_texs[i])
+                            }
+                        } else {
+                            let ph_st = v.style(ui.Style {
+                                bg: .Some(p.tray_bg)
+                                border_w: 1.0
+                                border: .Some(p.border)
+                                radius: 3.0
+                                glass: .Flat
+                            })
+                            v.col(
+                                "th_ph_$i",
+                                ui.Box { w: .Fixed { pt: 118.0 }, h: .Fixed { pt: 152.0 }, align: .Center, justify: .Center, style: ph_st },
+                            ) { mut v =>
+                                v.text("th_ph_t_$i", "P${i + 1u64}", lbl_norm_st)
+                            }
+                        }
+                        v.text("th_num_$i", "Page ${i + 1u64}", if active { lbl_active_st } else { lbl_norm_st })
+                    }
+                }
+            }
+        }
+        v.rect("thumbs_r_div", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: div_st })
+    }
+}
+
+/// Renders the center Metal-accelerated PDF page viewport with crisp shadow/hairline framing.
+priv fn draw_pdf_canvas(
+    mut v: ui.View<pdf_viewer.model.Msg>,
+    s: pdf_viewer.model.AppState,
+    texs: DrawTextures,
+    p: pdf_viewer.theme.Palette,
+) {
+    let canvas_st = v.style(ui.Style { bg: .Some(p.canvas_bg), glass: .Flat })
+    let page_frame_st = v.style(ui.Style {
+        bg: .Some(if s.dark_pages { p.card_bg } else { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) })
+        border_w: 1.0
+        border: .Some(p.page_frame_border)
+        radius: 3.0
+        shadow_blur: 16.0
+        shadow_dy: 4.0
+        shadow_alpha: if p.is_light { 0.14 } else { 0.44 }
+        clip_children: true
+        glass: .Flat
+    })
+    let meta_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_mono(10.5)
+        color: .Some(p.text_muted)
+    })
+    let toast_box_st = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        border_w: 1.0
+        border: .Some(p.warn)
+        radius: 6.0
+        pad: ui.Insets.xy(11.0, 5.0)
+        glass: .Flat
+    })
+    let toast_txt_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_medium(11.0)
+        color: .Some(p.warn)
+    })
+
+    let (pw, ph) = pdf_viewer.model.current_page_size_pt(s)
+    let (disp_w, disp_h) = pdf_viewer.model.compute_display_size_pt(s)
+    let pw_i = (pw + 0.5).to_i64()
+    let ph_i = (ph + 0.5).to_i64()
+    let mode_tag = if s.dark_pages { "Dark Pages" } else { "Light Paper" }
+
+    v.col("canvas_wrap", ui.Box { w: .Fill, h: .Fill, style: canvas_st }) { mut v =>
+        v.scroll(
+            "canvas_scroll",
+            ui.Box {
+                w: .Fill
+                h: .Fill
+                gap: 14.0
+                align: .Center
+                pad: ui.Insets.xy(24.0, 22.0)
+            },
+        ) { mut v =>
+            v.col("page_center_wrap", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                if s.toast != "" {
+                    v.row("toast_bar", ui.Box { w: .Hug, h: .Hug, style: toast_box_st }) { mut v =>
+                        v.on_click(.DismissToast)
+                        v.text("toast_txt", s.toast, toast_txt_st)
+                    }
+                }
+
+                if texs.page_tex is .Some(img_id) {
+                    v.col("page_frame", ui.Box { w: .Hug, h: .Hug, style: page_frame_st }) { mut v =>
+                        v.image("active_pdf_page", ui.Size { w: disp_w, h: disp_h }, img_id)
+                    }
+                } else {
+                    let empty_st = v.style(ui.Style {
+                        bg: .Some(p.card_bg)
+                        border_w: 1.0
+                        border: .Some(p.border)
+                        radius: 8.0
+                        pad: ui.Insets.all(24.0)
+                        glass: .Flat
+                    })
+                    let empty_txt = v.style(ui.Style {
+                        font: pdf_viewer.theme.font_medium(13.0)
+                        color: .Some(p.text_secondary)
+                    })
+                    v.col(
+                        "empty_page_box",
+                        ui.Box { w: .Fixed { pt: 440.0 }, h: .Fixed { pt: 220.0 }, align: .Center, justify: .Center, style: empty_st },
+                    ) { mut v =>
+                        v.text("empty_msg", "No rendered PDF page available", empty_txt)
+                    }
+                }
+
+                v.text(
+                    "page_caption",
+                    "Page ${s.current_page + 1u64} of ${s.page_count}  ·  ${pw_i}×${ph_i} pt  ·  ${s.rendered_w_px}×${s.rendered_h_px} px  ·  ${format_render_us(s.render_us)}  ·  $mode_tag",
+                    meta_st,
+                )
+            }
+        }
+    }
+}
+
+/// Helper: key-value row inside an inspector matte card.
+priv fn draw_kv_row(
+    mut v: ui.View<pdf_viewer.model.Msg>,
+    p: pdf_viewer.theme.Palette,
+    key: str,
+    label: str,
+    val: str,
+    mono_val: bool,
+) {
+    let k_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_regular(11.0)
+        color: .Some(p.text_secondary)
+    })
+    let v_st = v.style(ui.Style {
+        font: if mono_val { pdf_viewer.theme.font_mono(11.0) } else { pdf_viewer.theme.font_medium(11.0) }
+        color: .Some(p.text)
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.text("${key}_k", label, k_st)
+        v.text("${key}_v", val, v_st)
+    }
+}
+
+/// Helper: small status pill badge inside inspector cards.
+priv fn draw_badge(
+    mut v: ui.View<pdf_viewer.model.Msg>,
+    bg: ui.Color,
+    fg: ui.Color,
+    bdr: ui.Color,
+    key: str,
+    text: str,
+) {
+    let pill_st = v.style(ui.Style {
+        bg: .Some(bg)
+        border_w: 1.0
+        border: .Some(bdr)
+        corners: .Capsule
+        pad: ui.Insets.xy(7.5, 2.0)
+        glass: .Flat
+    })
+    let txt_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_semibold(9.5)
+        color: .Some(fg)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: pill_st }) { mut v =>
+        v.text("${key}_t", text, txt_st)
+    }
+}
+
+/// Renders the Structure tab combining Blood's `pkg/pdf` dossier and Darkline cross-check.
+priv fn draw_structure_tab(
+    mut v: ui.View<pdf_viewer.model.Msg>,
+    s: pdf_viewer.model.AppState,
+    p: pdf_viewer.theme.Palette,
+) {
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+        radius: 8.0
+        pad: ui.Insets.all(11.0)
+        glass: .Flat
+    })
+    let sec_hdr_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_semibold(10.0)
+        color: .Some(p.text_muted)
+    })
+    let d = s.dossier
+    let engines_match = d.ok && d.page_count == s.page_count
+
+    // Card 1: Engine Cross-Check
+    v.col("card_conformance", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: card_st }) { mut v =>
+        v.row("conf_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("conf_t", "DUAL-ENGINE AUDIT", sec_hdr_st)
+            if engines_match {
+                draw_badge(mut v, p.ok_soft, p.ok, p.ok.with_alpha(0.5), "conf_ok", "VERIFIED")
+            } else if d.ok {
+                draw_badge(mut v, p.tray_bg, p.warn, p.warn, "conf_diff", "MISMATCH")
+            } else {
+                draw_badge(mut v, p.tray_bg, p.err, p.err, "conf_err", "PARSE ERR")
+            }
+        }
+        draw_kv_row(mut v, p, "kv_dl", "Darkline C ABI", "v${s.darkline_abi} (${s.page_count} pg)", true)
+        let pdf_val = if d.ok { "PDF ${d.version_str} (${d.page_count} pg)" } else { "Error" }
+        draw_kv_row(mut v, p, "kv_pkg", "Blood pkg/pdf", pdf_val, true)
+        draw_kv_row(mut v, p, "kv_tex", "Metal Raster", "${s.rendered_w_px}×${s.rendered_h_px} px", true)
+    }
+
+    // Card 2: pkg/pdf check_doc() Structural Summary
+    v.col("card_doc_struct", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }) { mut v =>
+        v.text("struct_t", "PKG/PDF CHECK_DOC()", sec_hdr_st)
+        if d.ok {
+            draw_kv_row(mut v, p, "kv_sz", "File Size", format_bytes(d.file_bytes), true)
+            draw_kv_row(mut v, p, "kv_objs", "Indirect Objects", "${d.object_count}", true)
+            draw_kv_row(mut v, p, "kv_strms", "Content Streams", "${d.stream_count}", true)
+            draw_kv_row(mut v, p, "kv_comp", "Compressed ObjStm", "${d.compressed_objects}", true)
+            draw_kv_row(mut v, p, "kv_xref", "Xref Sections", "${d.xref_count}", true)
+            draw_kv_row(mut v, p, "kv_xmode", "Xref Format", if d.has_xref_stream { "Xref Stream" } else { "Classic Table" }, false)
+            draw_kv_row(mut v, p, "kv_info", "/Info Dictionary", if d.has_info_dict { "Present" } else { "None" }, false)
+        } else {
+            let err_st = v.style(ui.Style { font: pdf_viewer.theme.font_regular(11.0), color: .Some(p.err) })
+            v.text("struct_err", d.error_msg, err_st)
+        }
+    }
+
+    // Card 3: Active Page Metadata
+    v.col("card_page_info", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }) { mut v =>
+        v.text("pg_t", "ACTIVE PAGE (PAGE ${s.current_page + 1u64})", sec_hdr_st)
+        let (pw, ph) = pdf_viewer.model.current_page_size_pt(s)
+        draw_kv_row(mut v, p, "kv_dim", "Media Size", "${(pw + 0.5).to_i64()} × ${(ph + 0.5).to_i64()} pt", true)
+        if s.current_page < d.pages.len() {
+            let pi = d.pages[s.current_page]
+            draw_kv_row(mut v, p, "kv_ref", "Page Object", "${pi.obj_num} ${pi.gen} R", true)
+            draw_kv_row(mut v, p, "kv_rot", "Rotation", "${pi.rotation} deg", true)
+            v.row("pg_flags", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                if pi.has_mediabox {
+                    draw_badge(mut v, p.accent_soft, p.accent, p.accent.with_alpha(0.45), "fl_mb", "MediaBox")
+                }
+                if pi.has_resources {
+                    draw_badge(mut v, p.ok_soft, p.ok, p.ok.with_alpha(0.45), "fl_res", "Resources")
+                }
+                if pi.has_cropbox {
+                    draw_badge(mut v, p.tray_bg, p.text_secondary, p.border, "fl_cb", "CropBox")
+                }
+            }
+        }
+    }
+
+    // Card 4: Export / Convert Actions (PDF <-> Markdown & HTML)
+    v.col("card_convert", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: card_st }) { mut v =>
+        v.text("conv_t", "QUICK EXPORT", sec_hdr_st)
+        v.row("conv_btns", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            draw_matte_btn(mut v, p, "btn_exp_md", "Export .md", false, false, .ExportMarkdown)
+            draw_matte_btn(mut v, p, "btn_exp_html", "Export .html", false, false, .ExportHtml)
+        }
+        let hint_st = v.style(ui.Style {
+            font: pdf_viewer.theme.font_regular(10.0)
+            color: .Some(p.text_muted)
+        })
+        v.text("conv_hint", "Cmd+O opens .pdf, .md, or .html · Tab 4: Tools", hint_st)
+    }
+}
+
+/// Renders the Tools tab: Page Organizer (Rotate/Reorder/Duplicate/Blank/Delete/Undo/Save),
+/// Merge & Split/Extract, Compression, and Darkline PDF/A-2b Archival Conversion + Audit.
+priv fn draw_tools_tab(
+    mut v: ui.View<pdf_viewer.model.Msg>,
+    s: pdf_viewer.model.AppState,
+    p: pdf_viewer.theme.Palette,
+) {
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+        radius: 8.0
+        pad: ui.Insets.all(11.0)
+        glass: .Flat
+    })
+    let sec_hdr_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_semibold(10.0)
+        color: .Some(p.text_muted)
+    })
+    let hint_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_regular(10.0)
+        color: .Some(p.text_muted)
+    })
+
+    // Card 1: Page Organizer (Live Darkline EditSession)
+    v.col("card_organizer", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: card_st }) { mut v =>
+        v.row("org_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("org_t", "PAGE ORGANIZER", sec_hdr_st)
+            if s.unsaved_edits {
+                draw_badge(mut v, p.tray_bg, p.warn, p.warn.with_alpha(0.6), "org_dirty", "EDITED")
+            } else {
+                draw_badge(mut v, p.tray_bg, p.text_muted, p.border, "org_clean", "SAVED")
+            }
+        }
+        v.row("org_rot_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            draw_matte_btn(mut v, p, "btn_rot_l", "Rot -90", false, s.page_count == 0u64, .RotatePage { degrees: -90i32 })
+            draw_matte_btn(mut v, p, "btn_rot_r", "Rot +90", false, s.page_count == 0u64, .RotatePage { degrees: 90i32 })
+        }
+        v.row("org_move_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            draw_matte_btn(mut v, p, "btn_mv_up", "Move Up", false, s.current_page == 0u64, .MovePageUp)
+            let at_end = s.page_count == 0u64 || s.current_page + 1u64 >= s.page_count
+            draw_matte_btn(mut v, p, "btn_mv_dn", "Move Down", false, at_end, .MovePageDown)
+        }
+        v.row("org_pg_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            draw_matte_btn(mut v, p, "btn_dup", "Duplicate", false, s.page_count == 0u64, .DuplicatePage)
+            draw_matte_btn(mut v, p, "btn_blank", "+ Blank", false, false, .InsertBlankPage)
+            draw_matte_btn(mut v, p, "btn_del", "Delete", false, s.page_count <= 1u64, .DeletePage)
+        }
+        v.row("org_undo_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            draw_matte_btn(mut v, p, "btn_undo", "Undo", false, !s.can_undo, .UndoEdit)
+            draw_matte_btn(mut v, p, "btn_redo", "Redo", false, !s.can_redo, .RedoEdit)
+            draw_matte_btn(mut v, p, "btn_save_as", "Save As", s.unsaved_edits, s.page_count == 0u64, .SavePdfAs)
+        }
+    }
+
+    // Card 2: Merge & Split
+    v.col("card_merge_split", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: card_st }) { mut v =>
+        v.text("ms_t", "MERGE & SPLIT", sec_hdr_st)
+        v.row("ms_btns", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            draw_matte_btn(mut v, p, "btn_merge", "Merge PDF...", false, false, .MergePdf)
+            draw_matte_btn(mut v, p, "btn_extract", "Split Page", false, s.page_count == 0u64, .ExtractCurrentPage)
+        }
+        v.text("ms_hint", "Inserts PDF after Page ${s.current_page + 1u64} or extracts Page ${s.current_page + 1u64}", hint_st)
+    }
+
+    // Card 3: Compress & PDF/A-2b Archival
+    v.col("card_pdfa", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: card_st }) { mut v =>
+        v.row("pdfa_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("pdfa_t", "PDF/A-2B & OPTIMIZE", sec_hdr_st)
+            if s.pdfa.checked && s.pdfa.pdfa_claim != "none" {
+                draw_badge(mut v, p.ok_soft, p.ok, p.ok.with_alpha(0.5), "pdfa_ok", "PDF/A-${s.pdfa.pdfa_claim}")
+            } else {
+                draw_badge(mut v, p.tray_bg, p.text_secondary, p.border, "pdfa_none", "STANDARD")
+            }
+        }
+        v.row("pdfa_btns", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            draw_matte_btn(mut v, p, "btn_pdfa", "Save PDF/A-2b", false, s.page_count == 0u64, .ConvertPdfa)
+            draw_matte_btn(mut v, p, "btn_compress", "Compress", false, s.page_count == 0u64, .CompressPdf)
+        }
+        if s.pdfa.checked {
+            draw_kv_row(mut v, p, "kv_pa_cl", "PDF/A Claim", s.pdfa.pdfa_claim, true)
+            draw_kv_row(mut v, p, "kv_pa_oi", "OutputIntent", truncate_label(s.pdfa.output_intent, 18u64), true)
+            draw_kv_row(mut v, p, "kv_pa_fn", "Fonts (Unemb)", "${s.pdfa.total_fonts} (${s.pdfa.unembedded_fonts})", true)
+            draw_kv_row(mut v, p, "kv_pa_chk", "Audit Checks", "${s.pdfa.pass_count}P / ${s.pdfa.warn_count}W / ${s.pdfa.fail_count}F", true)
+        }
+    }
+
+    // Card 4: Markdown & HTML Export
+    v.col("card_tools_conv", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: card_st }) { mut v =>
+        v.text("tc_t", "MARKDOWN & HTML5", sec_hdr_st)
+        v.row("tc_btns", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            draw_matte_btn(mut v, p, "btn_t_md", "Export .md", false, false, .ExportMarkdown)
+            draw_matte_btn(mut v, p, "btn_t_html", "Export .html", false, false, .ExportHtml)
+        }
+    }
+}
+
+/// Renders the Text tab showing Darkline's per-page UTF-8 extraction and `pkg/pdf` word stats.
+priv fn draw_text_tab(
+    mut v: ui.View<pdf_viewer.model.Msg>,
+    s: pdf_viewer.model.AppState,
+    p: pdf_viewer.theme.Palette,
+) {
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+        radius: 8.0
+        pad: ui.Insets.all(11.0)
+        glass: .Flat
+    })
+    let sec_hdr_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_semibold(10.0)
+        color: .Some(p.text_muted)
+    })
+    let line_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_mono(10.0)
+        color: .Some(p.text_secondary)
+    })
+    let pg_words = pdf_viewer.inspector.count_words(s.darkline_page_text)
+
+    v.col("card_text_stats", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }) { mut v =>
+        v.text("txt_stats_hdr", "EXTRACTED TEXT STATS", sec_hdr_st)
+        draw_kv_row(mut v, p, "kv_pg_w", "Page ${s.current_page + 1u64} (Darkline)", "$pg_words words", true)
+        draw_kv_row(mut v, p, "kv_pg_b", "Page Bytes", "${s.darkline_page_text.len()} B", true)
+        draw_kv_row(mut v, p, "kv_doc_w", "Whole Doc (pkg/pdf)", "${s.dossier.extracted_words} words", true)
+    }
+
+    v.col("card_text_body", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: card_st }) { mut v =>
+        v.text("txt_body_hdr", "PAGE ${s.current_page + 1u64} TEXT (DARKLINE)", sec_hdr_st)
+        let lines = s.darkline_page_text.lines()
+        if lines.len() == 0u64 {
+            v.text("txt_empty", "(No selectable text on this page)", line_st)
+        } else {
+            let cap = if lines.len() > 36u64 { 36u64 } else { lines.len() }
+            for i in 0u64..cap {
+                let ln = lines[i].trim()
+                if ln != "" {
+                    v.text("txt_ln_$i", truncate_label(ln, 44u64), line_st)
+                }
+            }
+            if lines.len() > cap {
+                let more_st = v.style(ui.Style {
+                    font: pdf_viewer.theme.font_medium(10.0)
+                    color: .Some(p.text_muted)
+                })
+                v.text("txt_more", "... +${lines.len() - cap} more lines", more_st)
+            }
+        }
+    }
+}
+
+/// Renders the Outline tab with clickable PDF bookmarks decoded via Darkline `reader_outline_open`.
+priv fn draw_outline_tab(
+    mut v: ui.View<pdf_viewer.model.Msg>,
+    s: pdf_viewer.model.AppState,
+    p: pdf_viewer.theme.Palette,
+) {
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+        radius: 8.0
+        pad: ui.Insets.all(11.0)
+        glass: .Flat
+    })
+    let sec_hdr_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_semibold(10.0)
+        color: .Some(p.text_muted)
+    })
+
+    v.col("card_outline", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }) { mut v =>
+        v.text("out_hdr", "DOCUMENT OUTLINE (${s.outline.len()})", sec_hdr_st)
+        if s.outline.len() == 0u64 {
+            let empty_st = v.style(ui.Style {
+                font: pdf_viewer.theme.font_regular(11.0)
+                color: .Some(p.text_secondary)
+            })
+            v.text("out_empty", "This PDF has no /Outlines bookmarks.", empty_st)
+        } else {
+            for i in 0u64..s.outline.len() {
+                let item = s.outline[i]
+                let is_curr = item.page >= 0i32 && item.page.to_u64() == s.current_page
+                let indent_pt = (item.depth.to_f32() * 12.0).clamp(0.0, 48.0)
+                let row_st = v.style(ui.Style {
+                    bg: .Some(if is_curr { p.accent_soft } else { p.tray_bg })
+                    hover_bg: .Some(p.hover_bg)
+                    border_w: 1.0
+                    border: .Some(if is_curr { p.accent } else { p.border_subtle })
+                    radius: 6.0
+                    pad: ui.Insets { left: 9.0 + indent_pt, top: 6.0, right: 9.0, bottom: 6.0, specified: true }
+                    glass: .Flat
+                })
+                let t_st = v.style(ui.Style {
+                    font: if is_curr { pdf_viewer.theme.font_semibold(11.0) } else { pdf_viewer.theme.font_medium(11.0) }
+                    color: .Some(if is_curr { p.accent } else { p.text })
+                })
+                let p_st = v.style(ui.Style {
+                    font: pdf_viewer.theme.font_mono(10.0)
+                    color: .Some(p.text_muted)
+                })
+                v.row("out_row_$i", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, style: row_st }) { mut v =>
+                    if item.page >= 0i32 {
+                        v.on_click(.GoToPage { index: item.page.to_u64() })
+                    }
+                    v.text("out_t_$i", truncate_label(item.title, 34u64), t_st)
+                    let pg_str = if item.page >= 0i32 { "P${item.page + 1i32}" } else { "-" }
+                    v.text("out_p_$i", pg_str, p_st)
+                }
+            }
+        }
+    }
+}
+
+/// Renders the right collapsible Inspector sidebar (`Structure` / `Text` / `Outline`).
+priv fn draw_inspector_sidebar(
+    mut v: ui.View<pdf_viewer.model.Msg>,
+    s: pdf_viewer.model.AppState,
+    p: pdf_viewer.theme.Palette,
+) {
+    let side_st = v.style(ui.Style { bg: .Some(p.sidebar_bg), glass: .Flat })
+    let div_st = v.style(ui.Style { bg: .Some(p.border), glass: .Flat })
+    let tray_st = v.style(ui.Style {
+        bg: .Some(p.tray_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 7.0
+        pad: ui.Insets.all(3.0)
+        glass: .Flat
+    })
+
+    v.row(
+        "inspector_wrap",
+        ui.Box { w: .Fixed { pt: pdf_viewer.model.INSPECTOR_SIDEBAR_W_PT }, h: .Fill },
+    ) { mut v =>
+        v.rect("insp_l_div", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: div_st })
+        v.col("inspector_col", ui.Box { w: .Fill, h: .Fill, style: side_st }) { mut v =>
+            // Segmented Tab Bar
+            v.col(
+                "insp_tabs_pad",
+                ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 10.0, top: 9.0, right: 10.0, bottom: 9.0, specified: true } },
+            ) { mut v =>
+                v.row("insp_tabs", ui.Box { w: .Fill, h: .Hug, gap: 2.0, justify: .SpaceBetween, style: tray_st }) { mut v =>
+                    draw_tray_btn(mut v, p, "tab_struct", "Struct", s.inspector_tab is .Structure, false, .SetInspectorTab { tab: .Structure })
+                    draw_tray_btn(mut v, p, "tab_text", "Text", s.inspector_tab is .Text, false, .SetInspectorTab { tab: .Text })
+                    draw_tray_btn(mut v, p, "tab_outline", "Outline", s.inspector_tab is .Outline, false, .SetInspectorTab { tab: .Outline })
+                    draw_tray_btn(mut v, p, "tab_tools", "Tools", s.inspector_tab is .Tools, false, .SetInspectorTab { tab: .Tools })
+                }
+            }
+            v.rect("insp_hdr_div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
+
+            v.scroll(
+                "inspector_scroll",
+                ui.Box {
+                    w: .Fill
+                    h: .Fill
+                    gap: 10.0
+                    pad: ui.Insets.all(10.0)
+                },
+            ) { mut v =>
+                match s.inspector_tab {
+                    .Structure => draw_structure_tab(mut v, s, p)
+                    .Text => draw_text_tab(mut v, s, p)
+                    .Outline => draw_outline_tab(mut v, s, p)
+                    .Tools => draw_tools_tab(mut v, s, p)
+                }
+            }
+        }
+    }
+}
+
+/// Renders the crisp 28pt bottom status bar with engine info and keyboard shortcuts.
+priv fn draw_statusbar(
+    mut v: ui.View<pdf_viewer.model.Msg>,
+    s: pdf_viewer.model.AppState,
+    p: pdf_viewer.theme.Palette,
+) {
+    let bar_st = v.style(ui.Style { bg: .Some(p.toolbar_bg), glass: .Flat })
+    let div_st = v.style(ui.Style { bg: .Some(p.border), glass: .Flat })
+    let txt_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_mono(10.0)
+        color: .Some(p.text_secondary)
+    })
+    let hint_st = v.style(ui.Style {
+        font: pdf_viewer.theme.font_regular(10.0)
+        color: .Some(p.text_muted)
+    })
+    let src_tag = if s.is_builtin_sample { "Built-in Sample PDF" } else { truncate_label(s.doc_path, 44u64) }
+    let zoom_tag = match s.zoom_mode {
+        .FitWidth => "Fit Width"
+        .FitPage => "Fit Page"
+        .Custom => "${s.zoom_pct}%"
+    }
+
+    v.col("statusbar_wrap", ui.Box { w: .Fill, h: .Fixed { pt: pdf_viewer.model.STATUSBAR_H_PT }, style: bar_st }) { mut v =>
+        v.rect("sb_divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
+        v.row(
+            "statusbar_row",
+            ui.Box {
+                w: .Fill
+                h: .Fixed { pt: pdf_viewer.model.STATUSBAR_H_PT - 1.0 }
+                align: .Center
+                justify: .SpaceBetween
+                pad: ui.Insets.xy(12.0, 0.0)
+            },
+        ) { mut v =>
+            v.text("sb_left", "Darkline ABI v${s.darkline_abi} + Blood pkg/pdf  ·  $src_tag", txt_st)
+            if s.win_w_pt >= 1120.0 {
+                v.text("sb_right", "←/→ Page  ·  ⌘O Open  ·  ⌘± Zoom ($zoom_tag)  ·  D Dark Pages  ·  I Inspector", hint_st)
+            } else {
+                v.text("sb_right_sm", "Zoom: $zoom_tag  ·  ⌘O Open  ·  D Dark", hint_st)
+            }
+        }
+    }
+}
+
+/// Root pure view declaration for the Blood PDF Viewer (works identically in live GPU and `FakeShell` tests).
+pub fn draw_with_textures(
+    s: pdf_viewer.model.AppState,
+    texs: DrawTextures,
+    mut v: ui.View<pdf_viewer.model.Msg>,
+) {
+    let p = pdf_viewer.theme.palette_for(s.chrome_theme)
+    let root_st = v.style(ui.Style { bg: .Some(p.canvas_bg), glass: .Flat })
+
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        // Global keyboard shortcuts
+        v.key(.Left, ui.Mods {}, .PrevPage)
+        v.key(.Up, ui.Mods {}, .PrevPage)
+        v.key(.PageUp, ui.Mods {}, .PrevPage)
+        v.key(.Right, ui.Mods {}, .NextPage)
+        v.key(.Down, ui.Mods {}, .NextPage)
+        v.key(.PageDown, ui.Mods {}, .NextPage)
+        v.key(.Space, ui.Mods {}, .NextPage)
+        v.key(.Home, ui.Mods {}, .FirstPage)
+        v.key(.End, ui.Mods {}, .LastPage)
+        v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .RequestOpenFile)
+        v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .SavePdfAs)
+        v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .UndoEdit)
+        v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .RedoEdit)
+        v.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .ExportMarkdown)
+        v.key(.Char { ch: 'h' }, ui.Mods { cmd: true, shift: true }, .ExportHtml)
+        v.key(.Char { ch: '=' }, ui.Mods { cmd: true }, .ZoomIn)
+        v.key(.Char { ch: '+' }, ui.Mods { cmd: true }, .ZoomIn)
+        v.key(.Char { ch: '+' }, ui.Mods {}, .ZoomIn)
+        v.key(.Char { ch: '=' }, ui.Mods {}, .ZoomIn)
+        v.key(.Char { ch: '-' }, ui.Mods { cmd: true }, .ZoomOut)
+        v.key(.Char { ch: '-' }, ui.Mods {}, .ZoomOut)
+        v.key(.Char { ch: '0' }, ui.Mods { cmd: true }, .ZoomReset)
+        v.key(.Char { ch: '0' }, ui.Mods {}, .ZoomReset)
+        v.key(.Char { ch: 'w' }, ui.Mods {}, .SetZoomMode { mode: .FitWidth })
+        v.key(.Char { ch: 'f' }, ui.Mods {}, .SetZoomMode { mode: .FitPage })
+        v.key(.Char { ch: 'd' }, ui.Mods {}, .ToggleDarkPages)
+        v.key(.Char { ch: 't' }, ui.Mods {}, .ToggleThumbs)
+        v.key(.Char { ch: 'i' }, ui.Mods {}, .ToggleInspector)
+        v.key(.Char { ch: 'm' }, ui.Mods {}, .ToggleChromeTheme)
+        v.key(.Char { ch: '1' }, ui.Mods {}, .SetInspectorTab { tab: .Structure })
+        v.key(.Char { ch: '2' }, ui.Mods {}, .SetInspectorTab { tab: .Text })
+        v.key(.Char { ch: '3' }, ui.Mods {}, .SetInspectorTab { tab: .Outline })
+        v.key(.Char { ch: '4' }, ui.Mods {}, .SetInspectorTab { tab: .Tools })
+        v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+
+        draw_toolbar(mut v, s, p)
+
+        v.row("workspace", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.show_thumbs {
+                draw_thumbs_sidebar(mut v, s, texs, p)
+            }
+            draw_pdf_canvas(mut v, s, texs, p)
+            if s.show_inspector {
+                draw_inspector_sidebar(mut v, s, p)
+            }
+        }
+
+        draw_statusbar(mut v, s, p)
+    }
+}
+
+/// Pure reducer adapter for `Scene.input_with` / `ui.Tape`.
+pub fn pure_on(
+    mut s: pdf_viewer.model.AppState,
+    move msg: pdf_viewer.model.Msg,
+    move cmds: ui.Cmds<pdf_viewer.model.Msg>,
+) -> ui.Cmds<pdf_viewer.model.Msg> {
+    let _ = pdf_viewer.model.reduce(mut s, move msg)
+    move cmds
+}
+
+/// Handles a dispatched `Msg` inside the live desktop window loop (including native Open dialog).
+priv fn handle_live_msg(
+    mut sh: ui.Window,
+    mut sess: ViewerSession,
+    mut cache: GpuCache,
+    move msg: pdf_viewer.model.Msg,
+    move cmds: ui.Cmds<pdf_viewer.model.Msg>,
+) -> ui.Cmds<pdf_viewer.model.Msg> needs {
+    ui.WindowHost,
+    ui.desktop.Host,
+    pdf_viewer.darkline.DarklineSys,
+    pdf_viewer.darkline.PdfaSys,
+    std.Unsafe,
+    std.sys.Fs,
+    std.sys.Env,
+} {
+    let outcome = pdf_viewer.model.reduce(mut sess.state, move msg)
+    if outcome.quit {
+        cmds.quit()
+        return move cmds
+    }
+    if outcome.open_file_dialog {
+        let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions {
+            title: .Some("Open PDF, Markdown, or HTML Document")
+            prompt: .Some("Open")
+            can_choose_files: true
+            can_choose_directories: false
+            allows_multiple: false
+            allowed_extensions: ["pdf", "md", "markdown", "html", "htm"]
+        }) catch {
+            e => {
+                sess.state.toast = "Open dialog unavailable: $e"
+                .None
+            }
+        }
+        if picked is .Some(paths) && paths.len() > 0u64 {
+            if load_document(mut sess, paths[0u64], false) {
+                cache.thumbs_ready = false
+                let _ = sh.set_title("${sess.state.doc_title} — Blood PDF Viewer")
+            }
+        }
+    } else if outcome.export_markdown {
+        if sess.doc is .Some(doc) {
+            let saved = ui.desktop.save_file(ui.desktop.SaveFileOptions {
+                title: .Some("Export PDF as Markdown")
+                prompt: .Some("Export")
+                default_name: .Some("document.md")
+                allowed_extensions: ["md", "markdown"]
+            }) catch {
+                e => {
+                    sess.state.toast = "Save dialog unavailable: $e"
+                    .None
+                }
+            }
+            if saved is .Some(out_path) {
+                let res = try {
+                    pdf_viewer.convert.export_pdf_to_markdown(doc, out_path)?
+                } catch {
+                    pdf_viewer.darkline.DarklineError.Status { message, .. } => {
+                        sess.state.toast = "Markdown export failed: $message"
+                        ("", pdf_viewer.darkline.CExportReport {})
+                    }
+                    pdf_viewer.darkline.DarklineError.InvalidPath { message } => {
+                        sess.state.toast = "Markdown export failed: $message"
+                        ("", pdf_viewer.darkline.CExportReport {})
+                    }
+                    pdf_viewer.darkline.DarklineError.EmptyDocument => {
+                        sess.state.toast = "No open document to export"
+                        ("", pdf_viewer.darkline.CExportReport {})
+                    }
+                    std.sys.IoError { .. } => {
+                        sess.state.toast = "Could not write $out_path"
+                        ("", pdf_viewer.darkline.CExportReport {})
+                    }
+                    std.Malformed { .. } => {
+                        sess.state.toast = "Exported Markdown contained invalid UTF-8"
+                        ("", pdf_viewer.darkline.CExportReport {})
+                    }
+                }
+                let (md_str, rep) = res
+                if md_str.len() > 0u64 {
+                    sess.state.toast = "Exported Markdown (${rep.pages} pg, ${format_bytes(md_str.len())})"
+                }
+            }
+        }
+    } else if outcome.export_html {
+        if sess.doc is .Some(doc) {
+            let saved = ui.desktop.save_file(ui.desktop.SaveFileOptions {
+                title: .Some("Export PDF as HTML")
+                prompt: .Some("Export")
+                default_name: .Some("document.html")
+                allowed_extensions: ["html", "htm"]
+            }) catch {
+                e => {
+                    sess.state.toast = "Save dialog unavailable: $e"
+                    .None
+                }
+            }
+            if saved is .Some(out_path) {
+                let res = try {
+                    pdf_viewer.convert.export_pdf_to_html(doc, sess.state.doc_title, out_path)?
+                } catch {
+                    pdf_viewer.darkline.DarklineError.Status { message, .. } => {
+                        sess.state.toast = "HTML export failed: $message"
+                        ("", pdf_viewer.darkline.CExportReport {})
+                    }
+                    pdf_viewer.darkline.DarklineError.InvalidPath { message } => {
+                        sess.state.toast = "HTML export failed: $message"
+                        ("", pdf_viewer.darkline.CExportReport {})
+                    }
+                    pdf_viewer.darkline.DarklineError.EmptyDocument => {
+                        sess.state.toast = "No open document to export"
+                        ("", pdf_viewer.darkline.CExportReport {})
+                    }
+                    std.sys.IoError { .. } => {
+                        sess.state.toast = "Could not write $out_path"
+                        ("", pdf_viewer.darkline.CExportReport {})
+                    }
+                    std.Malformed { .. } => {
+                        sess.state.toast = "Exported HTML contained invalid UTF-8"
+                        ("", pdf_viewer.darkline.CExportReport {})
+                    }
+                }
+                let (html_str, rep) = res
+                if html_str.len() > 0u64 {
+                    sess.state.toast = "Exported HTML (${rep.pages} pg, ${format_bytes(html_str.len())})"
+                }
+            }
+        }
+    } else if outcome.rotate_deg != 0i32 {
+        if sess.edit is .Some(ed) && sess.state.page_count > 0u64 {
+            let pages: Vec<u32> = [sess.state.current_page.to_u32()]
+            let res = try { ed.rotate_pages(pages.view_of(), outcome.rotate_deg)? }
+            match res {
+                .Ok(est) => {
+                    refresh_from_edit(mut sess, est, sess.state.current_page, "Rotated Page ${sess.state.current_page + 1u64} by ${outcome.rotate_deg} deg")
+                    cache.thumbs_ready = false
+                }
+                .Err(e) => sess.state.toast = "Rotate failed: $e"
+            }
+        }
+    } else if outcome.move_page_delta != 0i32 {
+        if sess.edit is .Some(ed) && sess.state.page_count > 1u64 {
+            let cur = sess.state.current_page
+            let target = if outcome.move_page_delta < 0i32 && cur > 0u64 {
+                cur - 1u64
+            } else if outcome.move_page_delta > 0i32 && cur + 1u64 < sess.state.page_count {
+                cur + 1u64
+            } else {
+                cur
+            }
+            if target != cur {
+                let order = pdf_viewer.ops.order_after_swap(sess.state.page_count, cur, target)
+                let res = try { ed.set_pages(order.view_of())? }
+                match res {
+                    .Ok(est) => {
+                        refresh_from_edit(mut sess, est, target, "Moved Page ${cur + 1u64} -> ${target + 1u64}")
+                        cache.thumbs_ready = false
+                    }
+                    .Err(e) => sess.state.toast = "Reorder failed: $e"
+                }
+            }
+        }
+    } else if outcome.duplicate_page {
+        if sess.edit is .Some(ed) && sess.state.page_count > 0u64 {
+            let cur = sess.state.current_page
+            let order = pdf_viewer.ops.order_after_duplicate(sess.state.page_count, cur)
+            let res = try { ed.set_pages(order.view_of())? }
+            match res {
+                .Ok(est) => {
+                    refresh_from_edit(mut sess, est, cur + 1u64, "Duplicated Page ${cur + 1u64}")
+                    cache.thumbs_ready = false
+                }
+                .Err(e) => sess.state.toast = "Duplicate failed: $e"
+            }
+        }
+    } else if outcome.insert_blank_page {
+        if sess.edit is .Some(ed) {
+            let after = if sess.state.page_count > 0u64 { sess.state.current_page.to_i32() } else { -1i32 }
+            let res = try { ed.insert_blank_after(after, 0.0, 0.0)? }
+            match res {
+                .Ok(est) => {
+                    let next_pg = if sess.state.page_count > 0u64 { sess.state.current_page + 1u64 } else { 0u64 }
+                    refresh_from_edit(mut sess, est, next_pg, "Inserted blank page")
+                    cache.thumbs_ready = false
+                }
+                .Err(e) => sess.state.toast = "Insert blank failed: $e"
+            }
+        }
+    } else if outcome.delete_page {
+        if sess.edit is .Some(ed) && sess.state.page_count > 1u64 {
+            let cur = sess.state.current_page
+            let order = pdf_viewer.ops.order_after_delete(sess.state.page_count, cur)
+            let res = try { ed.set_pages(order.view_of())? }
+            match res {
+                .Ok(est) => {
+                    refresh_from_edit(mut sess, est, cur, "Deleted Page ${cur + 1u64}")
+                    cache.thumbs_ready = false
+                }
+                .Err(e) => sess.state.toast = "Delete page failed: $e"
+            }
+        }
+    } else if outcome.merge_pdf {
+        if sess.edit is .Some(ed) {
+            let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions {
+                title: .Some("Merge PDF into Current Document")
+                prompt: .Some("Merge")
+                can_choose_files: true
+                can_choose_directories: false
+                allows_multiple: false
+                allowed_extensions: ["pdf"]
+            }) catch {
+                e => {
+                    sess.state.toast = "Merge dialog unavailable: $e"
+                    .None
+                }
+            }
+            if picked is .Some(paths) && paths.len() > 0u64 {
+                let insert_at = if sess.state.page_count > 0u64 { (sess.state.current_page + 1u64).to_u32() } else { 0u32 }
+                let prev_n = sess.state.page_count
+                let res = try { ed.insert_file_at(paths[0u64], insert_at)? }
+                match res {
+                    .Ok(est) => {
+                        let added = if est.page_count.to_u64() > prev_n { est.page_count.to_u64() - prev_n } else { 0u64 }
+                        refresh_from_edit(mut sess, est, insert_at.to_u64(), "Merged +$added page(s) from ${basename_of(paths[0u64])}")
+                        cache.thumbs_ready = false
+                    }
+                    .Err(e) => sess.state.toast = "Merge failed: $e"
+                }
+            }
+        }
+    } else if outcome.extract_current_page {
+        if sess.edit is .Some(ed) && sess.state.page_count > 0u64 {
+            let pg_num = sess.state.current_page + 1u64
+            let saved = ui.desktop.save_file(ui.desktop.SaveFileOptions {
+                title: .Some("Extract Page $pg_num to New PDF")
+                prompt: .Some("Extract")
+                default_name: .Some("page-$pg_num.pdf")
+                allowed_extensions: ["pdf"]
+            }) catch {
+                e => {
+                    sess.state.toast = "Save dialog unavailable: $e"
+                    .None
+                }
+            }
+            if saved is .Some(out_path) {
+                let pages: Vec<u32> = [sess.state.current_page.to_u32()]
+                let res = try { ed.extract_pages(pages.view_of(), out_path)? }
+                match res {
+                    .Ok(_) => sess.state.toast = "Extracted Page $pg_num -> ${basename_of(out_path)}"
+                    .Err(e) => sess.state.toast = "Extract failed: $e"
+                }
+            }
+        }
+    } else if outcome.compress_pdf {
+        if sess.edit is .Some(ed) {
+            let saved = ui.desktop.save_file(ui.desktop.SaveFileOptions {
+                title: .Some("Save Compressed PDF (Balanced)")
+                prompt: .Some("Compress")
+                default_name: .Some("compressed.pdf")
+                allowed_extensions: ["pdf"]
+            }) catch {
+                e => {
+                    sess.state.toast = "Save dialog unavailable: $e"
+                    .None
+                }
+            }
+            if saved is .Some(out_path) {
+                let res = try { ed.reduce(pdf_viewer.darkline.REDUCE_BALANCED, out_path)? }
+                match res {
+                    .Ok(rep) => sess.state.toast = "Compressed: ${format_bytes(rep.before)} -> ${format_bytes(rep.after)}"
+                    .Err(e) => sess.state.toast = "Compress failed: $e"
+                }
+            }
+        }
+    } else if outcome.convert_pdfa {
+        let saved = ui.desktop.save_file(ui.desktop.SaveFileOptions {
+            title: .Some("Save PDF/A-2b Archival Copy")
+            prompt: .Some("Save PDF/A-2b")
+            default_name: .Some("archive-pdfa2b.pdf")
+            allowed_extensions: ["pdf"]
+        }) catch {
+            e => {
+                sess.state.toast = "Save dialog unavailable: $e"
+                .None
+            }
+        }
+        if saved is .Some(out_path) {
+            let src_for_pdfa = if sess.state.unsaved_edits && sess.edit is .Some(ed) {
+                let tmp_in = converted_pdf_path()
+                let staged_ok = try {
+                    let _ = ed.write_copy(tmp_in)?
+                    true
+                } catch {
+                    e => {
+                        sess.state.toast = "Could not stage unsaved edits for PDF/A: $e"
+                        false
+                    }
+                }
+                if !staged_ok {
+                    return move cmds
+                }
+                tmp_in
+            } else {
+                sess.staged_path.clone()
+            }
+            let res = try { pdf_viewer.darkline.convert_to_pdfa_2b(src_for_pdfa, out_path)? }
+            match res {
+                .Ok(warns) => {
+                    let note = if warns.len() == 0u64 {
+                        "Saved PDF/A-2b -> ${basename_of(out_path)} (0 warnings)"
+                    } else {
+                        "Saved PDF/A-2b (${warns.len()} note(s): ${truncate_label(warns[0u64], 42u64)})"
+                    }
+                    sess.state.toast = move note
+                }
+                .Err(e) => sess.state.toast = "PDF/A-2b conversion failed: $e"
+            }
+        }
+    } else if outcome.save_pdf_as {
+        if sess.edit is .Some(ed) {
+            let saved = ui.desktop.save_file(ui.desktop.SaveFileOptions {
+                title: .Some("Save PDF As")
+                prompt: .Some("Save")
+                default_name: .Some("edited.pdf")
+                allowed_extensions: ["pdf"]
+            }) catch {
+                e => {
+                    sess.state.toast = "Save dialog unavailable: $e"
+                    .None
+                }
+            }
+            if saved is .Some(out_path) {
+                let res = try { ed.save_as(out_path)? }
+                match res {
+                    .Ok(pair) => {
+                        let (srep, est) = pair
+                        sess.staged_path = out_path.clone()
+                        sess.state.doc_path = out_path.clone()
+                        sess.state.doc_title = basename_of(out_path)
+                        sess.state.is_builtin_sample = false
+                        refresh_from_edit(mut sess, est, sess.state.current_page, "Saved ${format_bytes(srep.bytes)} -> ${sess.state.doc_title}")
+                        let _ = sh.set_title("${sess.state.doc_title} — Blood PDF Viewer")
+                    }
+                    .Err(e) => sess.state.toast = "Save As failed: $e"
+                }
+            }
+        }
+    } else if outcome.undo_edit {
+        if sess.edit is .Some(ed) && sess.state.can_undo {
+            let res = try { ed.undo()? }
+            match res {
+                .Ok(est) => {
+                    refresh_from_edit(mut sess, est, sess.state.current_page, "Undid last edit")
+                    cache.thumbs_ready = false
+                }
+                .Err(e) => sess.state.toast = "Undo failed: $e"
+            }
+        }
+    } else if outcome.redo_edit {
+        if sess.edit is .Some(ed) && sess.state.can_redo {
+            let res = try { ed.redo()? }
+            match res {
+                .Ok(est) => {
+                    refresh_from_edit(mut sess, est, sess.state.current_page, "Redid edit")
+                    cache.thumbs_ready = false
+                }
+                .Err(e) => sess.state.toast = "Redo failed: $e"
+            }
+        }
+    } else if outcome.load_builtin_sample {
+        if load_document(mut sess, "", true) {
+            cache.thumbs_ready = false
+            let _ = sh.set_title("Blood PDF Viewer")
+        }
+    }
+    if outcome.rerender_thumbs {
+        cache.thumbs_ready = false
+    }
+    move cmds
+}
+
+/// Launches the live native macOS Metal desktop PDF viewer window.
+pub fn run_live(initial_path: str) -> u8 needs {
+    ui.WindowHost,
+    ui.desktop.Host,
+    pdf_viewer.darkline.DarklineSys,
+    pdf_viewer.darkline.PdfaSys,
+    std.Unsafe,
+    std.sys.Fs,
+    std.sys.Env,
+} {
+    pdf_viewer.darkline.set_memory_budget(128u64 * 1024u64 * 1024u64)
+
+    let sh = ui.Window.open(
+        1440.0,
+        900.0,
+        "Blood PDF Viewer",
+        ui.tokens.Theme.Dark,
+        ui.SurfaceMode.Standard {
+            unified_toolbar: true
+            min_w_pt: 860.0
+            min_h_pt: 560.0
+        },
+    )
+    if !sh.is_open() {
+        return 2u8
+    }
+    defer sh.close()
+
+    let sess = ViewerSession {}
+    defer close_session(mut sess)
+    let _ = load_document(mut sess, initial_path, initial_path == "")
+    if !sess.state.is_builtin_sample {
+        let _ = sh.set_title("${sess.state.doc_title} — Blood PDF Viewer")
+    }
+
+    let cache = GpuCache {}
+    defer release_gpu_cache(mut sh, mut cache)
+
+    let scene = ui.Scene.new<pdf_viewer.model.Msg>(1440.0, 900.0)
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
+    let done = false
+    let last_light = false
+    defer { if !done { drv.abort(mut scene) } }
+
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                let is_light = sess.state.chrome_theme is .MatteLight
+                if is_light != last_light {
+                    last_light = is_light
+                    let _ = sh.set_theme(if is_light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark })
+                }
+                // Sync logical window dimensions when the user resizes the native macOS window
+                let ps = sh.pixel_size()
+                let scale = sh.ui_scale()
+                let eff_scale = if scale > 0.5 { scale } else { 2.0f32 }
+                let cur_w = ps.w.to_f32() / eff_scale
+                let cur_h = ps.h.to_f32() / eff_scale
+                if cur_w >= 480.0 && cur_h >= 360.0 {
+                    let _ = pdf_viewer.model.reduce(mut sess.state, .WindowResized { width: cur_w, height: cur_h })
+                }
+
+                sync_thumbnails(mut sh, sess, mut cache)
+                sync_active_page(mut sh, mut sess, mut cache, eff_scale)
+                let texs = snapshot_textures(cache)
+                draw_with_textures(sess.state, texs, mut scene.draft)
+
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
+                drv = move next_d
+                pump = move next_p
+            }
+            .On { msg } => {
+                let sink = ui.dispatch_prepare(mut scene)
+                let sink2 = handle_live_msg(mut sh, mut sess, mut cache, move msg, move sink)
+                ui.dispatch_enqueue(mut scene, move sink2)
+                pump = drv.after_on(mut scene)
+            }
+        }
+    }
+    done = true
+    0u8
+}
+
+/// Steps, settles, and presents an offscreen Retina 2x frame for headless visual audit.
+priv fn step_offscreen(
+    mut sh: ui.Window,
+    mut scene: ui.Scene<pdf_viewer.model.Msg>,
+    mut sess: ViewerSession,
+    mut cache: GpuCache,
+) needs { ui.WindowHost, pdf_viewer.darkline.DarklineSys, std.Unsafe } {
+    sync_thumbnails(mut sh, sess, mut cache)
+    sync_active_page(mut sh, mut sess, mut cache, 2.0)
+    let texs = snapshot_textures(cache)
+    scene.invalidate()
+    let k1 = scene.step_host_with(sess.state, mut sh) { st, mut v => draw_with_textures(st, texs, mut v) }
+    let _ = sh.present_offscreen(mut scene, k1, true)
+    scene.input_with(
+        mut sess.state,
+        .Tick { now_ns: scene.now_ns + 650_000_000u64 },
+        { st, mut v => draw_with_textures(st, texs, mut v) },
+        pure_on,
+    )
+    scene.invalidate()
+    let k2 = scene.step_host_with(sess.state, mut sh) { st, mut v => draw_with_textures(st, texs, mut v) }
+    let _ = sh.present_offscreen(mut scene, k2, true)
+}
+
+/// Lists all named headless scenes supported by `--snap <PNG> --scene <NAME>`.
+pub fn list_scenes() -> str {
+    "matte-dark\ndark-pages\noutline-page3\ntext-inspector\ntools-panel\nzoom-150\nmatte-light\nnarrow-1024\n"
+}
+
+/// Applies a named scene preset to `sess.state`.
+priv fn apply_scene_preset(mut sess: ViewerSession, scene_name: str) {
+    if scene_name == "dark-pages" {
+        let _ = pdf_viewer.model.reduce(mut sess.state, .GoToPage { index: 1u64 })
+        let _ = pdf_viewer.model.reduce(mut sess.state, .ToggleDarkPages)
+        let _ = pdf_viewer.model.reduce(mut sess.state, .SetInspectorTab { tab: .Structure })
+    } else if scene_name == "outline-page3" {
+        let _ = pdf_viewer.model.reduce(mut sess.state, .GoToPage { index: 2u64 })
+        let _ = pdf_viewer.model.reduce(mut sess.state, .SetInspectorTab { tab: .Outline })
+    } else if scene_name == "text-inspector" {
+        let _ = pdf_viewer.model.reduce(mut sess.state, .GoToPage { index: 3u64 })
+        let _ = pdf_viewer.model.reduce(mut sess.state, .SetInspectorTab { tab: .Text })
+    } else if scene_name == "tools-panel" {
+        let _ = pdf_viewer.model.reduce(mut sess.state, .GoToPage { index: 0u64 })
+        let _ = pdf_viewer.model.reduce(mut sess.state, .SetZoomMode { mode: .FitPage })
+        let _ = pdf_viewer.model.reduce(mut sess.state, .SetInspectorTab { tab: .Tools })
+    } else if scene_name == "zoom-150" {
+        let _ = pdf_viewer.model.reduce(mut sess.state, .GoToPage { index: 0u64 })
+        let _ = pdf_viewer.model.reduce(mut sess.state, .SetZoomPct { pct: 150u64 })
+    } else if scene_name == "matte-light" {
+        let _ = pdf_viewer.model.reduce(mut sess.state, .GoToPage { index: 1u64 })
+        let _ = pdf_viewer.model.reduce(mut sess.state, .ToggleChromeTheme)
+    } else if scene_name == "narrow-1024" {
+        let _ = pdf_viewer.model.reduce(mut sess.state, .GoToPage { index: 0u64 })
+        let _ = pdf_viewer.model.reduce(mut sess.state, .SetZoomMode { mode: .FitPage })
+    }
+}
+
+/// Captures a single Retina 2x headless PNG for `--snap <PNG> --scene <NAME>`.
+pub fn render_single_scene(
+    out_png: str,
+    scene_name: str,
+    pdf_path: str,
+    width: f32,
+    height: f32,
+) -> u8 needs {
+    ui.WindowHost,
+    pdf_viewer.darkline.DarklineSys,
+    pdf_viewer.darkline.PdfaSys,
+    std.Unsafe,
+    std.sys.Fs,
+    std.sys.Env,
+} {
+    let w = if scene_name == "narrow-1024" && width == 1440.0 { 1024.0f32 } else { width }
+    let h = if scene_name == "narrow-1024" && height == 900.0 { 720.0f32 } else { height }
+    let sess = ViewerSession {}
+    defer close_session(mut sess)
+    if !load_document(mut sess, pdf_path, pdf_path == "") {
+        return 1u8
+    }
+    sess.state.win_w_pt = w
+    sess.state.win_h_pt = h
+    apply_scene_preset(mut sess, scene_name)
+
+    let theme = if sess.state.chrome_theme is .MatteLight { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
+    let sh = ui.Window.open(w, h, "PDF Viewer Snap", theme, ui.SurfaceMode.Headless { scale: .Retina2x })
+    if !sh.is_open() {
+        return 2u8
+    }
+    defer sh.close()
+    let scene = ui.Scene.new<pdf_viewer.model.Msg>(w, h)
+    let cache = GpuCache {}
+    defer release_gpu_cache(mut sh, mut cache)
+
+    step_offscreen(mut sh, mut scene, mut sess, mut cache)
+    if sh.screenshot(out_png) { 0u8 } else { 3u8 }
+}
+
+/// Captures a 7-shot Retina 2x headless visual audit covering Matte Dark, Dark Pages,
+/// vector Bezier curves + Outline, Text Inspector, 150% Zoom + Wheel Scroll, Matte Light,
+/// and narrow 1024×720 layout.
+pub fn run_audit(out_dir: str, pdf_path: str) -> u8 needs {
+    ui.WindowHost,
+    pdf_viewer.darkline.DarklineSys,
+    pdf_viewer.darkline.PdfaSys,
+    std.Unsafe,
+    std.sys.Fs,
+    std.sys.Env,
+} {
+    std.sys.Fs.make_dir_all(out_dir) catch {
+        std.sys.IoError { .. } => return 4u8
+    }
+
+    let sess = ViewerSession {}
+    defer close_session(mut sess)
+    if !load_document(mut sess, pdf_path, pdf_path == "") {
+        return 1u8
+    }
+
+    let sh = ui.Window.open(1440.0, 900.0, "PDF Viewer Audit", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Retina2x })
+    if !sh.is_open() {
+        return 2u8
+    }
+    defer sh.close()
+    let scene = ui.Scene.new<pdf_viewer.model.Msg>(1440.0, 900.0)
+    let cache = GpuCache {}
+    defer release_gpu_cache(mut sh, mut cache)
+
+    // 1. Default Matte Dark theme, Page 1 (Cover + Vector Architecture Diagram), Fit Page so full cover is visible
+    sess.state.win_w_pt = 1440.0
+    sess.state.win_h_pt = 900.0
+    let _ = pdf_viewer.model.reduce(mut sess.state, .SetZoomMode { mode: .FitPage })
+    step_offscreen(mut sh, mut scene, mut sess, mut cache)
+    let ok1 = sh.screenshot(std.path.join(out_dir, "01-matte-dark-page1.png"))
+
+    // 2. Dark Pages mode (READER_RENDER_DARK_PAGES) on Page 2 (Benchmarks Table & Bar Chart)
+    let _ = pdf_viewer.model.reduce(mut sess.state, .GoToPage { index: 1u64 })
+    let _ = pdf_viewer.model.reduce(mut sess.state, .ToggleDarkPages)
+    cache.thumbs_ready = false
+    step_offscreen(mut sh, mut scene, mut sess, mut cache)
+    let ok2 = sh.screenshot(std.path.join(out_dir, "02-dark-pages-page2.png"))
+
+    // 3. Page 3 (Cubic Bezier Vectors + Swatches + Blood FFI Code) with Outline tab active (Light paper)
+    let _ = pdf_viewer.model.reduce(mut sess.state, .ToggleDarkPages)
+    cache.thumbs_ready = false
+    let _ = pdf_viewer.model.reduce(mut sess.state, .GoToPage { index: 2u64 })
+    let _ = pdf_viewer.model.reduce(mut sess.state, .SetInspectorTab { tab: .Outline })
+    step_offscreen(mut sh, mut scene, mut sess, mut cache)
+    let ok3 = sh.screenshot(std.path.join(out_dir, "03-vectors-outline-page3.png"))
+
+    // 4. Page 4 (2-column Verification Summary) with Text Inspector tab active
+    let _ = pdf_viewer.model.reduce(mut sess.state, .GoToPage { index: 3u64 })
+    let _ = pdf_viewer.model.reduce(mut sess.state, .SetInspectorTab { tab: .Text })
+    step_offscreen(mut sh, mut scene, mut sess, mut cache)
+    let ok4 = sh.screenshot(std.path.join(out_dir, "04-text-inspector-page4.png"))
+
+    // 5. 150% Zoom on Page 1 with real .Wheel scroll on the center canvas
+    let _ = pdf_viewer.model.reduce(mut sess.state, .GoToPage { index: 0u64 })
+    let _ = pdf_viewer.model.reduce(mut sess.state, .SetInspectorTab { tab: .Structure })
+    let _ = pdf_viewer.model.reduce(mut sess.state, .SetZoomPct { pct: 150u64 })
+    step_offscreen(mut sh, mut scene, mut sess, mut cache)
+    let canvas_id = ui.key("root").child("workspace").child("canvas_wrap").child("canvas_scroll")
+    if scene.rect_of(canvas_id) is .Some(r) {
+        let texs = snapshot_textures(cache)
+        scene.input_with(
+            mut sess.state,
+            .Wheel { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5, dy: 280.0, dx: 0.0, phase: .Changed, momentum_phase: .None, precise: true },
+            { st, mut v => draw_with_textures(st, texs, mut v) },
+            pure_on,
+        )
+        scene.input_with(
+            mut sess.state,
+            .Tick { now_ns: scene.now_ns + 40_000_000u64 },
+            { st, mut v => draw_with_textures(st, texs, mut v) },
+            pure_on,
+        )
+        let kw = scene.step_host_with(sess.state, mut sh) { st, mut v => draw_with_textures(st, texs, mut v) }
+        let _ = sh.present_offscreen(mut scene, kw, true)
+    }
+    let ok5 = sh.screenshot(std.path.join(out_dir, "05-zoom-150-scrolled.png"))
+
+    // 6. Matte Light chrome theme on Page 2 (FitPage)
+    let _ = sh.set_theme(ui.tokens.Theme.Light)
+    let _ = pdf_viewer.model.reduce(mut sess.state, .GoToPage { index: 1u64 })
+    let _ = pdf_viewer.model.reduce(mut sess.state, .SetZoomMode { mode: .FitPage })
+    let _ = pdf_viewer.model.reduce(mut sess.state, .ToggleChromeTheme)
+    step_offscreen(mut sh, mut scene, mut sess, mut cache)
+    let ok6 = sh.screenshot(std.path.join(out_dir, "06-matte-light-page2.png"))
+
+    // 7. Dedicated narrow 1024x720 headless window in Matte Dark verifying zero toolbar/sidebar clipping
+    let sh_n = ui.Window.open(1024.0, 720.0, "PDF Viewer Narrow", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Retina2x })
+    let ok7 = if sh_n.is_open() {
+        defer sh_n.close()
+        let sc_n = ui.Scene.new<pdf_viewer.model.Msg>(1024.0, 720.0)
+        let cache_n = GpuCache {}
+        defer release_gpu_cache(mut sh_n, mut cache_n)
+        let _ = pdf_viewer.model.reduce(mut sess.state, .ToggleChromeTheme)
+        let _ = pdf_viewer.model.reduce(mut sess.state, .GoToPage { index: 0u64 })
+        sess.state.win_w_pt = 1024.0
+        sess.state.win_h_pt = 720.0
+        let _ = pdf_viewer.model.reduce(mut sess.state, .SetZoomMode { mode: .FitPage })
+        sess.state.render_rev += 1u64
+        step_offscreen(mut sh_n, mut sc_n, mut sess, mut cache_n)
+        sh_n.screenshot(std.path.join(out_dir, "07-narrow-1024x720.png"))
+    } else {
+        false
+    }
+
+    if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 { 0u8 } else { 3u8 }
+}

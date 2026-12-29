@@ -1,0 +1,652 @@
+namespace git_browser.verify_suite
+
+/// Compact abstract modal state for exhaustive BFS model checking.
+@derive(Copy, Eq, Hash, Show)
+pub enum ModalPhase {
+    None
+    Commit
+    CreateBranch
+    FuzzyFinder
+    ThemePicker
+    ConfirmDiscard
+    Help
+}
+
+/// Finite abstract state of the `git-browser` UI state machine.
+@derive(Copy, Eq, Hash, Show)
+pub struct UiState {
+    pub tab: u8
+    pub pane: u8
+    pub modal: ModalPhase
+    pub split_diff: bool
+    pub unstaged_len: u8
+    pub staged_len: u8
+    pub unstaged_sel: u8
+    pub staged_sel: u8
+}
+
+/// Abstract user actions checked across every reachable state.
+@derive(Copy, Eq, Hash, Show)
+pub enum UiAct {
+    NextTab
+    TogglePane
+    MoveUp
+    MoveDown
+    ToggleSplit
+    OpenCommit
+    OpenBranch
+    OpenFuzzy
+    PromptDiscard
+    OpenHelp
+    CloseModal
+    SimulateStage
+    SimulateUnstage
+}
+
+/// Formal specification of `git-browser`'s UI state machine.
+/// When `plant_empty_commit_bug` is true, permits opening Commit with 0 staged files (mutation gate).
+@derive(Copy)
+pub struct UiModel {
+    pub plant_empty_commit_bug: bool = false
+}
+
+priv fn clamp_u8(idx: u8, len: u8) -> u8 {
+    if len == 0 {
+        0
+    } else if idx >= len {
+        len - 1
+    } else {
+        idx
+    }
+}
+
+impl verify.Named<UiAct> for UiModel {
+    fn action_name(_m: UiModel, a: UiAct) -> str {
+        match a {
+            .NextTab => "next_tab"
+            .TogglePane => "toggle_pane"
+            .MoveUp => "move_up"
+            .MoveDown => "move_down"
+            .ToggleSplit => "toggle_split"
+            .OpenCommit => "open_commit"
+            .OpenBranch => "open_branch"
+            .OpenFuzzy => "open_fuzzy"
+            .PromptDiscard => "prompt_discard"
+            .OpenHelp => "open_help"
+            .CloseModal => "close_modal"
+            .SimulateStage => "simulate_stage"
+            .SimulateUnstage => "simulate_unstage"
+        }
+    }
+}
+
+impl verify.Model<UiState, UiAct> for UiModel {
+    fn init(_m: UiModel, mut out: Vec<UiState>) {
+        out.push(UiState {
+            tab: 0
+            pane: 0
+            modal: .None
+            split_diff: false
+            unstaged_len: 2
+            staged_len: 0
+            unstaged_sel: 0
+            staged_sel: 0
+        })
+    }
+
+    fn actions(_m: UiModel, s: UiState, mut out: Vec<UiAct>) {
+        if !(s.modal is .None) {
+            out.push(.CloseModal)
+            return
+        }
+        out.push(.NextTab)
+        out.push(.TogglePane)
+        out.push(.MoveUp)
+        out.push(.MoveDown)
+        out.push(.ToggleSplit)
+        out.push(.OpenCommit)
+        out.push(.OpenBranch)
+        out.push(.OpenFuzzy)
+        out.push(.PromptDiscard)
+        out.push(.OpenHelp)
+        if s.tab == 0 && s.pane == 0 && s.unstaged_len > 0 {
+            out.push(.SimulateStage)
+        }
+        if s.tab == 0 && s.pane == 1 && s.staged_len > 0 {
+            out.push(.SimulateUnstage)
+        }
+    }
+
+    fn step(m: UiModel, s: UiState, a: UiAct) -> Option<UiState> {
+        if !(s.modal is .None) {
+            if a is .CloseModal {
+                return .Some(UiState { modal: .None, ..s })
+            }
+            return .None
+        }
+        match a {
+            .NextTab => .Some(UiState { tab: (s.tab + 1) % 4, ..s })
+            .TogglePane => .Some(UiState { pane: 1 - s.pane, ..s })
+            .MoveUp => {
+                if s.tab == 0 {
+                    if s.pane == 0 {
+                        let next_sel = if s.unstaged_sel > 0 { s.unstaged_sel - 1 } else { 0 }
+                        .Some(UiState { unstaged_sel: next_sel, ..s })
+                    } else {
+                        let next_sel = if s.staged_sel > 0 { s.staged_sel - 1 } else { 0 }
+                        .Some(UiState { staged_sel: next_sel, ..s })
+                    }
+                } else {
+                    .Some(s)
+                }
+            }
+            .MoveDown => {
+                if s.tab == 0 {
+                    if s.pane == 0 {
+                        let next_sel = if s.unstaged_len > 0 && s.unstaged_sel + 1 < s.unstaged_len {
+                            s.unstaged_sel + 1
+                        } else {
+                            s.unstaged_sel
+                        }
+                        .Some(UiState { unstaged_sel: next_sel, ..s })
+                    } else {
+                        let next_sel = if s.staged_len > 0 && s.staged_sel + 1 < s.staged_len {
+                            s.staged_sel + 1
+                        } else {
+                            s.staged_sel
+                        }
+                        .Some(UiState { staged_sel: next_sel, ..s })
+                    }
+                } else {
+                    .Some(s)
+                }
+            }
+            .ToggleSplit => .Some(UiState { split_diff: !s.split_diff, ..s })
+            .OpenCommit => {
+                if s.staged_len == 0 && !m.plant_empty_commit_bug {
+                    .Some(s)
+                } else {
+                    .Some(UiState { modal: .Commit, ..s })
+                }
+            }
+            .OpenBranch => .Some(UiState { modal: .CreateBranch, ..s })
+            .OpenFuzzy => .Some(UiState { modal: .FuzzyFinder, ..s })
+            .PromptDiscard => {
+                if s.tab == 0 && s.pane == 0 && s.unstaged_len > 0 {
+                    .Some(UiState { modal: .ConfirmDiscard, ..s })
+                } else {
+                    .Some(s)
+                }
+            }
+            .OpenHelp => .Some(UiState { modal: .Help, ..s })
+            .CloseModal => .Some(UiState { modal: .None, ..s })
+            .SimulateStage => {
+                if s.tab != 0 || s.pane != 0 || s.unstaged_len == 0 { return .None }
+                let next_u = s.unstaged_len - 1
+                let next_s = s.staged_len + 1
+                let next_pane: u8 = if next_u == 0 && next_s > 0 { 1 } else { 0 }
+                .Some(UiState {
+                    pane: next_pane
+                    unstaged_len: next_u
+                    staged_len: next_s
+                    unstaged_sel: clamp_u8(s.unstaged_sel, next_u)
+                    staged_sel: clamp_u8(s.staged_sel, next_s)
+                    ..s
+                })
+            }
+            .SimulateUnstage => {
+                if s.tab != 0 || s.pane != 1 || s.staged_len == 0 { return .None }
+                let next_u = s.unstaged_len + 1
+                let next_s = s.staged_len - 1
+                let next_pane: u8 = if next_s == 0 && next_u > 0 { 0 } else { 1 }
+                .Some(UiState {
+                    pane: next_pane
+                    unstaged_len: next_u
+                    staged_len: next_s
+                    unstaged_sel: clamp_u8(s.unstaged_sel, next_u)
+                    staged_sel: clamp_u8(s.staged_sel, next_s)
+                    ..s
+                })
+            }
+        }
+    }
+
+    fn check(_m: UiModel, s: UiState, mut broken: Vec<verify.FailureId>) {
+        // Safety invariant 1: selection indices never exceed list bounds.
+        if (s.unstaged_len == 0 && s.unstaged_sel != 0) || (s.unstaged_len > 0 && s.unstaged_sel >= s.unstaged_len) {
+            broken.push(verify.FailureId.invariant("state", .Custom("unstaged_sel_oob")))
+        }
+        if (s.staged_len == 0 && s.staged_sel != 0) || (s.staged_len > 0 && s.staged_sel >= s.staged_len) {
+            broken.push(verify.FailureId.invariant("state", .Custom("staged_sel_oob")))
+        }
+        // Safety invariant 2: Commit modal is unreachable when staged list is empty.
+        if s.modal is .Commit && s.staged_len == 0 {
+            broken.push(verify.FailureId.invariant("state", .Custom("commit_modal_when_empty")))
+        }
+        // Safety invariant 3: tab index stays within 0..4 and pane within 0..2.
+        if s.tab >= 4 || s.pane >= 2 {
+            broken.push(verify.FailureId.invariant("state", .Custom("tab_or_pane_oob")))
+        }
+        // Safety invariant 4: total files conserved across stage/unstage transitions.
+        if s.unstaged_len + s.staged_len != 2 {
+            broken.push(verify.FailureId.invariant("state", .Custom("file_count_drift")))
+        }
+    }
+}
+
+/// Temporal predicates and fairness laws for liveness model checking.
+@derive(Copy, Eq, Hash, Show)
+pub enum UiPred {
+    ModalOpen
+    ModalClosed
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum UiLaw {
+    Dismiss
+}
+
+impl verify.Temporal<UiState, UiAct, UiPred, UiLaw> for UiModel {
+    fn holds(_m: UiModel, p: UiPred, s: UiState) -> bool {
+        match p {
+            .ModalOpen => !(s.modal is .None)
+            .ModalClosed => s.modal is .None
+        }
+    }
+
+    fn law(_m: UiModel, a: UiAct) -> Option<UiLaw> {
+        match a {
+            .CloseModal => .Some(.Dismiss)
+            _ => .None
+        }
+    }
+
+    fn law_bit(_m: UiModel, _law: UiLaw) -> u8 { 0u8 }
+
+    fn properties(_m: UiModel, mut props: Vec<verify.Property<UiPred>>, mut fair: Vec<verify.Fairness<UiLaw>>) {
+        // Every open modal eventually closes under weak fairness on dismiss/Escape.
+        props.push(.LeadsTo { trigger: .ModalOpen, response: .ModalClosed })
+        fair.push(.Weak { law: .Dismiss })
+    }
+}
+
+/// Concrete SUT adapter binding the REAL `git_browser.state.reduce` function to `UiModel`.
+pub struct RealReducerSut {
+    pub app: git_browser.model.AppState
+}
+
+priv fn make_demo_snapshot(unstaged_n: u8, staged_n: u8) -> git_browser.model.RepoSnapshot {
+    let unstaged: Vec<git_browser.model.StatusRow> = []
+    for i in 0..unstaged_n.to_u64() {
+        unstaged.push(git_browser.model.StatusRow {
+            path: "file_$i.blood"
+            code: "M"
+            unstaged: true
+        })
+    }
+    let staged: Vec<git_browser.model.StatusRow> = []
+    for i in 0..staged_n.to_u64() {
+        staged.push(git_browser.model.StatusRow {
+            path: "staged_$i.blood"
+            code: "A"
+            staged: true
+        })
+    }
+    git_browser.model.RepoSnapshot {
+        repo_root: "/verify-repo"
+        repo_name: "verify-repo"
+        head_label: "main"
+        unstaged: move unstaged
+        staged: move staged
+        commits: []
+        branches: []
+        files: ["file_0.blood", "file_1.blood"]
+    }
+}
+
+priv fn project_modal(m: git_browser.model.Modal) -> ModalPhase {
+    match m {
+        .None => .None
+        .Commit => .Commit
+        .CreateBranch => .CreateBranch
+        .FuzzyFinder => .FuzzyFinder
+        .ThemePicker => .ThemePicker
+        .Confirm { .. } => .ConfirmDiscard
+        .Help => .Help
+    }
+}
+
+impl verify.Sut<UiState, UiAct> for RealReducerSut {
+    fn reset(mut sut: RealReducerSut) {
+        let app = git_browser.state.initial_state("/verify-repo")
+        let _ = git_browser.state.reduce(mut app, .SnapshotLoaded { snapshot: make_demo_snapshot(2, 0) })
+        sut.app = move app
+    }
+
+    fn apply(mut sut: RealReducerSut, a: UiAct) fails { verify.Refused } {
+        if !(sut.app.modal is .None) {
+            if a is .CloseModal {
+                let _ = git_browser.state.reduce(mut sut.app, .CloseModal)
+                return
+            }
+            fail verify.Refused {}
+        }
+        match a {
+            .NextTab => { let _ = git_browser.state.reduce(mut sut.app, .NextTab) }
+            .TogglePane => { let _ = git_browser.state.reduce(mut sut.app, .ToggleStatusPane) }
+            .MoveUp => { let _ = git_browser.state.reduce(mut sut.app, .MoveUp) }
+            .MoveDown => { let _ = git_browser.state.reduce(mut sut.app, .MoveDown) }
+            .ToggleSplit => { let _ = git_browser.state.reduce(mut sut.app, .ToggleDiffMode) }
+            .OpenCommit => { let _ = git_browser.state.reduce(mut sut.app, .OpenCommitModal) }
+            .OpenBranch => { let _ = git_browser.state.reduce(mut sut.app, .OpenBranchModal) }
+            .OpenFuzzy => { let _ = git_browser.state.reduce(mut sut.app, .OpenFuzzyModal) }
+            .PromptDiscard => { let _ = git_browser.state.reduce(mut sut.app, .PromptDiscard) }
+            .OpenHelp => { let _ = git_browser.state.reduce(mut sut.app, .OpenHelpModal) }
+            .CloseModal => { let _ = git_browser.state.reduce(mut sut.app, .CloseModal) }
+            .SimulateStage => {
+                if !(sut.app.active_tab is .Status) || !(sut.app.status_pane is .Unstaged) || sut.app.snapshot.unstaged.len() == 0 {
+                    fail verify.Refused {}
+                }
+                let effs = git_browser.state.reduce(mut sut.app, .StageSelected)
+                if effs.len() == 0 { fail verify.Refused {} }
+                let next_u = (sut.app.snapshot.unstaged.len() - 1).to_u8()
+                let next_s = (sut.app.snapshot.staged.len() + 1).to_u8()
+                let _ = git_browser.state.reduce(mut sut.app, .SnapshotLoaded { snapshot: make_demo_snapshot(next_u, next_s) })
+            }
+            .SimulateUnstage => {
+                if !(sut.app.active_tab is .Status) || !(sut.app.status_pane is .Staged) || sut.app.snapshot.staged.len() == 0 {
+                    fail verify.Refused {}
+                }
+                let effs = git_browser.state.reduce(mut sut.app, .UnstageSelected)
+                if effs.len() == 0 { fail verify.Refused {} }
+                let next_u = (sut.app.snapshot.unstaged.len() + 1).to_u8()
+                let next_s = (sut.app.snapshot.staged.len() - 1).to_u8()
+                let _ = git_browser.state.reduce(mut sut.app, .SnapshotLoaded { snapshot: make_demo_snapshot(next_u, next_s) })
+            }
+        }
+    }
+
+    fn observe(sut: RealReducerSut) -> UiState {
+        UiState {
+            tab: sut.app.active_tab.index().to_u8()
+            pane: match sut.app.status_pane {
+                .Unstaged => 0u8
+                .Staged => 1u8
+            }
+            modal: project_modal(sut.app.modal)
+            split_diff: sut.app.diff_mode is .Split
+            unstaged_len: sut.app.snapshot.unstaged.len().to_u8()
+            staged_len: sut.app.snapshot.staged.len().to_u8()
+            unstaged_sel: sut.app.unstaged_sel.to_u8()
+            staged_sel: sut.app.staged_sel.to_u8()
+        }
+    }
+}
+
+test "formal model check proves safety, deadlock freedom, liveness, and reducer conformance" {
+    let sp = verify.spec<UiModel, UiState, UiAct>(UiModel {})
+
+    // 1. Exhaustive BFS exploration over 100% of reachable states.
+    let space = sp.explore(verify.ExploreOptions { name: "git_browser_ui", deadlock: true })
+    assert space.states_len() >= 100
+
+    // 2. Temporal liveness proof via Tarjan SCCs: every open modal eventually closes.
+    sp.liveness(space, verify.LivenessOptions { name: "git_browser_modal_liveness" })
+
+    // 3. Formal conformance proof: replay EVERY reachable edge against the REAL `state.reduce`.
+    let sut = RealReducerSut { app: git_browser.state.initial_state("/verify-repo") }
+    sp.conform(space, mut sut, verify.ConformOptions { name: "git_browser_reducer_conform" })
+}
+
+test "mutation gate confirms formal spec catches planted empty-commit bug" {
+    let mutant = verify.spec<UiModel, UiState, UiAct>(UiModel { plant_empty_commit_bug: true })
+    let explored = mutant.try_explore(verify.ExploreOptions { name: "git_browser_mutant", deadlock: true })
+    verify.assert_all_break([
+        verify.breaks(
+            "allow_commit_modal_when_empty",
+            explored.verdict,
+            verify.BreakOptions {
+                op: .Some("state")
+                kind: .Some(.Custom("commit_modal_when_empty"))
+            },
+        )
+    ])
+}
+
+test "property: commit graph lane solver preserves invariants on arbitrary random DAGs" {
+    verify.property(verify.TrialOptions { seed: 42, trials: 120, name: "commit_graph_dags" }) { mut t =>
+        let n = t.uint_span(1, 18)
+        let commits: Vec<git_browser.model.CommitRow> = []
+        for i in 0..n {
+            let parents: Vec<str> = []
+            if i + 1 < n {
+                // Always link to some older commit (i+1 .. n-1) to form a valid topological DAG.
+                let remaining = n - (i + 1)
+                let p1_idx = i + 1 + t.pick(remaining)
+                parents.push("c_$p1_idx")
+                // Optionally create a merge commit with a second distinct parent.
+                if remaining >= 2 && t.bool() {
+                    let p2_idx = i + 1 + t.pick(remaining)
+                    if p2_idx != p1_idx {
+                        parents.push("c_$p2_idx")
+                    }
+                }
+            }
+            commits.push(git_browser.model.CommitRow {
+                oid_hex: "c_$i"
+                short_hex: "c_$i"
+                summary: "commit $i"
+                message: "commit $i"
+                author: "Ada"
+                author_email: "ada@example.com"
+                timestamp: 1700000000 + i.to_i64()
+                parents: move parents
+                refs: []
+            })
+        }
+
+        git_browser.graph.assign_lanes(mut commits)
+
+        let ok = true
+        for c in commits {
+            if c.lane_count == 0 || c.lane >= c.lane_count { ok = false }
+            if c.graph_text.len() == 0 { ok = false }
+            if c.parents.len() > 1 && c.edges_out.len() < 2 { ok = false }
+            if c.parents.len() > 1 && !c.graph_text.contains("◆") { ok = false }
+            if c.parents.len() <= 1 && !c.graph_text.contains("●") { ok = false }
+        }
+        ok
+    }
+}
+
+test "property: unified to split diff preserves every added and deleted line" {
+    verify.property(verify.TrialOptions { seed: 99, trials: 100, name: "split_diff_preservation" }) { mut t =>
+        let vocab: [str; 6] = [
+            "fn alpha() -> u64 { 1 }"
+            "let x = 42"
+            "assert x > 0"
+            "return x + 1"
+            "// comment line"
+            "struct Node { id: u64 }"
+        ]
+        let old_s = ""
+        let new_s = ""
+        let n_old = t.uint_span(1, 10)
+        let n_new = t.uint_span(1, 10)
+        for _ in 0..n_old {
+            old_s.push(vocab[t.pick(6)])
+            old_s.push("\n")
+        }
+        for _ in 0..n_new {
+            new_s.push(vocab[t.pick(6)])
+            new_s.push("\n")
+        }
+        let patch = diff.format_unified(old_s, new_s, "a/t.blood", "b/t.blood", 2)
+        let unified = git_browser.highlight.parse_unified_patch("t.blood", patch, 500)
+        let split = git_browser.highlight.build_split_rows(unified)
+
+        let u_adds: u64 = 0
+        let u_dels: u64 = 0
+        for ln in unified {
+            if ln.kind is .Added { u_adds += 1 }
+            if ln.kind is .Deleted { u_dels += 1 }
+        }
+        let s_adds: u64 = 0
+        let s_dels: u64 = 0
+        for row in split {
+            if row.right_kind is .Added { s_adds += 1 }
+            if row.left_kind is .Deleted { s_dels += 1 }
+        }
+        u_adds == s_adds && u_dels == s_dels
+    }
+}
+
+test "property: format_timestamp is 16-char ISO UTC and strictly order-preserving" {
+    verify.property(verify.TrialOptions { seed: 777, trials: 200, name: "timestamp_monotonic" }) { mut t =>
+        let a = t.uint_span(0, 3_500_000_000).to_i64()
+        let b = t.uint_span(0, 3_500_000_000).to_i64()
+        let lo = if a <= b { a } else { b }
+        let hi = if a <= b { b } else { a }
+        let s_lo = git_browser.state.format_timestamp(lo)
+        let s_hi = git_browser.state.format_timestamp(hi)
+        s_lo.len() == 16 && s_hi.len() == 16 && s_lo <= s_hi
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn check_zero_alloc_hot_helpers() -> bool {
+    let tab: git_browser.model.Tab = .Status
+    let ok = true
+    for i in 0..16u64 {
+        let next = tab.next()
+        if !(next.prev() == tab) { ok = false }
+        tab = next
+        let clamped = git_browser.state.clamp_index(i * 7, 5)
+        if clamped >= 5 { ok = false }
+        let sp = git_browser.state.clamp_sidebar_pct(i * 9)
+        if sp < 20 || sp > 70 { ok = false }
+        let vp = git_browser.state.clamp_status_split_pct(i * 9)
+        if vp < 25 || vp > 75 { ok = false }
+    }
+    // Verify AccentPreset cycles through all 6 presets back to Indigo and ThemeMode toggles cleanly with 0 allocs.
+    let acc: git_browser.model.AccentPreset = .Indigo
+    for _ in 0..6u64 {
+        acc = acc.next()
+    }
+    let tm: git_browser.model.ThemeMode = .Dark
+    ok && git_browser.state.clamp_index(99, 0) == 0 && acc == .Indigo && tm.toggle().toggle() == .Dark
+}
+
+test "theme mode and accent presets cycle and update AppState cleanly" {
+    let s = git_browser.state.initial_state("/demo")
+    assert s.theme_mode is .Dark && s.accent is .Indigo
+    let _ = git_browser.state.reduce(mut s, .OpenThemeModal)
+    assert s.modal is .ThemePicker
+    let _ = git_browser.state.reduce(mut s, .SetAccent { accent: .Crimson })
+    assert s.accent is .Crimson
+    let _ = git_browser.state.reduce(mut s, .ToggleThemeMode)
+    assert s.theme_mode is .Light
+    let _ = git_browser.state.reduce(mut s, .CycleAccent)
+    assert s.accent is .Amber
+    let _ = git_browser.state.reduce(mut s, .CloseModal)
+    assert s.modal is .None
+}
+
+test "property: splitter percentages always remain clamped under arbitrary drags and nudges" {
+    verify.property(verify.TrialOptions { seed: 314, trials: 150, name: "splitter_bounds" }) { mut t =>
+        let s = git_browser.state.initial_state("/demo")
+        let steps = t.uint_span(1, 25)
+        let ok = true
+        for _ in 0..steps {
+            let pick = t.pick(4)
+            if pick == 0 {
+                let target = t.uint_span(0, 140)
+                let _ = git_browser.state.reduce(mut s, .DragSidebarTo { pct: target })
+            } else if pick == 1 {
+                let d = t.int_span(-80, 80)
+                let _ = git_browser.state.reduce(mut s, .NudgeSidebar { delta: d })
+            } else if pick == 2 {
+                let target = t.uint_span(0, 140)
+                let _ = git_browser.state.reduce(mut s, .DragStatusSplitTo { pct: target })
+            } else {
+                let d = t.int_span(-80, 80)
+                let _ = git_browser.state.reduce(mut s, .NudgeStatusSplit { delta: d })
+            }
+            if s.sidebar_pct < 20 || s.sidebar_pct > 70 { ok = false }
+            if s.status_top_pct < 25 || s.status_top_pct > 75 { ok = false }
+        }
+        ok
+    }
+}
+
+test "stress: 1,200-commit branching DAG runs lane solver, GUI virtualization, and TUI cleanly" {
+    let commits: Vec<git_browser.model.CommitRow> = []
+    let total: u64 = 1200
+    for i in 0..total {
+        let parents: Vec<str> = []
+        if i + 1 < total {
+            parents.push("oid_${i + 1}")
+            // Every 15th commit is a merge from a side branch 3 commits deeper.
+            if i % 15 == 0 && i + 4 < total {
+                parents.push("oid_${i + 4}")
+            }
+        }
+        let refs: Vec<str> = if i == 0 {
+            ["HEAD -> main", "tag:v12.0"]
+        } else if i == 500 {
+            ["release/5.0"]
+        } else {
+            []
+        }
+        commits.push(git_browser.model.CommitRow {
+            oid_hex: "oid_$i"
+            short_hex: "c${100000 + i}"
+            summary: "commit #$i: high-volume history benchmark"
+            message: "commit #$i"
+            author: "Ada"
+            author_email: "ada@blood-lang.org"
+            timestamp: 1700000000 + (total - i).to_i64() * 60
+            parents: move parents
+            refs: move refs
+        })
+    }
+    git_browser.graph.assign_lanes(mut commits)
+    assert commits.len() == total
+    assert commits[0].graph_text.contains("◆")
+    assert commits[1199].lane == 0
+
+    let s = git_browser.state.initial_state("/big-repo")
+    let snap = git_browser.model.RepoSnapshot {
+        repo_root: "/big-repo"
+        repo_name: "big-repo"
+        head_label: "main"
+        head_oid: "oid_0"
+        commits: move commits
+        files: ["main.blood"]
+    }
+    let _ = git_browser.state.reduce(mut s, .SnapshotLoaded { snapshot: move snap })
+    let _ = git_browser.state.reduce(mut s, .SelectTab { tab: .Log })
+    let _ = git_browser.state.reduce(mut s, .SelectLogItem { idx: 600 })
+    assert s.log_sel == 600
+    let _ = git_browser.state.reduce(mut s, .PageDown)
+    assert s.log_sel == 620
+    let _ = git_browser.state.reduce(mut s, .JumpBottom)
+    assert s.log_sel == 1199
+
+    // Verify GUI renders O(1) windowed slice cleanly at commit #1200!
+    let w = ui.Scene.open<git_browser.model.Msg>(2048, 1380.0, 860.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, git_browser.gui.draw)
+
+    // Verify TUI renders cleanly at commit #1200!
+    let ts = git_browser.tui.TuiState.new("/big-repo")
+    ts.app = move s
+    let tapp = tui.TestApp.new<git_browser.model.Msg>(120, 34)
+    let _ = tapp.draw { mut v => git_browser.tui.draw(mut ts, mut v) }
+    assert tapp.contains("#1200/1200")
+    assert tapp.contains("commit #1199")
+}
+
+test "zero-allocation budget contract holds on Tab and clamp_index hot paths" {
+    assert check_zero_alloc_hot_helpers()
+}

@@ -1,0 +1,826 @@
+namespace git_browser.state
+
+/// Creates initial application state targeting `path`.
+pub fn initial_state(path: str) -> git_browser.model.AppState {
+    git_browser.model.AppState {
+        start_path: if path == "" { "." } else { path.clone() }
+        loading: true
+    }
+}
+
+/// Formats a Unix timestamp (seconds) as `YYYY-MM-DD HH:MM` UTC without libc dependencies.
+pub fn format_timestamp(ts: i64) -> str {
+    if ts <= 0 { return "1970-01-01 00:00" }
+    let secs = ts.to_u64()
+    let days = secs / 86400
+    let rem = secs % 86400
+    let hh = rem / 3600
+    let mm = (rem % 3600) / 60
+
+    // Civil-from-days (Howard Hinnant algorithm).
+    let z = days.to_i64() + 719468
+    let era = if z >= 0 { z / 146097 } else { (z - 146096) / 146097 }
+    let doe = (z - era * 146097).to_u64()
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let y = yoe.to_i64() + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = if m <= 2 { y + 1 } else { y }
+
+    let m_str = if m < 10 { "0$m" } else { "$m" }
+    let d_str = if d < 10 { "0$d" } else { "$d" }
+    let h_str = if hh < 10 { "0$hh" } else { "$hh" }
+    let min_str = if mm < 10 { "0$mm" } else { "$mm" }
+    "$year-$m_str-$d_str $h_str:$min_str"
+}
+
+/// Ranks tracked files, branches, and commits against `query` using `pkg/fuzzy`.
+pub fn compute_fuzzy_results(
+    snap: git_browser.model.RepoSnapshot,
+    query: str,
+) -> Vec<git_browser.model.FuzzyItem> {
+    let q = query.trim()
+    let out: Vec<git_browser.model.FuzzyItem> = []
+    if q == "" {
+        let f_lim = if snap.files.len() > 20 { 20 } else { snap.files.len() }
+        for i in 0..f_lim {
+            out.push(git_browser.model.FuzzyItem {
+                kind: .File
+                label: snap.files[i].clone()
+                detail: "file"
+                target_idx: i
+                score: 1000 - i.to_i64()
+            })
+        }
+        let b_lim = if snap.branches.len() > 10 { 10 } else { snap.branches.len() }
+        for i in 0..b_lim {
+            out.push(git_browser.model.FuzzyItem {
+                kind: .Branch
+                label: snap.branches[i].short_name.clone()
+                detail: if snap.branches[i].is_tag { "tag" } else if snap.branches[i].is_remote { "remote" } else { "branch" }
+                target_idx: i
+                score: 500 - i.to_i64()
+            })
+        }
+        let c_lim = if snap.commits.len() > 10 { 10 } else { snap.commits.len() }
+        for i in 0..c_lim {
+            out.push(git_browser.model.FuzzyItem {
+                kind: .Commit
+                label: "${snap.commits[i].short_hex} ${snap.commits[i].summary}"
+                detail: "commit"
+                target_idx: i
+                score: 200 - i.to_i64()
+            })
+        }
+        return out
+    }
+
+    let matcher = fuzzy.Matcher.new(.Smart)
+    for i in 0..snap.files.len() {
+        if matcher.score_only(q, snap.files[i]) is .Some(sc) {
+            out.push(git_browser.model.FuzzyItem {
+                kind: .File
+                label: snap.files[i].clone()
+                detail: "file"
+                target_idx: i
+                score: sc + 10
+            })
+        }
+    }
+    for i in 0..snap.branches.len() {
+        if matcher.score_only(q, snap.branches[i].short_name) is .Some(sc) {
+            out.push(git_browser.model.FuzzyItem {
+                kind: .Branch
+                label: snap.branches[i].short_name.clone()
+                detail: if snap.branches[i].is_tag { "tag" } else if snap.branches[i].is_remote { "remote" } else { "branch" }
+                target_idx: i
+                score: sc + 20
+            })
+        }
+    }
+    for i in 0..snap.commits.len() {
+        let hay = "${snap.commits[i].short_hex} ${snap.commits[i].summary} ${snap.commits[i].author}"
+        if matcher.score_only(q, hay) is .Some(sc) {
+            out.push(git_browser.model.FuzzyItem {
+                kind: .Commit
+                label: "${snap.commits[i].short_hex} ${snap.commits[i].summary}"
+                detail: "commit"
+                target_idx: i
+                score: sc
+            })
+        }
+    }
+    out.sort_by { a, b =>
+        if b.score > a.score {
+            std.Ordering.Greater
+        } else if b.score < a.score {
+            std.Ordering.Less
+        } else {
+            std.Ordering.Equal
+        }
+    }
+    if out.len() > 40 {
+        out.truncate(40)
+    }
+    out
+}
+
+/// Clamps `idx` to a valid element index (`0` when `len == 0`, otherwise strictly `< len`).
+pub fn clamp_index(idx: u64, len: u64) -> u64
+    ensures { r => (len == 0 && r == 0) || (len > 0 && r < len) }
+{
+    if len == 0 {
+        0
+    } else if idx >= len {
+        len - 1
+    } else {
+        idx
+    }
+}
+
+/// Clamps the horizontal sidebar split percentage to `[20, 70]`.
+pub fn clamp_sidebar_pct(pct: u64) -> u64
+    ensures { r => r >= 20 && r <= 70 }
+{
+    if pct < 20 {
+        20
+    } else if pct > 70 {
+        70
+    } else {
+        pct
+    }
+}
+
+/// Clamps the vertical Unstaged/Staged split percentage to `[25, 75]`.
+pub fn clamp_status_split_pct(pct: u64) -> u64
+    ensures { r => r >= 25 && r <= 75 }
+{
+    if pct < 25 {
+        25
+    } else if pct > 75 {
+        75
+    } else {
+        pct
+    }
+}
+
+priv fn active_list_len(s: git_browser.model.AppState) -> u64 {
+    match s.active_tab {
+        .Status => match s.status_pane {
+            .Unstaged => s.snapshot.unstaged.len()
+            .Staged => s.snapshot.staged.len()
+        }
+        .Log => s.snapshot.commits.len()
+        .Branches => s.snapshot.branches.len()
+        .Files => s.snapshot.files.len()
+    }
+}
+
+priv fn detail_effect_for_selection(s: git_browser.model.AppState) -> Option<git_browser.model.AppEffect> {
+    if s.snapshot.repo_root == "" { return .None }
+    match s.active_tab {
+        .Status => match s.status_pane {
+            .Unstaged => {
+                if s.snapshot.unstaged.len() == 0 { return .None }
+                let row = s.snapshot.unstaged[clamp_index(s.unstaged_sel, s.snapshot.unstaged.len())].clone()
+                .Some(.LoadStatusDiff {
+                    repo_root: s.snapshot.repo_root.clone()
+                    path: move row.path
+                    staged: false
+                    untracked: row.untracked
+                })
+            }
+            .Staged => {
+                if s.snapshot.staged.len() == 0 { return .None }
+                let row = s.snapshot.staged[clamp_index(s.staged_sel, s.snapshot.staged.len())].clone()
+                .Some(.LoadStatusDiff {
+                    repo_root: s.snapshot.repo_root.clone()
+                    path: move row.path
+                    staged: true
+                    untracked: false
+                })
+            }
+        }
+        .Log => {
+            if s.snapshot.commits.len() == 0 { return .None }
+            let c = s.snapshot.commits[clamp_index(s.log_sel, s.snapshot.commits.len())].clone()
+            .Some(.LoadCommitDetail {
+                repo_root: s.snapshot.repo_root.clone()
+                oid_hex: move c.oid_hex
+            })
+        }
+        .Branches => {
+            if s.snapshot.branches.len() == 0 { return .None }
+            let b = s.snapshot.branches[clamp_index(s.branch_sel, s.snapshot.branches.len())].clone()
+            if b.oid_hex == "" { return .None }
+            .Some(.LoadCommitDetail {
+                repo_root: s.snapshot.repo_root.clone()
+                oid_hex: move b.oid_hex
+            })
+        }
+        .Files => {
+            if s.snapshot.files.len() == 0 { return .None }
+            let p = s.snapshot.files[clamp_index(s.file_sel, s.snapshot.files.len())].clone()
+            .Some(.LoadFilePreview {
+                repo_root: s.snapshot.repo_root.clone()
+                path: move p
+            })
+        }
+    }
+}
+
+priv fn push_detail_effect(s: git_browser.model.AppState, mut effects: Vec<git_browser.model.AppEffect>) {
+    if detail_effect_for_selection(s) is .Some(eff) {
+        effects.push(move eff)
+    }
+}
+
+/// Pure Elm/TEA state reducer shared identically between the TUI and GUI frontends.
+pub fn reduce(
+    mut s: git_browser.model.AppState,
+    move msg: git_browser.model.Msg,
+) -> Vec<git_browser.model.AppEffect> {
+    let effects: Vec<git_browser.model.AppEffect> = []
+    match move msg {
+        .SelectTab { tab } => {
+            s.active_tab = tab
+            s.diff_scroll = 0
+            s.file_scroll = 0
+            push_detail_effect(s, mut effects)
+        }
+        .NextTab => {
+            s.active_tab = s.active_tab.next()
+            s.diff_scroll = 0
+            s.file_scroll = 0
+            push_detail_effect(s, mut effects)
+        }
+        .PrevTab => {
+            s.active_tab = s.active_tab.prev()
+            s.diff_scroll = 0
+            s.file_scroll = 0
+            push_detail_effect(s, mut effects)
+        }
+        .SetStatusPane { pane } => {
+            s.active_tab = .Status
+            s.status_pane = pane
+            s.diff_scroll = 0
+            push_detail_effect(s, mut effects)
+        }
+        .ToggleStatusPane => {
+            s.status_pane = match s.status_pane {
+                .Unstaged => .Staged
+                .Staged => .Unstaged
+            }
+            s.diff_scroll = 0
+            push_detail_effect(s, mut effects)
+        }
+        .MoveUp => {
+            match s.active_tab {
+                .Status => match s.status_pane {
+                    .Unstaged => if s.unstaged_sel > 0 { s.unstaged_sel -= 1 }
+                    .Staged => if s.staged_sel > 0 { s.staged_sel -= 1 }
+                }
+                .Log => if s.log_sel > 0 { s.log_sel -= 1 }
+                .Branches => if s.branch_sel > 0 { s.branch_sel -= 1 }
+                .Files => if s.file_sel > 0 { s.file_sel -= 1 }
+            }
+            s.diff_scroll = 0
+            s.file_scroll = 0
+            push_detail_effect(s, mut effects)
+        }
+        .MoveDown => {
+            let n = active_list_len(s)
+            if n > 0 {
+                match s.active_tab {
+                    .Status => match s.status_pane {
+                        .Unstaged => if s.unstaged_sel + 1 < n { s.unstaged_sel += 1 }
+                        .Staged => if s.staged_sel + 1 < n { s.staged_sel += 1 }
+                    }
+                    .Log => if s.log_sel + 1 < n { s.log_sel += 1 }
+                    .Branches => if s.branch_sel + 1 < n { s.branch_sel += 1 }
+                    .Files => if s.file_sel + 1 < n { s.file_sel += 1 }
+                }
+                s.diff_scroll = 0
+                s.file_scroll = 0
+                push_detail_effect(s, mut effects)
+            }
+        }
+        .PageUp => {
+            let step: u64 = 20
+            match s.active_tab {
+                .Status => match s.status_pane {
+                    .Unstaged => s.unstaged_sel = if s.unstaged_sel > step { s.unstaged_sel - step } else { 0 }
+                    .Staged => s.staged_sel = if s.staged_sel > step { s.staged_sel - step } else { 0 }
+                }
+                .Log => s.log_sel = if s.log_sel > step { s.log_sel - step } else { 0 }
+                .Branches => s.branch_sel = if s.branch_sel > step { s.branch_sel - step } else { 0 }
+                .Files => s.file_sel = if s.file_sel > step { s.file_sel - step } else { 0 }
+            }
+            s.diff_scroll = 0
+            s.file_scroll = 0
+            push_detail_effect(s, mut effects)
+        }
+        .PageDown => {
+            let n = active_list_len(s)
+            let step: u64 = 20
+            if n > 0 {
+                match s.active_tab {
+                    .Status => match s.status_pane {
+                        .Unstaged => s.unstaged_sel = clamp_index(s.unstaged_sel + step, n)
+                        .Staged => s.staged_sel = clamp_index(s.staged_sel + step, n)
+                    }
+                    .Log => s.log_sel = clamp_index(s.log_sel + step, n)
+                    .Branches => s.branch_sel = clamp_index(s.branch_sel + step, n)
+                    .Files => s.file_sel = clamp_index(s.file_sel + step, n)
+                }
+                s.diff_scroll = 0
+                s.file_scroll = 0
+                push_detail_effect(s, mut effects)
+            }
+        }
+        .StartSidebarDrag => {
+            s.drag_sidebar_anchor = s.sidebar_pct
+        }
+        .DragSidebarTo { pct } => {
+            s.sidebar_pct = clamp_sidebar_pct(pct)
+        }
+        .NudgeSidebar { delta } => {
+            let cur = s.sidebar_pct.to_i64() + delta
+            let raw = if cur < 0 { 0u64 } else { cur.to_u64() }
+            s.sidebar_pct = clamp_sidebar_pct(raw)
+        }
+        .StartStatusSplitDrag => {
+            s.drag_status_anchor = s.status_top_pct
+        }
+        .DragStatusSplitTo { pct } => {
+            s.status_top_pct = clamp_status_split_pct(pct)
+        }
+        .NudgeStatusSplit { delta } => {
+            let cur = s.status_top_pct.to_i64() + delta
+            let raw = if cur < 0 { 0u64 } else { cur.to_u64() }
+            s.status_top_pct = clamp_status_split_pct(raw)
+        }
+        .JumpTop => {
+            match s.active_tab {
+                .Status => match s.status_pane {
+                    .Unstaged => s.unstaged_sel = 0
+                    .Staged => s.staged_sel = 0
+                }
+                .Log => s.log_sel = 0
+                .Branches => s.branch_sel = 0
+                .Files => s.file_sel = 0
+            }
+            s.diff_scroll = 0
+            s.file_scroll = 0
+            push_detail_effect(s, mut effects)
+        }
+        .JumpBottom => {
+            let n = active_list_len(s)
+            if n > 0 {
+                match s.active_tab {
+                    .Status => match s.status_pane {
+                        .Unstaged => s.unstaged_sel = n - 1
+                        .Staged => s.staged_sel = n - 1
+                    }
+                    .Log => s.log_sel = n - 1
+                    .Branches => s.branch_sel = n - 1
+                    .Files => s.file_sel = n - 1
+                }
+                s.diff_scroll = 0
+                s.file_scroll = 0
+                push_detail_effect(s, mut effects)
+            }
+        }
+        .SelectStatusItem { pane, idx } => {
+            s.active_tab = .Status
+            s.status_pane = pane
+            match pane {
+                .Unstaged => s.unstaged_sel = clamp_index(idx, s.snapshot.unstaged.len())
+                .Staged => s.staged_sel = clamp_index(idx, s.snapshot.staged.len())
+            }
+            s.diff_scroll = 0
+            push_detail_effect(s, mut effects)
+        }
+        .SelectLogItem { idx } => {
+            s.active_tab = .Log
+            s.log_sel = clamp_index(idx, s.snapshot.commits.len())
+            s.diff_scroll = 0
+            push_detail_effect(s, mut effects)
+        }
+        .SelectBranchItem { idx } => {
+            s.active_tab = .Branches
+            s.branch_sel = clamp_index(idx, s.snapshot.branches.len())
+            s.diff_scroll = 0
+            push_detail_effect(s, mut effects)
+        }
+        .SelectFileItem { idx } => {
+            s.active_tab = .Files
+            s.file_sel = clamp_index(idx, s.snapshot.files.len())
+            s.file_scroll = 0
+            push_detail_effect(s, mut effects)
+        }
+        .SelectCommitFile { path } => {
+            s.commit_file_filter = move path
+            s.diff_scroll = 0
+        }
+        .ScrollDetail { delta } => {
+            if s.active_tab is .Files {
+                let max_s = if s.file_preview_lines.len() > 8 { s.file_preview_lines.len() - 8 } else { 0 }
+                if delta < 0 {
+                    let step = (-delta).to_u64()
+                    s.file_scroll = if s.file_scroll > step { s.file_scroll - step } else { 0 }
+                } else {
+                    let next = s.file_scroll + delta.to_u64()
+                    s.file_scroll = if next > max_s { max_s } else { next }
+                }
+            } else {
+                let total = match s.diff_mode {
+                    .Unified => s.diff_lines.len()
+                    .Split => s.split_rows.len()
+                }
+                let max_s = if total > 8 { total - 8 } else { 0 }
+                if delta < 0 {
+                    let step = (-delta).to_u64()
+                    s.diff_scroll = if s.diff_scroll > step { s.diff_scroll - step } else { 0 }
+                } else {
+                    let next = s.diff_scroll + delta.to_u64()
+                    s.diff_scroll = if next > max_s { max_s } else { next }
+                }
+            }
+        }
+        .ToggleDiffMode => {
+            s.diff_mode = match s.diff_mode {
+                .Unified => .Split
+                .Split => .Unified
+            }
+            s.diff_scroll = 0
+            s.toast_level = .Info
+            s.toast_text = match s.diff_mode {
+                .Unified => "Diff view: Unified"
+                .Split => "Diff view: Split side-by-side"
+            }
+        }
+        .StageSelected => {
+            if s.active_tab is .Status && s.status_pane is .Unstaged && s.snapshot.unstaged.len() > 0 {
+                let i = clamp_index(s.unstaged_sel, s.snapshot.unstaged.len())
+                effects.push(.StageFile {
+                    repo_root: s.snapshot.repo_root.clone()
+                    path: s.snapshot.unstaged[i].path.clone()
+                })
+            } else if s.active_tab is .Status && s.status_pane is .Staged && s.snapshot.staged.len() > 0 {
+                let i = clamp_index(s.staged_sel, s.snapshot.staged.len())
+                effects.push(.UnstageFile {
+                    repo_root: s.snapshot.repo_root.clone()
+                    path: s.snapshot.staged[i].path.clone()
+                })
+            }
+        }
+        .UnstageSelected => {
+            if s.snapshot.staged.len() > 0 {
+                let i = clamp_index(s.staged_sel, s.snapshot.staged.len())
+                effects.push(.UnstageFile {
+                    repo_root: s.snapshot.repo_root.clone()
+                    path: s.snapshot.staged[i].path.clone()
+                })
+            }
+        }
+        .StageAll => {
+            if s.snapshot.repo_root != "" {
+                effects.push(.StageAll { repo_root: s.snapshot.repo_root.clone() })
+            }
+        }
+        .PromptDiscard => {
+            if s.active_tab is .Status && s.status_pane is .Unstaged && s.snapshot.unstaged.len() > 0 {
+                let i = clamp_index(s.unstaged_sel, s.snapshot.unstaged.len())
+                let row = s.snapshot.unstaged[i].clone()
+                let title = if row.untracked { "Delete untracked file?" } else { "Discard unstaged changes?" }
+                let detail = "This will permanently revert ${row.path}."
+                s.modal = .Confirm {
+                    kind: .DiscardFile { path: move row.path, untracked: row.untracked }
+                    title
+                    detail: move detail
+                }
+            }
+        }
+        .OpenCommitModal => {
+            if s.snapshot.staged.len() == 0 {
+                s.toast_level = .Info
+                s.toast_text = "Stage at least one file before committing (press s or a)"
+            } else {
+                s.input_text = ""
+                s.modal = .Commit
+            }
+        }
+        .OpenBranchModal => {
+            s.input_text = ""
+            s.modal = .CreateBranch
+        }
+        .OpenFuzzyModal => {
+            s.fuzzy_query = ""
+            s.fuzzy_sel = 0
+            s.fuzzy_results = compute_fuzzy_results(s.snapshot, "")
+            s.modal = .FuzzyFinder
+        }
+        .OpenThemeModal => {
+            s.modal = if s.modal is .ThemePicker { .None } else { .ThemePicker }
+        }
+        .OpenHelpModal => {
+            s.modal = if s.modal is .Help { .None } else { .Help }
+        }
+        .CloseModal => {
+            s.modal = .None
+        }
+        .ToggleThemeMode => {
+            s.theme_mode = s.theme_mode.toggle()
+            s.toast_level = .Info
+            s.toast_text = "Theme: ${s.theme_mode.label()} · ${s.accent.label()}"
+        }
+        .SetThemeMode { mode } => {
+            s.theme_mode = mode
+            s.toast_level = .Info
+            s.toast_text = "Theme: ${s.theme_mode.label()} · ${s.accent.label()}"
+        }
+        .SetAccent { accent } => {
+            s.accent = accent
+            s.toast_level = .Info
+            s.toast_text = "Accent: ${s.accent.label()}"
+        }
+        .CycleAccent => {
+            s.accent = s.accent.next()
+            s.toast_level = .Info
+            s.toast_text = "Accent: ${s.accent.label()}"
+        }
+        .SetInputText { text } => {
+            s.input_text = move text
+        }
+        .SubmitModal => {
+            let active_modal = s.modal.clone()
+            match active_modal {
+                .Commit => {
+                    let msg_txt = s.input_text.trim()
+                    if msg_txt == "" {
+                        s.toast_level = .Error
+                        s.toast_text = "Enter a commit message first"
+                    } else {
+                        s.modal = .None
+                        s.input_text = ""
+                        effects.push(.Commit {
+                            repo_root: s.snapshot.repo_root.clone()
+                            message: move msg_txt
+                        })
+                    }
+                }
+                .CreateBranch => {
+                    let bname = s.input_text.trim()
+                    if bname == "" {
+                        s.toast_level = .Error
+                        s.toast_text = "Enter a branch name first"
+                    } else {
+                        s.modal = .None
+                        s.input_text = ""
+                        effects.push(.CreateBranch {
+                            repo_root: s.snapshot.repo_root.clone()
+                            name: move bname
+                        })
+                    }
+                }
+                .FuzzyFinder => {
+                    let more = reduce(mut s, .FuzzyAccept)
+                    for e in move more { effects.push(move e) }
+                }
+                .Confirm { .. } => {
+                    let more = reduce(mut s, .ConfirmPending)
+                    for e in move more { effects.push(move e) }
+                }
+                .Help | .ThemePicker | .None => {
+                    s.modal = .None
+                }
+            }
+        }
+        .ConfirmPending => {
+            let current = s.modal.clone()
+            s.modal = .None
+            if current is .Confirm { kind, .. } {
+                match kind {
+                    .DiscardFile { path, untracked } => {
+                        effects.push(.DiscardFile {
+                            repo_root: s.snapshot.repo_root.clone()
+                            path: move path
+                            untracked
+                        })
+                    }
+                    .StashPop => {
+                        effects.push(.StashPop { repo_root: s.snapshot.repo_root.clone() })
+                    }
+                }
+            }
+        }
+        .FuzzyQueryChanged { query } => {
+            s.fuzzy_query = query.clone()
+            s.fuzzy_sel = 0
+            s.fuzzy_results = compute_fuzzy_results(s.snapshot, query)
+        }
+        .FuzzyMove { delta } => {
+            let n = s.fuzzy_results.len()
+            if n > 0 {
+                if delta < 0 {
+                    let step = (-delta).to_u64()
+                    s.fuzzy_sel = if s.fuzzy_sel > step { s.fuzzy_sel - step } else { 0 }
+                } else {
+                    let next = s.fuzzy_sel + delta.to_u64()
+                    s.fuzzy_sel = if next >= n { n - 1 } else { next }
+                }
+            }
+        }
+        .FuzzySelect { idx } => {
+            s.fuzzy_sel = clamp_index(idx, s.fuzzy_results.len())
+            let more = reduce(mut s, .FuzzyAccept)
+            for e in move more { effects.push(move e) }
+        }
+        .FuzzyAccept => {
+            if s.fuzzy_results.len() == 0 {
+                s.modal = .None
+            } else {
+                let pick = s.fuzzy_results[clamp_index(s.fuzzy_sel, s.fuzzy_results.len())].clone()
+                s.modal = .None
+                match pick.kind {
+                    .File => {
+                        s.active_tab = .Files
+                        s.file_sel = clamp_index(pick.target_idx, s.snapshot.files.len())
+                        s.file_scroll = 0
+                    }
+                    .Branch => {
+                        s.active_tab = .Branches
+                        s.branch_sel = clamp_index(pick.target_idx, s.snapshot.branches.len())
+                        s.diff_scroll = 0
+                    }
+                    .Commit => {
+                        s.active_tab = .Log
+                        s.log_sel = clamp_index(pick.target_idx, s.snapshot.commits.len())
+                        s.diff_scroll = 0
+                    }
+                }
+                push_detail_effect(s, mut effects)
+            }
+        }
+        .CheckoutSelectedBranch => {
+            if s.active_tab is .Branches && s.snapshot.branches.len() > 0 {
+                let b = s.snapshot.branches[clamp_index(s.branch_sel, s.snapshot.branches.len())].clone()
+                if b.is_head {
+                    s.toast_level = .Info
+                    s.toast_text = "Already on ${b.short_name}"
+                } else {
+                    effects.push(.CheckoutBranch {
+                        repo_root: s.snapshot.repo_root.clone()
+                        name: move b.short_name
+                    })
+                }
+            }
+        }
+        .StashPush => {
+            if s.snapshot.repo_root != "" {
+                effects.push(.StashPush { repo_root: s.snapshot.repo_root.clone() })
+            }
+        }
+        .PromptStashPop => {
+            s.modal = .Confirm {
+                kind: .StashPop
+                title: "Pop latest stash?"
+                detail: "Apply and remove the top stash entry onto the working tree."
+            }
+        }
+        .Refresh => {
+            s.loading = true
+            let path = if s.snapshot.repo_root != "" { s.snapshot.repo_root.clone() } else { s.start_path.clone() }
+            effects.push(.LoadSnapshot { path: move path })
+        }
+        .DismissToast => {
+            s.toast_level = .None
+            s.toast_text = ""
+        }
+        .Quit => {
+            effects.push(.Quit)
+        }
+        .SnapshotLoaded { snapshot } => {
+            s.loading = false
+            s.error_text = ""
+            s.snapshot = move snapshot
+            s.unstaged_sel = clamp_index(s.unstaged_sel, s.snapshot.unstaged.len())
+            s.staged_sel = clamp_index(s.staged_sel, s.snapshot.staged.len())
+            s.log_sel = clamp_index(s.log_sel, s.snapshot.commits.len())
+            s.branch_sel = clamp_index(s.branch_sel, s.snapshot.branches.len())
+            s.file_sel = clamp_index(s.file_sel, s.snapshot.files.len())
+            if s.active_tab is .Status {
+                if s.status_pane is .Unstaged && s.snapshot.unstaged.len() == 0 && s.snapshot.staged.len() > 0 {
+                    s.status_pane = .Staged
+                } else if s.status_pane is .Staged && s.snapshot.staged.len() == 0 && s.snapshot.unstaged.len() > 0 {
+                    s.status_pane = .Unstaged
+                }
+            }
+            if s.active_tab is .Status && s.snapshot.unstaged.len() == 0 && s.snapshot.staged.len() == 0 {
+                s.diff_title = "Working tree clean"
+                s.diff_lines = [git_browser.model.DiffLine { kind: .Meta, text: "No unstaged or staged changes. Switch to [2] Log or [4] Files to browse." }]
+                s.split_rows = []
+            } else {
+                push_detail_effect(s, mut effects)
+            }
+        }
+        .DiffLoaded { title, lines, split } => {
+            s.diff_title = move title
+            s.diff_lines = move lines
+            s.split_rows = move split
+            s.commit_files = []
+            s.diff_scroll = 0
+        }
+        .CommitDetailLoaded { title, files, lines, split } => {
+            s.diff_title = move title
+            s.commit_files = move files
+            s.commit_file_filter = ""
+            s.diff_lines = move lines
+            s.split_rows = move split
+            s.diff_scroll = 0
+        }
+        .FileLoaded { path, lines } => {
+            s.file_preview_path = move path
+            s.file_preview_lines = move lines
+            s.file_scroll = 0
+        }
+        .ActionCompleted { notice } => {
+            s.toast_level = .Success
+            s.toast_text = move notice
+            s.loading = true
+            let path = if s.snapshot.repo_root != "" { s.snapshot.repo_root.clone() } else { s.start_path.clone() }
+            effects.push(.LoadSnapshot { path: move path })
+        }
+        .ActionFailed { message } => {
+            s.loading = false
+            s.toast_level = .Error
+            s.toast_text = message.clone()
+            if s.snapshot.repo_root == "" {
+                s.error_text = move message
+            }
+        }
+    }
+    effects
+}
+
+test "format_timestamp formats UTC epoch cleanly" {
+    assert format_timestamp(0) == "1970-01-01 00:00"
+    assert format_timestamp(1700000000) == "2023-11-14 22:13"
+}
+
+test "reduce navigates tabs, fuzzy finder, and emits git effects" {
+    let s = initial_state("/tmp/demo")
+    let snap = git_browser.model.RepoSnapshot {
+        repo_root: "/tmp/demo"
+        repo_name: "demo"
+        head_label: "main"
+        unstaged: [
+            git_browser.model.StatusRow { path: "main.blood", code: "M", unstaged: true }
+        ]
+        staged: []
+        commits: [
+            git_browser.model.CommitRow {
+                oid_hex: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                short_hex: "aaaaaaa"
+                summary: "initial commit"
+                message: "initial commit"
+                author: "Ada"
+                author_email: "ada@example.com"
+                timestamp: 1700000000
+                parents: []
+                refs: ["HEAD -> main"]
+            }
+        ]
+        branches: [
+            git_browser.model.BranchRow {
+                name: "refs/heads/main"
+                short_name: "main"
+                oid_hex: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                short_hex: "aaaaaaa"
+                is_head: true
+            }
+        ]
+        files: ["main.blood", "README.md"]
+    }
+    let effs = reduce(mut s, .SnapshotLoaded { snapshot: move snap })
+    assert effs.len() == 1
+    assert effs[0] is .LoadStatusDiff { .. }
+
+    let stage_effs = reduce(mut s, .StageSelected)
+    assert stage_effs.len() == 1
+    assert stage_effs[0] is .StageFile { .. }
+
+    let _ = reduce(mut s, .OpenFuzzyModal)
+    assert s.modal is .FuzzyFinder
+    let _ = reduce(mut s, .FuzzyQueryChanged { query: "README" })
+    assert s.fuzzy_results.len() >= 1
+    assert s.fuzzy_results[0].label == "README.md"
+    let pick_effs = reduce(mut s, .FuzzyAccept)
+    assert s.active_tab is .Files
+    assert s.file_sel == 1
+    assert pick_effs.len() == 1
+    assert pick_effs[0] is .LoadFilePreview { .. }
+}

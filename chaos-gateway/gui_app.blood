@@ -1,0 +1,1329 @@
+namespace chaos_gateway.gui
+
+priv struct NocPalette {
+    kit_theme: ui.tokens.Theme
+    is_light: bool
+    canvas: ui.Color
+    header_bg: ui.Color
+    panel_bg: ui.Color
+    panel_alt: ui.Color
+    well_bg: ui.Color
+    row_hover: ui.Color
+    row_sel: ui.Color
+    hairline: ui.Color
+    hairline_strong: ui.Color
+    accent: ui.Color
+    accent_alt: ui.Color
+    emerald: ui.Color
+    emerald_bg: ui.Color
+    rose: ui.Color
+    rose_bg: ui.Color
+    amber: ui.Color
+    amber_bg: ui.Color
+    cyan: ui.Color
+    cyan_bg: ui.Color
+    violet: ui.Color
+    text: ui.Color
+    muted: ui.Color
+    on_accent: ui.Color
+    backdrop: ui.Color
+    grid_line: ui.Color
+    scroll_track: ui.Color
+    scroll_thumb: ui.Color
+}
+
+priv fn accent_pair(a: chaos_gateway.model.AccentPreset) -> (ui.Color, ui.Color) {
+    match a {
+        .Indigo => (ui.Color.srgb(98, 152, 255, 1.0), ui.Color.srgb(154, 114, 255, 1.0))
+        .Emerald => (ui.Color.srgb(34, 211, 138, 1.0), ui.Color.srgb(20, 184, 166, 1.0))
+        .Crimson => (ui.Color.srgb(244, 63, 94, 1.0), ui.Color.srgb(249, 115, 22, 1.0))
+        .Amber => (ui.Color.srgb(245, 158, 11, 1.0), ui.Color.srgb(251, 191, 36, 1.0))
+        .Cyan => (ui.Color.srgb(14, 184, 232, 1.0), ui.Color.srgb(56, 130, 246, 1.0))
+        .Rose => (ui.Color.srgb(244, 114, 182, 1.0), ui.Color.srgb(192, 132, 252, 1.0))
+    }
+}
+
+priv fn resolve_palette(mode: chaos_gateway.model.ThemeMode, accent: chaos_gateway.model.AccentPreset) -> NocPalette {
+    let (acc, acc_alt) = accent_pair(accent)
+    match mode {
+        .Dark => NocPalette {
+            kit_theme: .Dark
+            is_light: false
+            canvas: ui.Color.srgb(10, 12, 16, 1.0)
+            header_bg: ui.Color.srgb(15, 18, 24, 1.0)
+            panel_bg: ui.Color.srgb(17, 20, 27, 1.0)
+            panel_alt: ui.Color.srgb(22, 26, 35, 1.0)
+            well_bg: ui.Color.srgb(12, 14, 20, 1.0)
+            row_hover: ui.Color.srgb(30, 36, 48, 0.90)
+            row_sel: acc.with_alpha(0.20)
+            hairline: ui.Color.srgb(42, 49, 64, 1.0)
+            hairline_strong: ui.Color.srgb(66, 76, 98, 1.0)
+            accent: acc
+            accent_alt: acc_alt
+            emerald: ui.Color.srgb(52, 211, 153, 1.0)
+            emerald_bg: ui.Color.srgb(14, 48, 36, 1.0)
+            rose: ui.Color.srgb(251, 113, 133, 1.0)
+            rose_bg: ui.Color.srgb(62, 18, 28, 1.0)
+            amber: ui.Color.srgb(251, 191, 36, 1.0)
+            amber_bg: ui.Color.srgb(58, 40, 12, 1.0)
+            cyan: ui.Color.srgb(56, 189, 248, 1.0)
+            cyan_bg: ui.Color.srgb(14, 44, 62, 1.0)
+            violet: ui.Color.srgb(192, 132, 252, 1.0)
+            text: ui.Color.srgb(232, 237, 246, 1.0)
+            muted: ui.Color.srgb(134, 146, 170, 1.0)
+            on_accent: ui.Color.srgb(10, 12, 16, 1.0)
+            backdrop: ui.Color.srgb(4, 6, 10, 0.72)
+            grid_line: ui.Color.srgb(50, 58, 76, 0.55)
+            scroll_track: ui.Color.srgb(24, 28, 38, 1.0)
+            scroll_thumb: ui.Color.srgb(88, 100, 126, 0.85)
+        }
+        .Light => NocPalette {
+            kit_theme: .Light
+            is_light: true
+            canvas: ui.Color.srgb(238, 241, 246, 1.0)
+            header_bg: ui.Color.srgb(249, 250, 252, 1.0)
+            panel_bg: ui.Color.srgb(255, 255, 255, 1.0)
+            panel_alt: ui.Color.srgb(244, 246, 250, 1.0)
+            well_bg: ui.Color.srgb(241, 244, 249, 1.0)
+            row_hover: ui.Color.srgb(230, 235, 245, 1.0)
+            row_sel: acc.with_alpha(0.16)
+            hairline: ui.Color.srgb(206, 214, 228, 1.0)
+            hairline_strong: ui.Color.srgb(164, 176, 198, 1.0)
+            accent: acc
+            accent_alt: acc_alt
+            emerald: ui.Color.srgb(16, 132, 82, 1.0)
+            emerald_bg: ui.Color.srgb(220, 248, 234, 1.0)
+            rose: ui.Color.srgb(204, 32, 66, 1.0)
+            rose_bg: ui.Color.srgb(254, 226, 232, 1.0)
+            amber: ui.Color.srgb(176, 94, 8, 1.0)
+            amber_bg: ui.Color.srgb(254, 243, 212, 1.0)
+            cyan: ui.Color.srgb(8, 118, 176, 1.0)
+            cyan_bg: ui.Color.srgb(218, 242, 254, 1.0)
+            violet: ui.Color.srgb(124, 58, 237, 1.0)
+            text: ui.Color.srgb(18, 24, 38, 1.0)
+            muted: ui.Color.srgb(92, 104, 128, 1.0)
+            on_accent: ui.Color.srgb(255, 255, 255, 1.0)
+            backdrop: ui.Color.srgb(15, 20, 32, 0.42)
+            grid_line: ui.Color.srgb(198, 208, 224, 0.70)
+            scroll_track: ui.Color.srgb(228, 233, 242, 1.0)
+            scroll_thumb: ui.Color.srgb(148, 160, 184, 0.90)
+        }
+    }
+}
+
+priv fn font_mono(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MONO) }
+priv fn font_sans(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_REGULAR) }
+priv fn font_medium(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MEDIUM) }
+priv fn font_semibold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_SEMIBOLD) }
+priv fn font_bold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_BOLD) }
+
+priv fn sf_icon(mut v: ui.View<chaos_gateway.model.Msg>, key: str, symbol: str, size: f32, color: ui.Color) {
+    v.icon(
+        key,
+        symbol,
+        ui.Size { w: size, h: size },
+        ui.IconSpec {
+            kind: .Symbol
+            weight: 1u8
+            pt_size: size
+            tint: .Color { color }
+        },
+    )
+}
+
+/// Crisp matte NOC technical frame (sharp 4pt corners, hairline border, zero glass blur).
+priv fn noc_panel_style(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalette, accent_border: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(p.panel_bg)
+        border_w: 1.0
+        border: .Some(if accent_border { p.accent.with_alpha(0.65) } else { p.hairline })
+        radius: 4.0
+        pad: ui.Insets.all(8.0)
+        clip_children: true
+    })
+}
+
+priv fn noc_btn_style(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: NocPalette,
+    bg: ui.Color,
+    border: ui.Color,
+) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(p.row_hover)
+        border_w: 1.0
+        border: .Some(border)
+        radius: 3.0
+        pad: ui.Insets.xy(9.0, 4.0)
+    })
+}
+
+/// Proportional vertical scrollbar rendered cleanly alongside scrollable NOC lists.
+priv fn draw_gui_scrollbar(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: NocPalette,
+    key: str,
+    total_items: u64,
+    visible_items: u64,
+    selected_idx: u64,
+    height_pt: f32,
+) {
+    let track_c = p.scroll_track
+    let thumb_c = if total_items > visible_items { p.accent.with_alpha(0.78) } else { p.scroll_thumb }
+    let tot = if total_items == 0u64 { 1u64 } else { total_items }
+    let vis = if visible_items == 0u64 { 1u64 } else { visible_items }
+    let thumb_frac = if vis >= tot { 1.0 } else {
+        let f = vis.to_f64().to_f32() / tot.to_f64().to_f32()
+        if f < 0.14 { 0.14 } else { f }
+    }
+    let pos_frac = if tot <= 1u64 { 0.0 } else {
+        let clamped = if selected_idx >= tot { tot - 1u64 } else { selected_idx }
+        clamped.to_f64().to_f32() / (tot - 1u64).to_f64().to_f32()
+    }
+
+    v.canvas(key, ui.Size { w: 7.0, h: height_pt }) { mut c, _ =>
+        let tr_tl = ui.canvas.Pt.new(1.5, 1.0)
+        let tr_tr = ui.canvas.Pt.new(5.5, 1.0)
+        let tr_bl = ui.canvas.Pt.new(1.5, height_pt - 1.0)
+        let tr_br = ui.canvas.Pt.new(5.5, height_pt - 1.0)
+        c.tri_solid(tr_tl, tr_tr, tr_br, track_c, 0u32)
+        c.tri_solid(tr_tl, tr_br, tr_bl, track_c, 0u32)
+
+        let usable_h = height_pt - 4.0
+        let th_h = usable_h * thumb_frac
+        let travel = usable_h - th_h
+        let y0 = 2.0 + travel * pos_frac
+        let y1 = y0 + th_h
+        let th_tl = ui.canvas.Pt.new(1.5, y0)
+        let th_tr = ui.canvas.Pt.new(5.5, y0)
+        let th_bl = ui.canvas.Pt.new(1.5, y1)
+        let th_br = ui.canvas.Pt.new(5.5, y1)
+        c.tri_solid(th_tl, th_tr, th_br, thumb_c, 0u32)
+        c.tri_solid(th_tl, th_br, th_bl, thumb_c, 0u32)
+    }
+}
+
+priv fn breaker_colors(p: NocPalette, st: chaos_gateway.model.BreakerState) -> (ui.Color, ui.Color) {
+    match st {
+        .Closed => (p.emerald, p.emerald_bg)
+        .HalfOpen => (p.amber, p.amber_bg)
+        .Open => (p.rose, p.rose_bg)
+    }
+}
+
+priv fn draw_noc_beacon(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalette, stormy: bool) {
+    let col = if stormy { p.rose } else { p.emerald }
+    let ring_c = p.accent
+    v.canvas("noc_beacon", ui.Size { w: 20.0, h: 20.0 }) { mut c, _ =>
+        let center = ui.canvas.Pt.new(10.0, 10.0)
+        c.arc(center, 8.2, 0.0, 6.283185, ui.canvas.StrokeStyle {
+            width: 1.6
+            ink: ring_c
+            s0: 0.0
+            s1: 0.55
+            tail_feather_px: 5.0
+            drift: .Spin { rad_per_s: if stormy { 4.2 } else { 1.4 } }
+        })
+        c.ring(center, 3.2, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle {
+            width: 3.4
+            ink: col
+            drift: .Breathe { period_ns: 1_800_000_000u64, low: 0.45 }
+        })
+    }
+}
+
+priv fn draw_noc_tab(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: NocPalette,
+    key: str,
+    idx_lbl: str,
+    label: str,
+    active: bool,
+    tab: chaos_gateway.model.Tab,
+) {
+    let tab_st = v.style(ui.Style {
+        bg: .Some(if active { p.panel_alt } else { ui.Color.clear() })
+        hover_bg: .Some(p.row_hover)
+        border_w: if active { 1.0 } else { 0.0 }
+        border: .Some(if active { p.accent.with_alpha(0.75) } else { ui.Color.clear() })
+        radius: 3.0
+        pad: ui.Insets.xy(10.0, 4.5)
+    })
+    let num_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(if active { p.accent } else { p.muted }) })
+    let lbl_st = v.style(ui.Style {
+        font: if active { font_bold(11.0) } else { font_medium(11.0) }
+        color: .Some(if active { p.text } else { p.muted })
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: tab_st }) { mut v =>
+        v.on_click(.SelectTab { tab })
+        v.text("n", idx_lbl, num_st)
+        v.text("l", label, lbl_st)
+    }
+}
+
+priv struct MetricCellSpec {
+    key: str
+    tag: str
+    value: str
+    sub: str
+    tint: ui.Color
+}
+
+priv fn draw_metric_cell(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalette, spec: MetricCellSpec) {
+    let cell_st = v.style(ui.Style {
+        bg: .Some(p.panel_bg)
+        border_w: 1.0
+        border: .Some(p.hairline)
+        radius: 4.0
+        pad: ui.Insets { left: 10.0, top: 7.0, right: 10.0, bottom: 7.0 }
+    })
+    let bar_st = v.style(ui.Style { bg: .Some(spec.tint), radius: 1.5 })
+    let tag_st = v.style(ui.Style { font: font_mono(9.5), color: .Some(p.muted) })
+    let val_st = v.style(ui.Style { font: font_bold(18.5), color: .Some(spec.tint) })
+    let sub_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) })
+
+    v.row(spec.key, ui.Box { w: .Fill, h: .Hug, gap: 9.0, align: .Center, style: cell_st }) { mut v =>
+        v.rect("led", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 40.0 }, style: bar_st })
+        v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("tag", spec.tag, tag_st)
+            v.text("val", spec.value, val_st)
+            v.text("sub", ui.tokens.fit(spec.sub, 34u64, .Right), sub_st)
+        }
+    }
+}
+
+priv fn draw_scenario_chip(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: NocPalette,
+    key: str,
+    sc: chaos_gateway.model.ScenarioId,
+    active: bool,
+) {
+    let is_fault = !(sc is .HealthySteady)
+    let active_col = if is_fault { p.rose } else { p.emerald }
+    let st = if active {
+        v.style(ui.Style {
+            bg: .Some(active_col)
+            border_w: 1.0
+            border: .Some(active_col)
+            radius: 3.0
+            pad: ui.Insets.xy(10.0, 5.0)
+        })
+    } else {
+        v.style(ui.Style {
+            bg: .Some(p.well_bg)
+            hover_bg: .Some(p.row_hover)
+            border_w: 1.0
+            border: .Some(p.hairline)
+            radius: 3.0
+            pad: ui.Insets.xy(10.0, 5.0)
+        })
+    }
+    let fg = if active { p.on_accent } else { p.text }
+    let lbl_st = v.style(ui.Style { font: if active { font_bold(11.0) } else { font_mono(10.5) }, color: .Some(fg) })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: st }) { mut v =>
+        v.on_click(.SelectScenario { scenario: sc })
+        v.text("lbl", sc.short_label(), lbl_st)
+    }
+}
+
+priv fn draw_rps_sparkline(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: NocPalette,
+    timeline: [chaos_gateway.model.TickPoint],
+    chart_w: f32,
+    chart_h: f32,
+) {
+    let pts: Vec<chaos_gateway.model.TickPoint> = []
+    let max_rps: u64 = 120u64
+    for tp in timeline {
+        if tp.rps > max_rps {
+            max_rps = tp.rps
+        }
+        pts.push(tp.clone())
+    }
+    let max_f = (max_rps + 20u64).to_f64().to_f32()
+    let ok_col = p.accent
+    let err_col = p.rose
+    let lim_col = p.amber
+    let grid_col = p.grid_line
+    let fill_top = p.accent.with_alpha(if p.is_light { 0.22 } else { 0.26 })
+    let fill_bot = p.accent.with_alpha(0.02)
+
+    v.canvas("rps_spark_cv", ui.Size { w: chart_w, h: chart_h }) { mut c, _ =>
+        let pad_x: f32 = 6.0
+        let pad_y: f32 = 8.0
+        let w = chart_w - pad_x * 2.0
+        let h = chart_h - pad_y * 2.0
+        let base_y = pad_y + h
+
+        // Horizontal + vertical technical NOC gridlines.
+        for g in 0u64..4u64 {
+            let gy = pad_y + (h * g.to_f64().to_f32()) / 3.0
+            c.line(ui.canvas.Pt.new(pad_x, gy), ui.canvas.Pt.new(pad_x + w, gy), ui.canvas.StrokeStyle { width: 1.0, ink: grid_col })
+        }
+        for vg in 0u64..7u64 {
+            let gx = pad_x + (w * vg.to_f64().to_f32()) / 6.0
+            c.line(ui.canvas.Pt.new(gx, pad_y), ui.canvas.Pt.new(gx, base_y), ui.canvas.StrokeStyle { width: 1.0, ink: grid_col.with_alpha(0.35) })
+        }
+
+        let n = pts.len()
+        if n >= 2u64 {
+            let denom = (n - 1u64).to_f64().to_f32()
+            let ok_st = ui.canvas.StrokeStyle { width: 2.0, ink: ok_col }
+            let err_st = ui.canvas.StrokeStyle { width: 2.0, ink: err_col }
+            let lim_st = ui.canvas.StrokeStyle { width: 1.7, ink: lim_col }
+
+            for i in 0u64..(n - 1u64) {
+                let x0 = pad_x + (w * i.to_f64().to_f32()) / denom
+                let x1 = pad_x + (w * (i + 1u64).to_f64().to_f32()) / denom
+
+                let y0_ok = base_y - (pts[i].ok_rps.to_f64().to_f32() / max_f) * h
+                let y1_ok = base_y - (pts[i + 1u64].ok_rps.to_f64().to_f32() / max_f) * h
+
+                let p0 = ui.canvas.Pt.new(x0, y0_ok)
+                let p1 = ui.canvas.Pt.new(x1, y1_ok)
+                let b0 = ui.canvas.Pt.new(x0, base_y)
+                let b1 = ui.canvas.Pt.new(x1, base_y)
+                c.tri(p0, p1, b1, fill_top, fill_top, fill_bot, 0u32)
+                c.tri(p0, b1, b0, fill_top, fill_bot, fill_bot, 0u32)
+                c.line(p0, p1, ok_st)
+
+                let e0 = pts[i].err_rps + pts[i].breaker_rps
+                let e1 = pts[i + 1u64].err_rps + pts[i + 1u64].breaker_rps
+                if e0 > 0u64 || e1 > 0u64 {
+                    let ye0 = base_y - (e0.to_f64().to_f32() / max_f) * h
+                    let ye1 = base_y - (e1.to_f64().to_f32() / max_f) * h
+                    c.line(ui.canvas.Pt.new(x0, ye0), ui.canvas.Pt.new(x1, ye1), err_st)
+                }
+
+                let l0 = pts[i].limited_rps
+                let l1 = pts[i + 1u64].limited_rps
+                if l0 > 0u64 || l1 > 0u64 {
+                    let yl0 = base_y - (l0.to_f64().to_f32() / max_f) * h
+                    let yl1 = base_y - (l1.to_f64().to_f32() / max_f) * h
+                    c.line(ui.canvas.Pt.new(x0, yl0), ui.canvas.Pt.new(x1, yl1), lim_st)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_latency_histogram(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: NocPalette,
+    buckets: [chaos_gateway.model.HistBucket],
+    chart_w: f32,
+    chart_h: f32,
+) {
+    let counts: Vec<u64> = []
+    let max_cnt: u64 = 1u64
+    for b in buckets {
+        if b.count > max_cnt {
+            max_cnt = b.count
+        }
+        counts.push(b.count)
+    }
+    let max_f = max_cnt.to_f64().to_f32()
+    let em = p.emerald
+    let cy = p.cyan
+    let am = p.amber
+    let ro = p.rose
+    let grid_col = p.grid_line
+
+    v.canvas("lat_hist_cv", ui.Size { w: chart_w, h: chart_h }) { mut c, _ =>
+        let pad_x: f32 = 6.0
+        let pad_y: f32 = 8.0
+        let w = chart_w - pad_x * 2.0
+        let h = chart_h - pad_y * 2.0
+        let base_y = pad_y + h
+
+        for g in 0u64..4u64 {
+            let gy = pad_y + (h * g.to_f64().to_f32()) / 3.0
+            c.line(ui.canvas.Pt.new(pad_x, gy), ui.canvas.Pt.new(pad_x + w, gy), ui.canvas.StrokeStyle { width: 1.0, ink: grid_col })
+        }
+
+        let n = counts.len()
+        if n > 0u64 {
+            let slot_w = w / n.to_f64().to_f32()
+            let bar_w = slot_w * 0.72
+            let gap = (slot_w - bar_w) * 0.5
+
+            for i in 0u64..n {
+                let col = if i <= 2u64 {
+                    em
+                } else if i <= 4u64 {
+                    cy
+                } else if i <= 6u64 {
+                    am
+                } else {
+                    ro
+                }
+                let x0 = pad_x + i.to_f64().to_f32() * slot_w + gap
+                let x1 = x0 + bar_w
+                let frac = counts[i].to_f64().to_f32() / max_f
+                let bh = if counts[i] == 0u64 { 2.0 } else {
+                    let raw = frac * h
+                    if raw < 4.0 { 4.0 } else { raw }
+                }
+                let y0 = base_y - bh
+                let fill_c = col.with_alpha(if counts[i] == 0u64 { 0.16 } else { 0.85 })
+                let tl = ui.canvas.Pt.new(x0, y0)
+                let tr = ui.canvas.Pt.new(x1, y0)
+                let bl = ui.canvas.Pt.new(x0, base_y)
+                let br = ui.canvas.Pt.new(x1, base_y)
+                c.tri_solid(tl, tr, br, fill_c, 0u32)
+                c.tri_solid(tl, br, bl, fill_c, 0u32)
+                if counts[i] > 0u64 {
+                    c.line(tl, tr, ui.canvas.StrokeStyle { width: 2.0, ink: col })
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_span_waterfall_bar(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: NocPalette,
+    key: str,
+    span: chaos_gateway.model.SpanView,
+    max_dur_ms: u64,
+    bar_w: f32,
+) {
+    let subs = span.subspans.clone()
+    let denom = if max_dur_ms == 0u64 { 1.0 } else { max_dur_ms.to_f64().to_f32() }
+    let track_c = p.grid_line
+    let acc = p.accent
+    let em = p.emerald
+    let am = p.amber
+    let ro = p.rose
+    let cy = p.cyan
+
+    v.canvas(key, ui.Size { w: bar_w, h: 14.0 }) { mut c, _ =>
+        c.line(ui.canvas.Pt.new(0.0, 7.0), ui.canvas.Pt.new(bar_w, 7.0), ui.canvas.StrokeStyle { width: 1.5, ink: track_c })
+        for sub in subs {
+            let x0 = (sub.offset_ms.to_f64().to_f32() / denom) * bar_w
+            let raw_w = (sub.duration_ms.to_f64().to_f32() / denom) * bar_w
+            let seg_w = if raw_w < 5.0 { 5.0 } else { raw_w }
+            let x1 = if x0 + seg_w > bar_w { bar_w } else { x0 + seg_w }
+            let sx0 = if x0 >= x1 { if x1 > 4.0 { x1 - 4.0 } else { 0.0 } } else { x0 }
+            let col = if sub.is_error {
+                ro
+            } else if sub.is_cache {
+                em
+            } else if sub.is_retry {
+                am
+            } else if sub.offset_ms == 0u64 {
+                cy
+            } else {
+                acc
+            }
+            let tl = ui.canvas.Pt.new(sx0, 2.5)
+            let tr = ui.canvas.Pt.new(x1, 2.5)
+            let bl = ui.canvas.Pt.new(sx0, 11.5)
+            let br = ui.canvas.Pt.new(x1, 11.5)
+            c.tri_solid(tl, tr, br, col, 0u32)
+            c.tri_solid(tl, br, bl, col, 0u32)
+        }
+    }
+}
+
+priv fn draw_v_splitter(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalette, key: str, s: chaos_gateway.model.AppState) {
+    let vp_w = v.vp().w
+    let usable = if vp_w > 520.0 { vp_w - 28.0 } else { 1352.0 }
+    let anchor = s.drag_sidebar_anchor
+    let track_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.accent.with_alpha(0.18))
+        pressed_bg: .Some(p.accent.with_alpha(0.32))
+    })
+    let line_st = v.style(ui.Style {
+        bg: .Some(p.hairline_strong)
+        hover_bg: .Some(p.accent)
+        inherit_hover: true
+    })
+    v.col(key, ui.Box { w: .Fixed { pt: 8.0 }, h: .Fill, align: .Center, justify: .Center, style: track_st }) { mut v =>
+        v.on_drag { ev =>
+            match ev.kind {
+                .Start => .Some(.StartSidebarDrag)
+                .Move => {
+                    let dp = ((ev.dx / usable) * 100.0).to_i64()
+                    let raw = anchor.to_i64() + dp
+                    let next = if raw < 0i64 { 0u64 } else { raw.to_u64() }
+                    .Some(.DragSidebarTo { pct: next })
+                }
+                .End | .Cancel => .None
+            }
+        }
+        v.rect("line", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: line_st })
+    }
+}
+
+/// Top-to-bottom horizontal SRE NOC Ops Wallboard (distinct from sidebar-centric apps).
+priv fn draw_wallboard_tab(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalette, s: chaos_gateway.model.AppState) {
+    let snap = s.snapshot.clone()
+    let vp_w = v.vp().w
+    let usable_w = if vp_w > 520.0 { vp_w - 24.0 } else { 1356.0 }
+    let chart_half = (usable_w - 48.0) * 0.5
+    let chart_w = if chart_half < 320.0 { 320.0 } else { chart_half }
+    let left_console_w = usable_w * (s.sidebar_pct.to_f64() / 100.0).to_f32()
+    let eff_left_w = if left_console_w < 340.0 { 340.0 } else if left_console_w > usable_w - 540.0 { usable_w - 540.0 } else { left_console_w }
+
+    let sec_hdr = v.style(ui.Style { font: font_bold(11.0), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.text) })
+    let mono_muted = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) })
+    let small_lbl = v.style(ui.Style { font: font_mono(9.5), color: .Some(p.muted) })
+
+    let ok_pct = chaos_gateway.gateway.fmt_pct_tenths(snap.ok_2xx, snap.total_requests)
+    let cache_pct = chaos_gateway.gateway.fmt_pct_tenths(snap.cache_hits, snap.cache_hits + snap.cache_misses)
+    let prot_total = snap.rate_limited_429 + snap.breaker_open_503
+
+    v.col("noc_wallboard", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        // TIER 1: Full-width 5-Cell Live Telemetry Strip.
+        v.row("kpi_strip", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            draw_metric_cell(mut v, p, MetricCellSpec {
+                key: "m_rps"
+                tag: "INGRESS THROUGHPUT"
+                value: "${snap.current_rps} rps"
+                sub: "peak ${snap.peak_rps} · 2xx $ok_pct"
+                tint: p.accent
+            })
+            draw_metric_cell(mut v, p, MetricCellSpec {
+                key: "m_lat"
+                tag: "TAIL LATENCY (p99)"
+                value: "${snap.p99_ms} ms"
+                sub: "p50 ${snap.p50_ms}ms · p95 ${snap.p95_ms}ms"
+                tint: if snap.p99_ms > 250u64 { p.rose } else if snap.p99_ms > 80u64 { p.amber } else { p.emerald }
+            })
+            draw_metric_cell(mut v, p, MetricCellSpec {
+                key: "m_cache"
+                tag: "TINYLFU CACHE HIT"
+                value: cache_pct
+                sub: "${snap.cache_hits} hits · ${snap.cache_entries}/64 live"
+                tint: p.cyan
+            })
+            draw_metric_cell(mut v, p, MetricCellSpec {
+                key: "m_shed"
+                tag: "LOAD SHED & RETRIES"
+                value: "$prot_total shed"
+                sub: "429:${snap.rate_limited_429} · 503:${snap.breaker_open_503} · ret:${snap.retries_attempted}"
+                tint: if prot_total > 0u64 { p.amber } else { p.emerald }
+            })
+            draw_metric_cell(mut v, p, MetricCellSpec {
+                key: "m_http"
+                tag: "REAL HTTP/1.1 ENGINE"
+                value: "--serve :8080"
+                sub: "/health /metrics /v1/* /chaos/*"
+                tint: p.emerald
+            })
+        }
+
+        // TIER 2: Full-width Chaos Command Deck + Horizontal 4-Node Backend Fleet Matrix.
+        let deck_st = noc_panel_style(mut v, p, false)
+        v.row("cmd_fleet_strip", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, justify: .SpaceBetween, style: deck_st }) { mut v =>
+            // Left: Fault Injector Switcher.
+            v.row("fault_ctrl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.text("fc_tag", "FAULT PROFILE:", mono_muted)
+                draw_scenario_chip(mut v, p, "sc_h", .HealthySteady, s.scenario is .HealthySteady)
+                draw_scenario_chip(mut v, p, "sc_l", .LatencyStorm, s.scenario is .LatencyStorm)
+                draw_scenario_chip(mut v, p, "sc_c", .CascadingOutage, s.scenario is .CascadingOutage)
+                draw_scenario_chip(mut v, p, "sc_t", .ThunderingHerd, s.scenario is .ThunderingHerd)
+                let seed_st = noc_btn_style(mut v, p, p.panel_alt, p.hairline_strong)
+                v.row("reseed_btn", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: seed_st }) { mut v =>
+                    v.on_click(.Reseed)
+                    sf_icon(mut v, "sd_ic", "dice.fill", 11.0, p.accent)
+                    v.text("sd_t", "seed ${s.seed}", mono_st)
+                }
+            }
+
+            // Right: Compact 4-Node Backend Health LEDs.
+            v.row("fleet_strip", ui.Box { w: .Fill, h: .Hug, gap: 6.0, justify: .End, align: .Center }) { mut v =>
+                for i in 0u64..snap.backends.len() {
+                    let bk = snap.backends[i].clone()
+                    let is_sel = i == s.selected_backend
+                    let (bc, bbg) = breaker_colors(p, bk.breaker.state)
+                    let node_st = v.style(ui.Style {
+                        bg: .Some(if is_sel { p.row_sel } else { p.well_bg })
+                        hover_bg: .Some(p.row_hover)
+                        border_w: 1.0
+                        border: .Some(if is_sel { p.accent } else { bc.with_alpha(0.45) })
+                        radius: 3.0
+                        pad: ui.Insets.xy(7.0, 4.0)
+                    })
+                    let badge_st = v.style(ui.Style {
+                        bg: .Some(bbg)
+                        radius: 2.0
+                        pad: ui.Insets.xy(4.0, 1.0)
+                    })
+                    v.row_ix(i, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: node_st }) { mut v =>
+                        v.on_click(.SelectBackend { idx: i })
+                        v.text("nm", ui.tokens.fit(bk.name, 13u64, .Right), mono_st)
+                        v.row("st", ui.Box { w: .Hug, h: .Hug, style: badge_st }) { mut v =>
+                            v.text("t", bk.breaker.state.label(), v.style(ui.Style { font: font_bold(8.5), color: .Some(bc) }))
+                        }
+                    }
+                }
+            }
+        }
+
+        // TIER 3: Full-width Dual Telemetry Charts (Wide aspect ratio).
+        v.row("charts_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            let sp_panel = noc_panel_style(mut v, p, false)
+            v.col("spark_panel", ui.Box { w: .Fill, h: .Hug, gap: 5.0, style: sp_panel }) { mut v =>
+                v.row("sp_h", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("t", "RPS & FAULT TIMELINE (${snap.ticks_run}s WINDOW · ${s.scenario.label()})", sec_hdr)
+                    v.row("leg", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("l1", "━ OK", v.style(ui.Style { font: font_mono(10.0), color: .Some(p.accent) }))
+                        v.text("l2", "━ 5XX", v.style(ui.Style { font: font_mono(10.0), color: .Some(p.rose) }))
+                        v.text("l3", "━ 429", v.style(ui.Style { font: font_mono(10.0), color: .Some(p.amber) }))
+                    }
+                }
+                draw_rps_sparkline(mut v, p, snap.timeline, chart_w, 152.0)
+            }
+
+            let hi_panel = noc_panel_style(mut v, p, false)
+            v.col("hist_panel", ui.Box { w: .Fill, h: .Hug, gap: 5.0, style: hi_panel }) { mut v =>
+                v.row("hi_h", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("t", "LATENCY DISTRIBUTION HISTOGRAM (pkg/metrics)", sec_hdr)
+                    v.text("av", "avg ${snap.avg_ms}ms · p95 ${snap.p95_ms}ms · p99 ${snap.p99_ms}ms", mono_muted)
+                }
+                draw_latency_histogram(mut v, p, snap.histogram, chart_w, 136.0)
+                v.row("hi_ax", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
+                    v.text("a0", "<=2ms", small_lbl)
+                    v.text("a1", "<=10ms", small_lbl)
+                    v.text("a2", "<=50ms", small_lbl)
+                    v.text("a3", "<=250ms", small_lbl)
+                    v.text("a4", ">1000ms", small_lbl)
+                }
+            }
+        }
+
+        // TIER 4: Bottom Split Console (Left: Selected Backend + Breaker Event Stream | Right: OTel Waterfall + Scrollbar).
+        v.row("bottom_console", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+            let left_panel = noc_panel_style(mut v, p, false)
+            v.col("breaker_console", ui.Box { w: .Fixed { pt: eff_left_w }, h: .Fill, gap: 6.0, style: left_panel }) { mut v =>
+                // Selected Backend Telemetry Inspector.
+                if s.selected_backend < snap.backends.len() {
+                    let sel_bk = snap.backends[s.selected_backend].clone()
+                    let (sbc, sbbg) = breaker_colors(p, sel_bk.breaker.state)
+                    let ok_b = chaos_gateway.gateway.fmt_pct_tenths(sel_bk.ok_reqs, sel_bk.total_reqs)
+                    let box_st = v.style(ui.Style {
+                        bg: .Some(p.well_bg)
+                        border_w: 1.0
+                        border: .Some(sbc.with_alpha(0.55))
+                        radius: 3.0
+                        pad: ui.Insets.xy(8.0, 6.0)
+                    })
+                    v.col("sel_bk_box", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: box_st }) { mut v =>
+                        v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("nm", "NODE: ${sel_bk.name} (${sel_bk.zone})", sec_hdr)
+                            v.row("bd", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { bg: .Some(sbbg), radius: 2.0, pad: ui.Insets.xy(6.0, 1.5) }) }) { mut v =>
+                                v.text("bt", sel_bk.breaker.state.label(), v.style(ui.Style { font: font_bold(9.5), color: .Some(sbc) }))
+                            }
+                        }
+                        v.text("l1", "ok:$ok_b  reqs:${sel_bk.total_reqs}  5xx:${sel_bk.err_reqs}  p95:${sel_bk.p95_latency_ms}ms", mono_st)
+                        v.text("l2", "trips:${sel_bk.breaker.trips}  fast_fail:${sel_bk.breaker.rejected_open}  fault:${sel_bk.fault_note}", mono_muted)
+                    }
+                }
+
+                // Circuit Transitions Log Stream.
+                v.row("ev_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("t", "CIRCUIT BREAKER TRANSITIONS (${snap.events.len()})", sec_hdr)
+                    v.text("s", "VERIFIED Open ~> Closed", v.style(ui.Style { font: font_mono(9.5), color: .Some(p.emerald) }))
+                }
+                ui.kit.divider_h(mut v, "ev_d", p.kit_theme)
+                v.scroll("ev_scroll", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
+                    if snap.events.len() == 0u64 {
+                        v.text("ev_none", "All 4 circuit breakers remained CLOSED across ${snap.ticks_run}s.", mono_muted)
+                    } else {
+                        let lim = if snap.events.len() > 24u64 { 24u64 } else { snap.events.len() }
+                        for i in 0u64..lim {
+                            let ev = snap.events[i].clone()
+                            let (tc, _) = breaker_colors(p, ev.to)
+                            let to_st = v.style(ui.Style { font: font_bold(10.0), color: .Some(tc) })
+                            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                v.text("tm", "t=${ev.tick}s", mono_muted)
+                                v.text("bn", ui.tokens.fit(ev.backend, 15u64, .Right), mono_st)
+                                v.text("tr", "${ev.from.label()} -> ${ev.to.label()}", to_st)
+                            }
+                        }
+                    }
+                }
+            }
+
+            draw_v_splitter(mut v, p, "noc_bottom_split", s)
+
+            // Right: OTel Distributed Trace Waterfall + Proportional Scrollbar.
+            let wf_panel = noc_panel_style(mut v, p, false)
+            let max_dur: u64 = 40u64
+            for sp in snap.spans {
+                if sp.duration_ms > max_dur {
+                    max_dur = sp.duration_ms
+                }
+            }
+            v.col("wf_console", ui.Box { w: .Fill, h: .Fill, gap: 5.0, style: wf_panel }) { mut v =>
+                v.row("wf_h", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("t", "OTEL DISTRIBUTED TRACE WATERFALL (${snap.spans.len()} SPANS · ${snap.otlp_json_bytes} B OTLP)", sec_hdr)
+                    v.row("leg", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("w1", "■ CACHE", v.style(ui.Style { font: font_mono(9.5), color: .Some(p.emerald) }))
+                        v.text("w2", "■ UPSTREAM", v.style(ui.Style { font: font_mono(9.5), color: .Some(p.accent) }))
+                        v.text("w3", "■ BACKOFF", v.style(ui.Style { font: font_mono(9.5), color: .Some(p.amber) }))
+                        v.text("w4", "■ FAULT", v.style(ui.Style { font: font_mono(9.5), color: .Some(p.rose) }))
+                    }
+                }
+                ui.kit.divider_h(mut v, "wf_d", p.kit_theme)
+
+                v.row("wf_body_row", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                    v.scroll("wf_scroll", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
+                        let lim = if snap.spans.len() > 24u64 { 24u64 } else { snap.spans.len() }
+                        for i in 0u64..lim {
+                            let sp = snap.spans[i].clone()
+                            let is_sel = i == s.selected_span
+                            let st_col = if sp.status_code >= 500u16 {
+                                p.rose
+                            } else if sp.status_code == 429u16 {
+                                p.amber
+                            } else if sp.cache_hit {
+                                p.emerald
+                            } else {
+                                p.accent
+                            }
+                            let st_bg = if sp.status_code >= 500u16 {
+                                p.rose_bg
+                            } else if sp.status_code == 429u16 {
+                                p.amber_bg
+                            } else if sp.cache_hit {
+                                p.emerald_bg
+                            } else {
+                                p.cyan_bg
+                            }
+                            let row_st = v.style(ui.Style {
+                                bg: .Some(if is_sel { p.row_sel } else { p.well_bg })
+                                hover_bg: .Some(p.row_hover)
+                                border_w: 1.0
+                                border: .Some(if is_sel { p.accent } else { ui.Color.clear() })
+                                radius: 3.0
+                                pad: ui.Insets.xy(7.0, 3.5)
+                            })
+                            let code_st = v.style(ui.Style {
+                                bg: .Some(st_bg)
+                                radius: 2.0
+                                pad: ui.Insets.xy(5.0, 1.0)
+                            })
+                            let code_tx = v.style(ui.Style { font: font_bold(9.5), color: .Some(st_col) })
+                            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: row_st }) { mut v =>
+                                v.on_click(.SelectSpan { idx: i })
+                                v.row("lg", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                    v.row("cp", ui.Box { w: .Hug, h: .Hug, style: code_st }) { mut v =>
+                                        v.text("ct", "${sp.status_code}", code_tx)
+                                    }
+                                    v.text_box("rt", ui.tokens.fit(sp.route, 26u64, .Right), .Fixed { pt: 196.0 }, .Hug, mono_st)
+                                    v.text_box("bk", ui.tokens.fit(sp.backend, 15u64, .Right), .Fixed { pt: 112.0 }, .Hug, mono_muted)
+                                }
+                                v.row("rg", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                    draw_span_waterfall_bar(mut v, p, "wfb_$i", sp, max_dur, 175.0)
+                                    v.text_box("dr", "${sp.duration_ms}ms", .Fixed { pt: 48.0 }, .Hug, mono_st)
+                                }
+                            }
+                        }
+                    }
+                    draw_gui_scrollbar(mut v, p, "wf_sb", snap.spans.len(), 9u64, s.selected_span, 240.0)
+                }
+
+                if s.selected_span < snap.spans.len() {
+                    let sel = snap.spans[s.selected_span].clone()
+                    let foot_st = v.style(ui.Style {
+                        bg: .Some(p.well_bg)
+                        border_w: 1.0
+                        border: .Some(p.hairline)
+                        radius: 3.0
+                        pad: ui.Insets.xy(8.0, 4.0)
+                    })
+                    v.row("tp_foot", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: foot_st }) { mut v =>
+                        v.text("tp_l", "traceparent: ${sel.traceparent}", mono_muted)
+                        v.text("tp_r", "HTTP ${sel.status_code} · ret=${sel.retries} · t=${sel.tick}s", mono_st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_backends_tab(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalette, s: chaos_gateway.model.AppState) {
+    let snap = s.snapshot.clone()
+    let hdr_st = v.style(ui.Style { font: font_bold(13.0), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) })
+    let muted_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+
+    v.col("bk_tab", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        for i in 0u64..snap.backends.len() {
+            let bk = snap.backends[i].clone()
+            let (bc, bbg) = breaker_colors(p, bk.breaker.state)
+            let card_st = noc_panel_style(mut v, p, i == s.selected_backend)
+            let ok_pct = chaos_gateway.gateway.fmt_pct_tenths(bk.ok_reqs, bk.total_reqs)
+            v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }) { mut v =>
+                v.on_click(.SelectBackend { idx: i })
+                v.row("h", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("hl", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "ic", "server.rack", 14.0, bc)
+                        v.text("nm", "${bk.name} (${bk.zone})", hdr_st)
+                        v.text("wt", "weight ${bk.weight}% · base ${bk.base_latency_ms}ms", muted_st)
+                    }
+                    v.row("pl", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { bg: .Some(bbg), radius: 3.0, pad: ui.Insets.xy(8.0, 2.5) }) }) { mut v =>
+                        v.text("pt", bk.breaker.state.label(), v.style(ui.Style { font: font_bold(10.5), color: .Some(bc) }))
+                    }
+                }
+                v.text("m1", "Requests: ${bk.total_reqs}  |  2xx OK: ${bk.ok_reqs} ($ok_pct)  |  5xx Err: ${bk.err_reqs}  |  Retries: ${bk.retries}", mono_st)
+                v.text("m2", "Avg: ${bk.avg_latency_ms}ms  |  p95: ${bk.p95_latency_ms}ms  |  Breaker Trips: ${bk.breaker.trips}  |  Fast-Fail Open: ${bk.breaker.rejected_open}  |  Fault: ${bk.fault_note}", muted_st)
+            }
+        }
+    }
+}
+
+priv fn draw_traces_tab(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalette, s: chaos_gateway.model.AppState) {
+    let snap = s.snapshot.clone()
+    let card_st = noc_panel_style(mut v, p, true)
+    let hdr_st = v.style(ui.Style { font: font_bold(12.5), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.text) })
+    let muted_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+    let max_dur: u64 = 40u64
+    for sp in snap.spans {
+        if sp.duration_ms > max_dur {
+            max_dur = sp.duration_ms
+        }
+    }
+
+    v.col("tr_tab", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: card_st }) { mut v =>
+        v.row("tr_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("t", "DISTRIBUTED OTEL TRACES (${snap.spans.len()} CAPTURED · ${snap.otlp_json_bytes} B OTLP JSON)", hdr_st)
+            v.text("s", "W3C Trace Context via pkg/otel + pkg/http", muted_st)
+        }
+        ui.kit.divider_h(mut v, "tr_div", p.kit_theme)
+        v.row("tr_body", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+            v.scroll("tr_list", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                for i in 0u64..snap.spans.len() {
+                    let sp = snap.spans[i].clone()
+                    let is_sel = i == s.selected_span
+                    let row_st = v.style(ui.Style {
+                        bg: .Some(if is_sel { p.row_sel } else { p.well_bg })
+                        border_w: 1.0
+                        border: .Some(if is_sel { p.accent } else { p.hairline })
+                        radius: 3.0
+                        pad: ui.Insets.xy(9.0, 5.0)
+                    })
+                    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: row_st }) { mut v =>
+                        v.on_click(.SelectSpan { idx: i })
+                        v.row("r1", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("a", "[${sp.status_code}] ${sp.route}  ->  ${sp.backend}  (${sp.duration_ms}ms, retries=${sp.retries})", mono_st)
+                            draw_span_waterfall_bar(mut v, p, "trb_$i", sp, max_dur, 260.0)
+                        }
+                        v.text("r2", "traceparent: ${sp.traceparent}", muted_st)
+                    }
+                }
+            }
+            draw_gui_scrollbar(mut v, p, "tr_sb", snap.spans.len(), 12u64, s.selected_span, 640.0)
+        }
+    }
+}
+
+priv fn draw_chaos_tab(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalette, s: chaos_gateway.model.AppState) {
+    let snap = s.snapshot.clone()
+    let left_st = noc_panel_style(mut v, p, true)
+    let right_st = noc_panel_style(mut v, p, false)
+    let hdr_st = v.style(ui.Style { font: font_bold(12.5), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.text) })
+    let muted_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) })
+
+    v.row("ch_tab", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        v.col("prom_card", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: left_st }) { mut v =>
+            v.text("pt", "LIVE OPENMETRICS / PROMETHEUS EXPOSITION (GET /metrics)", hdr_st)
+            ui.kit.divider_h(mut v, "p_div", p.kit_theme)
+            v.scroll("p_scroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                let lines = snap.prometheus_text.lines()
+                for i in 0u64..lines.len() {
+                    let ln = lines[i].clone()
+                    v.text("pl_$i", ln, if ln.starts_with("#") { muted_st } else { mono_st })
+                }
+            }
+        }
+        v.col("cap_card", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: right_st }) { mut v =>
+            v.text("ct", "BLOOD STATIC CAPABILITY SANDBOX (package.blood)", hdr_st)
+            ui.kit.divider_h(mut v, "c_div", p.kit_theme)
+            let rows = chaos_gateway.gateway.capability_audit_rows()
+            for i in 0u64..rows.len() {
+                let r = rows[i].clone()
+                let is_pure = r.caps_label.starts_with("NONE")
+                let c_col = if is_pure { p.emerald } else { p.amber }
+                let row_st = v.style(ui.Style {
+                    bg: .Some(p.well_bg)
+                    border_w: 1.0
+                    border: .Some(p.hairline)
+                    radius: 3.0
+                    pad: ui.Insets.xy(9.0, 5.0)
+                })
+                v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: row_st }) { mut v =>
+                    v.row("rh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
+                        v.text("pn", r.pkg_name, v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.text) }))
+                        v.text("pc", "${r.caps_label} · ${r.ffi_label}", v.style(ui.Style { font: font_mono(10.0), color: .Some(c_col) }))
+                    }
+                    v.text("pr", r.role, muted_st)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_swatch_card(
+    mut v: ui.View<chaos_gateway.model.Msg>,
+    p: NocPalette,
+    key: str,
+    preset: chaos_gateway.model.AccentPreset,
+    selected: bool,
+) {
+    let (c1, _) = accent_pair(preset)
+    let card_st = v.style(ui.Style {
+        bg: .Some(if selected { p.row_sel } else { p.well_bg })
+        hover_bg: .Some(p.row_hover)
+        border_w: if selected { 1.5 } else { 1.0 }
+        border: .Some(if selected { c1 } else { p.hairline })
+        radius: 4.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    let dot_st = v.style(ui.Style { bg: .Some(c1), radius: 2.0 })
+    let lbl_st = v.style(ui.Style { font: font_semibold(12.0), color: .Some(p.text) })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: card_st }) { mut v =>
+        v.on_click(.SetAccent { accent: preset })
+        v.rect("dot", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: dot_st })
+        v.text("lbl", preset.label(), lbl_st)
+    }
+}
+
+priv fn draw_modal_overlay(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalette, s: chaos_gateway.model.AppState) {
+    if s.modal is .None { return }
+    let backdrop_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(p.backdrop)
+        pad: ui.Insets.all(40.0)
+    })
+    let dialog_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(p.panel_bg)
+        border_w: 1.5
+        border: .Some(p.accent)
+        radius: 6.0
+        pad: ui.Insets.all(18.0)
+        shadow_blur: 24.0
+        shadow_dy: 10.0
+        shadow_alpha: 0.45
+    })
+    let title_st = v.style(ui.Style { font: font_bold(14.5), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_sans(11.5), color: .Some(p.muted) })
+    let mono_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.text) })
+
+    v.col("modal_backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop_st }) { mut v =>
+        match s.modal {
+            .ThemePicker => {
+                let mode_idx: u64 = match s.theme_mode {
+                    .Dark => 0u64
+                    .Light => 1u64
+                }
+                v.col("theme_dlg", ui.Box { w: .Fixed { pt: 500.0 }, h: .Hug, gap: 12.0, style: dialog_st }) { mut v =>
+                    v.row("th_row", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("tht", "NOC THEME & ACCENT STUDIO", title_st)
+                        let m_labels: [str; 2] = ["Dark", "Light"]
+                        ui.kit.segments(mut v, "mode_seg", m_labels, mode_idx, 150.0, p.kit_theme, { idx =>
+                            .SetThemeMode { mode: if idx == 0u64 { .Dark } else { .Light } }
+                        })
+                    }
+                    v.text("ths", "Choose a high-contrast NOC accent (press t / T / p anytime):", sub_st)
+                    v.row("sw_r1", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        draw_swatch_card(mut v, p, "sw_indigo", .Indigo, s.accent is .Indigo)
+                        draw_swatch_card(mut v, p, "sw_emerald", .Emerald, s.accent is .Emerald)
+                    }
+                    v.row("sw_r2", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        draw_swatch_card(mut v, p, "sw_crimson", .Crimson, s.accent is .Crimson)
+                        draw_swatch_card(mut v, p, "sw_amber", .Amber, s.accent is .Amber)
+                    }
+                    v.row("sw_r3", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        draw_swatch_card(mut v, p, "sw_cyan", .Cyan, s.accent is .Cyan)
+                        draw_swatch_card(mut v, p, "sw_rose", .Rose, s.accent is .Rose)
+                    }
+                    v.row("th_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                        let done_st = v.style(ui.Style { bg: .Some(p.accent), radius: 3.0, pad: ui.Insets.xy(14.0, 6.0) })
+                        v.row("th_done", ui.Box { w: .Hug, h: .Hug, style: done_st }) { mut v =>
+                            v.on_click(.CloseModal)
+                            v.text("dt", "DONE (ESC)", v.style(ui.Style { font: font_bold(11.0), color: .Some(p.on_accent) }))
+                        }
+                    }
+                }
+            }
+            .Capabilities => {
+                v.col("caps_dlg", ui.Box { w: .Fixed { pt: 640.0 }, h: .Hug, gap: 10.0, style: dialog_st }) { mut v =>
+                    v.text("cpt", "CAPABILITY SANDBOX AUDIT (package.blood)", title_st)
+                    v.text("cps", "Compile-time least-privilege authority per dependency:", sub_st)
+                    let rows = chaos_gateway.gateway.capability_audit_rows()
+                    for i in 0u64..rows.len() {
+                        let r = rows[i].clone()
+                        v.text("cr_$i", "${r.pkg_name}  ->  ${r.caps_label} (${r.ffi_label})", mono_st)
+                    }
+                    v.row("cp_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                        let done_st = v.style(ui.Style { bg: .Some(p.accent), radius: 3.0, pad: ui.Insets.xy(14.0, 6.0) })
+                        v.row("cp_done", ui.Box { w: .Hug, h: .Hug, style: done_st }) { mut v =>
+                            v.on_click(.CloseModal)
+                            v.text("dt", "CLOSE (ESC)", v.style(ui.Style { font: font_bold(11.0), color: .Some(p.on_accent) }))
+                        }
+                    }
+                }
+            }
+            .Help => {
+                v.col("help_dlg", ui.Box { w: .Fixed { pt: 560.0 }, h: .Hug, gap: 7.0, style: dialog_st }) { mut v =>
+                    v.text("ht", "CHAOS-GATEWAY NOC SHORTCUTS & LIVE HTTP SERVER", title_st)
+                    v.text("h0", "CLI HTTP:  blood run -- --serve 8080  (/health /metrics /v1/* /chaos/*)", mono_st)
+                    v.text("h1", "1-4        Switch views (Wallboard / Backends / Traces / Prometheus)", mono_st)
+                    v.text("h2", "s / f      Cycle chaos scenario (Healthy / Latency / 5xx / Herd)", mono_st)
+                    v.text("h3", "r / w      Re-roll deterministic seed / Expand tick window", mono_st)
+                    v.text("h4", "j / k      Navigate trace spans or backend fleet", mono_st)
+                    v.text("h5", "< / >      Resize bottom split console (or drag vertical divider)", mono_st)
+                    v.text("h6", "t / T / p  Cycle accent / Dark-Light / Theme Studio", mono_st)
+                    v.text("h7", "c / ? / q  Capability Audit / Help / Quit", mono_st)
+                    v.row("h_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                        let done_st = v.style(ui.Style { bg: .Some(p.accent), radius: 3.0, pad: ui.Insets.xy(14.0, 6.0) })
+                        v.row("h_done", ui.Box { w: .Hug, h: .Hug, style: done_st }) { mut v =>
+                            v.on_click(.CloseModal)
+                            v.text("dt", "DONE", v.style(ui.Style { font: font_bold(11.0), color: .Some(p.on_accent) }))
+                        }
+                    }
+                }
+            }
+            .None => {}
+        }
+    }
+}
+
+/// Top-level matte-obsidian SRE NOC Ops Wallboard with full-bleed macOS unified toolbar chrome.
+pub fn draw(s: chaos_gateway.model.AppState, mut v: ui.View<chaos_gateway.model.Msg>) {
+    let p = resolve_palette(s.theme_mode, s.accent)
+    let stormy = !(s.scenario is .HealthySteady)
+    let root_st = v.style(ui.Style { bg: .Some(p.canvas) })
+
+    // Full-bleed edge-to-edge macOS unified titlebar with 84pt traffic-light safe inset.
+    let titlebar_st = v.style(ui.Style {
+        bg: .Some(p.header_bg)
+        pad: ui.Insets { left: 84.0, top: 8.0, right: 12.0, bottom: 8.0 }
+    })
+    let body_st = v.style(ui.Style {
+        pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 10.0 }
+    })
+    let brand_st = v.style(ui.Style { font: font_bold(13.0), color: .Some(p.text) })
+    let sub_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) })
+
+    v.stack("window_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+            // Full-bleed NOC Header Bar.
+            v.row("toolbar", ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, justify: .SpaceBetween, align: .Center, gap: 10.0, style: titlebar_st }) { mut v =>
+                v.row("brand_grp", ui.Box { w: .Hug, h: .Hug, gap: 9.0, align: .Center }) { mut v =>
+                    draw_noc_beacon(mut v, p, stormy)
+                    v.text("ttl", "CHAOS-GATEWAY", brand_st)
+                    v.text("sub", "SRE NOC // ${s.accent.label()}", sub_st)
+                    let sc_col = if stormy { p.rose } else { p.emerald }
+                    let sc_bg = if stormy { p.rose_bg } else { p.emerald_bg }
+                    v.row("sc_badge", ui.Box {
+                        w: .Hug
+                        h: .Hug
+                        gap: 5.0
+                        align: .Center
+                        style: v.style(ui.Style { bg: .Some(sc_bg), border_w: 1.0, border: .Some(sc_col.with_alpha(0.65)), radius: 3.0, pad: ui.Insets.xy(7.0, 2.5) })
+                    }) { mut v =>
+                        v.on_click(.CycleScenario)
+                        v.text("sc_tx", if stormy { "ALERT: ${s.scenario.short_label()}" } else { "NOMINAL" }, v.style(ui.Style { font: font_bold(10.0), color: .Some(sc_col) }))
+                    }
+                }
+
+                // Flat technical tab strip.
+                v.row("nav_tabs", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    draw_noc_tab(mut v, p, "t_cockpit", "01", "WALLBOARD", s.active_tab is .Cockpit, .Cockpit)
+                    draw_noc_tab(mut v, p, "t_backends", "02", "BACKENDS", s.active_tab is .Backends, .Backends)
+                    draw_noc_tab(mut v, p, "t_traces", "03", "TRACES", s.active_tab is .Traces, .Traces)
+                    draw_noc_tab(mut v, p, "t_chaos", "04", "PROMETHEUS", s.active_tab is .Chaos, .Chaos)
+                }
+
+                // Right NOC Utility Controls.
+                v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    let caps_st = noc_btn_style(mut v, p, p.emerald_bg, p.emerald.with_alpha(0.55))
+                    v.row("caps_btn", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: caps_st }) { mut v =>
+                        v.on_click(.OpenCapsModal)
+                        sf_icon(mut v, "cp_ic", "lock.shield.fill", 11.0, p.emerald)
+                        v.text("cp_tx", "CAPS", v.style(ui.Style { font: font_bold(10.0), color: .Some(p.emerald) }))
+                    }
+                    let theme_st = noc_btn_style(mut v, p, p.panel_alt, p.accent.with_alpha(0.65))
+                    v.row("theme_btn", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: theme_st }) { mut v =>
+                        v.on_click(.OpenThemeModal)
+                        v.rect("acc_dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { bg: .Some(p.accent), radius: 2.0 }) })
+                        sf_icon(mut v, "th_sym", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 11.0, p.accent)
+                    }
+                    let help_st = noc_btn_style(mut v, p, p.panel_alt, p.hairline_strong)
+                    v.row("help_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, style: help_st }) { mut v =>
+                        v.on_click(.OpenHelpModal)
+                        v.text("htx", "?", v.style(ui.Style { font: font_bold(10.5), color: .Some(p.muted) }))
+                    }
+                }
+            }
+
+            // Crisp 1pt structural rule separating full-bleed titlebar from ops canvas.
+            v.rect("hdr_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline_strong) }) })
+
+            // Main Ops Canvas.
+            v.col("body", ui.Box { w: .Fill, h: .Fill, style: body_st }) { mut v =>
+                match s.active_tab {
+                    .Cockpit => draw_wallboard_tab(mut v, p, s)
+                    .Backends => draw_backends_tab(mut v, p, s)
+                    .Traces => draw_traces_tab(mut v, p, s)
+                    .Chaos => draw_chaos_tab(mut v, p, s)
+                }
+            }
+        }
+
+        // Toast Banner.
+        if s.toast_text != "" {
+            v.col("toast_wrap", ui.Box {
+                w: .Fill
+                h: .Fill
+                align: .End
+                justify: .End
+                style: v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.all(16.0) })
+            }) { mut v =>
+                ui.kit.toast(mut v, "toast_b", if s.toast_ok { .Ok } else { .Danger }, s.toast_text, "Dismiss", p.kit_theme, .Some(.DismissToast))
+            }
+        }
+
+        draw_modal_overlay(mut v, p, s)
+    }
+
+    // Keyboard bindings matching TUI.
+    let no_mod = ui.Mods {}
+    v.key(ui.KeyIn.Escape, no_mod, if !(s.modal is .None) { .CloseModal } else { .DismissToast })
+    if s.modal is .None {
+        v.key(ui.KeyIn.Char { ch: '1' }, no_mod, .SelectTab { tab: .Cockpit })
+        v.key(ui.KeyIn.Char { ch: '2' }, no_mod, .SelectTab { tab: .Backends })
+        v.key(ui.KeyIn.Char { ch: '3' }, no_mod, .SelectTab { tab: .Traces })
+        v.key(ui.KeyIn.Char { ch: '4' }, no_mod, .SelectTab { tab: .Chaos })
+        v.key(ui.KeyIn.Char { ch: 's' }, no_mod, .CycleScenario)
+        v.key(ui.KeyIn.Char { ch: 'f' }, no_mod, .CycleScenario)
+        v.key(ui.KeyIn.Char { ch: 'r' }, no_mod, .Reseed)
+        v.key(ui.KeyIn.Char { ch: 'w' }, no_mod, .AdvanceTicks)
+        v.key(ui.KeyIn.Char { ch: 'j' }, no_mod, .MoveDown)
+        v.key(ui.KeyIn.Char { ch: 'k' }, no_mod, .MoveUp)
+        v.key(ui.KeyIn.Down, no_mod, .MoveDown)
+        v.key(ui.KeyIn.Up, no_mod, .MoveUp)
+        v.key(ui.KeyIn.Char { ch: '<' }, no_mod, .NudgeSidebar { delta: -4i64 })
+        v.key(ui.KeyIn.Char { ch: '>' }, no_mod, .NudgeSidebar { delta: 4i64 })
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+        v.key(ui.KeyIn.Char { ch: 'p' }, no_mod, .OpenThemeModal)
+        v.key(ui.KeyIn.Char { ch: 'c' }, no_mod, .OpenCapsModal)
+        v.key(ui.KeyIn.Char { ch: '?' }, no_mod, .OpenHelpModal)
+        v.key(ui.KeyIn.Char { ch: 'q' }, no_mod, .Quit)
+    } else if s.modal is .ThemePicker {
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
+    }
+}
+
+priv fn apply_gui_msg(
+    mut s: chaos_gateway.model.AppState,
+    move msg: chaos_gateway.model.Msg,
+    move cmds: ui.Cmds<chaos_gateway.model.Msg>,
+) -> ui.Cmds<chaos_gateway.model.Msg> {
+    chaos_gateway.state.reduce(mut s, move msg)
+    if s.should_quit {
+        cmds.quit()
+    }
+    move cmds
+}
+
+/// Runs the native Metal GPU SRE NOC Ops Wallboard window.
+pub fn run_gui(scenario: chaos_gateway.model.ScenarioId, seed: u64, ticks: u64) -> u8 needs { ui.WindowHost } {
+    let state = chaos_gateway.state.initial_state(scenario, seed, ticks)
+    let mode = ui.SurfaceMode.Standard {
+        unified_toolbar: true
+        min_w_pt: 980.0
+        min_h_pt: 620.0
+    }
+    let sh = ui.Window.open(1380.0, 860.0, "chaos-gateway — Blood SRE NOC Wallboard", ui.tokens.Theme.Dark, mode)
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    let scene = ui.Scene.new<chaos_gateway.model.Msg>(1380.0, 860.0)
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
+    let done = false
+    defer { if !done { drv.abort(mut scene) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                draw(state, mut scene.draft)
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
+                drv = move next_d
+                pump = move next_p
+            }
+            .On { msg } => {
+                let sink = ui.dispatch_prepare(mut scene)
+                let sink2 = apply_gui_msg(mut state, move msg, move sink)
+                ui.dispatch_enqueue(mut scene, move sink2)
+                pump = drv.after_on(mut scene)
+            }
+        }
+    }
+    done = true
+    0u8
+}
+
+priv fn capture_view_png(
+    mut sh: ui.Window,
+    state: chaos_gateway.model.AppState,
+    out_path: str,
+) -> bool needs { ui.WindowHost } {
+    let scene = ui.Scene.new<chaos_gateway.model.Msg>(1380.0, 860.0)
+    let k1 = scene.step_host_with(state, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k1, true)
+    let st_copy = state.clone()
+    scene.input_with(mut st_copy, .Tick { now_ns: 650_000_000u64 }, draw, apply_gui_msg)
+    let k2 = scene.step_host_with(st_copy, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k2, true)
+    sh.screenshot(out_path)
+}
+
+/// Renders 4 headless Retina 2x Metal GPU PNGs into `out_dir`.
+pub fn render_screenshots(out_dir: str, seed: u64) -> u8 needs { ui.WindowHost } {
+    let sh = ui.Window.open(1380.0, 860.0, "chaos-gateway", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Retina2x })
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+
+    // 1. Dark Matte NOC + Electric Indigo: Thundering Herd + Recovery.
+    let s1 = chaos_gateway.state.initial_state(.ThunderingHerd, seed, 48u64)
+    let ok1 = capture_view_png(mut sh, s1, std.path.join(out_dir, "gui-cockpit-dark.png"))
+
+    // 2. Dark Matte NOC + Blood Crimson: Cascading 5xx Outage mid-storm.
+    let s2 = chaos_gateway.state.initial_state(.CascadingOutage, seed, 21u64)
+    chaos_gateway.state.reduce(mut s2, .SetAccent { accent: .Crimson })
+    chaos_gateway.state.reduce(mut s2, .DismissToast)
+    let ok2 = capture_view_png(mut sh, s2, std.path.join(out_dir, "gui-chaos-storm.png"))
+
+    // 3. Light NOC + Arctic Cyan: Latency Spike Storm.
+    let s3 = chaos_gateway.state.initial_state(.LatencyStorm, seed, 48u64)
+    chaos_gateway.state.reduce(mut s3, .SetThemeMode { mode: .Light })
+    chaos_gateway.state.reduce(mut s3, .SetAccent { accent: .Cyan })
+    chaos_gateway.state.reduce(mut s3, .DismissToast)
+    let ok3 = capture_view_png(mut sh, s3, std.path.join(out_dir, "gui-light-cyan.png"))
+
+    // 4. NOC Theme & Accent Studio modal.
+    let s4 = chaos_gateway.state.initial_state(.CascadingOutage, seed, 48u64)
+    chaos_gateway.state.reduce(mut s4, .SetAccent { accent: .Emerald })
+    chaos_gateway.state.reduce(mut s4, .DismissToast)
+    chaos_gateway.state.reduce(mut s4, .OpenThemeModal)
+    let ok4 = capture_view_png(mut sh, s4, std.path.join(out_dir, "gui-theme-studio.png"))
+
+    if ok1 && ok2 && ok3 && ok4 { 0u8 } else { 3u8 }
+}

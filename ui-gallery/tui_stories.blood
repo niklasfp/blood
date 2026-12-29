@@ -1,0 +1,765 @@
+namespace ui_gallery.tui_stories
+
+/// Resolved terminal palette honoring both `(ThemePreset, AccentPreset)` and simulated `DepthMode`.
+@derive(Copy)
+pub struct TuiPalette {
+    pub bg: ui.tokens.PackedColor
+    pub surface: ui.tokens.PackedColor
+    pub raised: ui.tokens.PackedColor
+    pub selected: ui.tokens.PackedColor
+    pub border: ui.tokens.PackedColor
+    pub accent: ui.tokens.PackedColor
+    pub on_accent: ui.tokens.PackedColor
+    pub text: ui.tokens.PackedColor
+    pub muted: ui.tokens.PackedColor
+    pub faint: ui.tokens.PackedColor
+    pub ok: ui.tokens.PackedColor
+    pub warn: ui.tokens.PackedColor
+    pub danger: ui.tokens.PackedColor
+    pub link: ui.tokens.PackedColor
+    pub purple: ui.tokens.PackedColor
+    pub depth: ui_gallery.model.DepthMode
+}
+
+/// Converts a pure `DepthMode` into `terminal.ColorDepth`.
+pub fn to_term_depth(d: ui_gallery.model.DepthMode) -> std.sys.ColorDepth {
+    match d {
+        .Truecolor => std.sys.ColorDepth.Truecolor
+        .C256 => std.sys.ColorDepth.C256
+        .C16 => std.sys.ColorDepth.C16
+        .Mono => std.sys.ColorDepth.Mono
+    }
+}
+
+/// Converts a pure `GlyphMode` into `terminal.Glyphs`.
+pub fn to_term_glyphs(g: ui_gallery.model.GlyphMode) -> terminal.Glyphs {
+    match g {
+        .Octant => terminal.Glyphs.Octant
+        .Block => terminal.Glyphs.Block
+        .Ascii => terminal.Glyphs.Ascii
+    }
+}
+
+/// Converts a pure `BorderMode` into `tui.Border`.
+pub fn to_tui_border(b: ui_gallery.model.BorderMode) -> tui.Border {
+    match b {
+        .Rounded => tui.Border.Rounded
+        .Single => tui.Border.Single
+        .Double => tui.Border.Double
+        .Thick => tui.Border.Thick
+        .LeftThick => tui.Border.LeftThick
+        .LeftThin => tui.Border.LeftThin
+        .SplitThick => tui.Border.SplitThick
+        .TopThin => tui.Border.TopThin
+        .None => tui.Border.None
+    }
+}
+
+/// Quantizes a 24-bit hex RGB color through the simulated `DepthMode` so `Truecolor`, `C256`,
+/// `C16`, and `Mono` produce visibly faithful palettes in both live TUI and GUI Twin views.
+priv fn quantize_hex(rgb: u32, depth: ui_gallery.model.DepthMode, is_fg: bool, is_light: bool) -> ui.tokens.PackedColor {
+    let r = ((rgb >> 16) & 0xFFu32).to_u8()
+    let g = ((rgb >> 8) & 0xFFu32).to_u8()
+    let b = (rgb & 0xFFu32).to_u8()
+    match depth {
+        .Truecolor => ui.tokens.PackedColor.rgb(r, g, b)
+        .C256 => {
+            // Map to 6x6x6 xterm color cube (or 24-step grey ramp when unsaturated).
+            let max_c = if r >= g && r >= b { r } else if g >= b { g } else { b }
+            let min_c = if r <= g && r <= b { r } else if g <= b { g } else { b }
+            if max_c - min_c < 14u8 {
+                let lum = ((r.to_u64() + g.to_u64() + b.to_u64()) / 3u64)
+                let step = (lum * 23u64) / 255u64
+                let v = (8u64 + step * 10u64).to_u8()
+                ui.tokens.PackedColor.rgb(v, v, v)
+            } else {
+                let cr = ((r.to_u64() * 5u64 + 127u64) / 255u64)
+                let cg = ((g.to_u64() * 5u64 + 127u64) / 255u64)
+                let cb = ((b.to_u64() * 5u64 + 127u64) / 255u64)
+                let qr = if cr == 0u64 { 0u8 } else { (55u64 + cr * 40u64).to_u8() }
+                let qg = if cg == 0u64 { 0u8 } else { (55u64 + cg * 40u64).to_u8() }
+                let qb = if cb == 0u64 { 0u8 } else { (55u64 + cb * 40u64).to_u8() }
+                ui.tokens.PackedColor.rgb(qr, qg, qb)
+            }
+        }
+        .C16 => {
+            let max_c = if r >= g && r >= b { r } else if g >= b { g } else { b }
+            let min_c = if r <= g && r <= b { r } else if g <= b { g } else { b }
+            if max_c - min_c < 28u8 {
+                let lum = (r.to_u64() + g.to_u64() + b.to_u64()) / 3u64
+                if lum < 45u64 { ui.tokens.PackedColor.rgb(0u8, 0u8, 0u8) }
+                else if lum < 120u64 { ui.tokens.PackedColor.rgb(85u8, 85u8, 85u8) }
+                else if lum < 200u64 { ui.tokens.PackedColor.rgb(170u8, 170u8, 170u8) }
+                else { ui.tokens.PackedColor.rgb(255u8, 255u8, 255u8) }
+            } else {
+                let hi_r = r >= 130u8
+                let hi_g = g >= 130u8
+                let hi_b = b >= 130u8
+                let bright = max_c >= 195u8
+                let lo: u8 = if bright { 85u8 } else { 0u8 }
+                let hi: u8 = if bright { 255u8 } else { 187u8 }
+                ui.tokens.PackedColor.rgb(if hi_r { hi } else { lo }, if hi_g { hi } else { lo }, if hi_b { hi } else { lo })
+            }
+        }
+        .Mono => {
+            let lum = (r.to_u64() * 299u64 + g.to_u64() * 587u64 + b.to_u64() * 114u64) / 1000u64
+            if is_fg {
+                if is_light {
+                    if lum > 150u64 { ui.tokens.PackedColor.rgb(96u8, 96u8, 96u8) } else { ui.tokens.PackedColor.rgb(12u8, 12u8, 12u8) }
+                } else {
+                    if lum < 95u64 { ui.tokens.PackedColor.rgb(138u8, 138u8, 138u8) } else { ui.tokens.PackedColor.rgb(240u8, 240u8, 240u8) }
+                }
+            } else {
+                if is_light {
+                    if lum < 160u64 { ui.tokens.PackedColor.rgb(212u8, 212u8, 212u8) } else { ui.tokens.PackedColor.rgb(246u8, 246u8, 246u8) }
+                } else {
+                    if lum > 70u64 { ui.tokens.PackedColor.rgb(34u8, 34u8, 34u8) } else { ui.tokens.PackedColor.rgb(12u8, 12u8, 12u8) }
+                }
+            }
+        }
+    }
+}
+
+/// Resolves the TUI palette for `(ThemePreset, AccentPreset, DepthMode)`.
+pub fn resolve_palette(
+    theme: ui_gallery.model.ThemePreset,
+    accent: ui_gallery.model.AccentPreset,
+    depth: ui_gallery.model.DepthMode,
+) -> TuiPalette {
+    let acc_hex = accent.hex()
+    let is_light = theme.is_light()
+    let (bg_h, surf_h, raise_h, sel_h, bord_h, txt_h, mut_h, fnt_h, on_acc_h) = match theme {
+        .Dark => (0x12141Bu32, 0x181B24u32, 0x222634u32, 0x25324Bu32, 0x343C52u32, 0xEDF0F7u32, 0x94A0B8u32, 0x626C84u32, 0xFFFFFFu32)
+        .Light => (0xF2F4F9u32, 0xFFFFFFu32, 0xE6EAF3u32, 0xDCE7FDu32, 0xC4CDDEu32, 0x161B26u32, 0x5A657Cu32, 0x8994AAu32, 0xFFFFFFu32)
+        .NeutralDark => (0x161618u32, 0x1E1E21u32, 0x29292Du32, 0x33333Cu32, 0x3D3D44u32, 0xEBEBECu32, 0x9E9EA6u32, 0x6A6A72u32, 0xFFFFFFu32)
+        .HighContrast => (0x000000u32, 0x050505u32, 0x161616u32, 0x262600u32, 0xFFFFFFu32, 0xFFFFFFu32, 0xE6E6E6u32, 0xBFBFBFu32, 0x000000u32)
+    }
+    let eff_acc = if theme is .HighContrast { 0xFFE14Au32 } else { acc_hex }
+    TuiPalette {
+        bg: quantize_hex(bg_h, depth, false, is_light)
+        surface: quantize_hex(surf_h, depth, false, is_light)
+        raised: quantize_hex(raise_h, depth, false, is_light)
+        selected: quantize_hex(sel_h, depth, false, is_light)
+        border: quantize_hex(bord_h, depth, true, is_light)
+        accent: quantize_hex(eff_acc, depth, true, is_light)
+        on_accent: quantize_hex(on_acc_h, depth, true, is_light)
+        text: quantize_hex(txt_h, depth, true, is_light)
+        muted: quantize_hex(mut_h, depth, true, is_light)
+        faint: quantize_hex(fnt_h, depth, true, is_light)
+        ok: quantize_hex(0x4ADE80u32, depth, true, is_light)
+        warn: quantize_hex(0xFBBF24u32, depth, true, is_light)
+        danger: quantize_hex(0xF87171u32, depth, true, is_light)
+        link: quantize_hex(0x60A5FAu32, depth, true, is_light)
+        purple: quantize_hex(0xC084FCu32, depth, true, is_light)
+        depth
+    }
+}
+
+priv fn draw_section_label(mut v: tui.View<ui_gallery.model.Msg>, title: str, p: TuiPalette) {
+    v.text(title, tui.TextOptions { foreground: p.accent, bold: true })
+}
+
+priv fn draw_badge_chip(mut v: tui.View<ui_gallery.model.Msg>, label: str, fg: ui.tokens.PackedColor, bg: ui.tokens.PackedColor) {
+    v.badge(label, tui.Style { foreground: fg, background: bg, bold: true })
+}
+
+/// Renders one column of the Bench 4-way ColorDepth Degradation Ladder.
+priv fn draw_depth_column(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    depth: ui_gallery.model.DepthMode,
+    active: bool,
+) {
+    let dp = resolve_palette(s.env.theme, s.env.accent, depth)
+    let bdr = if active { tui.Border.Double } else { to_tui_border(s.env.tui_border) }
+    let bdr_col = if active { dp.accent } else { dp.border }
+    v.col(tui.Box {
+        width: .Fill
+        height: .Hug
+        border: bdr
+        border_color: bdr_col
+        background: dp.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.on_click(.SetTuiDepth { depth })
+        v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.text(depth.name(), tui.TextOptions { foreground: dp.accent, bold: true })
+            if active {
+                v.text("*", tui.TextOptions { foreground: dp.ok, bold: true })
+            }
+        }
+        v.rich(tui.TextOptions {}) { mut v =>
+            v.span("OK ", tui.Style { foreground: dp.ok, bold: true })
+            v.span("WRN ", tui.Style { foreground: dp.warn, bold: true })
+            v.span("ERR", tui.Style { foreground: dp.danger, bold: true })
+        }
+        v.progress(tui.ProgressOptions {
+            foreground: dp.accent
+            background: dp.raised
+            width: .Fill
+            permille: (s.knobs.progress_val * 1000.0).to_u64().to_u16()
+        })
+        v.text("Body · Quiet", tui.TextOptions { foreground: dp.muted })
+    }
+}
+
+/// Renders the active story inside the TUI stage (reused by both standalone `--tui` and GUI Live Twin!).
+pub fn draw_story_stage(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    p: TuiPalette,
+    compact: bool,
+) {
+    let bdr = to_tui_border(s.env.tui_border)
+    match s.story {
+        .OverviewWall => {
+            draw_section_label(mut v, "BENCH · 4-WAY COLORDEPTH LADDER (click to switch)", p)
+            if compact {
+                v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+                    draw_depth_column(mut v, s, .Truecolor, s.env.tui_depth is .Truecolor)
+                    draw_depth_column(mut v, s, .C16, s.env.tui_depth is .C16)
+                }
+                v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+                    draw_depth_column(mut v, s, .C256, s.env.tui_depth is .C256)
+                    draw_depth_column(mut v, s, .Mono, s.env.tui_depth is .Mono)
+                }
+            } else {
+                v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+                    draw_depth_column(mut v, s, .Truecolor, s.env.tui_depth is .Truecolor)
+                    draw_depth_column(mut v, s, .C256, s.env.tui_depth is .C256)
+                    draw_depth_column(mut v, s, .C16, s.env.tui_depth is .C16)
+                    draw_depth_column(mut v, s, .Mono, s.env.tui_depth is .Mono)
+                }
+            }
+
+            v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+                v.col(tui.Box {
+                    width: .Fill
+                    border: bdr
+                    border_color: p.border
+                    background: p.surface
+                    padding: tui.Insets.xy(1u8, 0u8)
+                }) { mut v =>
+                    let sp_style = if s.knobs.spinner_braille { tui.kit.SpinnerStyle.Braille } else { tui.kit.SpinnerStyle.Ascii }
+                    let spin = tui.kit.spinner_glyph(s.anim_tick, sp_style)
+                    v.text("$spin Subcell Canvas (${s.env.tui_glyphs.name()})", tui.TextOptions { foreground: p.text, bold: true })
+                    v.canvas("subcell_wall", tui.CanvasOptions {
+                        background: p.bg
+                        tag: 1u32
+                        width: .Fill
+                        height: .Fixed { cells: if compact { 4u16 } else { 5u16 } }
+                    })
+                }
+                if !compact {
+                    v.col(tui.Box {
+                        width: .Fill
+                        border: bdr
+                        border_color: p.border
+                        background: p.surface
+                        padding: tui.Insets.xy(1u8, 0u8)
+                    }) { mut v =>
+                        v.text("Live Specimens", tui.TextOptions { foreground: p.text, bold: true })
+                        v.row(tui.Box { gap: 1u8 }) { mut v =>
+                            v.button("wall_btn", s.knobs.btn_label, .ClickDemoButton, tui.ButtonOptions {
+                                foreground: p.on_accent
+                                background: p.accent
+                                emphasis: .Primary
+                            })
+                            v.button("wall_sw", if s.knobs.switch_on { "[●] On" } else { "[○] Off" }, .ToggleSwitch, tui.ButtonOptions {
+                                foreground: p.text
+                                background: p.raised
+                            })
+                        }
+                        let pct = (s.knobs.progress_val * 100.0).to_i64()
+                        v.text("Progress $pct% · Odometer ${s.knobs.odometer_val}", tui.TextOptions { foreground: p.muted })
+                        v.progress(tui.ProgressOptions {
+                            foreground: p.ok
+                            background: p.raised
+                            width: .Fill
+                            permille: (s.knobs.progress_val * 1000.0).to_u64().to_u16()
+                        })
+                    }
+                }
+            }
+        }
+        .Buttons => {
+            draw_section_label(mut v, "BUTTONS · tui.View.button (Emphasis & States)", p)
+            v.col(tui.Box {
+                width: .Fill
+                border: bdr
+                border_color: p.border
+                background: p.surface
+                padding: tui.Insets.all(1u8)
+                gap: 1u8
+            }) { mut v =>
+                let lbl = if s.knobs.btn_icon { "↑ ${s.knobs.btn_label}" } else { s.knobs.btn_label.clone() }
+                let (fg, bg, emph) = match s.knobs.btn_kind {
+                    0u64 => (p.on_accent, p.accent, tui.Emphasis.Primary)
+                    1u64 => (p.text, p.raised, tui.Emphasis.Secondary)
+                    2u64 => (p.accent, p.surface, tui.Emphasis.Secondary)
+                    _ => (p.on_accent, p.danger, tui.Emphasis.Primary)
+                }
+                v.row(tui.Box { gap: 2u8, align: .Center }) { mut v =>
+                    v.button("hero_btn", lbl, .ClickDemoButton, tui.ButtonOptions {
+                        foreground: fg
+                        background: bg
+                        emphasis: emph
+                        disabled: s.knobs.btn_disabled
+                        bold: true
+                    })
+                    v.text("Clicks: ${s.knobs.btn_clicks}", tui.TextOptions { foreground: p.muted })
+                }
+                v.divider(tui.DividerOptions { foreground: p.border })
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    v.button("k_pri", "Primary", .SetBtnKind { kind: 0u64 }, tui.ButtonOptions { foreground: p.on_accent, background: p.accent, emphasis: .Primary })
+                    v.button("k_sec", "Secondary", .SetBtnKind { kind: 1u64 }, tui.ButtonOptions { foreground: p.text, background: p.raised })
+                    v.button("k_gho", "Ghost", .SetBtnKind { kind: 2u64 }, tui.ButtonOptions { foreground: p.accent, background: p.surface })
+                    v.button("k_dng", "Danger", .SetBtnKind { kind: 3u64 }, tui.ButtonOptions { foreground: p.on_accent, background: p.danger, emphasis: .Primary })
+                }
+            }
+        }
+        .Toggles => {
+            draw_section_label(mut v, "TOGGLES & CHOICES · Switch · Checkbox · Radio · Segments", p)
+            v.col(tui.Box {
+                width: .Fill
+                border: bdr
+                border_color: p.border
+                background: p.surface
+                padding: tui.Insets.all(1u8)
+                gap: 1u8
+            }) { mut v =>
+                v.row(tui.Box { gap: 2u8 }) { mut v =>
+                    let sw_txt = if s.knobs.switch_on { "[━━●] Switch ON" } else { "[●━━] Switch OFF" }
+                    v.button("sw_btn", sw_txt, .ToggleSwitch, tui.ButtonOptions { foreground: if s.knobs.switch_on { p.ok } else { p.muted }, background: p.raised })
+                    let cb_txt = match s.knobs.check_state {
+                        0u64 => "[ ] Unchecked"
+                        1u64 => "[✓] Checked"
+                        _ => "[–] Indeterminate"
+                    }
+                    v.button("cb_btn", cb_txt, .CycleCheckbox, tui.ButtonOptions { foreground: p.text, background: p.raised })
+                }
+                v.row(tui.Box { gap: 2u8 }) { mut v =>
+                    let radios = ["Metal", "Vulkan", "D3D12"]
+                    for i in 0u64..3u64 {
+                        let mark = if s.knobs.radio_choice == i { "◉" } else { "○" }
+                        v.button("rad_$i", "$mark ${radios[i]}", .SetRadio { idx: i }, tui.ButtonOptions {
+                            foreground: if s.knobs.radio_choice == i { p.accent } else { p.muted }
+                            background: p.surface
+                        })
+                    }
+                }
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    let segs = ["Compact", "Regular", "Wide"]
+                    for i in 0u64..3u64 {
+                        let on = s.knobs.segment_choice == i
+                        v.button("seg_$i", segs[i], .SetSegment { idx: i }, tui.ButtonOptions {
+                            foreground: if on { p.on_accent } else { p.text }
+                            background: if on { p.accent } else { p.raised }
+                        })
+                    }
+                }
+            }
+        }
+        .Inputs => {
+            draw_section_label(mut v, "INPUTS & SLIDERS · input_box · Slider · Range", p)
+            v.col(tui.Box {
+                width: .Fill
+                border: bdr
+                border_color: p.border
+                background: p.surface
+                padding: tui.Insets.all(1u8)
+                gap: 1u8
+            }) { mut v =>
+                v.input_box("demo_in", s.knobs.field_text, tui.InputOptions {
+                    foreground: p.text
+                    background: p.bg
+                    border_color: p.accent
+                    border: .Rounded
+                    padding: tui.Insets.x(1u8)
+                    cursor_col: s.knobs.field_text.len().to_u32()
+                })
+                let pct = (s.knobs.slider_val * 100.0).to_i64()
+                v.text("Slider value: $pct% (step ${(s.knobs.slider_step * 100.0).to_i64()}%)", tui.TextOptions { foreground: p.muted })
+                v.progress(tui.ProgressOptions {
+                    foreground: p.accent
+                    background: p.raised
+                    width: .Fill
+                    permille: (s.knobs.slider_val * 1000.0).to_u64().to_u16()
+                })
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    v.button("sl_dn", " -10% ", .SetSliderVal { val: s.knobs.slider_val - 0.1 }, tui.ButtonOptions { foreground: p.text, background: p.raised })
+                    v.button("sl_up", " +10% ", .SetSliderVal { val: s.knobs.slider_val + 0.1 }, tui.ButtonOptions { foreground: p.text, background: p.raised })
+                }
+            }
+        }
+        .Menus => {
+            draw_section_label(mut v, "MENUS & POPOVERS · Select · Menu · Overlay", p)
+            let opts = ["Metal (macOS)", "Vulkan (Linux)", "Direct3D 12", "Terminal Cell"]
+            v.col(tui.Box {
+                width: .Fill
+                border: bdr
+                border_color: p.border
+                background: p.surface
+                padding: tui.Insets.all(1u8)
+                gap: 1u8
+            }) { mut v =>
+                let cur = opts[s.knobs.select_choice % 4u64]
+                v.button("sel_trig", "Backend: $cur ▾", .ToggleSelectOpen, tui.ButtonOptions { foreground: p.text, background: p.raised })
+                if s.knobs.select_open || !compact {
+                    v.col(tui.Box { border: .Single, border_color: p.accent, background: p.bg, padding: tui.Insets.x(1u8) }) { mut v =>
+                        for i in 0u64..4u64 {
+                            let mark = if s.knobs.select_choice == i { "▸" } else { " " }
+                            v.button("opt_$i", "$mark ${opts[i]}", .PickSelect { idx: i }, tui.ButtonOptions {
+                                foreground: if s.knobs.select_choice == i { p.accent } else { p.text }
+                                background: if s.knobs.select_choice == i { p.selected } else { p.bg }
+                            })
+                        }
+                    }
+                }
+                v.text("Last menu action: ${s.knobs.menu_last_action}", tui.TextOptions { foreground: p.muted })
+            }
+        }
+        .Navigation => {
+            draw_section_label(mut v, "NAVIGATION · tui.kit.tabs & Accordion", p)
+            let items: Vec<tui.kit.TabItem> = [
+                tui.kit.TabItem { label: "Overview" }
+                tui.kit.TabItem { label: "Props" }
+                tui.kit.TabItem { label: "Tokens" }
+                tui.kit.TabItem { label: "Perf" }
+            ]
+            tui.kit.tabs(mut v, "demo_tabs", items, s.knobs.tab_active)
+            v.col(tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface, padding: tui.Insets.all(1u8), gap: 1u8 }) { mut v =>
+                let titles = ["1. Zero-RC Ownership", "2. Retained Frame Slab", "3. Subcell Terminal Grid"]
+                let opens = [s.knobs.acc_open_0, s.knobs.acc_open_1, s.knobs.acc_open_2]
+                for i in 0u64..3u64 {
+                    let caret = if opens[i] { "▾" } else { "▸" }
+                    v.button("acc_$i", "$caret ${titles[i]}", .ToggleAccSection { idx: i }, tui.ButtonOptions {
+                        foreground: if opens[i] { p.accent } else { p.text }
+                        background: p.raised
+                    })
+                    if opens[i] {
+                        v.text("  Expanded disclosure body for section ${i + 1u64}.", tui.TextOptions { foreground: p.muted })
+                    }
+                }
+            }
+        }
+        .Display => {
+            draw_section_label(mut v, "DISPLAY & MEDIA · Badges · Keycaps · Avatars", p)
+            v.col(tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface, padding: tui.Insets.all(1u8), gap: 1u8 }) { mut v =>
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    draw_badge_chip(mut v, "NEUTRAL", p.text, p.raised)
+                    draw_badge_chip(mut v, "ACCENT", p.on_accent, p.accent)
+                    draw_badge_chip(mut v, "OK", p.ok, p.raised)
+                    draw_badge_chip(mut v, "WARN", p.warn, p.raised)
+                    draw_badge_chip(mut v, "DANGER", p.danger, p.raised)
+                }
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    v.text("[⌘K]", tui.TextOptions { foreground: p.accent, bold: true })
+                    v.text("[Tab]", tui.TextOptions { foreground: p.text, bold: true })
+                    v.text("[Esc]", tui.TextOptions { foreground: p.muted, bold: true })
+                    v.text("  Avatar: (BL) (UI) (TU)", tui.TextOptions { foreground: p.purple, bold: true })
+                }
+            }
+        }
+        .Progress => {
+            draw_section_label(mut v, "PROGRESS & NUMBERS · Progress · Meter · Spinner · Odometer", p)
+            let sp_style = if s.knobs.spinner_braille { tui.kit.SpinnerStyle.Braille } else { tui.kit.SpinnerStyle.Ascii }
+            let spin = tui.kit.spinner_glyph(s.anim_tick, sp_style)
+            v.col(tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface, padding: tui.Insets.all(1u8), gap: 1u8 }) { mut v =>
+                v.text("$spin Progress (${(s.knobs.progress_val * 100.0).to_i64()}%) · Odometer: ${s.knobs.odometer_val}", tui.TextOptions { foreground: p.text, bold: true })
+                v.progress(tui.ProgressOptions {
+                    foreground: p.accent
+                    background: p.raised
+                    width: .Fill
+                    permille: (s.knobs.progress_val * 1000.0).to_u64().to_u16()
+                })
+                let meter_col = if s.knobs.meter_val >= s.knobs.meter_danger { p.danger } else if s.knobs.meter_val >= s.knobs.meter_warn { p.warn } else { p.ok }
+                v.text("Meter (${(s.knobs.meter_val * 100.0).to_i64()}% · warn 65% · danger 85%)", tui.TextOptions { foreground: meter_col })
+                v.progress(tui.ProgressOptions {
+                    foreground: meter_col
+                    background: p.raised
+                    width: .Fill
+                    permille: (s.knobs.meter_val * 1000.0).to_u64().to_u16()
+                })
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    v.button("odo_add", "+137", .BumpOdometer { delta: 137 }, tui.ButtonOptions { foreground: p.on_accent, background: p.accent })
+                    v.button("odo_sub", "-42", .BumpOdometer { delta: -42 }, tui.ButtonOptions { foreground: p.text, background: p.raised })
+                    v.button("sp_tog", if s.knobs.spinner_braille { "Braille" } else { "Ascii" }, .ToggleSpinnerStyle, tui.ButtonOptions { foreground: p.text, background: p.raised })
+                }
+            }
+        }
+        .Feedback => {
+            draw_section_label(mut v, "SURFACES & FEEDBACK · Panel · Card · Toast · Modal", p)
+            v.col(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+                let tk = match s.knobs.feedback_tone {
+                    0u64 => tui.kit.ToastKind.Info
+                    1u64 => tui.kit.ToastKind.Ok
+                    2u64 => tui.kit.ToastKind.Warn
+                    _ => tui.kit.ToastKind.Danger
+                }
+                tui.kit.toast(mut v, "demo_toast", tk, "Active toast queue: ${s.toasts.len()} item(s)")
+                tui.kit.panel(mut v, "demo_panel", "tui.kit.panel", tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface }) { mut v =>
+                    v.text("Semantic bordered panel with header and action row.", tui.TextOptions { foreground: p.muted })
+                    v.row(tui.Box { gap: 1u8 }) { mut v =>
+                        v.button("open_dlg", "Open Modal", .OpenModal { modal: .DemoDialog }, tui.ButtonOptions { foreground: p.on_accent, background: p.accent })
+                        v.button("open_cfm", "Confirm Dialog", .OpenModal { modal: .DemoConfirm }, tui.ButtonOptions { foreground: p.text, background: p.raised })
+                        v.button("push_tst", "+ Toast", .PushToast, tui.ButtonOptions { foreground: p.ok, background: p.raised })
+                    }
+                }
+            }
+        }
+        .Data => {
+            draw_section_label(mut v, "DATA · tui.kit.table (Sortable & Selectable)", p)
+            let cols: Vec<tui.kit.TableCol> = [
+                tui.kit.TableCol { title: "Package", width: .Fixed { cells: 14u16 } }
+                tui.kit.TableCol { title: "Target", width: .Fixed { cells: 10u16 } }
+                tui.kit.TableCol { title: "Allocs", width: .Fixed { cells: 8u16 }, align: .End }
+                tui.kit.TableCol { title: "Status", width: .Fill }
+            ]
+            let rows_data = [
+                ("pkg/ui", "Metal/GPU", "0", "Retained")
+                ("pkg/ui/kit", "22 ctrls", "0", "Spring")
+                ("pkg/tui", "Cell/TTY", "0", "Zero-C")
+                ("pkg/terminal", "ANSI/SGR", "0", "SoA Grid")
+                ("pkg/tokens", "ThemeSpec", "0", "WCAG 2.1")
+                ("pkg/verify", "BFS/SCC", "0", "Formal")
+            ]
+            let st = tui.kit.TableState {
+                selected: s.knobs.table_selected % 6u64
+                offset: 0u64
+                sort: .Some(tui.kit.TableSort { col: s.knobs.table_sort_col % 4u64, desc: s.knobs.table_sort_desc })
+            }
+            v.col(tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface, padding: tui.Insets.x(1u8) }) { mut v =>
+                tui.kit.table_header(mut v, "tbl_hdr", cols, st, 1u8)
+                v.divider(tui.DividerOptions { foreground: p.border })
+                for i in 0u64..6u64 {
+                    let r = rows_data[i]
+                    let sel = (s.knobs.table_selected % 6u64) == i
+                    tui.kit.table_row(mut v, i, sel, 1u8) { mut v =>
+                        let fg = if sel { p.accent } else { p.text }
+                        tui.kit.table_cell(mut v, r.0, cols[0], fg, if sel { terminal.ATTR_BOLD.bits } else { 0u16 })
+                        tui.kit.table_cell(mut v, r.1, cols[1], p.muted, 0u16)
+                        tui.kit.table_cell(mut v, r.2, cols[2], p.ok, 0u16)
+                        tui.kit.table_cell(mut v, r.3, cols[3], p.link, 0u16)
+                    }
+                }
+            }
+            // Virtualized variable-height tui.VList showcase (120 rows, O(visible) slice)
+            let vl = tui.VList.new(128u64)
+            for _ in 0u64..120u64 {
+                let _ = vl.push(1)
+            }
+            let vr = vl.visible_range(4, 1u64)
+            v.col(tui.Box { width: .Fill, border: .Single, border_color: p.border, background: p.surface, padding: tui.Insets.x(1u8) }) { mut v =>
+                v.text("tui.VList (120 items · visible ${vr.first}..${vr.end})", tui.TextOptions { foreground: p.accent, bold: true })
+                for ri in vr.first..vr.end {
+                    v.text("  [row ${ri + 1u64}/120] Virtualized variable-height cell entry", tui.TextOptions { foreground: p.muted })
+                }
+            }
+        }
+        .Layouts => {
+            draw_section_label(mut v, "LAYOUTS · tui.Box (Row / Col / Align / Justify / Sizing)", p)
+            let just = match s.knobs.layout_justify {
+                0u64 => tui.Justify.Start
+                1u64 => tui.Justify.Center
+                2u64 => tui.Justify.End
+                3u64 => tui.Justify.SpaceBetween
+                _ => tui.Justify.SpaceAround
+            }
+            let gap_u8: u8 = if s.knobs.layout_gap >= 12.0 { 2u8 } else if s.knobs.layout_gap >= 4.0 { 1u8 } else { 0u8 }
+            v.col(tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface, padding: tui.Insets.all(1u8), gap: 1u8 }) { mut v =>
+                v.text("Justify: ${s.knobs.layout_justify} · Gap: ${gap_u8}c · Items: ${s.knobs.layout_items}", tui.TextOptions { foreground: p.muted })
+                v.row(tui.Box { width: .Fill, justify: just, gap: gap_u8, border: .Single, border_color: p.accent, padding: tui.Insets.x(1u8) }) { mut v =>
+                    let n = if s.knobs.layout_items > 5u64 { 5u64 } else { s.knobs.layout_items }
+                    for i in 0u64..n {
+                        draw_badge_chip(mut v, "Item ${i + 1u64}", p.on_accent, if i % 2u64 == 0u64 { p.accent } else { p.purple })
+                    }
+                }
+                v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+                    v.box(tui.Box { width: .Fixed { cells: 10u16 }, border: .Single, border_color: p.ok }) { mut v =>
+                        v.text("Fixed 10", tui.TextOptions { foreground: p.ok })
+                    }
+                    v.box(tui.Box { width: .FillWeight { weight: 1u8 }, border: .Single, border_color: p.warn }) { mut v =>
+                        v.text("Weight 1", tui.TextOptions { foreground: p.warn })
+                    }
+                    v.box(tui.Box { width: .FillWeight { weight: 2u8 }, border: .Single, border_color: p.link }) { mut v =>
+                        v.text("Weight 2", tui.TextOptions { foreground: p.link })
+                    }
+                }
+            }
+        }
+        .Theming => {
+            draw_section_label(mut v, "TOKENS & THEMES · Tone Ladder & Semantic Inks", p)
+            v.col(tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface, padding: tui.Insets.all(1u8), gap: 1u8 }) { mut v =>
+                v.text("Theme: ${s.env.theme.name()} · Accent: ${s.env.accent.name()} · Depth: ${s.env.tui_depth.name()}", tui.TextOptions { foreground: p.text, bold: true })
+                v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+                    draw_badge_chip(mut v, "Sunken", p.text, p.bg)
+                    draw_badge_chip(mut v, "Base", p.text, p.surface)
+                    draw_badge_chip(mut v, "Raised", p.text, p.raised)
+                    draw_badge_chip(mut v, "Selected", p.accent, p.selected)
+                }
+                v.rich(tui.TextOptions {}) { mut v =>
+                    v.span("Title ", tui.Style { foreground: p.text, bold: true })
+                    v.span("Quiet ", tui.Style { foreground: p.muted })
+                    v.span("Faint ", tui.Style { foreground: p.faint })
+                    v.span("Accent ", tui.Style { foreground: p.accent, bold: true })
+                    v.span("Ok ", tui.Style { foreground: p.ok })
+                    v.span("Warn ", tui.Style { foreground: p.warn })
+                    v.span("Danger", tui.Style { foreground: p.danger })
+                }
+            }
+        }
+        .Typography => {
+            draw_section_label(mut v, "TYPOGRAPHY & SGR · All 7 Terminal Attributes", p)
+            v.col(tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface, padding: tui.Insets.all(1u8), gap: 0u8 }) { mut v =>
+                v.text("ATTR_BOLD      — Bold heading emphasis", tui.TextOptions { foreground: p.text, bold: true })
+                v.text("ATTR_DIM       — Quiet secondary metadata", tui.TextOptions { foreground: p.muted, dim: true })
+                v.text("ATTR_ITALIC    — Slanted emphasis & comments", tui.TextOptions { foreground: p.purple, italic: true })
+                v.text("ATTR_UNDERLINE — OSC 8 hyperlink & active tab", tui.TextOptions { foreground: p.link, underline: true })
+                v.text("ATTR_UNDERCURL — Diagnostics (${if s.env.tui_undercurl { "enabled" } else { "fallback" }})", tui.TextOptions { foreground: p.danger, attributes: if s.env.tui_undercurl { terminal.ATTR_UNDERCURL.bits } else { terminal.ATTR_UNDERLINE.bits } })
+                v.text("ATTR_STRIKE    — Deprecated token or diff", tui.TextOptions { foreground: p.warn, strike: true })
+                v.text("ATTR_REVERSE   — High-contrast cursor & selection", tui.TextOptions { foreground: p.accent, reverse: true })
+                v.rich(tui.TextOptions {}) { mut v =>
+                    v.span("OSC 8 LINK     — ", tui.Style { foreground: p.muted })
+                    v.link_span("anomalyco/blood (v0.0.26)", "https://github.com/anomalyco/blood", tui.Style { foreground: p.link, underline: true })
+                }
+            }
+        }
+        .Motion => {
+            draw_section_label(mut v, "MOTION & SPRINGS · MotionPref & 12 Spring Tokens", p)
+            v.col(tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface, padding: tui.Insets.all(1u8), gap: 1u8 }) { mut v =>
+                v.text("Pref: ${s.env.motion.name()} · Clock: ${s.env.clock.name()} · Token: ${ui_gallery.state.motion_token_name(s.knobs.motion_token)}", tui.TextOptions { foreground: p.accent, bold: true })
+                let pos = if s.knobs.motion_toggled { 820u16 } else { 180u16 }
+                v.progress(tui.ProgressOptions { foreground: p.accent, background: p.raised, width: .Fill, permille: pos })
+                v.button("trig_m", "Trigger Spring Target", .TriggerMotion, tui.ButtonOptions { foreground: p.on_accent, background: p.accent })
+            }
+        }
+        .GlassRenderer => {
+            draw_section_label(mut v, "GPU RENDERER & GLASS (Mirror Spec in TUI)", p)
+            v.col(tui.Box { width: .Fill, border: bdr, border_color: p.accent, background: p.surface, padding: tui.Insets.all(1u8), gap: 0u8 }) { mut v =>
+                v.text("Glass: ${s.env.glass.name()} · Corners: ${s.env.corners.name()} (${s.env.radius.to_i64()}pt)", tui.TextOptions { foreground: p.text, bold: true })
+                v.text("Prism: ${(s.env.glass_prism * 100.0).to_i64()}% · Glow: ${(s.env.glass_glow * 100.0).to_i64()}% · Sheen: ${(s.env.glass_sheen * 100.0).to_i64()}%", tui.TextOptions { foreground: p.muted })
+                v.text("Vibrancy: ${if s.env.vibrancy { "On" } else { "Off" }} · Frost: ${(s.env.frost * 100.0).to_i64()}% · Shadow: ${s.env.shadow_blur.to_i64()}pt", tui.TextOptions { foreground: p.link })
+                v.text("GPU optical shaders render natively in Metal GUI mode.", tui.TextOptions { foreground: p.faint, italic: true })
+            }
+        }
+        .CanvasGraphics => {
+            draw_section_label(mut v, "SUBCELL CANVAS · ${s.env.tui_glyphs.name()} (Octant / Block / Ascii)", p)
+            v.col(tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface, padding: tui.Insets.all(1u8), gap: 1u8 }) { mut v =>
+                v.canvas("subcell_story", tui.CanvasOptions {
+                    background: p.bg
+                    tag: 2u32
+                    width: .Fill
+                    height: .Fixed { cells: if compact { 6u16 } else { 9u16 } }
+                })
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    v.button("gl_oct", "Octant", .SetTuiGlyphs { glyphs: .Octant }, tui.ButtonOptions { foreground: if s.env.tui_glyphs is .Octant { p.on_accent } else { p.text }, background: if s.env.tui_glyphs is .Octant { p.accent } else { p.raised } })
+                    v.button("gl_blk", "Block", .SetTuiGlyphs { glyphs: .Block }, tui.ButtonOptions { foreground: if s.env.tui_glyphs is .Block { p.on_accent } else { p.text }, background: if s.env.tui_glyphs is .Block { p.accent } else { p.raised } })
+                    v.button("gl_asc", "Ascii", .SetTuiGlyphs { glyphs: .Ascii }, tui.ButtonOptions { foreground: if s.env.tui_glyphs is .Ascii { p.on_accent } else { p.text }, background: if s.env.tui_glyphs is .Ascii { p.accent } else { p.raised } })
+                }
+            }
+        }
+        .TerminalCaps => {
+            draw_section_label(mut v, "TERMINAL CAPS & ALL 9 BORDERS", p)
+            let borders: [ui_gallery.model.BorderMode; 6] = [.Rounded, .Single, .Double, .Thick, .LeftThick, .SplitThick]
+            v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+                for i in 0u64..3u64 {
+                    let bm = borders[i]
+                    v.box(tui.Box { width: .Fill, border: to_tui_border(bm), border_color: if s.env.tui_border == bm { p.accent } else { p.border }, background: p.surface, padding: tui.Insets.x(1u8) }) { mut v =>
+                        v.on_click(.SetTuiBorder { border: bm })
+                        v.text(bm.name(), tui.TextOptions { foreground: p.text })
+                    }
+                }
+            }
+            v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+                for i in 3u64..6u64 {
+                    let bm = borders[i]
+                    v.box(tui.Box { width: .Fill, border: to_tui_border(bm), border_color: if s.env.tui_border == bm { p.accent } else { p.border }, background: p.surface, padding: tui.Insets.x(1u8) }) { mut v =>
+                        v.on_click(.SetTuiBorder { border: bm })
+                        v.text(bm.name(), tui.TextOptions { foreground: p.text })
+                    }
+                }
+            }
+            v.row(tui.Box { width: .Fill, gap: 1u8 }) { mut v =>
+                draw_depth_column(mut v, s, .Truecolor, s.env.tui_depth is .Truecolor)
+                draw_depth_column(mut v, s, .C256, s.env.tui_depth is .C256)
+                draw_depth_column(mut v, s, .C16, s.env.tui_depth is .C16)
+                draw_depth_column(mut v, s, .Mono, s.env.tui_depth is .Mono)
+            }
+            v.rich(tui.TextOptions {}) { mut v =>
+                v.span("OSC 8 link_span: ", tui.Style { foreground: p.muted })
+                v.link_span("github.com/anomalyco/blood", "https://github.com/anomalyco/blood", tui.Style { foreground: p.link, underline: true })
+            }
+        }
+        .WindowChrome => {
+            draw_section_label(mut v, "WINDOW CHROME & LIVE TELEMETRY", p)
+            v.col(tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface, padding: tui.Insets.all(1u8), gap: 0u8 }) { mut v =>
+                v.text("SurfaceMode: Standard { unified_toolbar: true }", tui.TextOptions { foreground: p.text, bold: true })
+                v.text("macOS safe inset: 84pt left · Guide: ${if s.env.show_inset_guide { "ON" } else { "OFF" }}", tui.TextOptions { foreground: p.accent })
+                v.text("TUI Nodes: ${s.telemetry.tui_nodes} · ANSI Frame: ${s.telemetry.tui_bytes} B", tui.TextOptions { foreground: p.ok })
+                v.text("GUI Nodes: ${s.telemetry.gui_nodes} · Tris: ${s.telemetry.tris} · GPU: ${s.telemetry.gpu_us} us", tui.TextOptions { foreground: p.link })
+            }
+        }
+        .PkgMarkdown => ui_gallery.pkg_media.draw_tui_markdown(mut v, s, p, compact)
+        .PkgProcedural => ui_gallery.pkg_media.draw_tui_procedural(mut v, s, p, compact)
+        .PkgTextTools => ui_gallery.pkg_formats.draw_tui_text_tools(mut v, s, p, compact)
+        .PkgDataFormats => ui_gallery.pkg_formats.draw_tui_data_formats(mut v, s, p, compact)
+        .PkgAlgorithms => ui_gallery.pkg_systems.draw_tui_algorithms(mut v, s, p, compact)
+        .PkgLuaSqlite => ui_gallery.pkg_systems.draw_tui_lua_sqlite(mut v, s, p, compact)
+        .PkgTerminalPane => ui_gallery.pkg_term_web.draw_tui_terminal_pane(mut v, s, p, compact)
+        .PkgWebHtml => ui_gallery.pkg_term_web.draw_tui_web_html(mut v, s, p, compact)
+        .PkgAudioShader => ui_gallery.pkg_audio_shader.draw_tui_audio_shader(mut v, s, p, compact)
+        .PkgSecurityData => ui_gallery.pkg_pdf_sec.draw_tui_security_data(mut v, s, p, compact)
+        .PkgPdfArchives => ui_gallery.pkg_pdf_sec.draw_tui_pdf_archives(mut v, s, p, compact)
+    }
+}
+
+/// Paints real subcell waveforms (Octant / Eighth-block / Braille / ASCII) into any active TUI canvas.
+pub fn paint_subcell_canvases(
+    d: tui.engine.Decl,
+    l: tui.engine.Laid,
+    mut g: terminal.Grid,
+    s: ui_gallery.model.AppState,
+    p: TuiPalette,
+) {
+    let tags: [u32; 2] = [1u32, 2u32]
+    let st_hi = tui.to_term_style(p.accent, p.bg, 0u16)
+    let st_ok = tui.to_term_style(p.ok, p.bg, 0u16)
+    let st_warn = tui.to_term_style(p.warn, p.bg, 0u16)
+    for ti in 0u64..2u64 {
+        let .Some(area) = tui.canvas_area_by_tag(d, l, tags[ti]) else { continue }
+        if area.w < 4u16 || area.h < 2u16 { continue }
+        let w = area.w.to_u64()
+        let h = area.h.to_u64()
+        let phase = (s.knobs.canvas_phase % 360u64).to_f64() * 0.08
+        for cx in 0u64..w {
+            let t = (cx.to_f64() * 0.28) + phase
+            let raw = (std.f64.sin(t) * 0.55 + std.f64.cos(t * 0.45) * 0.35) * s.knobs.canvas_wave_amp.to_f64()
+            let norm = ((raw + 1.0) * 0.5).clamp(0.05, 0.98)
+            let total_eighths = (norm * (h.to_f64() * 8.0)).to_u64()
+            let col_st = if norm > 0.78 { st_warn } else if norm > 0.48 { st_hi } else { st_ok }
+            for row_from_bot in 0u64..h {
+                let ry = area.y.to_u64() + (h - 1u64 - row_from_bot)
+                let rx = area.x.to_u64() + cx
+                let base_e = row_from_bot * 8u64
+                if total_eighths <= base_e { continue }
+                let rem = total_eighths - base_e
+                let n8: u8 = if rem >= 8u64 { 8u8 } else { rem.to_u8() }
+                match s.env.tui_glyphs {
+                    .Octant => {
+                        let mask: u8 = if n8 >= 7u8 { 0xFFu8 } else if n8 >= 5u8 { 0xFCu8 } else if n8 >= 3u8 { 0xF0u8 } else { 0xC0u8 }
+                        terminal.put_octant(mut g, rx, ry, mask, col_st)
+                    }
+                    .Block => {
+                        terminal.put_eighth_v(mut g, rx, ry, n8, col_st)
+                    }
+                    .Ascii => {
+                        let ch = if n8 >= 7u8 { "#" } else if n8 >= 4u8 { "=" } else { "." }
+                        let _ = terminal.put_str(mut g, rx, ry, ch, col_st)
+                    }
+                }
+            }
+        }
+    }
+}

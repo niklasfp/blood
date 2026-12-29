@@ -1,0 +1,1476 @@
+namespace ui_gallery.state
+
+/// Returns the ordered catalog of all 18 gallery stories (shared by GUI, TUI, and fuzzy palette).
+pub fn all_stories() -> Vec<ui_gallery.model.StoryMeta> {
+    [
+        ui_gallery.model.StoryMeta {
+            id: .OverviewWall
+            slug: "overview/wall"
+            title: "Specimen Wall"
+            category: .Overview
+            api_tag: "bench · wall"
+            summary: "Live 4x4 specimen wall, global Glass/Clock console, and 4-depth TUI ladder."
+            has_gui: true
+            has_tui: true
+            keywords: "overview bench wall stress dashboard all controls glass clock"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .Buttons
+            slug: "controls/buttons"
+            title: "Buttons"
+            category: .Controls
+            api_tag: "ui.kit · tui"
+            summary: "kit.button, kit.icon_button, and tui.View.button across kinds, sizes, and states."
+            has_gui: true
+            has_tui: true
+            keywords: "button icon primary secondary ghost danger action click"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .Toggles
+            slug: "controls/toggles"
+            title: "Toggles & Choices"
+            category: .Controls
+            api_tag: "ui.kit"
+            summary: "Spring switches, 3-state checkboxes, radio groups, and segmented controls."
+            has_gui: true
+            has_tui: true
+            keywords: "switch toggle checkbox indeterminate radio segments choice"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .Inputs
+            slug: "controls/inputs"
+            title: "Inputs & Sliders"
+            category: .Controls
+            api_tag: "ui.kit · tui"
+            summary: "Text fields, multiline SharedDocument editor, snapped sliders, and tui.text_input."
+            has_gui: true
+            has_tui: true
+            keywords: "field text input editor slider range scrub multiline"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .Menus
+            slug: "controls/menus"
+            title: "Menus & Popovers"
+            category: .Controls
+            api_tag: "ui.kit · tui"
+            summary: "Select dropdowns, structured action menus with shortcuts, and anchored popovers."
+            has_gui: true
+            has_tui: true
+            keywords: "select dropdown menu popover overlay anchor shortcut"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .Navigation
+            slug: "controls/navigation"
+            title: "Tabs & Accordions"
+            category: .Controls
+            api_tag: "ui.kit · tui.kit"
+            summary: "Underline and Pill tab strips plus Single/Multiple collapsible accordions."
+            has_gui: true
+            has_tui: true
+            keywords: "tabs underline pill accordion collapse disclosure navigation"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .Display
+            slug: "controls/display"
+            title: "Display & Media"
+            category: .Controls
+            api_tag: "ui.kit · ui.View"
+            summary: "Semantic badges, keycaps, avatars, SF Symbols weights, and GPU image textures."
+            has_gui: true
+            has_tui: true
+            keywords: "badge kbd keycap avatar icon symbol image media"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .Progress
+            slug: "controls/progress"
+            title: "Progress & Numbers"
+            category: .Controls
+            api_tag: "ui.kit · tui.kit"
+            summary: "Progress bars, warn/danger meters, spinners, spring Odometers, and skeletons."
+            has_gui: true
+            has_tui: true
+            keywords: "progress meter spinner rolling number odometer skeleton loading"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .Feedback
+            slug: "controls/feedback"
+            title: "Surfaces & Feedback"
+            category: .Controls
+            api_tag: "ui.kit · tui.kit"
+            summary: "Toned cards, callouts, empty states, toast stacks, tooltips, dialogs, and drawers."
+            has_gui: true
+            has_tui: true
+            keywords: "card panel callout empty toast tooltip dialog drawer modal confirm"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .Data
+            slug: "controls/data"
+            title: "Tables & Lists"
+            category: .Controls
+            api_tag: "tui.kit · ui.View"
+            summary: "Sortable TUI tables, VList variable-height scrolling, and fuzzy command scoring."
+            has_gui: true
+            has_tui: true
+            keywords: "table sort list vlist virtual scroll fuzzy palette data"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .Layouts
+            slug: "system/layouts"
+            title: "Layouts & Sizing"
+            category: .System
+            api_tag: "ui.Box · tui.Box"
+            summary: "Interactive row, col, stack, and CSS-style GridTrack with live align, justify, and gap."
+            has_gui: true
+            has_tui: true
+            keywords: "layout flex row col stack grid track align justify gap pad sizing"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .Theming
+            slug: "system/theming"
+            title: "Tokens & Themes"
+            category: .System
+            api_tag: "ui.tokens"
+            summary: "ThemeSpec presets, 6 surface Tones, 10 semantic Inks, and live WCAG 2.1 contrast ratios."
+            has_gui: true
+            has_tui: true
+            keywords: "theme token tone ink palette contrast wcag dark light accent"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .Typography
+            slug: "system/typography"
+            title: "Typography & SGR"
+            category: .System
+            api_tag: "ui.Font · terminal"
+            summary: "All 7 GUI font faces, TextTrim, TextOverflow modes, and 7 terminal SGR attributes."
+            has_gui: true
+            has_tui: true
+            keywords: "font face mono bold italic underline undercurl strike sgr overflow"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .Motion
+            slug: "system/motion"
+            title: "Motion & Springs"
+            category: .System
+            api_tag: "ui.motion"
+            summary: "12 spring tokens, MotionPref (Full/Reduced/Instant), and live Clock speed scaling."
+            has_gui: true
+            has_tui: true
+            keywords: "motion spring animation clock reduced instant flip morph token"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .GlassRenderer
+            slug: "system/glass"
+            title: "Renderer & Glass"
+            category: .System
+            api_tag: "ui.Style · GPU"
+            summary: "Liquid Glass (Flat/Surface/Pill), GlassRim optics, frost, vibrancy, gradients, and 5 CornerShapes."
+            has_gui: true
+            has_tui: true
+            keywords: "glass liquid rim prism sheen glow vibrancy frost gradient squircle shadow"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .CanvasGraphics
+            slug: "system/canvas"
+            title: "Canvas & Subcell"
+            category: .System
+            api_tag: "ui.canvas · subcell"
+            summary: "GPU vector strokes (Bezier, arc, ring, pulse, tris) and Octant/Block/Ascii subcell plots."
+            has_gui: true
+            has_tui: true
+            keywords: "canvas vector bezier arc ring triangle subcell octant braille block ascii"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .TerminalCaps
+            slug: "system/terminal"
+            title: "Terminal & Borders"
+            category: .System
+            api_tag: "terminal.Caps"
+            summary: "All 9 tui.Border styles, 4-depth ColorDepth ladder, WidthMethod, and capability toggles."
+            has_gui: true
+            has_tui: true
+            keywords: "terminal caps border depth truecolor c256 c16 mono width osc8 undercurl"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .WindowChrome
+            slug: "system/window"
+            title: "Window & Desktop"
+            category: .System
+            api_tag: "ui.Window · desktop"
+            summary: "SurfaceModes, 84pt safe inset, native ui.desktop dialogs/dock/notifications & telemetry."
+            has_gui: true
+            has_tui: true
+            keywords: "window surface chrome toolbar inset cursor desktop dialog dock notify telemetry"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .PkgMarkdown
+            slug: "pkg/markdown"
+            title: "Markdown & Diagrams"
+            category: .Packages
+            api_tag: "md · mermaid · svg · tex"
+            summary: "Live pkg/md GFM parsing, pkg/mermaid + pkg/svg GPU rasterization, and pkg/math.tex layout."
+            has_gui: true
+            has_tui: true
+            keywords: "markdown gfm md mermaid diagram svg latex math tex equation rich content"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .PkgProcedural
+            slug: "pkg/procedural"
+            title: "Noise, Materials & Image16"
+            category: .Packages
+            api_tag: "noise · color · image"
+            summary: "Seeded procedural noise, OpenPBR materials, OKLCH color & Image16/TGA/TIFF codecs."
+            has_gui: true
+            has_tui: true
+            keywords: "noise perlin simplex worley fbm openpbr materials color oklch srgb shader texture"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .PkgTextTools
+            slug: "pkg/text"
+            title: "Regex, Fuzzy & Syntax"
+            category: .Packages
+            api_tag: "regex · fuzzy · syntax"
+            summary: "Live pkg/regex match extraction, pkg/fuzzy ranked scoring bars, and pkg/syntax lexing."
+            has_gui: true
+            has_tui: true
+            keywords: "regex pattern match fuzzy search score syntax lexer highlight text"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .PkgDataFormats
+            slug: "pkg/formats"
+            title: "TOML, YAML, CSV & SemVer"
+            category: .Packages
+            api_tag: "toml · yaml · csv · semver"
+            summary: "Live TOML/YAML/CSV parsing, pkg/semver requirement matching, and exact pkg/decimal math."
+            has_gui: true
+            has_tui: true
+            keywords: "toml yaml csv tsv semver version decimal money finance exact format"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .PkgAlgorithms
+            slug: "pkg/algorithms"
+            title: "Graph, Sketch & K-Means"
+            category: .Packages
+            api_tag: "graph · sketch · kmeans"
+            summary: "Dijkstra shortest paths, Bloom/HyperLogLog sketches, token-bucket rate limits, and k-means."
+            has_gui: true
+            has_tui: true
+            keywords: "graph dijkstra shortest path bloom hyperloglog sketch ratelimit kmeans cluster"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .PkgLuaSqlite
+            slug: "pkg/embedded"
+            title: "Lua 5.1, SQLite & Brotli"
+            category: .Packages
+            api_tag: "lua · bsqlite · lz4 · brotli"
+            summary: "Sandboxed Lua 5.1 (caps: []), in-memory bsqlite SQL, and LZ4 vs Brotli compression."
+            has_gui: true
+            has_tui: true
+            keywords: "lua script sandbox sqlite bsqlite sql database query lz4 compression"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .PkgTerminalPane
+            slug: "pkg/vt-terminal"
+            title: "VT100 Panes & ANSI"
+            category: .Packages
+            api_tag: "vt · ansi · lanes"
+            summary: "Live headless pkg/vt VT100 terminal emulator panes/lanes + pkg/ansi escape sequence scanner."
+            has_gui: true
+            has_tui: true
+            keywords: "vt vt100 terminal pane lane emulator ansi escape csi sgr osc multiplexer"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .PkgWebHtml
+            slug: "pkg/html-wire"
+            title: "HTML, XML, RPC & Wire"
+            category: .Packages
+            api_tag: "html · xml · cbor · msgpack"
+            summary: "HTML5 entities & XSS escaping, streaming XML 1.0, JSON-RPC 2.0, and CBOR vs MessagePack."
+            has_gui: true
+            has_tui: true
+            keywords: "html entity escape xss xml jsonrpc cbor msgpack binary wire protocol"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .PkgAudioShader
+            slug: "pkg/audio-shader"
+            title: "Audio, WGSL & Timeline"
+            category: .Packages
+            api_tag: "audio · shader · timeline"
+            summary: "Live pkg/audio PCM synth scope, CPU-rendered pkg/shader WGSL textures, and SMPTE timelines."
+            has_gui: true
+            has_tui: true
+            keywords: "audio synth pcm waveform wgsl shader fragment plasma sdf timeline smpte"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .PkgSecurityData
+            slug: "pkg/merkle-diff"
+            title: "Merkle, Trie, Diff & Cache"
+            category: .Packages
+            api_tag: "merkle · trie · bitmap · diff"
+            summary: "Merkle proofs (unaudited), IPv4 CIDR radix trie, Roaring bitmaps, line diff & LRU cache."
+            has_gui: true
+            has_tui: true
+            keywords: "merkle proof trie ip cidr routing bitmap roaring diff patch cache lru"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .PkgPdfArchives
+            slug: "pkg/pdf-zip"
+            title: "PDF 1.7, ZIP & BigNum"
+            category: .Packages
+            api_tag: "pdf · zip · uint · rational"
+            summary: "Live PDF 1.7 generation & text extraction, ZIP archive builder, 256-bit uint & exact fractions."
+            has_gui: true
+            has_tui: true
+            keywords: "pdf document page extract zip archive deflate crc32 uint256 rational fraction"
+        }
+    ]
+}
+
+/// Looks up story metadata by `StoryId`.
+pub fn story_meta(id: ui_gallery.model.StoryId) -> ui_gallery.model.StoryMeta {
+    let stories = all_stories()
+    for m in stories {
+        if m.id == id {
+            return m.clone()
+        }
+    }
+    stories[0].clone()
+}
+
+/// Finds a story by slug (e.g. `controls/buttons` or `buttons`).
+pub fn find_story_by_slug(slug: str) -> Option<ui_gallery.model.StoryId> {
+    let stories = all_stories()
+    for m in stories {
+        if m.slug == slug || m.title == slug {
+            return .Some(m.id)
+        }
+    }
+    // Also accept suffix match after `/`.
+    for m in stories {
+        if m.slug.ends_with("/$slug") {
+            return .Some(m.id)
+        }
+    }
+    .None
+}
+
+/// Returns the index (`0..29`) of a `StoryId`.
+@budget(max_heap_allocs: 0)
+pub fn story_index(id: ui_gallery.model.StoryId) -> u64 {
+    match id {
+        .OverviewWall => 0u64
+        .Buttons => 1u64
+        .Toggles => 2u64
+        .Inputs => 3u64
+        .Menus => 4u64
+        .Navigation => 5u64
+        .Display => 6u64
+        .Progress => 7u64
+        .Feedback => 8u64
+        .Data => 9u64
+        .Layouts => 10u64
+        .Theming => 11u64
+        .Typography => 12u64
+        .Motion => 13u64
+        .GlassRenderer => 14u64
+        .CanvasGraphics => 15u64
+        .TerminalCaps => 16u64
+        .WindowChrome => 17u64
+        .PkgMarkdown => 18u64
+        .PkgProcedural => 19u64
+        .PkgTextTools => 20u64
+        .PkgDataFormats => 21u64
+        .PkgAlgorithms => 22u64
+        .PkgLuaSqlite => 23u64
+        .PkgTerminalPane => 24u64
+        .PkgWebHtml => 25u64
+        .PkgAudioShader => 26u64
+        .PkgSecurityData => 27u64
+        .PkgPdfArchives => 28u64
+    }
+}
+
+/// Converts an index (`0..29`) back to `StoryId` (wrapping modulo 29).
+@budget(max_heap_allocs: 0)
+pub fn story_by_index(ix: u64) -> ui_gallery.model.StoryId {
+    match ix % 29u64 {
+        0u64 => .OverviewWall
+        1u64 => .Buttons
+        2u64 => .Toggles
+        3u64 => .Inputs
+        4u64 => .Menus
+        5u64 => .Navigation
+        6u64 => .Display
+        7u64 => .Progress
+        8u64 => .Feedback
+        9u64 => .Data
+        10u64 => .Layouts
+        11u64 => .Theming
+        12u64 => .Typography
+        13u64 => .Motion
+        14u64 => .GlassRenderer
+        15u64 => .CanvasGraphics
+        16u64 => .TerminalCaps
+        17u64 => .WindowChrome
+        18u64 => .PkgMarkdown
+        19u64 => .PkgProcedural
+        20u64 => .PkgTextTools
+        21u64 => .PkgDataFormats
+        22u64 => .PkgAlgorithms
+        23u64 => .PkgLuaSqlite
+        24u64 => .PkgTerminalPane
+        25u64 => .PkgWebHtml
+        26u64 => .PkgAudioShader
+        27u64 => .PkgSecurityData
+        _ => .PkgPdfArchives
+    }
+}
+
+/// Name of each of the 12 built-in `ui.motion` spring tokens.
+pub fn motion_token_name(idx: u64) -> str {
+    match idx % 12u64 {
+        0u64 => "SNAP"
+        1u64 => "SWIFT"
+        2u64 => "POP"
+        3u64 => "MORPH"
+        4u64 => "GLIDE"
+        5u64 => "SETTLE"
+        6u64 => "CAMERA"
+        7u64 => "REFLOW"
+        8u64 => "LEAD"
+        9u64 => "TRAIL"
+        10u64 => "DRIFT"
+        _ => "INSTANT"
+    }
+}
+
+/// Name of each of the 7 built-in `ui.Font` faces.
+pub fn font_face_name(idx: u64) -> str {
+    match idx % 7u64 {
+        0u64 => "Regular"
+        1u64 => "Medium"
+        2u64 => "Semibold"
+        3u64 => "Bold"
+        4u64 => "Light"
+        5u64 => "Mono"
+        _ => "TabularMono"
+    }
+}
+
+/// Builds the initial `AppState` with seeded toasts so Feedback & Overview look alive immediately.
+pub fn initial_state() -> ui_gallery.model.AppState {
+    let s = ui_gallery.model.AppState {}
+    s.toasts.push(ui_gallery.model.GalleryToast {
+        id: 1u64
+        tone: 1u64
+        title: "Metal + TUI Engine Ready"
+        detail: "18 interactive stories · Live Twin enabled"
+    })
+    s.toasts.push(ui_gallery.model.GalleryToast {
+        id: 2u64
+        tone: 0u64
+        title: "Tip: Press ⌘K or /"
+        detail: "Jump to any control, token, or renderer lab"
+    })
+    s.next_toast_id = 3u64
+    s
+}
+
+/// Fuzzy-filters stories for the `⌘K` Command Palette using `pkg/fuzzy`.
+pub fn filtered_stories(query: str) -> Vec<ui_gallery.model.StoryMeta> {
+    let all = all_stories()
+    let q = query.trim()
+    if q.is_empty() {
+        return all
+    }
+    let matcher = fuzzy.Matcher.new(.Smart)
+    let out: Vec<ui_gallery.model.StoryMeta> = []
+    for m in all {
+        let hay = "${m.title} ${m.slug} ${m.api_tag} ${m.keywords}"
+        if matcher.score_only(q, hay) is .Some(_) {
+            out.push(m.clone())
+        }
+    }
+    out
+}
+
+/// Generates a real, accurate Blood API code snippet reflecting the current story & live knobs.
+pub fn story_code_snippet(s: ui_gallery.model.AppState) -> str {
+    let th = if s.env.theme.is_light() { "ui.tokens.Theme.Light" } else { "ui.tokens.Theme.Dark" }
+    match s.story {
+        .OverviewWall => """
+// Global Environment & Specimen Wall
+let st = v.style(ui.Style {
+    glass: ui.Glass.${s.env.glass.name()}
+    corners: ui.CornerShape.${s.env.corners.name()}
+    radius: ${s.env.radius.to_i64()}.0
+    shadow_blur: ${s.env.shadow_blur.to_i64()}.0
+})
+// TUI: tui.Runtime.new(cols, rows, ${th}, caps, cfg)
+// Depth: terminal.ColorDepth.${s.env.tui_depth.name()} · Glyphs: ${s.env.tui_glyphs.name()}
+"""
+        .Buttons => {
+            let kind = match s.knobs.btn_kind {
+                0u64 => "Primary"
+                1u64 => "Secondary"
+                2u64 => "Ghost"
+                _ => "Danger"
+            }
+            let sz = match s.knobs.btn_size {
+                0u64 => "Sm"
+                1u64 => "Md"
+                _ => "Lg"
+            }
+            let dis = if s.knobs.btn_disabled { "true" } else { "false" }
+            let fl = if s.knobs.btn_fill { "true" } else { "false" }
+            """
+// GUI (pkg/ui/kit):
+ui.kit.button(mut v, "demo_btn", "${s.knobs.btn_label}", ui.kit.ButtonStyle {
+    kind: .${kind}, size: .${sz}, radius: ${s.env.radius.to_i64()}.0, disabled: ${dis}, fill: ${fl}
+}, ${th}, Msg.ClickDemoButton)
+
+// TUI (pkg/tui):
+v.button("demo_btn", "${s.knobs.btn_label}", Msg.ClickDemoButton, tui.ButtonOptions {
+    emphasis: .Primary, disabled: ${dis}
+})
+"""
+        }
+        .Toggles => {
+            let chk = match s.knobs.check_state {
+                0u64 => "Unchecked"
+                1u64 => "Checked"
+                _ => "Indeterminate"
+            }
+            """
+ui.kit.switch(mut v, "sw", "Enable Liquid Glass", ${if s.knobs.switch_on { "true" } else { "false" }}, Msg.ToggleSwitch, ${th})
+ui.kit.checkbox(mut v, "cb", "Tri-state check", ui.kit.CheckState.${chk}, Msg.CycleCheckbox, ${th})
+ui.kit.radio_group(mut v, "rg", ["Metal", "Vulkan", "D3D12"], ${s.knobs.radio_choice}u64, ${th}) { ix => Msg.SetRadio { idx: ix } }
+ui.kit.segments(mut v, "seg", ["Stage", "States", "Twin"], ${s.knobs.segment_choice}u64, 240.0, ${th}) { ix => Msg.SetSegment { idx: ix } }
+"""
+        }
+        .Inputs => """
+ui.kit.slider(mut v, "sl", "Value", ${s.knobs.slider_val}, ui.kit.SliderSpec {
+    min: 0.0, max: 1.0, step: ${s.knobs.slider_step}, width: 220.0, disabled: ${if s.knobs.slider_disabled { "true" } else { "false" }}
+}, ${th}) { val => Msg.SetSliderVal { val } }
+v.field("fld", "Package", "${s.knobs.field_text}", ui.FieldSpec {}, { txt => Msg.SetFieldText { text: txt } })
+// TUI: tui.text_input_themed(mut v, "fld", mut input_state, "Type here...")
+"""
+        .Menus => """
+ui.kit.select(mut v, "sel", "Choose backend", ["Metal", "Vulkan", "D3D12", "Terminal"], .Some(${s.knobs.select_choice}u64), ${if s.knobs.select_open { "true" } else { "false" }}, ${th}, Msg.ToggleSelectOpen) { ix => Msg.PickSelect { idx: ix } }
+ui.kit.popover(mut v, "pop", ${if s.knobs.popover_open { "true" } else { "false" }}, ${th}, ui.kit.PopoverConfig { width: 240.0 }, Msg.TogglePopover) { mut v => ... }
+"""
+        .Navigation => {
+            let tv = if s.knobs.tab_variant == 0u64 { "Underline" } else { "Pill" }
+            """
+ui.kit.tabs(mut v, "tabs", ["Overview", "Props", "Tokens", "Perf"], ${s.knobs.tab_active}u64, ui.kit.TabVariant.${tv}, ${th}) { ix => Msg.SetDemoTab { idx: ix } }
+ui.kit.accordion(mut v, "acc0", "Section 1", ${if s.knobs.acc_open_0 { "true" } else { "false" }}, ${th}, Msg.ToggleAccSection { idx: 0u64 }) { mut v => ... }
+// TUI: tui.kit.tabs(mut v, "tabs", items, ${s.knobs.tab_active}u64)
+"""
+        }
+        .Display => """
+ui.kit.badge(mut v, "bdg", "v0.0.26", ui.kit.BadgeTone.Accent, ${th})
+ui.kit.kbd(mut v, "kbd", "⌘K", ${th})
+ui.kit.avatar_initials(mut v, "av", "BL", ${s.knobs.avatar_size.to_i64()}.0, accent, on_accent, ui.kit.AvatarShape.${if s.knobs.avatar_rounded { "Rounded" } else { "Circle" }})
+v.system_symbol("sym", "sparkles", 24.0, 18.0, ${s.knobs.symbol_weight}u8, ui.IconTint.StyleInk)
+"""
+        .Progress => """
+ui.kit.progress_bar(mut v, "pb", ${s.knobs.progress_val}, 260.0, ${th})
+ui.kit.meter(mut v, "mt", ${s.knobs.meter_val}, ${s.knobs.meter_warn}, ${s.knobs.meter_danger}, 260.0, ${th})
+ui.kit.spinner(mut v, "sp", 20.0, accent)
+ui.kit.rolling_number(mut v, "odo", odometer, ui.kit.NumberType.from_theme(${th}, 28.0))
+ui.kit.skeleton_lines(mut v, "sk", 3u64, 10.0, 6.0, ${th})
+"""
+        .Feedback => """
+ui.kit.card_titled(mut v, "c", "Elevated Surface", "CardTone + hairline", ui.kit.CardTone.Elevated, ${th}) { mut v => ... }
+ui.kit.callout(mut v, "co", ui.kit.FeedbackTone.Ok, "Verified", "All invariants passed.", ${th})
+ui.kit.dialog(mut v, "dlg", open, "Confirm Action", ${th}, Msg.CloseModal) { mut v => ... }
+ui.kit.drawer(mut v, "drw", open, "Inspector Drawer", ${th}, ui.kit.DrawerSpec { edge: .Right, size: 320.0 }, Msg.CloseModal) { mut v => ... }
+"""
+        .Data => """
+// TUI sortable table (pkg/tui/kit):
+let resolved = tui.kit.table_resolve_widths(cols, rows, st)
+tui.kit.table_header(mut v, "hdr", resolved, st, 2u8)
+// Virtualized scrolling: tui.VList.new(64) -> visible_range(viewport_h, overscan)
+// Fuzzy command palette: fuzzy.score(query, candidate)
+"""
+        .Layouts => """
+v.row("flex_demo", ui.Box {
+    w: .Fill, h: .Fixed { pt: 140.0 }, gap: ${s.knobs.layout_gap.to_i64()}.0
+    pad: ui.Insets.all(${s.knobs.layout_pad.to_i64()}.0)
+    align: ui.Align.Center, justify: ui.Justify.SpaceBetween
+}) { mut v => ... }
+// Grid: v.grid("g", b, [ui.GridTrack.Fixed { pt: 88.0 }, .Fr { n: 1.0 }, .Fr { n: 2.0 }]) { mut v => ... }
+"""
+        .Theming => """
+let spec = ui.tokens.ThemeSpec.dark().with_accent(0x${s.env.accent.name()})
+let ratio = ui.tokens.contrast_ratio(fg_rgb, bg_rgb) // WCAG 2.1 (1.0..=21.0), 0 heap allocs
+// Semantic roles: ui.tokens.Tone (Sunken..Selected) & ui.tokens.Ink (Title..Code)
+"""
+        .Typography => """
+let st = v.style(ui.Style {
+    font: ui.Font { size_pt: ${s.knobs.typo_size.to_i64()}.0, face: ui.FACE_SEMIBOLD }
+    text_trim: ui.TextTrim.${if s.knobs.typo_trim_cap { "Cap" } else { "None" }}
+})
+// TUI SGR attrs: terminal.ATTR_BOLD | ATTR_DIM | ATTR_ITALIC | ATTR_UNDERLINE | ATTR_UNDERCURL | ATTR_STRIKE | ATTR_REVERSE
+"""
+        .Motion => """
+// MotionPref: Full | Reduced | Instant  ·  Clock scale: ${s.env.clock.scale_milli()} milli
+let pos = v.spring("demo_spring", target, motion.${motion_token_name(s.knobs.motion_token)})
+let st = v.style(ui.Style { animate: true, fade_enter: true, transition: .Inherit })
+"""
+        .GlassRenderer => """
+let st = v.style(ui.Style {
+    glass: ui.Glass.${s.env.glass.name()}
+    glass_rim: .Some(ui.GlassRim {
+        width: ${s.env.glass_rim_width}, glow_spread: 16.0, glow: ${s.env.glass_glow}
+        prism: ${s.env.glass_prism}, sheen: ${s.env.glass_sheen}, corner: 0.6, wash: 0.06
+    })
+    corners: ui.CornerShape.${s.env.corners.name()}, radius: ${s.env.radius.to_i64()}.0
+    vibrancy: ${if s.env.vibrancy { "true" } else { "false" }}, frost: ${s.env.frost}
+    shadow_blur: ${s.env.shadow_blur.to_i64()}.0, shadow_alpha: ${s.env.shadow_alpha}
+})
+"""
+        .CanvasGraphics => """
+v.canvas("vec", ui.Size { w: 420.0, h: 180.0 }) { mut c, t =>
+    c.cubic_bezier(p0, c1, c2, p1, st)
+    c.arc(center, 46.0, 0.0, 4.4, st)
+    c.ring(center, 34.0, 0.0, 6.28, 0.72, st)
+    c.tri(a, b, p, col_a, col_b, col_c, 0u32)
+}
+// TUI subcell: terminal.put_octant / put_braille / put_eighth_v (Glyphs.${s.env.tui_glyphs.name()})
+"""
+        .TerminalCaps => """
+let caps = terminal.Caps {
+    color: terminal.ColorDepth.${s.env.tui_depth.name()}
+    glyphs: terminal.Glyphs.${s.env.tui_glyphs.name()}
+    osc8: ${if s.env.tui_osc8 { "true" } else { "false" }}
+}
+v.box(tui.Box { border: tui.Border.${s.env.tui_border.name()}, padding: tui.Insets.all(1u8) }) { mut v => ... }
+"""
+        .WindowChrome => """
+let sh = ui.Window.open(1280.0, 820.0, "Blood UI Gallery", ${th}, ui.SurfaceMode.Standard {
+    unified_toolbar: true, tabbed: false, min_w_pt: 960.0, min_h_pt: 620.0
+})
+// macOS toolbar safe inset: pad.left = 84.0 (traffic lights live at x: 12..74pt)
+// Cursors: Default | Pointer | Text | ResizeEW | ResizeNS
+"""
+        .PkgMarkdown => """
+// pkg/md + pkg/mermaid + pkg/svg + pkg/math.tex
+let doc = md.parse(source)
+let svg_xml = mermaid.render_svg(diagram)?
+let raster = svg.render(svg_xml, 320u32, 160u32)?
+let eq = math.tex.layout(latex_expr)
+"""
+        .PkgProcedural => """
+// pkg/noise + pkg/materials + pkg/color
+// Seed ${s.knobs.noise_seed} · Freq ${s.knobs.noise_freq} · OpenPBR material #${s.knobs.material_idx}
+// Convert OKLCH / sRGB / Linear via pkg/color & upload RGBA to v.image
+"""
+        .PkgTextTools => """
+// pkg/regex + pkg/fuzzy + pkg/syntax
+let re = regex.compile(pattern)?
+let matcher = fuzzy.Matcher.new(.Smart)
+let lexer = syntax.start("rust")
+"""
+        .PkgDataFormats => """
+// pkg/toml + pkg/yaml + pkg/csv + pkg/semver + pkg/decimal
+// Exact financial math (0.1 + 0.2 == 0.3) & SemVer constraint checks
+"""
+        .PkgAlgorithms => """
+// pkg/graph (Dijkstra) + pkg/sketch (Bloom/HLL) + pkg/ratelimit + pkg/kmeans
+// Interactive shortest path to node #${s.knobs.graph_dst} · K=${s.knobs.kmeans_k} clusters
+"""
+        .PkgLuaSqlite => """
+// pkg/lua (sandboxed caps: []) + pkg/bsqlite (in-memory SQL) + pkg/lz4
+// Execute Lua 5.1, query SQLite 3, and measure LZ4 compression live
+"""
+        .PkgTerminalPane => """
+// pkg/vt (headless VT100/xterm emulator, caps: []) + pkg/ansi escape parser
+// Multi-lane terminal panes rendered natively in GPU and TUI!
+"""
+        .PkgWebHtml => """
+// pkg/html + pkg/xml + pkg/jsonrpc + pkg/cbor + pkg/msgpack
+// Entities, XSS escaping, XML 1.0 stream scanner, JSON-RPC 2.0 & binary wire formats
+"""
+        .PkgAudioShader => """
+// pkg/audio (PCM synthesis) + pkg/shader (WGSL CPU fragment shader) + pkg/timeline
+// Synthesize waveforms, execute WGSL shaders to RGBA textures, compute SMPTE timecodes
+"""
+        .PkgSecurityData => """
+// pkg/merkle + pkg/trie + pkg/bitmap + pkg/diff + pkg/cache
+// Merkle proofs (unaudited), IPv4 CIDR trie, Roaring bitmaps, unified diff & LRU cache
+"""
+        .PkgPdfArchives => """
+// pkg/pdf (PDF 1.7 build/parse/extract) + pkg/zip + pkg/uint (256-bit) + pkg/rational
+// Build & parse PDFs in memory, pack ZIP archives, exact fractions & wide integers
+"""
+    }
+}
+
+/// Machine-readable coverage inventory printed by `--coverage` for automated Blood drift checks (`scripts/sync_blood.sh`).
+pub fn coverage_report() -> str {
+    """
+    blood_version: 0.0.26
+    stories_count: 29
+    ui_kit_covered: accordion,avatar,badge,button,card,checkbox,controls,dialog,divider,drawer,feedback,menu,popover,progress,radio,rolling_number,segments_choice,select,skeleton,slider,surface,switch,tabs,toast,tooltip
+    tui_kit_covered: chrome,dialog,feedback,table
+    packages_covered: ansi,audio,bitmap,brotli,bsqlite,cache,cbor,color,csv,decimal,diff,fuzzy,graph,html,image,jsonrpc,kmeans,lua,lz4,materials,math.tex,md,merkle,mermaid,motion,msgpack,noise,pdf,ratelimit,rational,regex,semver,shader,sketch,svg,syntax,terminal,timeline,toml,trie,tui,ui,ui.authority,ui.desktop,ui.doc,ui.tokens,uint,verify,vt,xml,yaml,zip
+    """
+}
+
+priv fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+/// Pure, deterministic reducer shared across GUI, TUI, and `pkg/verify` formal verification.
+pub fn reduce(mut s: ui_gallery.model.AppState, move msg: ui_gallery.model.Msg) -> bool {
+    match move msg {
+        .Noop => false
+        .SelectStory { id } => {
+            s.story = id
+            let m = story_meta(id)
+            s.status_line = "${m.title} (${m.slug})"
+            if s.modal is .CommandPalette {
+                s.modal = .None
+                s.palette_query = ""
+                s.palette_index = 0u64
+            }
+            true
+        }
+        .NextStory => {
+            let next_ix = (story_index(s.story) + 1u64) % 29u64
+            s.story = story_by_index(next_ix)
+            let m = story_meta(s.story)
+            s.status_line = "${m.title} (${m.slug})"
+            true
+        }
+        .PrevStory => {
+            let cur = story_index(s.story)
+            let prev_ix = if cur == 0u64 { 28u64 } else { cur - 1u64 }
+            s.story = story_by_index(prev_ix)
+            let m = story_meta(s.story)
+            s.status_line = "${m.title} (${m.slug})"
+            true
+        }
+        .SetStageTab { tab } => {
+            s.stage_tab = tab
+            s.status_line = "View: ${tab.name()}"
+            true
+        }
+        .CycleStageTab => {
+            s.stage_tab = match s.stage_tab {
+                .Stage => .States
+                .States => .Twin
+                .Twin => .Code
+                .Code => .Contrast
+                .Contrast => .Stage
+            }
+            s.status_line = "View: ${s.stage_tab.name()}"
+            true
+        }
+        .SetTheme { theme } => {
+            s.env.theme = theme
+            s.status_line = "Theme: ${theme.name()}"
+            true
+        }
+        .CycleTheme => {
+            s.env.theme = match s.env.theme {
+                .Dark => .Light
+                .Light => .NeutralDark
+                .NeutralDark => .HighContrast
+                .HighContrast => .Dark
+            }
+            s.status_line = "Theme: ${s.env.theme.name()}"
+            true
+        }
+        .SetAccent { accent } => {
+            s.env.accent = accent
+            s.status_line = "Accent: ${accent.name()}"
+            true
+        }
+        .CycleAccent => {
+            s.env.accent = match s.env.accent {
+                .Cobalt => .Blood
+                .Blood => .Emerald
+                .Emerald => .Amber
+                .Amber => .Violet
+                .Violet => .Cyan
+                .Cyan => .Cobalt
+            }
+            s.status_line = "Accent: ${s.env.accent.name()}"
+            true
+        }
+        .SetGlass { glass } => {
+            s.env.glass = glass
+            s.status_line = "Glass: ${glass.name()}"
+            true
+        }
+        .CycleGlass => {
+            s.env.glass = match s.env.glass {
+                .Flat => .Surface
+                .Surface => .Pill
+                .Pill => .Flat
+            }
+            s.status_line = "Glass: ${s.env.glass.name()}"
+            true
+        }
+        .SetGlassPrism { val } => {
+            s.env.glass_prism = clamp_f32(val, 0.0, 1.0)
+            true
+        }
+        .SetGlassGlow { val } => {
+            s.env.glass_glow = clamp_f32(val, 0.0, 0.6)
+            true
+        }
+        .SetGlassSheen { val } => {
+            s.env.glass_sheen = clamp_f32(val, 0.0, 1.0)
+            true
+        }
+        .SetFrost { val } => {
+            s.env.frost = clamp_f32(val, 0.0, 1.0)
+            true
+        }
+        .ToggleVibrancy => {
+            s.env.vibrancy = !s.env.vibrancy
+            s.status_line = if s.env.vibrancy { "Vibrancy: On" } else { "Vibrancy: Off" }
+            true
+        }
+        .SetCorners { corners } => {
+            s.env.corners = corners
+            s.status_line = "Corners: ${corners.name()}"
+            true
+        }
+        .SetRadius { val } => {
+            s.env.radius = clamp_f32(val, 0.0, 24.0)
+            true
+        }
+        .SetBorderW { val } => {
+            s.env.border_w = clamp_f32(val, 0.0, 4.0)
+            true
+        }
+        .SetShadowBlur { val } => {
+            s.env.shadow_blur = clamp_f32(val, 0.0, 32.0)
+            true
+        }
+        .ToggleGradientDir => {
+            s.env.gradient_vertical = !s.env.gradient_vertical
+            true
+        }
+        .SetMotion { motion } => {
+            s.env.motion = motion
+            s.status_line = "Motion: ${motion.name()}"
+            true
+        }
+        .SetClock { clock } => {
+            s.env.clock = clock
+            s.status_line = "Clock: ${clock.name()}"
+            true
+        }
+        .SetUiScale { pct } => {
+            s.env.ui_scale_pct = if pct < 85u64 { 85u64 } else if pct > 125u64 { 125u64 } else { pct }
+            s.status_line = "UI Scale: ${s.env.ui_scale_pct}%"
+            true
+        }
+        .ToggleRtl => {
+            s.env.rtl = !s.env.rtl
+            s.status_line = if s.env.rtl { "Direction: RTL" } else { "Direction: LTR" }
+            true
+        }
+        .ToggleInsetGuide => {
+            s.env.show_inset_guide = !s.env.show_inset_guide
+            s.status_line = if s.env.show_inset_guide { "84pt Inset Guide: Shown" } else { "84pt Inset Guide: Hidden" }
+            true
+        }
+        .SetTuiDepth { depth } => {
+            s.env.tui_depth = depth
+            s.status_line = "TUI Depth: ${depth.name()}"
+            true
+        }
+        .CycleTuiDepth => {
+            s.env.tui_depth = match s.env.tui_depth {
+                .Truecolor => .C256
+                .C256 => .C16
+                .C16 => .Mono
+                .Mono => .Truecolor
+            }
+            s.status_line = "TUI Depth: ${s.env.tui_depth.name()}"
+            true
+        }
+        .SetTuiGlyphs { glyphs } => {
+            s.env.tui_glyphs = glyphs
+            s.status_line = "TUI Glyphs: ${glyphs.name()}"
+            true
+        }
+        .CycleTuiGlyphs => {
+            s.env.tui_glyphs = match s.env.tui_glyphs {
+                .Octant => .Block
+                .Block => .Ascii
+                .Ascii => .Octant
+            }
+            s.status_line = "TUI Glyphs: ${s.env.tui_glyphs.name()}"
+            true
+        }
+        .SetTuiBorder { border } => {
+            s.env.tui_border = border
+            s.status_line = "TUI Border: ${border.name()}"
+            true
+        }
+        .CycleTuiBorder => {
+            s.env.tui_border = match s.env.tui_border {
+                .Rounded => .Single
+                .Single => .Double
+                .Double => .Thick
+                .Thick => .LeftThick
+                .LeftThick => .LeftThin
+                .LeftThin => .SplitThick
+                .SplitThick => .TopThin
+                .TopThin => .None
+                .None => .Rounded
+            }
+            s.status_line = "TUI Border: ${s.env.tui_border.name()}"
+            true
+        }
+        .ToggleTuiUndercurl => {
+            s.env.tui_undercurl = !s.env.tui_undercurl
+            true
+        }
+        .ToggleTuiOsc8 => {
+            s.env.tui_osc8 = !s.env.tui_osc8
+            true
+        }
+        .ToggleTuiWcwidth => {
+            s.env.tui_wcwidth = !s.env.tui_wcwidth
+            true
+        }
+        .OpenModal { modal } => {
+            s.modal = modal
+            if modal is .CommandPalette {
+                s.palette_query = ""
+                s.palette_index = 0u64
+            }
+            true
+        }
+        .CloseModal => {
+            if s.modal is .None {
+                return false
+            }
+            s.modal = .None
+            s.palette_query = ""
+            s.palette_index = 0u64
+            true
+        }
+        .ToggleInspector => {
+            s.inspector_open = !s.inspector_open
+            true
+        }
+        .SetPaletteQuery { query } => {
+            s.palette_query = move query
+            s.palette_index = 0u64
+            true
+        }
+        .PaletteMove { delta } => {
+            let items = filtered_stories(s.palette_query)
+            if items.is_empty() {
+                s.palette_index = 0u64
+                return false
+            }
+            let n = items.len().to_i64()
+            let cur = s.palette_index.to_i64()
+            let next = ((cur + delta) % n + n) % n
+            s.palette_index = next.to_u64()
+            true
+        }
+        .PaletteConfirm => {
+            let items = filtered_stories(s.palette_query)
+            if items.is_empty() {
+                s.modal = .None
+                return true
+            }
+            let ix = if s.palette_index < items.len() { s.palette_index } else { 0u64 }
+            let chosen = items[ix].id
+            s.story = chosen
+            s.modal = .None
+            s.palette_query = ""
+            s.palette_index = 0u64
+            let m = story_meta(chosen)
+            s.status_line = "Jumped to ${m.title}"
+            true
+        }
+        .SetBtnKind { kind } => {
+            s.knobs.btn_kind = kind % 4u64
+            true
+        }
+        .SetBtnSize { size } => {
+            s.knobs.btn_size = size % 3u64
+            true
+        }
+        .SetBtnLabel { label } => {
+            s.knobs.btn_label = move label
+            true
+        }
+        .ToggleBtnIcon => {
+            s.knobs.btn_icon = !s.knobs.btn_icon
+            true
+        }
+        .ToggleBtnDisabled => {
+            s.knobs.btn_disabled = !s.knobs.btn_disabled
+            true
+        }
+        .ToggleBtnFill => {
+            s.knobs.btn_fill = !s.knobs.btn_fill
+            true
+        }
+        .ClickDemoButton => {
+            if !s.knobs.btn_disabled {
+                s.knobs.btn_clicks += 1u64
+                s.status_line = "Button '${s.knobs.btn_label}' pressed (${s.knobs.btn_clicks})"
+            }
+            true
+        }
+        .ToggleSwitch => {
+            s.knobs.switch_on = !s.knobs.switch_on
+            true
+        }
+        .ToggleCompactSwitch => {
+            s.knobs.switch_compact_on = !s.knobs.switch_compact_on
+            true
+        }
+        .CycleCheckbox => {
+            s.knobs.check_state = (s.knobs.check_state + 1u64) % 3u64
+            true
+        }
+        .SetRadio { idx } => {
+            s.knobs.radio_choice = idx % 3u64
+            true
+        }
+        .SetSegment { idx } => {
+            s.knobs.segment_choice = idx % 3u64
+            true
+        }
+        .SetSliderVal { val } => {
+            s.knobs.slider_val = clamp_f32(val, 0.0, 1.0)
+            true
+        }
+        .SetSliderStep { step } => {
+            s.knobs.slider_step = clamp_f32(step, 0.0, 0.25)
+            true
+        }
+        .ToggleSliderDisabled => {
+            s.knobs.slider_disabled = !s.knobs.slider_disabled
+            true
+        }
+        .SetFieldText { text } => {
+            s.knobs.field_text = move text
+            true
+        }
+        .ToggleSelectOpen => {
+            s.knobs.select_open = !s.knobs.select_open
+            true
+        }
+        .PickSelect { idx } => {
+            s.knobs.select_choice = idx % 4u64
+            s.knobs.select_open = false
+            true
+        }
+        .TogglePopover => {
+            s.knobs.popover_open = !s.knobs.popover_open
+            true
+        }
+        .SetPopoverSide { side } => {
+            s.knobs.popover_side = side % 4u64
+            true
+        }
+        .ToggleMenu => {
+            s.knobs.menu_open = !s.knobs.menu_open
+            true
+        }
+        .PickMenuAction { label } => {
+            s.knobs.menu_last_action = move label
+            s.knobs.menu_open = false
+            s.status_line = "Menu action: ${s.knobs.menu_last_action}"
+            true
+        }
+        .SetDemoTab { idx } => {
+            s.knobs.tab_active = idx % 4u64
+            true
+        }
+        .SetTabVariant { variant } => {
+            s.knobs.tab_variant = variant % 2u64
+            true
+        }
+        .ToggleAccMode => {
+            s.knobs.acc_mode_multi = !s.knobs.acc_mode_multi
+            if !s.knobs.acc_mode_multi {
+                s.knobs.acc_open_0 = true
+                s.knobs.acc_open_1 = false
+                s.knobs.acc_open_2 = false
+            }
+            true
+        }
+        .ToggleAccSection { idx } => {
+            if s.knobs.acc_mode_multi {
+                match idx {
+                    0u64 => s.knobs.acc_open_0 = !s.knobs.acc_open_0
+                    1u64 => s.knobs.acc_open_1 = !s.knobs.acc_open_1
+                    _ => s.knobs.acc_open_2 = !s.knobs.acc_open_2
+                }
+            } else {
+                s.knobs.acc_open_0 = idx == 0u64 && !s.knobs.acc_open_0
+                s.knobs.acc_open_1 = idx == 1u64 && !s.knobs.acc_open_1
+                s.knobs.acc_open_2 = idx == 2u64 && !s.knobs.acc_open_2
+            }
+            true
+        }
+        .SetBadgeTone { tone } => {
+            s.knobs.badge_tone = tone % 6u64
+            true
+        }
+        .ToggleAvatarShape => {
+            s.knobs.avatar_rounded = !s.knobs.avatar_rounded
+            true
+        }
+        .SetAvatarSize { size } => {
+            s.knobs.avatar_size = clamp_f32(size, 24.0, 64.0)
+            true
+        }
+        .SetSymbolWeight { weight } => {
+            s.knobs.symbol_weight = weight % 4u64
+            true
+        }
+        .SetProgress { val } => {
+            s.knobs.progress_val = clamp_f32(val, 0.0, 1.0)
+            true
+        }
+        .SetMeter { val } => {
+            s.knobs.meter_val = clamp_f32(val, 0.0, 1.0)
+            true
+        }
+        .BumpOdometer { delta } => {
+            let cur = s.knobs.odometer_val.to_i64()
+            let next = cur + delta
+            s.knobs.odometer_val = if next < 0 { 0u64 } else if next > 999999 { 999999u64 } else { next.to_u64() }
+            true
+        }
+        .ToggleSpinnerStyle => {
+            s.knobs.spinner_braille = !s.knobs.spinner_braille
+            true
+        }
+        .SetCardTone { tone } => {
+            s.knobs.card_tone = tone % 4u64
+            true
+        }
+        .SetFeedbackTone { tone } => {
+            s.knobs.feedback_tone = tone % 4u64
+            true
+        }
+        .SetDrawerEdge { edge } => {
+            s.knobs.drawer_edge = edge % 4u64
+            true
+        }
+        .PushToast => {
+            let id = s.next_toast_id
+            s.next_toast_id += 1u64
+            let tone = s.knobs.feedback_tone
+            let title = match tone {
+                0u64 => "Info Notification #$id"
+                1u64 => "Build Verified #$id"
+                2u64 => "High Frame Budget #$id"
+                _ => "Simulated Alert #$id"
+            }
+            if s.toasts.len() >= 4u64 {
+                let kept: Vec<ui_gallery.model.GalleryToast> = []
+                for i in 1u64..s.toasts.len() {
+                    kept.push(ui_gallery.model.GalleryToast {
+                        id: s.toasts[i].id
+                        tone: s.toasts[i].tone
+                        title: s.toasts[i].title.clone()
+                        detail: s.toasts[i].detail.clone()
+                    })
+                }
+                s.toasts = move kept
+            }
+            s.toasts.push(ui_gallery.model.GalleryToast {
+                id
+                tone
+                title: move title
+                detail: "Queued via live ToastQueue"
+            })
+            s.knobs.toast_count = s.toasts.len()
+            true
+        }
+        .DismissToast { id } => {
+            let kept: Vec<ui_gallery.model.GalleryToast> = []
+            for t in s.toasts {
+                if t.id != id {
+                    kept.push(ui_gallery.model.GalleryToast {
+                        id: t.id
+                        tone: t.tone
+                        title: t.title.clone()
+                        detail: t.detail.clone()
+                    })
+                }
+            }
+            s.toasts = move kept
+            s.knobs.toast_count = s.toasts.len()
+            true
+        }
+        .ToggleTooltip => {
+            s.knobs.tooltip_visible = !s.knobs.tooltip_visible
+            true
+        }
+        .TableMove { delta } => {
+            let cur = s.knobs.table_selected.to_i64()
+            let next = ((cur + delta) % 6 + 6) % 6
+            s.knobs.table_selected = next.to_u64()
+            true
+        }
+        .TableSort { col } => {
+            let c = col % 4u64
+            if s.knobs.table_sort_col == c {
+                s.knobs.table_sort_desc = !s.knobs.table_sort_desc
+            } else {
+                s.knobs.table_sort_col = c
+                s.knobs.table_sort_desc = false
+            }
+            true
+        }
+        .SetLayoutMode { mode } => {
+            s.knobs.layout_mode = mode % 4u64
+            true
+        }
+        .SetLayoutAlign { align } => {
+            s.knobs.layout_align = align % 4u64
+            true
+        }
+        .SetLayoutJustify { justify } => {
+            s.knobs.layout_justify = justify % 6u64
+            true
+        }
+        .SetLayoutGap { gap } => {
+            s.knobs.layout_gap = clamp_f32(gap, 0.0, 28.0)
+            true
+        }
+        .SetLayoutPad { pad } => {
+            s.knobs.layout_pad = clamp_f32(pad, 0.0, 28.0)
+            true
+        }
+        .SetLayoutItems { count } => {
+            s.knobs.layout_items = if count < 2u64 { 2u64 } else if count > 8u64 { 8u64 } else { count }
+            true
+        }
+        .ToggleOverscroll => {
+            s.knobs.overscroll_stretch = !s.knobs.overscroll_stretch
+            true
+        }
+        .SetTypoFace { face } => {
+            s.knobs.typo_face = face % 7u64
+            true
+        }
+        .SetTypoSize { size } => {
+            s.knobs.typo_size = clamp_f32(size, 10.0, 32.0)
+            true
+        }
+        .SetTypoAlign { align } => {
+            s.knobs.typo_align = align % 3u64
+            true
+        }
+        .ToggleTypoTrim => {
+            s.knobs.typo_trim_cap = !s.knobs.typo_trim_cap
+            true
+        }
+        .SetTypoOverflow { overflow } => {
+            s.knobs.typo_overflow = overflow % 5u64
+            true
+        }
+        .SetMotionToken { idx } => {
+            s.knobs.motion_token = idx % 12u64
+            true
+        }
+        .TriggerMotion => {
+            s.knobs.motion_toggled = !s.knobs.motion_toggled
+            true
+        }
+        .StepAnimTick => {
+            s.anim_tick += 1u64
+            s.knobs.canvas_phase = (s.knobs.canvas_phase + 1u64) % 360u64
+            true
+        }
+        .SetWaveAmp { amp } => {
+            s.knobs.canvas_wave_amp = clamp_f32(amp, 0.1, 1.0)
+            true
+        }
+        .SetCardScale { scale } => {
+            s.knobs.card_scale = clamp_f32(scale, 0.75, 1.25)
+            true
+        }
+        .SetCardRotation { deg } => {
+            s.knobs.card_rotation = clamp_f32(deg, -18.0, 18.0)
+            true
+        }
+        .SetCardOpacity { alpha } => {
+            s.knobs.card_opacity = clamp_f32(alpha, 0.25, 1.0)
+            true
+        }
+        .DesktopOpenFile | .DesktopSaveFile | .DesktopNotify | .CheckBloodUpdate => true
+        .DesktopToggleDockBadge => {
+            s.knobs.dock_badge_on = !s.knobs.dock_badge_on
+            s.knobs.desktop_result = if s.knobs.dock_badge_on { "Dock badge set to '18'" } else { "Dock badge cleared" }
+            true
+        }
+        .SetDesktopResult { text } => {
+            s.knobs.desktop_result = move text
+            s.status_line = s.knobs.desktop_result.clone()
+            true
+        }
+        .SetMdPreset { idx } => {
+            s.knobs.md_preset = idx % 3u64
+            true
+        }
+        .SetMermaidPreset { idx } => {
+            s.knobs.mermaid_preset = idx % 2u64
+            true
+        }
+        .SetTexPreset { idx } => {
+            s.knobs.tex_preset = idx % 3u64
+            true
+        }
+        .SetNoiseKind { kind } => {
+            s.knobs.noise_kind = kind % 4u64
+            true
+        }
+        .BumpNoiseSeed => {
+            s.knobs.noise_seed = (s.knobs.noise_seed + 17u64) % 997u64
+            true
+        }
+        .SetNoiseFreq { freq } => {
+            s.knobs.noise_freq = clamp_f32(freq, 1.0, 12.0)
+            true
+        }
+        .SetMaterialIdx { idx } => {
+            s.knobs.material_idx = idx % 6u64
+            true
+        }
+        .SetColorHue { hue } => {
+            s.knobs.color_hue = clamp_f32(hue, 0.0, 360.0)
+            true
+        }
+        .SetRegexPreset { idx } => {
+            s.knobs.regex_preset = idx % 4u64
+            true
+        }
+        .SetFuzzyQuery { query } => {
+            s.knobs.fuzzy_query = move query
+            true
+        }
+        .SetFormatTab { idx } => {
+            s.knobs.format_tab = idx % 3u64
+            true
+        }
+        .SetSemverReq { idx } => {
+            s.knobs.semver_req = idx % 3u64
+            true
+        }
+        .BumpDecimalQty { delta } => {
+            let cur = s.knobs.decimal_qty.to_i64() + delta
+            s.knobs.decimal_qty = if cur < 1 { 1u64 } else if cur > 99 { 99u64 } else { cur.to_u64() }
+            true
+        }
+        .SetGraphDst { dst } => {
+            s.knobs.graph_dst = if dst < 1u64 { 1u64 } else if dst > 5u64 { 5u64 } else { dst }
+            true
+        }
+        .BumpSketchItems => {
+            s.knobs.sketch_items = if s.knobs.sketch_items >= 200u64 { 16u64 } else { s.knobs.sketch_items + 24u64 }
+            true
+        }
+        .TriggerRateBurst => {
+            s.knobs.rate_burst = (s.knobs.rate_burst % 10u64) + 1u64
+            true
+        }
+        .SetKmeansK { k } => {
+            s.knobs.kmeans_k = if k < 2u64 { 2u64 } else if k > 5u64 { 5u64 } else { k }
+            true
+        }
+        .SetLuaPreset { idx } => {
+            s.knobs.lua_preset = idx % 3u64
+            true
+        }
+        .SetSqlPreset { idx } => {
+            s.knobs.sql_preset = idx % 3u64
+            true
+        }
+        .SetLz4Preset { idx } => {
+            s.knobs.lz4_preset = idx % 3u64
+            true
+        }
+        .SetVtPreset { idx } => {
+            s.knobs.vt_preset = idx % 4u64
+            true
+        }
+        .SetVtLanes { lanes } => {
+            s.knobs.vt_lanes = if lanes < 1u64 { 1u64 } else if lanes > 3u64 { 3u64 } else { lanes }
+            true
+        }
+        .SetHtmlPreset { idx } => {
+            s.knobs.html_preset = idx % 3u64
+            true
+        }
+        .SetWirePreset { idx } => {
+            s.knobs.wire_preset = idx % 3u64
+            true
+        }
+        .SetAudioWave { idx } => {
+            s.knobs.audio_wave = idx % 4u64
+            true
+        }
+        .SetAudioFreq { freq } => {
+            s.knobs.audio_freq = clamp_f32(freq, 110.0, 1760.0)
+            true
+        }
+        .SetShaderPreset { idx } => {
+            s.knobs.shader_preset = idx % 3u64
+            true
+        }
+        .StepShaderTime => {
+            s.knobs.shader_time = if s.knobs.shader_time >= 12.0 { 0.5 } else { s.knobs.shader_time + 1.25 }
+            true
+        }
+        .SetMerkleLeaf { idx } => {
+            s.knobs.merkle_leaf = idx % 8u64
+            true
+        }
+        .SetTrieIp { idx } => {
+            s.knobs.trie_ip_idx = idx % 4u64
+            true
+        }
+        .SetDiffPreset { idx } => {
+            s.knobs.diff_preset = idx % 3u64
+            true
+        }
+        .SetPdfPreset { idx } => {
+            s.knobs.pdf_preset = idx % 3u64
+            true
+        }
+        .ToggleZipCompress => {
+            s.knobs.zip_level = if s.knobs.zip_level == 0u64 { 1u64 } else { 0u64 }
+            true
+        }
+        .BumpRatNum => {
+            s.knobs.rat_num = (s.knobs.rat_num % 11u64) + 1u64
+            true
+        }
+        .ResetDefaults => {
+            let story = s.story
+            let tab = s.stage_tab
+            s.env = ui_gallery.model.EnvState {}
+            s.knobs = ui_gallery.model.StoryKnobs {}
+            s.story = story
+            s.stage_tab = tab
+            s.status_line = "Reset environment & knobs to defaults"
+            true
+        }
+        .Quit => {
+            s.should_quit = true
+            true
+        }
+    }
+}

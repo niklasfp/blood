@@ -1,0 +1,363 @@
+namespace ui_gallery.tui_app
+
+/// TUI wrapper holding shared `AppState` plus terminal-specific text input buffers.
+pub struct TuiState {
+    pub app: ui_gallery.model.AppState
+    pub palette_input: tui.TextInputState
+}
+
+pub fn TuiState.new() -> TuiState {
+    TuiState {
+        app: ui_gallery.state.initial_state()
+        palette_input: tui.TextInputState.single_line()
+    }
+}
+
+/// Top Atlas/Bench TUI chrome bar.
+priv fn draw_header(mut v: tui.View<ui_gallery.model.Msg>, s: ui_gallery.model.AppState, p: ui_gallery.tui_stories.TuiPalette) {
+    let meta = ui_gallery.state.story_meta(s.story)
+    v.row(tui.Box {
+        width: .Fill
+        height: .Fixed { cells: 1u16 }
+        background: p.raised
+        padding: tui.Insets.x(1u8)
+        justify: .SpaceBetween
+    }) { mut v =>
+        v.rich(tui.TextOptions {}) { mut v =>
+            v.span("BLOOD GALLERY ", tui.Style { foreground: p.accent, bold: true })
+            v.span("› ${meta.title} ", tui.Style { foreground: p.text, bold: true })
+            v.span("(${meta.slug})", tui.Style { foreground: p.muted })
+        }
+        v.row(tui.Box { gap: 1u8 }) { mut v =>
+            v.button("hd_theme", "[t:${s.env.theme.name()}]", .CycleTheme, tui.ButtonOptions { foreground: p.text, background: p.surface })
+            v.button("hd_depth", "[d:${s.env.tui_depth.short_name()}]", .CycleTuiDepth, tui.ButtonOptions { foreground: p.accent, background: p.surface })
+            v.button("hd_glyph", "[g:${s.env.tui_glyphs.name()}]", .CycleTuiGlyphs, tui.ButtonOptions { foreground: p.ok, background: p.surface })
+            v.button("hd_bdr", "[b:${s.env.tui_border.name()}]", .CycleTuiBorder, tui.ButtonOptions { foreground: p.warn, background: p.surface })
+        }
+    }
+}
+
+/// Left Atlas catalog sidebar (scrollable 18 stories).
+priv fn draw_sidebar(mut v: tui.View<ui_gallery.model.Msg>, s: ui_gallery.model.AppState, p: ui_gallery.tui_stories.TuiPalette) {
+    let stories = ui_gallery.state.all_stories()
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    v.col(tui.Box {
+        width: .Fixed { cells: 24u16 }
+        height: .Fill
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.x(1u8)
+    }) { mut v =>
+        v.text("CATALOG (29)", tui.TextOptions { foreground: p.faint, bold: true })
+        v.scroll("sidebar_scroll", tui.Scroll { width: .Fill, height: .Fill, scrollbar: true }) { mut v =>
+            for m in stories {
+                let on = m.id == s.story
+                let prefix = if on { "▸ " } else { "  " }
+                v.button("nav_${m.slug}", "$prefix${m.title}", .SelectStory { id: m.id }, tui.ButtonOptions {
+                    foreground: if on { p.on_accent } else { p.text }
+                    background: if on { p.accent } else { p.surface }
+                    bold: on
+                })
+            }
+        }
+    }
+}
+
+/// Right live Property & Environment Inspector panel + ANSI telemetry footer.
+priv fn draw_inspector(mut v: tui.View<ui_gallery.model.Msg>, s: ui_gallery.model.AppState, p: ui_gallery.tui_stories.TuiPalette) {
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    v.col(tui.Box {
+        width: .Fixed { cells: 28u16 }
+        height: .Fill
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.x(1u8)
+        gap: 0u8
+    }) { mut v =>
+        v.text("ENVIRONMENT", tui.TextOptions { foreground: p.accent, bold: true })
+        v.button("in_th", "Theme:  ${s.env.theme.name()}", .CycleTheme, tui.ButtonOptions { foreground: p.text, background: p.raised })
+        v.button("in_ac", "Accent: ${s.env.accent.name()}", .CycleAccent, tui.ButtonOptions { foreground: p.accent, background: p.raised })
+        v.button("in_dp", "Depth:  ${s.env.tui_depth.name()}", .CycleTuiDepth, tui.ButtonOptions { foreground: p.text, background: p.raised })
+        v.button("in_gl", "Glyphs: ${s.env.tui_glyphs.name()}", .CycleTuiGlyphs, tui.ButtonOptions { foreground: p.ok, background: p.raised })
+        v.button("in_bd", "Border: ${s.env.tui_border.name()}", .CycleTuiBorder, tui.ButtonOptions { foreground: p.warn, background: p.raised })
+        v.button("in_uc", if s.env.tui_undercurl { "[━━●] Undercurl" } else { "[●━━] Undercurl" }, .ToggleTuiUndercurl, tui.ButtonOptions { foreground: if s.env.tui_undercurl { p.ok } else { p.muted }, background: p.surface })
+        v.divider(tui.DividerOptions { foreground: p.border })
+        v.text("QUICK TWEAKS", tui.TextOptions { foreground: p.accent, bold: true })
+        v.button("in_pr", "Progress +10%", .SetProgress { val: if s.knobs.progress_val >= 0.95 { 0.15 } else { s.knobs.progress_val + 0.1 } }, tui.ButtonOptions { foreground: p.text, background: p.raised })
+        v.button("in_mt", "Meter +12%", .SetMeter { val: if s.knobs.meter_val >= 0.95 { 0.25 } else { s.knobs.meter_val + 0.12 } }, tui.ButtonOptions { foreground: p.text, background: p.raised })
+        v.button("in_od", "Odometer +137", .BumpOdometer { delta: 137 }, tui.ButtonOptions { foreground: p.text, background: p.raised })
+        v.button("in_rs", "Reset Defaults", .ResetDefaults, tui.ButtonOptions { foreground: p.danger, background: p.surface })
+        v.spacer(.Fixed { cells: 1u16 }, .Fill)
+        v.divider(tui.DividerOptions { foreground: p.border })
+        v.text("TELEMETRY", tui.TextOptions { foreground: p.faint, bold: true })
+        v.text("Nodes: ${s.telemetry.tui_nodes}  ANSI: ${s.telemetry.tui_bytes}B", tui.TextOptions { foreground: p.muted })
+        v.text("Tick: ${s.anim_tick}  Depth: ${s.env.tui_depth.short_name()}", tui.TextOptions { foreground: p.faint })
+    }
+}
+
+/// Renders active shell modals (`CommandPalette`, `DemoDialog`, `DemoConfirm`, `ShortcutsHelp`).
+priv fn draw_modals(mut v: tui.View<ui_gallery.model.Msg>, mut ts: TuiState, p: ui_gallery.tui_stories.TuiPalette) {
+    match ts.app.modal {
+        .None => {}
+        .CommandPalette => {
+            v.overlay("cmd_palette", tui.Overlay {
+                width: .Fixed { cells: 58u16 }
+                height: .Fixed { cells: 16u16 }
+                border: .Rounded
+                border_color: p.accent
+                background: p.surface
+                padding: tui.Insets.all(1u8)
+                anchor: .TopCenter
+                offset_y: 2i16
+                backdrop: true
+            }) { mut v =>
+                v.on_backdrop_click(.CloseModal)
+                v.text("Command Palette (Fuzzy Jump)", tui.TextOptions { foreground: p.accent, bold: true })
+                tui.text_input_themed(mut v, "pal_in", mut ts.palette_input, "Type to filter stories (e.g. glass, table, button)...")
+                let items = ui_gallery.state.filtered_stories(ts.app.palette_query)
+                let limit = if items.len() > 10u64 { 10u64 } else { items.len() }
+                for i in 0u64..limit {
+                    let m = items[i]
+                    let sel = i == ts.app.palette_index
+                    v.button("pal_$i", "${if sel { "▸ " } else { "  " }}${m.title}  (${m.slug})", .SelectStory { id: m.id }, tui.ButtonOptions {
+                        foreground: if sel { p.on_accent } else { p.text }
+                        background: if sel { p.accent } else { p.surface }
+                    })
+                }
+            }
+        }
+        .DemoDialog | .DemoDrawer => {
+            tui.kit.modal(mut v, "demo_modal", "tui.kit.modal Overlay", tui.Overlay {
+                width: .Fixed { cells: 50u16 }
+                height: .Hug
+                border: .Double
+                border_color: p.accent
+                background: p.surface
+                padding: tui.Insets.all(1u8)
+                anchor: .Center
+                backdrop: true
+            }) { mut v =>
+                v.on_backdrop_click(.CloseModal)
+                v.text("Modal focus-trapped overlay with backdrop scrim.", tui.TextOptions { foreground: p.text })
+                v.text("Press Esc or click Close to dismiss.", tui.TextOptions { foreground: p.muted })
+                v.button("close_m", " Close ", .CloseModal, tui.ButtonOptions { foreground: p.on_accent, background: p.accent, emphasis: .Primary })
+            }
+        }
+        .DemoConfirm => {
+            tui.kit.confirm_dialog(
+                mut v,
+                "demo_confirm",
+                "Confirm Action",
+                "Apply current gallery environment settings?",
+                .CloseModal,
+                .CloseModal,
+                tui.kit.ConfirmOptions { ok_label: "Apply", cancel_label: "Cancel", width: .Fixed { cells: 46u16 } },
+            )
+        }
+        .ShortcutsHelp => {
+            tui.kit.modal(mut v, "help_modal", "Gallery Keybindings", tui.Overlay {
+                width: .Fixed { cells: 54u16 }
+                height: .Hug
+                border: .Rounded
+                border_color: p.accent
+                background: p.surface
+                padding: tui.Insets.all(1u8)
+                anchor: .Center
+                backdrop: true
+            }) { mut v =>
+                v.on_backdrop_click(.CloseModal)
+                v.text("j/k or ↑/↓   Next / Previous story", tui.TextOptions { foreground: p.text })
+                v.text("/            Fuzzy Command Palette", tui.TextOptions { foreground: p.text })
+                v.text("t / a        Cycle Theme / Accent", tui.TextOptions { foreground: p.text })
+                v.text("d / g / b    Cycle ColorDepth / Glyphs / Border", tui.TextOptions { foreground: p.text })
+                v.text("i / ? / q    Toggle Inspector / Help / Quit", tui.TextOptions { foreground: p.text })
+                v.button("close_h", " Close ", .CloseModal, tui.ButtonOptions { foreground: p.on_accent, background: p.accent })
+            }
+        }
+    }
+}
+
+/// Root TUI draw function.
+pub fn draw(mut ts: TuiState, mut v: tui.View<ui_gallery.model.Msg>) {
+    let p = ui_gallery.tui_stories.resolve_palette(ts.app.env.theme, ts.app.env.accent, ts.app.env.tui_depth)
+    let meta = ui_gallery.state.story_meta(ts.app.story)
+    v.col(tui.Box { width: .Fill, height: .Fill, background: p.bg }) { mut v =>
+        draw_header(mut v, ts.app, p)
+        v.row(tui.Box { width: .Fill, height: .Fill, gap: 1u8, padding: tui.Insets.xy(1u8, 0u8) }) { mut v =>
+            draw_sidebar(mut v, ts.app, p)
+            v.col(tui.Box { width: .Fill, height: .Fill, gap: 0u8 }) { mut v =>
+                v.text("${meta.title} — ${meta.summary}", tui.TextOptions { foreground: p.muted })
+                v.scroll("stage_scroll", tui.Scroll { width: .Fill, height: .Fill, scrollbar: true }) { mut v =>
+                    ui_gallery.tui_stories.draw_story_stage(mut v, ts.app, p, false)
+                }
+            }
+            if ts.app.inspector_open {
+                draw_inspector(mut v, ts.app, p)
+            }
+        }
+        tui.kit.status_bar(mut v, "status", ts.app.status_line, "Blood 0.0.26 · ${ts.app.env.tui_depth.name()}")
+        let hints: Vec<tui.kit.KeyHint> = [
+            tui.kit.KeyHint { key: "j/k", label: "Story" }
+            tui.kit.KeyHint { key: "/", label: "Palette" }
+            tui.kit.KeyHint { key: "d", label: "Depth" }
+            tui.kit.KeyHint { key: "g", label: "Glyphs" }
+            tui.kit.KeyHint { key: "b", label: "Border" }
+            tui.kit.KeyHint { key: "t", label: "Theme" }
+            tui.kit.KeyHint { key: "i", label: "Inspector" }
+            tui.kit.KeyHint { key: "q", label: "Quit" }
+        ]
+        tui.kit.key_hints(mut v, "hints", hints)
+    }
+    draw_modals(mut v, mut ts, p)
+}
+
+/// Handles raw terminal keyboard events in both normal and palette modal modes.
+pub fn handle_event(mut ts: TuiState, ev: terminal.Event) -> Option<ui_gallery.model.Msg> {
+    match ev {
+        .Key { code, mods, kind, .. } => {
+            if code == 27u32 {
+                if !(ts.app.modal is .None) {
+                    return .Some(.CloseModal)
+                }
+                return .None
+            }
+            if ts.app.modal is .CommandPalette {
+                if code == 13u32 || code == 10u32 {
+                    return .Some(.PaletteConfirm)
+                }
+                if code == terminal.KEY_DOWN {
+                    return .Some(.PaletteMove { delta: 1 })
+                }
+                if code == terminal.KEY_UP {
+                    return .Some(.PaletteMove { delta: -1 })
+                }
+                let _ = ts.palette_input.handle_key(tui.KeyEvent { code, mods, kind })
+                return .Some(.SetPaletteQuery { query: ts.palette_input.text().clone() })
+            }
+            if (mods & terminal.MOD_CTRL) != 0u8 && (code == 99u32 || code == 113u32) {
+                return .Some(.Quit)
+            }
+            if (mods & terminal.MOD_CTRL) != 0u8 && code == 107u32 {
+                ts.palette_input.clear()
+                return .Some(.OpenModal { modal: .CommandPalette })
+            }
+            match code {
+                113u32 => .Some(.Quit)                                  // 'q'
+                106u32 => .Some(.NextStory)                             // 'j'
+                107u32 => .Some(.PrevStory)                             // 'k'
+                47u32 => {                                              // '/'
+                    ts.palette_input.clear()
+                    .Some(.OpenModal { modal: .CommandPalette })
+                }
+                116u32 => .Some(.CycleTheme)                            // 't'
+                97u32 => .Some(.CycleAccent)                            // 'a'
+                100u32 => .Some(.CycleTuiDepth)                         // 'd'
+                103u32 => .Some(.CycleTuiGlyphs)                        // 'g'
+                98u32 => .Some(.CycleTuiBorder)                         // 'b'
+                105u32 => .Some(.ToggleInspector)                       // 'i'
+                63u32 => .Some(.OpenModal { modal: .ShortcutsHelp })    // '?'
+                114u32 => .Some(.ResetDefaults)                         // 'r'
+                32u32 => .Some(.StepAnimTick)                           // Space
+                _ => {
+                    if code == terminal.KEY_DOWN { .Some(.NextStory) }
+                    else if code == terminal.KEY_UP { .Some(.PrevStory) }
+                    else { .None }
+                }
+            }
+        }
+        _ => .None
+    }
+}
+
+priv fn apply_tui_msg(mut ts: TuiState, move msg: ui_gallery.model.Msg) -> tui.Action {
+    let _ = ui_gallery.state.reduce(mut ts.app, move msg)
+    if ts.app.should_quit { tui.Action.Quit } else { tui.Action.Redraw }
+}
+
+/// Runs the interactive full-screen TUI gallery.
+pub fn run_tui(start_slug: str) -> u8 needs {
+    std.sys.Env,
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    terminal.TermWakeSys,
+    std.os.Libc,
+    std.os.ExitCleanup,
+} {
+    let config = tui.RunConfig { title: "Blood UI + TUI Gallery", mouse: true }
+    let rt = tui.Runtime.new<ui_gallery.model.Msg>(120u16, 36u16, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+    let wake = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let rx_ch = std.sync.Channel.new<ui_gallery.model.Msg>(32u64)
+    defer std.sync.Channel.release(move rx_ch)
+
+    let ts = TuiState.new()
+    if start_slug != "" {
+        if ui_gallery.state.find_story_by_slug(start_slug) is .Some(id) {
+            ts.app.story = id
+        }
+    }
+
+    let code = tui.run(
+        mut rt,
+        mut ts,
+        config,
+        wake,
+        rx_ch,
+        { mut st, mut v => draw(mut st, mut v) },
+        { mut st, move msg => apply_tui_msg(mut st, move msg) },
+        { mut st, ev, _ =>
+            if handle_event(mut st, ev) is .Some(m) {
+                apply_tui_msg(mut st, move m)
+            } else {
+                tui.Action.None
+            }
+        },
+    )
+    if code == 0 { 0u8 } else { 1u8 }
+}
+
+/// Headless TUI snapshot generator (`--tui-snap DIR`) capturing real rendered frames + ANSI byte metrics.
+pub fn render_tui_snapshots(out_dir: str) -> u8 needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(out_dir)?
+    let ts = TuiState.new()
+    let cfg = tui.RunConfig { title: "Blood UI Gallery", mouse: false }
+    let caps = terminal.caps_for("xterm-256color", "truecolor", .Some("octant"), .Some("ghostty"))
+    let rt = tui.Runtime.new<ui_gallery.model.Msg>(116u16, 32u16, ui.tokens.Theme.Dark, caps, cfg)
+
+    let scenes: [(str, ui_gallery.model.StoryId, ui_gallery.model.DepthMode, ui_gallery.model.GlyphMode)] = [
+        ("tui_01_overview_truecolor.txt", .OverviewWall, .Truecolor, .Octant)
+        ("tui_02_terminal_caps_c16.txt", .TerminalCaps, .C16, .Block)
+        ("tui_03_data_table_mono.txt", .Data, .Mono, .Ascii)
+        ("tui_04_canvas_subcell.txt", .CanvasGraphics, .Truecolor, .Octant)
+        ("tui_05_pkg_formats.txt", .PkgDataFormats, .Truecolor, .Octant)
+        ("tui_06_pkg_lua_sqlite.txt", .PkgLuaSqlite, .Truecolor, .Octant)
+        ("tui_07_pkg_vt_lanes.txt", .PkgTerminalPane, .Truecolor, .Octant)
+        ("tui_08_pkg_pdf_zip.txt", .PkgPdfArchives, .Truecolor, .Octant)
+    ]
+    for sc in scenes {
+        ts.app.story = sc.1
+        ts.app.env.tui_depth = sc.2
+        ts.app.env.tui_glyphs = sc.3
+        ts.app.anim_tick += 3u64
+        let p = ui_gallery.tui_stories.resolve_palette(ts.app.env.theme, ts.app.env.accent, ts.app.env.tui_depth)
+        let bytes = rt.render_with_canvas(
+            0u64,
+            { mut v => draw(mut ts, mut v) },
+            { d, l, mut g => ui_gallery.tui_stories.paint_subcell_canvases(d, l, mut g, ts.app, p) },
+        )
+        ts.app.telemetry.tui_nodes = rt.node_count()
+        ts.app.telemetry.tui_bytes = bytes
+        // Second pass displays the real measured node & ANSI byte telemetry inside the frame.
+        let _ = rt.render_with_canvas(
+            0u64,
+            { mut v => draw(mut ts, mut v) },
+            { d, l, mut g => ui_gallery.tui_stories.paint_subcell_canvases(d, l, mut g, ts.app, p) },
+        )
+        let text = rt.capture_text()
+        let path = std.path.join(out_dir, sc.0)
+        std.sys.write_text(path, text)?
+    }
+    0u8
+}

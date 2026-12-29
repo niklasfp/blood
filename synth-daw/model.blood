@@ -1,0 +1,340 @@
+namespace synth_daw.model
+
+pub const NUM_TRACKS: u64 = 8u64
+pub const NUM_STEPS: u64 = 16u64
+pub const SCOPE_SAMPLES: u64 = 48u64
+pub const SPECTRUM_BINS: u64 = 24u64
+pub const MIN_BPM: u64 = 60u64
+pub const MAX_BPM: u64 = 200u64
+pub const MIN_SWING: u64 = 50u64
+pub const MAX_SWING: u64 = 72u64
+pub const MIN_CUTOFF_HZ: u64 = 180u64
+pub const MAX_CUTOFF_HZ: u64 = 14000u64
+pub const MAX_RESONANCE: u64 = 92u64
+pub const MAX_REVERB: u64 = 80u64
+pub const MIN_SPLIT_PCT: u64 = 42u64
+pub const MAX_SPLIT_PCT: u64 = 68u64
+
+/// Theme polarity shared identically across GUI and TUI frontends.
+@derive(Copy, Eq, Hash, Show)
+pub enum ThemeMode {
+    Dark
+    Light
+}
+
+pub fn ThemeMode.toggle(m: ThemeMode) -> ThemeMode {
+    match m {
+        .Dark => .Light
+        .Light => .Dark
+    }
+}
+
+pub fn ThemeMode.label(m: ThemeMode) -> str {
+    match m {
+        .Dark => "Dark"
+        .Light => "Light"
+    }
+}
+
+/// Curated 6-accent studio palette shared by both GUI and TUI frontends.
+@derive(Copy, Eq, Hash, Show)
+pub enum AccentPreset {
+    Indigo
+    Emerald
+    Crimson
+    Amber
+    Cyan
+    Rose
+}
+
+pub fn AccentPreset.next(a: AccentPreset) -> AccentPreset {
+    match a {
+        .Indigo => .Emerald
+        .Emerald => .Crimson
+        .Crimson => .Amber
+        .Amber => .Cyan
+        .Cyan => .Rose
+        .Rose => .Indigo
+    }
+}
+
+pub fn AccentPreset.label(a: AccentPreset) -> str {
+    match a {
+        .Indigo => "Electric Indigo"
+        .Emerald => "Mint Emerald"
+        .Crimson => "Blood Crimson"
+        .Amber => "Solar Amber"
+        .Cyan => "Arctic Cyan"
+        .Rose => "Neon Rose"
+    }
+}
+
+pub fn AccentPreset.hex(a: AccentPreset) -> u32 {
+    match a {
+        .Indigo => 0x7AA8FFu32
+        .Emerald => 0x34D399u32
+        .Crimson => 0xEF4444u32
+        .Amber => 0xF59E0Bu32
+        .Cyan => 0x38BDF8u32
+        .Rose => 0xFB7185u32
+    }
+}
+
+/// Three built-in musical synthesizer presets.
+@derive(Copy, Eq, Hash, Show)
+pub enum PresetId {
+    SynthwaveDrive
+    AcidTechno
+    AmbientGlass
+}
+
+pub fn PresetId.index(p: PresetId) -> u64 {
+    match p {
+        .SynthwaveDrive => 0
+        .AcidTechno => 1
+        .AmbientGlass => 2
+    }
+}
+
+pub fn PresetId.next(p: PresetId) -> PresetId {
+    match p {
+        .SynthwaveDrive => .AcidTechno
+        .AcidTechno => .AmbientGlass
+        .AmbientGlass => .SynthwaveDrive
+    }
+}
+
+pub fn PresetId.label(p: PresetId) -> str {
+    match p {
+        .SynthwaveDrive => "Synthwave Drive"
+        .AcidTechno => "Acid Techno"
+        .AmbientGlass => "Ambient Glass"
+    }
+}
+
+pub fn PresetId.short_label(p: PresetId) -> str {
+    match p {
+        .SynthwaveDrive => "Synthwave"
+        .AcidTechno => "Acid Techno"
+        .AmbientGlass => "Ambient Glass"
+    }
+}
+
+pub fn PresetId.subtitle(p: PresetId) -> str {
+    match p {
+        .SynthwaveDrive => "D Minor · Analog Poly + Gated Drums"
+        .AcidTechno => "F Minor · 303 Ladder Squelch + 909 Punch"
+        .AmbientGlass => "C Lydian · Shimmer Pad + Crystalline Arp"
+    }
+}
+
+/// The 8 synthesizer / percussion track voices.
+@derive(Copy, Eq, Hash, Show)
+pub enum TrackRole {
+    Kick
+    Snare
+    HiHat
+    Clap
+    AcidBass
+    Lead
+    Pad
+    Arp
+}
+
+pub fn TrackRole.from_index(idx: u64) -> TrackRole {
+    match idx % 8 {
+        0 => .Kick
+        1 => .Snare
+        2 => .HiHat
+        3 => .Clap
+        4 => .AcidBass
+        5 => .Lead
+        6 => .Pad
+        _ => .Arp
+    }
+}
+
+pub fn TrackRole.index(r: TrackRole) -> u64 {
+    match r {
+        .Kick => 0
+        .Snare => 1
+        .HiHat => 2
+        .Clap => 3
+        .AcidBass => 4
+        .Lead => 5
+        .Pad => 6
+        .Arp => 7
+    }
+}
+
+pub fn TrackRole.name(r: TrackRole) -> str {
+    match r {
+        .Kick => "Kick"
+        .Snare => "Snare"
+        .HiHat => "Hi-Hat"
+        .Clap => "Clap"
+        .AcidBass => "Acid Bass"
+        .Lead => "Lead"
+        .Pad => "Pad"
+        .Arp => "Arp"
+    }
+}
+
+pub fn TrackRole.short_name(r: TrackRole) -> str {
+    match r {
+        .Kick => "KICK"
+        .Snare => "SNAR"
+        .HiHat => "HHAT"
+        .Clap => "CLAP"
+        .AcidBass => "BASS"
+        .Lead => "LEAD"
+        .Pad => "PAD "
+        .Arp => "ARP "
+    }
+}
+
+pub fn TrackRole.symbol(r: TrackRole) -> str {
+    match r {
+        .Kick => "waveform.circle.fill"
+        .Snare => "bolt.circle.fill"
+        .HiHat => "sparkles"
+        .Clap => "hands.clap.fill"
+        .AcidBass => "dial.high.fill"
+        .Lead => "pianokeys"
+        .Pad => "cloud.fill"
+        .Arp => "waveform.path.ecg"
+    }
+}
+
+/// Active modal dialog overlay.
+@derive(Copy, Eq, Hash, Show)
+pub enum Modal {
+    None
+    ThemePicker
+    ExportFlac
+    Help
+}
+
+/// Toast banner tone.
+@derive(Copy, Eq, Hash, Show)
+pub enum ToastLevel {
+    None
+    Info
+    Success
+    Error
+}
+
+/// One track lane in the 8x16 step sequencer.
+@derive(Eq, Show)
+pub struct TrackState {
+    pub role: TrackRole = .Kick
+    pub steps: [bool; 16] = [false; 16]
+    pub velocities: [u8; 16] = [104u8; 16]
+    pub notes: [u8; 16] = [38u8; 16]
+    pub gain_pct: u64 = 85u64
+    pub pan_pct: i64 = 0i64
+    pub muted: bool = false
+    pub solo: bool = false
+    pub peak_vu: f32 = 0.0
+    pub rms_vu: f32 = 0.0
+}
+
+/// Real DSP-derived visualizer telemetry computed from synthesized PCM.
+@derive(Show)
+pub struct TelemetrySnapshot {
+    pub scope: [f32; 48] = [0.0; 48]
+    pub spectrum: [f32; 24] = [0.0; 24]
+    pub peak_l: f32 = 0.0
+    pub peak_r: f32 = 0.0
+    pub rms_l: f32 = 0.0
+    pub rms_r: f32 = 0.0
+    pub lufs_db: f32 = -14.0
+    pub rendered_frames: u64 = 0u64
+    pub peak_track_idx: u64 = 0u64
+}
+
+/// Shared application state driven identically by GUI and TUI frontends.
+pub struct AppState {
+    pub preset: PresetId = .SynthwaveDrive
+    pub playing: bool = true
+    pub playhead: u64 = 4u64
+    pub bpm: u64 = 118u64
+    pub swing_pct: u64 = 54u64
+    pub cutoff_hz: u64 = 4200u64
+    pub resonance_pct: u64 = 34u64
+    pub reverb_pct: u64 = 38u64
+    pub drive_pct: u64 = 24u64
+    pub selected_track: u64 = 4u64
+    pub selected_step: u64 = 4u64
+    pub tracks: [TrackState; 8] = [
+        TrackState {}, TrackState {}, TrackState {}, TrackState {},
+        TrackState {}, TrackState {}, TrackState {}, TrackState {},
+    ]
+    pub telemetry: TelemetrySnapshot = TelemetrySnapshot {}
+    pub theme_mode: ThemeMode = .Dark
+    pub accent: AccentPreset = .Indigo
+    pub modal: Modal = .None
+    pub export_path: str = "synth-daw-mix.flac"
+    pub last_export_bytes: u64 = 0u64
+    pub last_export_raw_bytes: u64 = 0u64
+    pub last_export_path: str = ""
+    pub split_pct: u64 = 56u64
+    pub drag_split_anchor: u64 = 56u64
+    pub toast_level: ToastLevel = .None
+    pub toast_text: str = ""
+    pub audio_active: bool = false
+    pub quit_requested: bool = false
+}
+
+/// Pure Elm/TEA messages shared across GUI, TUI, and formal verification.
+@derive(Eq, Show)
+pub enum Msg {
+    TogglePlay
+    StepForward
+    StepBackward
+    JumpPlayhead { step: u64 }
+    LoadPreset { preset: PresetId }
+    NextPreset
+    ClearTrack { track: u64 }
+    ClearAll
+    ToggleStep { track: u64, step: u64 }
+    ToggleSelectedStep
+    SelectCell { track: u64, step: u64 }
+    MoveCursor { d_track: i64, d_step: i64 }
+    ToggleMute { track: u64 }
+    ToggleSolo { track: u64 }
+    ToggleSelectedMute
+    ToggleSelectedSolo
+    AdjustTrackGain { track: u64, delta: i64 }
+    NudgeBpm { delta: i64 }
+    NudgeSwing { delta: i64 }
+    NudgeCutoff { delta: i64 }
+    NudgeResonance { delta: i64 }
+    NudgeReverb { delta: i64 }
+    NudgeDrive { delta: i64 }
+    StartSplitDrag
+    DragSplitTo { pct: u64 }
+    NudgeSplit { delta: i64 }
+    SetThemeMode { mode: ThemeMode }
+    ToggleThemeMode
+    SetAccent { accent: AccentPreset }
+    CycleAccent
+    OpenThemeModal
+    OpenExportModal
+    SetExportPath { path: str }
+    ConfirmExportFlac
+    ExportCompleted { path: str, flac_bytes: u64, raw_bytes: u64 }
+    ExportFailed { reason: str }
+    OpenHelpModal
+    CloseModal
+    DismissToast
+    AudioTick
+    Quit
+}
+
+/// Side-effect commands returned by `state.reduce`.
+@derive(Eq, Show)
+pub enum AppEffect {
+    ExportFlac { path: str }
+    Quit
+}

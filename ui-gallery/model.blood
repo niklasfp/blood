@@ -1,0 +1,661 @@
+namespace ui_gallery.model
+
+/// Top-level catalog category grouping stories in both GUI and TUI shells.
+@derive(Copy, Eq, Hash, Show)
+pub enum Category {
+    Overview
+    Controls
+    System
+    Packages
+}
+
+/// Every story page in the Blood GUI + TUI Gallery (29 pages covering all controls,
+/// layouts, tokens, typography, motion, GPU renderer, terminal caps, and 36+ pkg/* showcases).
+@derive(Copy, Eq, Hash, Show)
+pub enum StoryId {
+    OverviewWall
+    Buttons
+    Toggles
+    Inputs
+    Menus
+    Navigation
+    Display
+    Progress
+    Feedback
+    Data
+    Layouts
+    Theming
+    Typography
+    Motion
+    GlassRenderer
+    CanvasGraphics
+    TerminalCaps
+    WindowChrome
+    PkgMarkdown
+    PkgProcedural
+    PkgTextTools
+    PkgDataFormats
+    PkgAlgorithms
+    PkgLuaSqlite
+    PkgTerminalPane
+    PkgWebHtml
+    PkgAudioShader
+    PkgSecurityData
+    PkgPdfArchives
+}
+
+/// Stage sub-view in the Atlas/Duet main pane.
+@derive(Copy, Eq, Hash, Show)
+pub enum StageTab {
+    Stage
+    States
+    Twin
+    Code
+    Contrast
+}
+
+/// Global theme preset (`ui.tokens.ThemeSpec` + custom palettes).
+@derive(Copy, Eq, Hash, Show)
+pub enum ThemePreset {
+    Dark
+    Light
+    NeutralDark
+    HighContrast
+}
+
+/// Curated accent swatches applied across buttons, focus rings, active pills, and TUI highlights.
+@derive(Copy, Eq, Hash, Show)
+pub enum AccentPreset {
+    Cobalt
+    Blood
+    Emerald
+    Amber
+    Violet
+    Cyan
+}
+
+/// Mirror of `ui.Glass` without pulling `pkg/ui` into pure state/model code.
+@derive(Copy, Eq, Hash, Show)
+pub enum GlassMode {
+    Flat
+    Surface
+    Pill
+}
+
+/// Mirror of `ui.CornerShape` without pulling `pkg/ui` into pure state/model code.
+@derive(Copy, Eq, Hash, Show)
+pub enum CornerMode {
+    Sharp
+    Rounded
+    Squircle
+    Capsule
+    Circle
+}
+
+/// Mirror of `ui.MotionPref`.
+@derive(Copy, Eq, Hash, Show)
+pub enum MotionMode {
+    Full
+    Reduced
+    Instant
+}
+
+/// Global animation clock multiplier (`ui.motion.Clock.scale_milli`).
+@derive(Copy, Eq, Hash, Show)
+pub enum ClockSpeed {
+    Paused
+    Slow25
+    Slow50
+    Normal
+    Fast200
+}
+
+/// Mirror of `terminal.ColorDepth` for live TUI simulation (and GUI Twin preview).
+@derive(Copy, Eq, Hash, Show)
+pub enum DepthMode {
+    Truecolor
+    C256
+    C16
+    Mono
+}
+
+/// Mirror of `terminal.Glyphs` subcell rendering mode.
+@derive(Copy, Eq, Hash, Show)
+pub enum GlyphMode {
+    Octant
+    Block
+    Ascii
+}
+
+/// Mirror of all 9 `tui.Border` variants.
+@derive(Copy, Eq, Hash, Show)
+pub enum BorderMode {
+    Rounded
+    Single
+    Double
+    Thick
+    LeftThick
+    LeftThin
+    SplitThick
+    TopThin
+    None
+}
+
+/// Which modal/overlay is currently active at the shell level.
+@derive(Copy, Eq, Hash, Show)
+pub enum ShellModal {
+    None
+    CommandPalette
+    DemoDialog
+    DemoDrawer
+    DemoConfirm
+    ShortcutsHelp
+}
+
+/// Static metadata descriptor for one catalog entry.
+pub struct StoryMeta {
+    pub id: StoryId
+    pub slug: str
+    pub title: str
+    pub category: Category
+    pub api_tag: str
+    pub summary: str
+    pub has_gui: bool
+    pub has_tui: bool
+    pub keywords: str
+}
+
+/// Global Environment & Renderer settings shared between GUI, TUI, and Live Twin.
+@derive(Copy, Eq, Show)
+pub struct EnvState {
+    pub theme: ThemePreset = .Dark
+    pub accent: AccentPreset = .Cobalt
+    pub glass: GlassMode = .Flat
+    pub glass_rim_width: f32 = 1.0
+    pub glass_glow: f32 = 0.14
+    pub glass_prism: f32 = 0.35
+    pub glass_sheen: f32 = 0.65
+    pub vibrancy: bool = false
+    pub frost: f32 = 0.25
+    pub corners: CornerMode = .Rounded
+    pub radius: f32 = 8.0
+    pub border_w: f32 = 1.0
+    pub shadow_blur: f32 = 4.0
+    pub shadow_alpha: f32 = 0.14
+    pub gradient_vertical: bool = false
+    pub motion: MotionMode = .Full
+    pub clock: ClockSpeed = .Normal
+    pub ui_scale_pct: u64 = 100u64
+    pub rtl: bool = false
+    pub show_inset_guide: bool = false
+    pub tui_depth: DepthMode = .Truecolor
+    pub tui_glyphs: GlyphMode = .Octant
+    pub tui_border: BorderMode = .Rounded
+    pub tui_undercurl: bool = true
+    pub tui_osc8: bool = true
+    pub tui_wcwidth: bool = false
+}
+
+/// Per-story interactive control knobs (tweaked in the Inspector or directly on the Stage).
+pub struct StoryKnobs {
+    // Buttons
+    pub btn_kind: u64 = 0u64          // 0=Primary, 1=Secondary, 2=Ghost, 3=Danger
+    pub btn_size: u64 = 1u64          // 0=Sm, 1=Md, 2=Lg
+    pub btn_label: str = "Deploy"
+    pub btn_icon: bool = true
+    pub btn_disabled: bool = false
+    pub btn_fill: bool = false
+    pub btn_clicks: u64 = 0u64
+
+    // Toggles & choices
+    pub switch_on: bool = true
+    pub switch_compact_on: bool = false
+    pub check_state: u64 = 1u64       // 0=Unchecked, 1=Checked, 2=Indeterminate
+    pub radio_choice: u64 = 0u64      // 0..3
+    pub segment_choice: u64 = 1u64    // 0..3
+
+    // Inputs & sliders
+    pub slider_val: f32 = 0.64
+    pub slider_step: f32 = 0.05
+    pub slider_disabled: bool = false
+    pub field_text: str = "blood-ui-0.0.26"
+    pub editor_lines: u64 = 6u64
+    pub dock_badge_on: bool = false
+    pub desktop_result: str = "Click a native desktop action below"
+
+    // Menus & popovers
+    pub select_open: bool = false
+    pub select_choice: u64 = 1u64
+    pub popover_open: bool = false
+    pub popover_side: u64 = 1u64      // 0=Top, 1=Bottom, 2=Left, 3=Right
+    pub menu_open: bool = false
+    pub menu_last_action: str = "None yet"
+
+    // Navigation (Tabs & Accordion)
+    pub tab_active: u64 = 0u64
+    pub tab_variant: u64 = 0u64       // 0=Underline, 1=Pill
+    pub acc_mode_multi: bool = true
+    pub acc_open_0: bool = true
+    pub acc_open_1: bool = false
+    pub acc_open_2: bool = false
+
+    // Display & media
+    pub badge_tone: u64 = 1u64        // 0..5 Neutral/Accent/Ok/Warn/Danger/Link
+    pub avatar_rounded: bool = false
+    pub avatar_size: f32 = 40.0
+    pub symbol_weight: u64 = 1u64     // 0..3
+
+    // Progress & odometer
+    pub progress_val: f32 = 0.68
+    pub meter_val: f32 = 0.74
+    pub meter_warn: f32 = 0.65
+    pub meter_danger: f32 = 0.85
+    pub odometer_val: u64 = 4820u64
+    pub spinner_braille: bool = true
+
+    // Feedback & surfaces
+    pub card_tone: u64 = 1u64         // 0=Default, 1=Elevated, 2=Outlined, 3=Subtle
+    pub feedback_tone: u64 = 0u64     // 0=Info, 1=Ok, 2=Warn, 3=Danger
+    pub drawer_edge: u64 = 1u64       // 0=Left, 1=Right, 2=Top, 3=Bottom
+    pub toast_count: u64 = 2u64
+    pub tooltip_visible: bool = true
+
+    // Data (Table / VList)
+    pub table_selected: u64 = 1u64
+    pub table_sort_col: u64 = 0u64
+    pub table_sort_desc: bool = false
+
+    // Layouts
+    pub layout_mode: u64 = 0u64       // 0=Row, 1=Col, 2=Grid, 3=Stack
+    pub layout_align: u64 = 1u64      // 0=Start, 1=Center, 2=End, 3=Baseline
+    pub layout_justify: u64 = 3u64    // 0=Start, 1=Center, 2=End, 3=SpaceBetween, 4=SpaceAround, 5=SpaceEvenly
+    pub layout_gap: f32 = 10.0
+    pub layout_pad: f32 = 12.0
+    pub layout_items: u64 = 4u64
+    pub overscroll_stretch: bool = true
+
+    // Typography
+    pub typo_face: u64 = 0u64         // 0..6 Regular/Medium/Semibold/Bold/Light/Mono/TabularMono
+    pub typo_size: f32 = 15.0
+    pub typo_align: u64 = 0u64        // 0=Left, 1=Center, 2=Right
+    pub typo_trim_cap: bool = true
+    pub typo_overflow: u64 = 1u64     // 0=Clip, 1=EllipsisEnd, 2=EllipsisStart, 3=EllipsisMiddle, 4=FadeEnd
+
+    // Motion
+    pub motion_token: u64 = 2u64      // 0..11
+    pub motion_toggled: bool = false
+
+    // Canvas & Transform
+    pub canvas_phase: u64 = 0u64
+    pub canvas_wave_amp: f32 = 0.72
+    pub card_scale: f32 = 1.0
+    pub card_rotation: f32 = 0.0
+    pub card_opacity: f32 = 1.0
+
+    // Packages (pkg/*) Showcases
+    pub md_preset: u64 = 0u64
+    pub mermaid_preset: u64 = 0u64
+    pub tex_preset: u64 = 0u64
+    pub noise_kind: u64 = 0u64
+    pub noise_seed: u64 = 42u64
+    pub noise_freq: f32 = 4.0
+    pub material_idx: u64 = 0u64
+    pub color_hue: f32 = 215.0
+    pub regex_preset: u64 = 0u64
+    pub fuzzy_query: str = "glass"
+    pub format_tab: u64 = 0u64
+    pub semver_req: u64 = 0u64
+    pub decimal_qty: u64 = 3u64
+    pub graph_dst: u64 = 4u64
+    pub sketch_items: u64 = 24u64
+    pub rate_burst: u64 = 4u64
+    pub kmeans_k: u64 = 3u64
+    pub lua_preset: u64 = 0u64
+    pub sql_preset: u64 = 0u64
+    pub lz4_preset: u64 = 0u64
+    // Extra Packages (VT Terminal Lanes, HTML/XML/CBOR/MsgPack, Audio/WGSL Shader, Merkle/Trie/Diff/Cache, PDF/ZIP/Uint/Rational)
+    pub vt_preset: u64 = 0u64
+    pub vt_lanes: u64 = 2u64
+    pub html_preset: u64 = 0u64
+    pub wire_preset: u64 = 0u64
+    pub audio_wave: u64 = 0u64
+    pub audio_freq: f32 = 440.0
+    pub shader_preset: u64 = 0u64
+    pub shader_time: f32 = 1.5
+    pub merkle_leaf: u64 = 2u64
+    pub trie_ip_idx: u64 = 0u64
+    pub diff_preset: u64 = 0u64
+    pub pdf_preset: u64 = 0u64
+    pub zip_level: u64 = 1u64
+    pub rat_num: u64 = 3u64
+}
+
+/// Live telemetry filled by whichever shell (GUI or TUI) is rendering.
+@derive(Eq, Show)
+pub struct Telemetry {
+    pub frame_count: u64 = 0u64
+    pub gpu_us: u64 = 0u64
+    pub tris: u64 = 0u64
+    pub icons: u64 = 0u64
+    pub strokes: u64 = 0u64
+    pub gui_nodes: u64 = 0u64
+    pub gui_a11y: u64 = 0u64
+    pub tui_nodes: u64 = 0u64
+    pub tui_bytes: u64 = 0u64
+}
+
+/// One toast entry managed in pure state so GUI and TUI display identical notifications.
+@derive(Eq, Show)
+pub struct GalleryToast {
+    pub id: u64
+    pub tone: u64      // 0=Info, 1=Ok, 2=Warn, 3=Danger
+    pub title: str
+    pub detail: str
+}
+
+/// Root shared application state across GUI, TUI, and headless verification.
+pub struct AppState {
+    pub story: StoryId = .OverviewWall
+    pub stage_tab: StageTab = .Stage
+    pub env: EnvState = EnvState {}
+    pub knobs: StoryKnobs = StoryKnobs {}
+    pub modal: ShellModal = .None
+    pub palette_query: str = ""
+    pub palette_index: u64 = 0u64
+    pub sidebar_collapsed: bool = false
+    pub inspector_open: bool = true
+    pub toasts: Vec<GalleryToast> = []
+    pub next_toast_id: u64 = 1u64
+    pub status_line: str = "Ready · 29 interactive stories · ⌘K palette"
+    pub telemetry: Telemetry = Telemetry {}
+    pub anim_tick: u64 = 0u64
+    pub should_quit: bool = false
+}
+
+/// Unified action/message enum for both GUI (`ui.View<Msg>`) and TUI (`tui.View<Msg>`).
+@derive(Eq, Show)
+pub enum Msg {
+    Noop
+    SelectStory { id: StoryId }
+    NextStory
+    PrevStory
+    SetStageTab { tab: StageTab }
+    CycleStageTab
+
+    // Global Environment & Renderer tweaks
+    SetTheme { theme: ThemePreset }
+    CycleTheme
+    SetAccent { accent: AccentPreset }
+    CycleAccent
+    SetGlass { glass: GlassMode }
+    CycleGlass
+    SetGlassPrism { val: f32 }
+    SetGlassGlow { val: f32 }
+    SetGlassSheen { val: f32 }
+    SetFrost { val: f32 }
+    ToggleVibrancy
+    SetCorners { corners: CornerMode }
+    SetRadius { val: f32 }
+    SetBorderW { val: f32 }
+    SetShadowBlur { val: f32 }
+    ToggleGradientDir
+    SetMotion { motion: MotionMode }
+    SetClock { clock: ClockSpeed }
+    SetUiScale { pct: u64 }
+    ToggleRtl
+    ToggleInsetGuide
+    SetTuiDepth { depth: DepthMode }
+    CycleTuiDepth
+    SetTuiGlyphs { glyphs: GlyphMode }
+    CycleTuiGlyphs
+    SetTuiBorder { border: BorderMode }
+    CycleTuiBorder
+    ToggleTuiUndercurl
+    ToggleTuiOsc8
+    ToggleTuiWcwidth
+
+    // Shell modals & navigation
+    OpenModal { modal: ShellModal }
+    CloseModal
+    ToggleInspector
+    SetPaletteQuery { query: str }
+    PaletteMove { delta: i64 }
+    PaletteConfirm
+
+    // Per-story control tweaks
+    SetBtnKind { kind: u64 }
+    SetBtnSize { size: u64 }
+    SetBtnLabel { label: str }
+    ToggleBtnIcon
+    ToggleBtnDisabled
+    ToggleBtnFill
+    ClickDemoButton
+    ToggleSwitch
+    ToggleCompactSwitch
+    CycleCheckbox
+    SetRadio { idx: u64 }
+    SetSegment { idx: u64 }
+    SetSliderVal { val: f32 }
+    SetSliderStep { step: f32 }
+    ToggleSliderDisabled
+    SetFieldText { text: str }
+    ToggleSelectOpen
+    PickSelect { idx: u64 }
+    TogglePopover
+    SetPopoverSide { side: u64 }
+    ToggleMenu
+    PickMenuAction { label: str }
+    SetDemoTab { idx: u64 }
+    SetTabVariant { variant: u64 }
+    ToggleAccMode
+    ToggleAccSection { idx: u64 }
+    SetBadgeTone { tone: u64 }
+    ToggleAvatarShape
+    SetAvatarSize { size: f32 }
+    SetSymbolWeight { weight: u64 }
+    SetProgress { val: f32 }
+    SetMeter { val: f32 }
+    BumpOdometer { delta: i64 }
+    ToggleSpinnerStyle
+    SetCardTone { tone: u64 }
+    SetFeedbackTone { tone: u64 }
+    SetDrawerEdge { edge: u64 }
+    PushToast
+    DismissToast { id: u64 }
+    ToggleTooltip
+    TableMove { delta: i64 }
+    TableSort { col: u64 }
+    SetLayoutMode { mode: u64 }
+    SetLayoutAlign { align: u64 }
+    SetLayoutJustify { justify: u64 }
+    SetLayoutGap { gap: f32 }
+    SetLayoutPad { pad: f32 }
+    SetLayoutItems { count: u64 }
+    ToggleOverscroll
+    SetTypoFace { face: u64 }
+    SetTypoSize { size: f32 }
+    SetTypoAlign { align: u64 }
+    ToggleTypoTrim
+    SetTypoOverflow { overflow: u64 }
+    SetMotionToken { idx: u64 }
+    TriggerMotion
+    StepAnimTick
+    SetWaveAmp { amp: f32 }
+    SetCardScale { scale: f32 }
+    SetCardRotation { deg: f32 }
+    SetCardOpacity { alpha: f32 }
+    DesktopOpenFile
+    DesktopSaveFile
+    DesktopToggleDockBadge
+    DesktopNotify
+    CheckBloodUpdate
+    SetDesktopResult { text: str }
+    SetMdPreset { idx: u64 }
+    SetMermaidPreset { idx: u64 }
+    SetTexPreset { idx: u64 }
+    SetNoiseKind { kind: u64 }
+    BumpNoiseSeed
+    SetNoiseFreq { freq: f32 }
+    SetMaterialIdx { idx: u64 }
+    SetColorHue { hue: f32 }
+    SetRegexPreset { idx: u64 }
+    SetFuzzyQuery { query: str }
+    SetFormatTab { idx: u64 }
+    SetSemverReq { idx: u64 }
+    BumpDecimalQty { delta: i64 }
+    SetGraphDst { dst: u64 }
+    BumpSketchItems
+    TriggerRateBurst
+    SetKmeansK { k: u64 }
+    SetLuaPreset { idx: u64 }
+    SetSqlPreset { idx: u64 }
+    SetLz4Preset { idx: u64 }
+    SetVtPreset { idx: u64 }
+    SetVtLanes { lanes: u64 }
+    SetHtmlPreset { idx: u64 }
+    SetWirePreset { idx: u64 }
+    SetAudioWave { idx: u64 }
+    SetAudioFreq { freq: f32 }
+    SetShaderPreset { idx: u64 }
+    StepShaderTime
+    SetMerkleLeaf { idx: u64 }
+    SetTrieIp { idx: u64 }
+    SetDiffPreset { idx: u64 }
+    SetPdfPreset { idx: u64 }
+    ToggleZipCompress
+    BumpRatNum
+    ResetDefaults
+    Quit
+}
+
+/// Accent hex color (`0xRRGGBB`) for each `AccentPreset`.
+pub fn AccentPreset.hex(a: AccentPreset) -> u32 {
+    match a {
+        .Cobalt => 0x4C8DFFu32
+        .Blood => 0xE5484Du32
+        .Emerald => 0x30A46Cu32
+        .Amber => 0xF5A524u32
+        .Violet => 0x8E4EC6u32
+        .Cyan => 0x0EA5E9u32
+    }
+}
+
+pub fn AccentPreset.name(a: AccentPreset) -> str {
+    match a {
+        .Cobalt => "Cobalt"
+        .Blood => "Blood"
+        .Emerald => "Emerald"
+        .Amber => "Amber"
+        .Violet => "Violet"
+        .Cyan => "Cyan"
+    }
+}
+
+pub fn ThemePreset.name(t: ThemePreset) -> str {
+    match t {
+        .Dark => "Dark"
+        .Light => "Light"
+        .NeutralDark => "Neutral"
+        .HighContrast => "Hi-Con"
+    }
+}
+
+pub fn ThemePreset.is_light(t: ThemePreset) -> bool {
+    t is .Light
+}
+
+pub fn GlassMode.name(g: GlassMode) -> str {
+    match g {
+        .Flat => "Flat"
+        .Surface => "Surface"
+        .Pill => "Pill"
+    }
+}
+
+pub fn CornerMode.name(c: CornerMode) -> str {
+    match c {
+        .Sharp => "Sharp"
+        .Rounded => "Rounded"
+        .Squircle => "Squircle"
+        .Capsule => "Capsule"
+        .Circle => "Circle"
+    }
+}
+
+pub fn MotionMode.name(m: MotionMode) -> str {
+    match m {
+        .Full => "Full"
+        .Reduced => "Reduced"
+        .Instant => "Instant"
+    }
+}
+
+pub fn ClockSpeed.name(c: ClockSpeed) -> str {
+    match c {
+        .Paused => "0x"
+        .Slow25 => "0.25x"
+        .Slow50 => "0.5x"
+        .Normal => "1x"
+        .Fast200 => "2x"
+    }
+}
+
+pub fn ClockSpeed.scale_milli(c: ClockSpeed) -> u32 {
+    match c {
+        .Paused => 0u32
+        .Slow25 => 250u32
+        .Slow50 => 500u32
+        .Normal => 1000u32
+        .Fast200 => 2000u32
+    }
+}
+
+pub fn DepthMode.name(d: DepthMode) -> str {
+    match d {
+        .Truecolor => "Truecolor"
+        .C256 => "256-Color"
+        .C16 => "ANSI-16"
+        .Mono => "Mono"
+    }
+}
+
+pub fn DepthMode.short_name(d: DepthMode) -> str {
+    match d {
+        .Truecolor => "24b"
+        .C256 => "256"
+        .C16 => "16c"
+        .Mono => "1b"
+    }
+}
+
+pub fn GlyphMode.name(g: GlyphMode) -> str {
+    match g {
+        .Octant => "Octant"
+        .Block => "Block"
+        .Ascii => "Ascii"
+    }
+}
+
+pub fn BorderMode.name(b: BorderMode) -> str {
+    match b {
+        .Rounded => "Rounded"
+        .Single => "Single"
+        .Double => "Double"
+        .Thick => "Thick"
+        .LeftThick => "LeftThick"
+        .LeftThin => "LeftThin"
+        .SplitThick => "SplitThick"
+        .TopThin => "TopThin"
+        .None => "None"
+    }
+}
+
+pub fn StageTab.name(t: StageTab) -> str {
+    match t {
+        .Stage => "Stage"
+        .States => "States"
+        .Twin => "Twin"
+        .Code => "Code"
+        .Contrast => "Contrast"
+    }
+}

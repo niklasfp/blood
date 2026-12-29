@@ -1,0 +1,423 @@
+namespace pdf_viewer.model
+
+/// Minimum manual zoom percentage.
+pub const MIN_ZOOM_PCT: u64 = 50u64
+
+/// Maximum manual zoom percentage.
+pub const MAX_ZOOM_PCT: u64 = 200u64
+
+/// Increment for Zoom In / Zoom Out steps.
+pub const ZOOM_STEP_PCT: u64 = 25u64
+
+/// Fixed width of the left page thumbnail sidebar in logical points.
+pub const THUMB_SIDEBAR_W_PT: f32 = 184.0
+
+/// Fixed width of the right structural/text inspector sidebar in logical points.
+pub const INSPECTOR_SIDEBAR_W_PT: f32 = 304.0
+
+/// Height of the unified macOS top titlebar/toolbar in logical points.
+pub const TOOLBAR_H_PT: f32 = 44.0
+
+/// Height of the bottom status bar in logical points.
+pub const STATUSBAR_H_PT: f32 = 28.0
+
+/// Left traffic-light safe inset in logical points (macOS unified titlebar).
+pub const TRAFFIC_LIGHT_INSET_PT: f32 = 84.0
+
+/// How the active PDF page is sized inside the central viewport.
+@derive(Copy, Eq, Hash, Show)
+pub enum ZoomMode {
+    FitWidth
+    FitPage
+    Custom
+}
+
+/// Active tab in the right-hand inspector sidebar.
+@derive(Copy, Eq, Hash, Show)
+pub enum InspectorTab {
+    Structure
+    Text
+    Outline
+    Tools
+}
+
+/// Matte UI chrome palette mode (strictly non-glass `Glass.Flat`).
+@derive(Copy, Eq, Hash, Show)
+pub enum ChromeTheme {
+    MatteDark
+    MatteLight
+}
+
+/// Messages driving viewer state transitions.
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    PrevPage
+    NextPage
+    FirstPage
+    LastPage
+    GoToPage { index: u64 }
+    ZoomIn
+    ZoomOut
+    ZoomReset
+    SetZoomPct { pct: u64 }
+    SetZoomMode { mode: ZoomMode }
+    ToggleDarkPages
+    ToggleThumbs
+    ToggleInspector
+    SetInspectorTab { tab: InspectorTab }
+    ToggleChromeTheme
+    RequestOpenFile
+    ExportMarkdown
+    ExportHtml
+    RotatePage { degrees: i32 }
+    MovePageUp
+    MovePageDown
+    DuplicatePage
+    InsertBlankPage
+    DeletePage
+    MergePdf
+    ExtractCurrentPage
+    CompressPdf
+    ConvertPdfa
+    SavePdfAs
+    UndoEdit
+    RedoEdit
+    LoadBuiltinSample
+    DismissToast
+    WindowResized { width: f32, height: f32 }
+    Quit
+}
+
+/// Side-effect flags returned by `reduce` so the host shell executes I/O & GPU uploads cleanly.
+@derive(Copy, Eq, Show)
+pub struct ReduceOutcome {
+    pub rerender_page: bool = false
+    pub rerender_thumbs: bool = false
+    pub open_file_dialog: bool = false
+    pub export_markdown: bool = false
+    pub export_html: bool = false
+    pub rotate_deg: i32 = 0i32
+    pub move_page_delta: i32 = 0i32
+    pub duplicate_page: bool = false
+    pub insert_blank_page: bool = false
+    pub delete_page: bool = false
+    pub merge_pdf: bool = false
+    pub extract_current_page: bool = false
+    pub compress_pdf: bool = false
+    pub convert_pdfa: bool = false
+    pub save_pdf_as: bool = false
+    pub undo_edit: bool = false
+    pub redo_edit: bool = false
+    pub load_builtin_sample: bool = false
+    pub quit: bool = false
+}
+
+/// Complete viewer application state (independent of Metal / Darkline pointers).
+pub struct AppState {
+    pub doc_title: str = "Built-in Sample Report (4 pages)"
+    pub doc_path: str = ""
+    pub is_builtin_sample: bool = true
+    pub darkline_abi: u32 = 0u32
+    pub page_count: u64 = 0u64
+    pub current_page: u64 = 0u64
+    pub page_sizes: Vec<pdf_viewer.darkline.ReaderSize> = []
+    pub zoom_mode: ZoomMode = .FitWidth
+    pub zoom_pct: u64 = 100u64
+    pub dark_pages: bool = false
+    pub chrome_theme: ChromeTheme = .MatteDark
+    pub show_thumbs: bool = true
+    pub show_inspector: bool = true
+    pub inspector_tab: InspectorTab = .Structure
+    pub dossier: pdf_viewer.inspector.PdfDossier = pdf_viewer.inspector.PdfDossier {}
+    pub pdfa: pdf_viewer.darkline.PdfaReport = pdf_viewer.darkline.PdfaReport {}
+    pub darkline_page_text: str = ""
+    pub outline: Vec<pdf_viewer.darkline.OutlineEntry> = []
+    pub can_undo: bool = false
+    pub can_redo: bool = false
+    pub unsaved_edits: bool = false
+    pub edit_rev: u64 = 0u64
+    pub rendered_w_px: u32 = 0u32
+    pub rendered_h_px: u32 = 0u32
+    pub render_us: u64 = 0u64
+    pub win_w_pt: f32 = 1440.0
+    pub win_h_pt: f32 = 900.0
+    pub toast: str = ""
+    pub render_rev: u64 = 0u64
+}
+
+/// Clamps any zoom percentage into the valid `[50, 200]` range.
+pub fn clamp_zoom(pct: u64) -> u64
+    ensures { r => r >= MIN_ZOOM_PCT && r <= MAX_ZOOM_PCT }
+{
+    if pct < MIN_ZOOM_PCT {
+        MIN_ZOOM_PCT
+    } else if pct > MAX_ZOOM_PCT {
+        MAX_ZOOM_PCT
+    } else {
+        pct
+    }
+}
+
+/// Clamps a 0-based page index against `total` pages (returns `0` when `total == 0`).
+pub fn clamp_page(page: u64, total: u64) -> u64
+    ensures { r => (total == 0u64 && r == 0u64) || (total > 0u64 && r < total) }
+{
+    if total == 0u64 {
+        0u64
+    } else if page >= total {
+        total - 1u64
+    } else {
+        page
+    }
+}
+
+/// Returns the active page's natural size in PDF points (defaults to US Letter 612 x 792).
+pub fn current_page_size_pt(s: AppState) -> (f32, f32) {
+    if s.current_page < s.page_sizes.len() {
+        let sz = s.page_sizes[s.current_page]
+        let w = if sz.width > 10.0 { sz.width } else { 612.0 }
+        let h = if sz.height > 10.0 { sz.height } else { 792.0 }
+        (w, h)
+    } else {
+        (612.0, 792.0)
+    }
+}
+
+/// Computes the available logical width and height for the center PDF canvas viewport.
+pub fn viewport_size_pt(s: AppState) -> (f32, f32) {
+    let left_w = if s.show_thumbs { THUMB_SIDEBAR_W_PT } else { 0.0 }
+    let right_w = if s.show_inspector { INSPECTOR_SIDEBAR_W_PT } else { 0.0 }
+    let raw_w = s.win_w_pt - left_w - right_w - 56.0
+    let raw_h = s.win_h_pt - TOOLBAR_H_PT - STATUSBAR_H_PT - 78.0
+    let vw = if raw_w < 260.0 { 260.0f32 } else { raw_w }
+    let vh = if raw_h < 220.0 { 220.0f32 } else { raw_h }
+    (vw, vh)
+}
+
+/// Computes the effective scale factor (`display_pt / pdf_pt`) for the active page and zoom mode.
+pub fn compute_display_scale(s: AppState) -> f32
+    ensures { r => r >= 0.25 && r <= 3.0 }
+{
+    let (pw, ph) = current_page_size_pt(s)
+    let (vw, vh) = viewport_size_pt(s)
+    let raw = match s.zoom_mode {
+        .FitWidth => vw / pw
+        .FitPage => {
+            let sx = vw / pw
+            let sy = vh / ph
+            if sx < sy { sx } else { sy }
+        }
+        .Custom => s.zoom_pct.to_f32() / 100.0
+    }
+    if raw < 0.25 {
+        0.25f32
+    } else if raw > 3.0 {
+        3.0f32
+    } else {
+        raw
+    }
+}
+
+/// Returns the rendered logical display dimensions `(w_pt, h_pt)` of the active page.
+pub fn compute_display_size_pt(s: AppState) -> (f32, f32) {
+    let (pw, ph) = current_page_size_pt(s)
+    let scale = compute_display_scale(s)
+    (pw * scale, ph * scale)
+}
+
+/// Returns the rounded integer zoom percentage shown in the toolbar badge.
+pub fn effective_zoom_pct(s: AppState) -> u64 {
+    let pct_i = (compute_display_scale(s) * 100.0 + 0.5).to_i64()
+    if pct_i < 25i64 { 25u64 } else { pct_i.to_u64() }
+}
+
+/// Applies one UI `Msg` to `AppState` and returns which side effects should fire.
+pub fn reduce(mut s: AppState, move msg: Msg) -> ReduceOutcome {
+    let out = ReduceOutcome {}
+    match move msg {
+        .PrevPage => {
+            if s.current_page > 0u64 {
+                s.current_page -= 1u64
+                s.render_rev += 1u64
+                out.rerender_page = true
+            }
+        }
+        .NextPage => {
+            if s.page_count > 0u64 && s.current_page + 1u64 < s.page_count {
+                s.current_page += 1u64
+                s.render_rev += 1u64
+                out.rerender_page = true
+            }
+        }
+        .FirstPage => {
+            if s.current_page != 0u64 {
+                s.current_page = 0u64
+                s.render_rev += 1u64
+                out.rerender_page = true
+            }
+        }
+        .LastPage => {
+            let target = if s.page_count > 0u64 { s.page_count - 1u64 } else { 0u64 }
+            if s.current_page != target {
+                s.current_page = target
+                s.render_rev += 1u64
+                out.rerender_page = true
+            }
+        }
+        .GoToPage { index } => {
+            let clamped = clamp_page(index, s.page_count)
+            if s.current_page != clamped {
+                s.current_page = clamped
+                s.render_rev += 1u64
+                out.rerender_page = true
+            }
+        }
+        .ZoomIn => {
+            let base = if s.zoom_mode is .Custom { s.zoom_pct } else { clamp_zoom(effective_zoom_pct(s)) }
+            let next = clamp_zoom(base + ZOOM_STEP_PCT)
+            s.zoom_mode = .Custom
+            if s.zoom_pct != next {
+                s.zoom_pct = next
+                s.render_rev += 1u64
+                out.rerender_page = true
+            } else {
+                s.render_rev += 1u64
+                out.rerender_page = true
+            }
+        }
+        .ZoomOut => {
+            let base = if s.zoom_mode is .Custom { s.zoom_pct } else { clamp_zoom(effective_zoom_pct(s)) }
+            let next = if base > MIN_ZOOM_PCT + ZOOM_STEP_PCT {
+                base - ZOOM_STEP_PCT
+            } else {
+                MIN_ZOOM_PCT
+            }
+            s.zoom_mode = .Custom
+            s.zoom_pct = clamp_zoom(next)
+            s.render_rev += 1u64
+            out.rerender_page = true
+        }
+        .ZoomReset => {
+            s.zoom_mode = .Custom
+            s.zoom_pct = 100u64
+            s.render_rev += 1u64
+            out.rerender_page = true
+        }
+        .SetZoomPct { pct } => {
+            s.zoom_mode = .Custom
+            s.zoom_pct = clamp_zoom(pct)
+            s.render_rev += 1u64
+            out.rerender_page = true
+        }
+        .SetZoomMode { mode } => {
+            if s.zoom_mode != mode {
+                s.zoom_mode = mode
+                if mode is .Custom {
+                    s.zoom_pct = clamp_zoom(s.zoom_pct)
+                }
+                s.render_rev += 1u64
+                out.rerender_page = true
+            }
+        }
+        .ToggleDarkPages => {
+            s.dark_pages = !s.dark_pages
+            s.render_rev += 1u64
+            out.rerender_page = true
+            out.rerender_thumbs = true
+        }
+        .ToggleThumbs => {
+            s.show_thumbs = !s.show_thumbs
+            if !(s.zoom_mode is .Custom) {
+                s.render_rev += 1u64
+                out.rerender_page = true
+            }
+        }
+        .ToggleInspector => {
+            s.show_inspector = !s.show_inspector
+            if !(s.zoom_mode is .Custom) {
+                s.render_rev += 1u64
+                out.rerender_page = true
+            }
+        }
+        .SetInspectorTab { tab } => {
+            s.inspector_tab = tab
+            s.show_inspector = true
+        }
+        .ToggleChromeTheme => {
+            s.chrome_theme = match s.chrome_theme {
+                .MatteDark => .MatteLight
+                .MatteLight => .MatteDark
+            }
+        }
+        .RequestOpenFile => {
+            out.open_file_dialog = true
+        }
+        .ExportMarkdown => {
+            out.export_markdown = true
+        }
+        .ExportHtml => {
+            out.export_html = true
+        }
+        .RotatePage { degrees } => {
+            out.rotate_deg = degrees
+        }
+        .MovePageUp => {
+            out.move_page_delta = -1i32
+        }
+        .MovePageDown => {
+            out.move_page_delta = 1i32
+        }
+        .DuplicatePage => {
+            out.duplicate_page = true
+        }
+        .InsertBlankPage => {
+            out.insert_blank_page = true
+        }
+        .DeletePage => {
+            out.delete_page = true
+        }
+        .MergePdf => {
+            out.merge_pdf = true
+        }
+        .ExtractCurrentPage => {
+            out.extract_current_page = true
+        }
+        .CompressPdf => {
+            out.compress_pdf = true
+        }
+        .ConvertPdfa => {
+            out.convert_pdfa = true
+        }
+        .SavePdfAs => {
+            out.save_pdf_as = true
+        }
+        .UndoEdit => {
+            out.undo_edit = true
+        }
+        .RedoEdit => {
+            out.redo_edit = true
+        }
+        .LoadBuiltinSample => {
+            out.load_builtin_sample = true
+        }
+        .DismissToast => {
+            s.toast = ""
+        }
+        .WindowResized { width, height } => {
+            let nw = if width < 480.0 { 480.0f32 } else { width }
+            let nh = if height < 360.0 { 360.0f32 } else { height }
+            let dw = if nw > s.win_w_pt { nw - s.win_w_pt } else { s.win_w_pt - nw }
+            let dh = if nh > s.win_h_pt { nh - s.win_h_pt } else { s.win_h_pt - nh }
+            s.win_w_pt = nw
+            s.win_h_pt = nh
+            if !(s.zoom_mode is .Custom) && (dw > 8.0 || dh > 8.0) {
+                s.render_rev += 1u64
+                out.rerender_page = true
+            }
+        }
+        .Quit => {
+            out.quit = true
+        }
+    }
+    out
+}
