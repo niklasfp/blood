@@ -514,6 +514,9 @@ test "CLI parse_args parses gui, tui, sim, seed, ticks, screenshot, tui-dump, an
 
     let c8 = chaos_gateway.parse_args(["--serve"])
     assert c8.mode is .Serve && c8.port == 8080u16
+
+    let c9 = chaos_gateway.parse_args(["--serve", "8443", "--tls", "/tmp/cert.pem", "/tmp/key.pem"])
+    assert c9.mode is .Serve && c9.port == 8443u16 && c9.tls_cert_path == "/tmp/cert.pem" && c9.tls_key_path == "/tmp/key.pem"
 }
 
 priv fn dispatch_wire(mut gw: chaos_gateway.server.LiveGateway, method: http.Method, path: str) -> str {
@@ -585,6 +588,136 @@ test "live HTTP/1.1 gateway handler enforces TinyLFU cache, rate limit 429, chao
     assert metrics_r.contains("chaos_gateway_http_cache_hits_total")
     assert metrics_r.contains("chaos_gateway_http_rate_limited_429_total")
     assert metrics_r.contains("chaos_gateway_http_upstream_5xx_total")
+
+    // 5. /status surfaces otel.USER_AGENT, Resource.standard() SDK version, and OTLP histogram summary.
+    let status_r = dispatch_wire(mut gw, .Get, "/status")
+    assert status_r.contains("HTTP/1.1 200 OK")
+    assert status_r.contains(otel.USER_AGENT)
+    assert status_r.contains("OTel-OTLP-Exporter-blood/0.0.28")
+    assert status_r.contains("\"otel_resource_attrs\":4")
+    assert status_r.contains("\"otel_histogram_buckets\":10")
+}
+
+priv fn make_test_tls_pem_pair() -> (Vec<u8>, Vec<u8>, Vec<u8>) fails { tls.CertWriteError } {
+    let validity = tls.CertValidity {
+        not_before: std.time.Timestamp { ns: 1_700_000_000_000_000_000i64 }
+        not_after: std.time.Timestamp { ns: 1_900_000_000_000_000_000i64 }
+    }
+    let ca_key: [u8; 32] = [0x11u8; 32]
+    let leaf_key: [u8; 32] = [0x22u8; 32]
+    let wrong_key: [u8; 32] = [0x33u8; 32]
+    let ca_serial: [u8; 16] = [1u8; 16]
+    let leaf_serial: [u8; 16] = [2u8; 16]
+
+    let ca_der = tls.cert_ca_p256(tls.CertAuthority {
+        common_name: "chaos-gateway-test-ca"
+        key: ca_key
+        serial: ca_serial
+        validity
+    })?
+    let leaf_der = tls.cert_leaf_p256("localhost", validity, ca_der, ca_key, leaf_key, leaf_serial)?
+    let chain_pem = tls.cert_pem(leaf_der)
+    let ca_pem = tls.cert_pem(ca_der)
+    for b in ca_pem {
+        chain_pem.push(b)
+    }
+    let key_pem = tls.p256_pkcs8_pem(leaf_key)?
+    let wrong_key_pem = tls.p256_pkcs8_pem(wrong_key)?
+    (move chain_pem, move key_pem, move wrong_key_pem)
+}
+
+test "TLS 1.3 PEM validation helper and native AWS-LC tls.awslc.Live open_server/close_server" {
+    let (chain_pem, key_pem, wrong_key_pem) = make_test_tls_pem_pair()?
+
+    // 1. Pure PEM validator accepts matching P-256 cert chain + key.
+    let ok_res = chaos_gateway.server.validate_tls_pem(chain_pem, key_pem)
+    assert ok_res.is_ok()
+    let .Ok(msg) = move ok_res else { assert false; return }
+    assert msg.contains("TLS 1.3 ServerConfig valid")
+    assert msg.contains("2 cert(s)")
+
+    // 2. Rejects malformed PEM and mismatched private key.
+    let bad_pem = chaos_gateway.server.validate_tls_pem(std.bytes.of_str("not-a-pem"), key_pem)
+    assert bad_pem.is_err()
+    let mismatch = chaos_gateway.server.validate_tls_pem(chain_pem, wrong_key_pem)
+    assert mismatch.is_err()
+
+    // 3. Native AWS-LC TLS 1.3 server context lifecycle on macOS arm64.
+    provide { tls.awslc.Sys, tls.awslc.Live } {
+        let cfg = chaos_gateway.server.build_tls_server_config(chain_pem, key_pem)?
+        let srv = tls.Tls.open_server(move cfg)?
+        tls.Tls.close_server(move srv)
+    }
+
+    // 4. Fail-closed tls.Disabled rejects open_server with tls.Error.Disabled.
+    provide { tls.Disabled } {
+        let cfg2 = chaos_gateway.server.build_tls_server_config(chain_pem, key_pem)?
+        let dis_res: Result<(), str> = try {
+            let srv = tls.Tls.open_server(move cfg2)?
+            tls.Tls.close_server(move srv)
+            Result.Ok(())
+        } catch {
+            tls.Error.Disabled => Result.Err("disabled")
+            tls.Error.Cert { .. }
+            | tls.Error.Alert { .. }
+            | tls.Error.Protocol { .. }
+            | tls.Error.Truncated { .. }
+            | tls.Error.Io { .. } => Result.Err("other_tls_err")
+            tls.ServerConfigError.EmptyChain
+            | tls.ServerConfigError.ChainTooLarge
+            | tls.ServerConfigError.BadPem
+            | tls.ServerConfigError.EncryptedKey
+            | tls.ServerConfigError.UnsupportedKey
+            | tls.ServerConfigError.KeyMismatch
+            | tls.ServerConfigError.BadChain { .. }
+            | tls.ServerConfigError.BadFallback
+            | tls.ServerConfigError.BadName => Result.Err("cfg_err")
+        }
+        assert dis_res == .Err("disabled")
+    }
+}
+
+test "OTel v0.0.28 Resource.standard().merge, HistogramDataPoint.from_cumulative, and USER_AGENT" {
+    // 1. Standard resource merged with service.name preserves SDK attributes.
+    let res = chaos_gateway.sim.build_otel_resource()
+    assert res.attributes.len() == 4u64
+    let has_service = false
+    let has_sdk_name = false
+    let has_sdk_lang = false
+    let has_sdk_ver = false
+    for attr in res.attributes {
+        if attr.key == "service.name" && attr.value == .Str("chaos-gateway") { has_service = true }
+        if attr.key == "telemetry.sdk.name" && attr.value == .Str("blood-otel") { has_sdk_name = true }
+        if attr.key == "telemetry.sdk.language" && attr.value == .Str("blood") { has_sdk_lang = true }
+        if attr.key == "telemetry.sdk.version" && attr.value == .Str("0.0.28") { has_sdk_ver = true }
+    }
+    assert has_service && has_sdk_name && has_sdk_lang && has_sdk_ver
+    assert chaos_gateway.sim.resource_sdk_version(res) == "0.0.28"
+
+    // 2. USER_AGENT matches OTel-OTLP-Exporter-blood/0.0.28 and appears in SimSnapshot + CLI report.
+    assert otel.USER_AGENT == "OTel-OTLP-Exporter-blood/0.0.28"
+    let snap = chaos_gateway.sim.run_simulation(.HealthySteady, 42u64, 16u64)
+    assert snap.otel_user_agent == otel.USER_AGENT
+    assert snap.otel_sdk_version == "0.0.28"
+    assert snap.otel_resource_attr_count == 4u64
+    assert snap.otlp_metrics_bytes > 0u64
+    let report = chaos_gateway.sim.format_cli_report(snap)
+    assert report.contains("OTel-OTLP-Exporter-blood/0.0.28")
+    assert report.contains("OTLP histogram proto")
+
+    // 3. HistogramDataPoint.from_cumulative produces exact differenced buckets and encodes to OTLP protobuf.
+    let hsnap = metrics.HistogramSnapshot {
+        bounds: [5.0, 25.0, 100.0]
+        cumulative_counts: [3u64, 8u64, 10u64]
+        count: 12u64
+        sum: 420.5
+    }
+    let dp = chaos_gateway.sim.build_latency_histogram_point(hsnap, 1_735_000_000_000_000_000u64)?
+    assert dp.count == 12u64
+    assert dp.bucket_counts == [3u64, 5u64, 2u64, 2u64]
+    assert dp.explicit_bounds == [5.0, 25.0, 100.0]
+    let pb = chaos_gateway.sim.encode_latency_metrics_otlp(res, hsnap, 1_735_000_000_000_000_000u64)?
+    assert pb.len() > 40u64
 }
 
 test "headless TUI renders all scenarios, Prometheus tab, Theme Studio, and Capability Audit" {

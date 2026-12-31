@@ -1010,6 +1010,11 @@ priv fn draw_drilldown_pane(
                         v.text("pl", "Platform: ${s.report.build_platform}", mono_dim)
                         v.text("dw", "DWARF: ${s.report.dwarf_units} CUs · ${s.report.dwarf_files} files · ${s.report.dwarf_lines.len()} rows", v.style(ui.Style { font: font_mono(10.5), color: .Some(p.pink) }))
                     }
+                    if s.report.elf_dyn_exports_info != "" {
+                        v.row("m3", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("elf_exp", "ELF DynExports: ${s.report.elf_dyn_exports_info}", v.style(ui.Style { font: font_mono(10.5), color: .Some(p.cyan) }))
+                        }
+                    }
                 }
 
                 let has_dwarf = s.report.dwarf_lines.len() > 0

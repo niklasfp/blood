@@ -1,8 +1,8 @@
 # Blood UI + TUI Gallery (`ui-gallery`)
 
-A standalone **Hybrid GUI & TUI Control, Layout, Theme & Renderer Gallery** built in [Blood](https://github.com/anomalyco/blood) (`0.0.26`), combining three design philosophies in one single-binary package:
+A standalone **Hybrid GUI & TUI Control, Layout, Theme & Renderer Gallery** built in [Blood](https://github.com/anomalyco/blood) (`0.0.28`), combining three design philosophies in one single-binary package:
 
-- **Atlas** (WinUI 3 Gallery lineage): Categorized 29-story catalog sidebar (Overview, Controls, System & Renderers, and `pkg/*` Packages), full-bleed macOS unified toolbar (`unified_toolbar: true`, `84pt` left traffic-light safe inset with live `84pt` overlay guide), live per-story **Property Inspector**, syntax-colored Blood API **Code** view (`pkg/syntax`), interaction **States** matrix, and live zero-alloc **WCAG 2.1 Contrast** audit (`ui.tokens.contrast_ratio`).
+- **Atlas** (WinUI 3 Gallery lineage): Categorized 31-story catalog sidebar (Overview, Controls, System & Renderers, and `pkg/*` Packages), full-bleed macOS unified toolbar (`unified_toolbar: true`, `84pt` left traffic-light safe inset with live `84pt` overlay guide), live per-story **Property Inspector**, syntax-colored Blood API **Code** view (`pkg/syntax`), interaction **States** matrix, and live zero-alloc **WCAG 2.1 Contrast** audit (`ui.tokens.contrast_ratio`).
 - **Bench** (egui Widget Gallery lineage): Live **Specimen Wall** overview page where global Environment & Renderer dials (`Dark` / `Light` / `Neutral` / `Hi-Con`, 6 accents, `ui.Glass` `Flat` / `Surface` / `Pill`, `GlassRim` prism/glow/sheen, `CornerShape`, `Shadow`, `MotionPref`, `Clock` speed `0x..2x`, `Vibrancy`, `RTL`) transform every widget simultaneously, plus a **4-way `ColorDepth` Degradation Ladder** (`Truecolor` / `256-Color` / `ANSI-16` / `Mono`) in the TUI.
 - **Duet** (GPUI Storybook + Textual lineage): Live **Twin (GPU + TUI)** stage mode that runs the real off-screen `pkg/tui` + `pkg/terminal` runtime (`tui.Runtime.render_with_canvas`) and renders its actual cell grid—quantized through the selected `ColorDepth` and `Glyphs` (`Octant` / `Block` / `Ascii`)—directly inside the native Metal GPU window alongside its GPU counterpart, plus `⌘K` / `/` fuzzy command palette jump (`pkg/fuzzy`).
 
@@ -33,7 +33,10 @@ A standalone **Hybrid GUI & TUI Control, Layout, Theme & Renderer Gallery** buil
 ![Command Palette Fuzzy Jump](assets/08_command_palette.png)
 ![Window SurfaceModes and Native Desktop Host](assets/10_window_desktop.png)
 
-### 8. Blood `pkg/*` Interactive Showcases (11 Stories Covering 52 First-Party Packages)
+### 8. Blood `pkg/*` & `0.0.28` Interactive Showcases (13 Stories Covering 58/128 First-Party Packages)
+![Motion Springs & Discrete Wheel Easing](assets/21_motion_wheel_ease.png)
+![Pure-Blood TrueType Font Parser & OutlineSink](assets/22_pkg_font_truetype.png)
+![MCP 2026-07-28 Protocol & OAuth 2.1 Discovery](assets/23_pkg_mcp_oauth.png)
 ![Markdown, Mermaid+SVG & Math.TeX](assets/10_pkg_markdown_mermaid.png)
 ![Procedural Noise, OpenPBR Materials, OKLCH Color & Image16/TGA/TIFF](assets/11_pkg_noise_materials.png)
 ![Regex DFA, Fuzzy Ranking & Syntax Lexer](assets/12_pkg_regex_fuzzy.png)
@@ -72,7 +75,7 @@ A standalone **Hybrid GUI & TUI Control, Layout, Theme & Renderer Gallery** buil
 
 ---
 
-## What It Tests & Showcases (29 Interactive Stories)
+## What It Tests & Showcases (31 Interactive Stories)
 
 - **Overview:** `Specimen Wall` (12 live interactive tiles + global Glass/Accent/Clock dials + TUI 4-depth ladder)
 - **Controls (`pkg/ui/kit` & `pkg/tui/kit`):**
@@ -89,12 +92,14 @@ A standalone **Hybrid GUI & TUI Control, Layout, Theme & Renderer Gallery** buil
   - `Layouts & Sizing` (live `row`/`col`/`grid` `GridTrack` `Fixed`/`Fr`/`stack`, `Align`, `Justify`, `gap`, `pad`, `Overscroll.Stretch`)
   - `Tokens & Themes` (`ThemePreset`s, 6 accents, `Tone` ladder, `Ink` roles, zero-alloc WCAG 2.1 `contrast_ratio`)
   - `Typography & SGR` (all 7 `ui.Font` faces, `size_pt`, `TextAlign`, `TextTrim.Cap`, all 7 terminal `ATTR_*` SGR flags)
-  - `Motion & Springs` (all 12 `ui.motion` tokens, live `v.spring` puck, analytical spring curve plot, `MotionPref`, `Clock` scale)
+  - `Motion & Springs` (all 12 `ui.motion` tokens, live `v.spring` puck, analytical spring curve plot, `MotionPref`, `Clock` scale, plus `0.0.28` **`motion.WheelEase` / `WheelCurve` / `WheelDeltaKind`** discrete wheel easing visualizer)
   - `Renderer & Glass` (`ui.Glass` `Flat`/`Surface`/`Pill`, `GlassRim` prism/glow/sheen, `vibrancy`, `frost`, `Gradient`, all 5 `CornerShape`s, `shadow_blur`, `scale`/`rotation`/`opacity`)
   - `Canvas & Subcell` (`ui.canvas.Ctx` vertex-colored tris, rings, arcs, pulse, harmonic wave + `terminal.put_octant`/`put_eighth_v`/ASCII subcell plots)
   - `Terminal & Borders` (all 9 `tui.Border` styles + 4-way `std.sys.ColorDepth` degradation ladder + `Glyphs` + `0.0.26` **`tui.View.link_span`** OSC 8 clickable hyperlinks)
-  - `Window & Desktop` (`SurfaceMode` overview, `84pt` macOS traffic-light safe-inset visualizer, `0.0.26` **`ui.ALL_HOST_CAPS` (19 caps incl. `HostCap.QuadFrost`)**, native `pkg/ui/desktop` Open/Save dialogs, Dock badge & OS notifications, live GPU & TUI counters)
-- **Packages (`pkg/*` — 11 Live Showcases, 52/119 First-Party Packages Covered):**
+  - `Window & Desktop` (`SurfaceMode` overview, `84pt` macOS traffic-light safe-inset visualizer, `ui.ALL_HOST_CAPS` (19 caps incl. `HostCap.QuadFrost`), native `pkg/ui/desktop` Open/Save dialogs, Dock badge & OS notifications, `0.0.27` **`ui.Window.show_alert` (`ui.Alert`)** native confirmation sheets, live GPU & TUI counters)
+- **Packages (`pkg/*` — 13 Live Showcases, 58/128 First-Party Packages Covered):**
+  - `TrueType Font` (`0.0.27` **`pkg/text/font`**: pure-Blood 10-table SFNT checksum verifier, parsed face/line metrics, and `OutlineSink` quadratic Bézier glyph renderer)
+  - `MCP 2026-07-28 & OAuth` (`0.0.27`–`0.0.28` **`pkg/mcp`, `mcp.client`, `mcp.testing`, `mcp.oauth`**: sans-I/O client/server handshake, `tools/list` + `tools/call` transcript, RFC 9728 Protected Resource Metadata candidates & PKCE S256)
   - `Markdown & Diagrams` (`pkg/md` GFM event stream + ANSI, `pkg/mermaid` + `pkg/svg` live 2x GPU rasterization, `pkg/math.tex` Knuth TeX layout)
   - `Noise, Materials & Image16` (`pkg/noise` Perlin fBm / Simplex / Worley / Ridged GPU textures, `pkg/materials` OpenPBR catalog + `eval_recipe`, `pkg/color` OKLCH → sRGB → Linear → Display P3, plus `0.0.26` **`pkg/image` `Image16` + TGA RLE + 16-bit Deflate TIFF** round-trip verification)
   - `Regex, Fuzzy & Syntax` (`pkg/regex` Flat DFA/Teddy/PikeVM extraction, `pkg/fuzzy` smart ranking bars, `pkg/syntax` Blood lexer token breakdown)
@@ -157,7 +162,7 @@ blood check && blood lint && blood test && blood build --release
 
 ---
 
-## Formal Verification & Automated Tests (`10/10` Passing)
+## Formal Verification & Automated Tests (`13/13` Passing)
 
 - **BFS Model Checking (`pkg/verify`):** Exhaustive exploration over `1,000+` reachable gallery FSM states checking safety invariants (`story_ix < 29`, `tab_ix < 5`, `toasts_len <= 4`) and deadlock freedom.
 - **Tarjan SCC Temporal Liveness:** Proves every open modal (`CommandPalette`, `DemoDialog`, etc.) eventually returns to `ModalClosed` under weak fairness.
@@ -172,16 +177,14 @@ blood check && blood lint && blood test && blood build --release
 
 ## Build Times, Memory Usage & Executable Size Report
 
-Measured on Apple Silicon (`macos-arm64`, `blood 0.0.26`, 56 verified dependencies, 29 stories):
+Measured on Apple Silicon (`macos-arm64`, `blood 0.0.28`, 62 verified dependencies, 31 stories, 58/128 packages):
 
 | Metric | Measured Result |
 |---|---|
-| `blood check` | **2.19 s** (cold after 0.0.26 upgrade) · `ok: check` |
-| `blood lint` | **1.58 s** · **0 lint findings** |
-| `blood test` (all 10 tests incl. BFS + SCC + conformance + `ui.Tape` + `TestApp` + `ui.desktop` + all 11 `pkg/*` + `0.0.26` suite) | **22.58 s** · **10/10 passed** |
-| `blood build --dev` | **16.93 s** |
-| `blood build --release` | **18.01 s** (ThinLTO across 56 verified deps) |
-| **Dev Executable Size** (`--dev`) | **29.57 MiB** (`31,003,035 bytes`) |
-| **Release Executable Size** (`--release`, dual Metal GUI + TUI + `ui.desktop` + 52 first-party `pkg/*` libs) | **13.07 MiB** (`13,709,919 bytes`) |
-| **20× Retina 2x Headless GPU Audit** (`--audit`, `/usr/bin/time -l`) | **15.53 s** wall · **115.64 MiB** peak RSS (`121,257,984 B`) · **108.63 MiB** peak memory footprint (`113,902,384 B`) |
-| **8× Headless TUI Snapshots** (`--tui-snap`, `/usr/bin/time -l`) | **0.08 s** wall · **12.86 MiB** peak RSS (`13,484,032 B`) · **2.59 MiB** peak memory footprint (`2,720,128 B`) |
+| `blood check` | `ok: check` |
+| `blood lint` | **0 lint findings** |
+| `blood test` (all 13 tests incl. BFS + SCC + conformance + `ui.Tape` + `TestApp` + `ui.desktop` + all 13 `pkg/*` + `0.0.27`/`0.0.28` suite) | **13/13 passed** |
+| `blood build --release` | **21.93 s** (ThinLTO across 62 verified deps) |
+| **Release Executable Size** (`--release`, dual Metal GUI + TUI + `ui.desktop` + 58 first-party `pkg/*` libs) | **13.94 MiB** (`14,619,759 bytes`) |
+| **23× Retina 2x Headless GPU Audit** (`--audit`, `/usr/bin/time -l`) | **113.95 MiB** peak RSS |
+| **10× Headless TUI Snapshots** (`--tui-snap`, `/usr/bin/time -l`) | **13.80 MiB** peak RSS |

@@ -197,8 +197,10 @@ pub fn capability_audit_rows() -> Vec<CapAuditRow> {
         CapAuditRow { pkg_name: "metrics", caps_label: "NONE (pure)", ffi_label: "no FFI", role: "Lock-free counters, histograms, Prometheus text" }
         CapAuditRow { pkg_name: "verify", caps_label: "NONE (test-only)", ffi_label: "no FFI", role: "BFS model check, Tarjan liveness, conform, PBT" }
         CapAuditRow { pkg_name: "schedule", caps_label: "[.Clock]", ffi_label: "no FFI", role: "Jittered exponential backoff retry drivers" }
-        CapAuditRow { pkg_name: "http", caps_label: "[.Clock,.Fs,.Net,.Proc,.Rand,.Sched]", ffi_label: "no FFI", role: "HTTP status lines & W3C ClientHeaders" }
-        CapAuditRow { pkg_name: "otel", caps_label: "[.Clock,.Env,.Fs,.Net,.Proc,.Rand,.Sched]", ffi_label: "no FFI", role: "Seeded trace/span IDs, traceparent, OTLP JSON" }
+        CapAuditRow { pkg_name: "http", caps_label: "[.Clock,.Fs,.Net,.Proc,.Rand,.Sched]", ffi_label: "no FFI", role: "HTTP/1.1 server, BoundServer.run_tls, W3C headers" }
+        CapAuditRow { pkg_name: "tls", caps_label: "[.Fs]", ffi_label: "no FFI", role: "TLS 1.3 ServerIdentity/ServerConfig & Disabled layer" }
+        CapAuditRow { pkg_name: "tls.awslc", caps_label: "[.Fs,.Rand]", ffi_label: "FFI (AWS-LC)", role: "Cross-platform TLS 1.3 native AWS-LC server layer" }
+        CapAuditRow { pkg_name: "otel", caps_label: "[.Clock,.Env,.Fs,.Net,.Proc,.Rand,.Sched]", ffi_label: "no FFI", role: "Seeded spans, Resource.standard, OTLP histograms" }
         CapAuditRow { pkg_name: "terminal + tui", caps_label: "[.Env]", ffi_label: "FFI", role: "24-bit truecolor terminal cockpit" }
         CapAuditRow { pkg_name: "ui", caps_label: "NONE", ffi_label: "FFI + 1 cb", role: "Metal GPU Liquid-Glass cockpit" }
     ]

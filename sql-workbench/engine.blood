@@ -544,6 +544,40 @@ pub fn inspect_parquet_bytes(path: str, bytes: [u8]) -> sql_workbench.model.Parq
                 min_lbl = std.text.from_utf8_lossy(st.min_bytes)
                 max_lbl = std.text.from_utf8_lossy(st.max_bytes)
             }
+        } else {
+            // Fall back to Parquet footer column-chunk statistics (e.g., BOOLEAN columns).
+            let total_vals: u64 = 0
+            let total_nulls: u64 = 0
+            let saw_false = false
+            let saw_true = false
+            for rg in meta.row_groups {
+                if i < rg.columns.len() {
+                    if rg.columns[i].meta_data is .Some(cmd) {
+                        if cmd.num_values > 0 {
+                            total_vals += cmd.num_values.to_u64()
+                        }
+                        if cmd.statistics is .Some(fst) {
+                            if fst.null_count is .Some(nc) && nc > 0 {
+                                total_nulls += nc.to_u64()
+                            }
+                            if leaf.phys_type is .Boolean {
+                                if fst.has_min_value && fst.min_value.len() >= 1 {
+                                    if fst.min_value[0] == 0u8 { saw_false = true } else { saw_true = true }
+                                }
+                                if fst.has_max_value && fst.max_value.len() >= 1 {
+                                    if fst.max_value[0] == 0u8 { saw_false = true } else { saw_true = true }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            nulls = total_nulls
+            count = if total_vals >= total_nulls { total_vals - total_nulls } else { 0 }
+            if leaf.phys_type is .Boolean && (saw_false || saw_true) {
+                min_lbl = if saw_false { "false" } else { "true" }
+                max_lbl = if saw_true { "true" } else { "false" }
+            }
         }
         cols.push(sql_workbench.model.ParquetColInfo {
             name: leaf.name.clone()
@@ -569,6 +603,228 @@ pub fn inspect_parquet_bytes(path: str, bytes: [u8]) -> sql_workbench.model.Parq
         columns: move cols
         error: ""
     }
+}
+
+priv fn infer_parquet_col_type(
+    col_type_hint: str,
+    rows: [Vec<sql_workbench.model.GridCell>],
+    ci: u64,
+) -> (parquet.ColumnType, bool) {
+    let hint = ascii_lower(col_type_hint)
+    let is_bool_hint = hint.contains("bool")
+    let has_null = false
+    let non_null: u64 = 0
+    let all_int = true
+    let all_double = true
+    let all_bool = true
+
+    for r in rows {
+        if ci >= r.len() || r[ci].kind is .Null {
+            has_null = true
+            continue
+        }
+        non_null += 1
+        let cell = r[ci]
+        let t = cell.text.trim()
+        let lo = ascii_lower(t)
+
+        let ok_bool = if is_bool_hint {
+            lo == "true" || lo == "false" || lo == "0" || lo == "1"
+        } else {
+            (cell.kind is .Text) && (lo == "true" || lo == "false")
+        }
+        if !ok_bool {
+            all_bool = false
+        }
+
+        let parsed_i64: Option<i64> = try std.num.parse_i64(t)
+        let ok_int = (cell.kind is .Int) && parsed_i64.is_some()
+        if !ok_int {
+            all_int = false
+        }
+
+        let parsed_f64: Option<f64> = try std.num.parse_f64(t)
+        let ok_double = (cell.kind is .Int || cell.kind is .Real || cell.kind is .Decimal)
+            && parsed_f64.is_some()
+        if !ok_double {
+            all_double = false
+        }
+    }
+
+    let ctype: parquet.ColumnType = if non_null == 0 {
+        if is_bool_hint {
+            .Boolean
+        } else if hint == "int" || hint == "integer" {
+            .Int64
+        } else if hint == "real" || hint == "dec" || hint == "double" || hint == "float" {
+            .Double
+        } else {
+            .String
+        }
+    } else if all_bool {
+        .Boolean
+    } else if all_int {
+        .Int64
+    } else if all_double {
+        .Double
+    } else {
+        .String
+    }
+    (ctype, has_null)
+}
+
+/// Exports any `QueryResult` into a real Apache Parquet file in memory using `pkg/parquet` (`parquet.Writer`).
+///
+/// Infers `Int64`, `Double`, `Boolean`, or `String` column types (falling back cleanly to `String`),
+/// preserves SQL `NULL`s via `valid: Option<Vec<bool>>`, emits statistics, and stamps
+/// `created_by = "sql-workbench (Blood 0.0.28)"`.
+pub fn export_query_to_parquet(
+    res: sql_workbench.model.QueryResult,
+    codec: sql_workbench.model.ParquetCodec,
+) -> Vec<u8> fails { parquet.Writer.Error } {
+    let ncols = res.columns.len()
+    if ncols == 0 {
+        fail parquet.Writer.Error.InvalidSchema { message: "QueryResult has no columns to export" }
+    }
+
+    let fields: Vec<parquet.Field> = []
+    let used_names: Set<str> = Set.new()
+    let col_types: Vec<parquet.ColumnType> = []
+    let col_nullable: Vec<bool> = []
+
+    for ci in 0..ncols {
+        let base_name = res.columns[ci].trim()
+        let col_name = if base_name == "" { "col_$ci" } else { base_name }
+        if used_names.contains(col_name) {
+            col_name = "${col_name}_$ci"
+        }
+        let _ = used_names.insert(col_name.clone())
+
+        let hint = if ci < res.col_types.len() { res.col_types[ci] } else { "" }
+        let (ctype, has_null) = infer_parquet_col_type(hint, res.rows, ci)
+        col_types.push(ctype)
+        col_nullable.push(has_null)
+        fields.push(parquet.Field {
+            name: move col_name
+            column_type: ctype
+            nullable: has_null
+        })
+    }
+
+    let opts = parquet.Writer.Options {
+        codec: codec.to_parquet_codec()
+        statistics: true
+    }
+    let w = parquet.Writer.new(fields, opts)?
+    w.set_created_by(.Some("sql-workbench (Blood 0.0.28)"))?
+
+    let out: Vec<u8> = []
+    let nrows = res.rows.len()
+    if nrows > 0 {
+        let cols: Vec<parquet.Column> = []
+        for ci in 0..ncols {
+            let ctype = col_types[ci]
+            let nullable = col_nullable[ci]
+            let mask: Vec<bool> = if nullable { Vec.with_capacity(nrows) } else { [] }
+
+            let values: parquet.Column.Values = match ctype {
+                .Int64 => {
+                    let vs: Vec<i64> = Vec.with_capacity(nrows)
+                    for r in res.rows {
+                        if ci >= r.len() || r[ci].kind is .Null {
+                            if nullable { mask.push(false) }
+                            vs.push(0i64)
+                        } else {
+                            if nullable { mask.push(true) }
+                            let parsed_opt: Option<i64> = try std.num.parse_i64(r[ci].text.trim())
+                            let parsed = parsed_opt ?? 0i64
+                            vs.push(parsed)
+                        }
+                    }
+                    .Int64(move vs)
+                }
+                .Double => {
+                    let vs: Vec<f64> = Vec.with_capacity(nrows)
+                    for r in res.rows {
+                        if ci >= r.len() || r[ci].kind is .Null {
+                            if nullable { mask.push(false) }
+                            vs.push(0.0)
+                        } else {
+                            if nullable { mask.push(true) }
+                            let parsed = (try std.num.parse_f64(r[ci].text.trim())).ok() ?? 0.0
+                            vs.push(parsed)
+                        }
+                    }
+                    .Double(move vs)
+                }
+                .Boolean => {
+                    let vs: Vec<bool> = Vec.with_capacity(nrows)
+                    for r in res.rows {
+                        if ci >= r.len() || r[ci].kind is .Null {
+                            if nullable { mask.push(false) }
+                            vs.push(false)
+                        } else {
+                            if nullable { mask.push(true) }
+                            let lo = ascii_lower(r[ci].text.trim())
+                            vs.push(lo == "true" || lo == "1")
+                        }
+                    }
+                    .Boolean(move vs)
+                }
+                _ => {
+                    let vs: Vec<str> = Vec.with_capacity(nrows)
+                    for r in res.rows {
+                        if ci >= r.len() || r[ci].kind is .Null {
+                            if nullable { mask.push(false) }
+                            vs.push("")
+                        } else {
+                            if nullable { mask.push(true) }
+                            vs.push(r[ci].text.clone())
+                        }
+                    }
+                    .String(move vs)
+                }
+            }
+
+            let valid: Option<Vec<bool>> = if nullable { .Some(move mask) } else { .None }
+            cols.push(parquet.Column { values: move values, valid: move valid })
+        }
+        w.write_row_group(cols, mut out)?
+    }
+
+    w.finish(mut out)?
+    out
+}
+
+/// Writes a `QueryResult` as a real `.parquet` file and immediately round-trips metadata via `inspect_parquet_bytes`.
+pub fn write_query_parquet_file(
+    path: str,
+    res: sql_workbench.model.QueryResult,
+    codec: sql_workbench.model.ParquetCodec,
+) -> (u64, sql_workbench.model.ParquetSummary) needs { std.sys.Fs } fails { parquet.Writer.Error, std.sys.IoError } {
+    let bytes = export_query_to_parquet(res, codec)?
+    let nbytes = bytes.len()
+    let summary = inspect_parquet_bytes(path, bytes)
+    std.sys.Fs.write(path, bytes)?
+    (nbytes, move summary)
+}
+
+/// Exports the committed SQLite database at `db_path` as a standalone SQLite 3 binary image via `bsqlite.Database.export_bytes`.
+pub fn snapshot_database_bytes(db_path: str) -> Vec<u8> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(db_path)?
+    defer bsqlite.Database.close(move db)
+    db.export_bytes()?
+}
+
+/// Writes a standalone SQLite 3 binary snapshot produced by `bsqlite.Database.export_bytes` to `out_path`.
+pub fn write_sqlite_snapshot_file(
+    db_path: str,
+    out_path: str,
+) -> u64 needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError } {
+    let bytes = snapshot_database_bytes(db_path)?
+    let nbytes = bytes.len()
+    std.sys.Fs.write(out_path, bytes)?
+    nbytes
 }
 
 /// Seeds a rich 380-row e-commerce + telemetry SQLite 3 database with exact DECIMAL strings.
@@ -1295,6 +1551,62 @@ pub fn execute_effect(eff: sql_workbench.model.AppEffect) -> Option<sql_workbenc
                 .Some(.CsvExported { path: path.clone(), rows, bytes: nbytes })
             } else {
                 .Some(.CsvExportFailed { error: move write_err })
+            }
+        }
+        .WriteParquet { path, result, codec } => {
+            let nrows = result.total_rows
+            let bytes_opt = try {
+                Option.Some(export_query_to_parquet(result, codec)?)
+            } catch {
+                e => {
+                    return .Some(.ParquetExportFailed { error: "Parquet write failed: $e" })
+                }
+            }
+            let .Some(bytes) = bytes_opt else {
+                return .Some(.ParquetExportFailed { error: "Parquet export failed for '$path'" })
+            }
+            let nbytes = bytes.len()
+            let summary = inspect_parquet_bytes(path, bytes)
+            let write_err = try {
+                std.sys.Fs.write(path, bytes)?
+                ""
+            } catch {
+                std.sys.IoError { kind, .. } => "I/O error ($kind) writing '$path'"
+            }
+            if write_err == "" {
+                .Some(.ParquetExported {
+                    path: path.clone()
+                    rows: nrows
+                    bytes: nbytes
+                    codec
+                    summary: move summary
+                })
+            } else {
+                .Some(.ParquetExportFailed { error: move write_err })
+            }
+        }
+        .ExportSqliteSnapshotFile { db_path, out_path } => {
+            let bytes_opt = try {
+                Option.Some(snapshot_database_bytes(db_path)?)
+            } catch {
+                e => {
+                    return .Some(.SqliteSnapshotFailed { error: "SQLite snapshot failed: ${bsqlite.error_text(e)}" })
+                }
+            }
+            let .Some(bytes) = bytes_opt else {
+                return .Some(.SqliteSnapshotFailed { error: "SQLite snapshot failed for '$out_path'" })
+            }
+            let nbytes = bytes.len()
+            let write_err = try {
+                std.sys.Fs.write(out_path, bytes)?
+                ""
+            } catch {
+                std.sys.IoError { kind, .. } => "I/O error ($kind) writing '$out_path'"
+            }
+            if write_err == "" {
+                .Some(.SqliteSnapshotExported { path: out_path.clone(), bytes: nbytes })
+            } else {
+                .Some(.SqliteSnapshotFailed { error: move write_err })
             }
         }
         .ImportCsvFile { db_path, csv_path, table_name } => {

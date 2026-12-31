@@ -6,6 +6,7 @@ pub enum LaunchMode {
     Tui
     Screenshot
     TuiDump
+    ExportCli
     Help
 }
 
@@ -14,19 +15,49 @@ pub struct LaunchConfig {
     pub mode: LaunchMode = .Gui
     pub path: str = ""
     pub out_dir: str = ""
+    pub export_parquet: str = ""
+    pub export_sqlite: str = ""
+    pub codec: sql_workbench.model.ParquetCodec = .Snappy
 }
 
-/// Parses CLI flags (`[--gui | --tui | --screenshot DIR | --tui-dump DIR | --help] [DB_OR_FILE]`).
+priv fn parse_codec_arg(raw: str) -> sql_workbench.model.ParquetCodec {
+    if raw == "gzip" || raw == "Gzip" || raw == "GZIP" {
+        .Gzip
+    } else if raw == "zstd" || raw == "Zstd" || raw == "ZSTD" {
+        .Zstd
+    } else if raw == "uncompressed" || raw == "Uncompressed" || raw == "none" || raw == "NONE" {
+        .Uncompressed
+    } else {
+        .Snappy
+    }
+}
+
+/// Parses CLI flags (`[--gui | --tui | --screenshot DIR | --tui-dump DIR | --export-parquet PATH | --export-sqlite PATH | --codec CODEC | --help] [DB_OR_FILE]`).
 pub fn parse_args(args: [str]) -> LaunchConfig {
     let mode: LaunchMode = .Gui
     let path = ""
     let out_dir = ""
+    let export_parquet = ""
+    let export_sqlite = ""
+    let codec: sql_workbench.model.ParquetCodec = .Snappy
     let saw_path = false
-    let expect_dir = false
+    let expect: u8 = 0 // 1=out_dir, 2=export_parquet, 3=export_sqlite, 4=codec
     for a in args {
-        if expect_dir {
+        if expect == 1 {
             out_dir = a.clone()
-            expect_dir = false
+            expect = 0
+            continue
+        } else if expect == 2 {
+            export_parquet = a.clone()
+            expect = 0
+            continue
+        } else if expect == 3 {
+            export_sqlite = a.clone()
+            expect = 0
+            continue
+        } else if expect == 4 {
+            codec = parse_codec_arg(a)
+            expect = 0
             continue
         }
         if a == "-h" || a == "--help" {
@@ -37,16 +68,31 @@ pub fn parse_args(args: [str]) -> LaunchConfig {
             mode = .Gui
         } else if a == "--screenshot" {
             mode = .Screenshot
-            expect_dir = true
+            expect = 1
         } else if a == "--tui-dump" {
             mode = .TuiDump
-            expect_dir = true
+            expect = 1
+        } else if a == "--export-parquet" {
+            mode = .ExportCli
+            expect = 2
+        } else if a == "--export-sqlite" {
+            mode = .ExportCli
+            expect = 3
+        } else if a == "--codec" {
+            expect = 4
         } else if !saw_path {
             path = a.clone()
             saw_path = true
         }
     }
-    LaunchConfig { mode, path: move path, out_dir: move out_dir }
+    LaunchConfig {
+        mode
+        path: move path
+        out_dir: move out_dir
+        export_parquet: move export_parquet
+        export_sqlite: move export_sqlite
+        codec
+    }
 }
 
 priv fn usage_text() -> str {
@@ -55,26 +101,99 @@ priv fn usage_text() -> str {
 
     Usage:
       blood run -- [--gui | --tui | --screenshot DIR | --tui-dump DIR] [DB_OR_CSV_OR_PARQUET]
+      blood run -- [--export-parquet PATH] [--export-sqlite PATH] [--codec snappy|gzip|zstd|none] [DB_PATH]
       blood run sql_workbench.gui.main -- [DB_PATH]
       blood run sql_workbench.tui.main -- [DB_PATH]
 
     Options:
-      --gui, -g          Launch native Metal GPU desktop window (default)
-      --tui, -t          Launch full-screen 24-bit truecolor terminal UI
-      --screenshot DIR   Render 4 headless Retina 2x Metal GPU PNGs into DIR
-      --tui-dump DIR     Render 2 headless 24-bit ANSI TUI frames into DIR
-      --help, -h         Show this help message
+      --gui, -g                Launch native Metal GPU desktop window (default)
+      --tui, -t                Launch full-screen 24-bit truecolor terminal UI
+      --screenshot DIR         Render headless Retina 2x Metal GPU PNGs into DIR
+      --tui-dump DIR           Render headless 24-bit ANSI TUI frames into DIR
+      --export-parquet PATH    Export active query result as Apache Parquet (`pkg/parquet`)
+      --export-sqlite PATH     Export standalone SQLite 3 binary snapshot (`export_bytes`)
+      --codec NAME             Parquet compression codec: snappy (default), gzip, zstd, none
+      --help, -h               Show this help message
 
     Keybindings (shared across GUI and TUI):
-      1-4                Switch tabs (Query & Grid, Schema, Analytics Charts, CSV Export)
+      1-4                Switch tabs (Query & Grid, Schema, Analytics Charts, Export Studio)
       j / k / ↑ / ↓      Navigate rows or tables (g/G/PgUp/PgDn)
       r / ⌘Enter         Execute active SQL query
       v / e              Toggle CSV ↔ TSV delimiter / Export CSV to disk
+      c / x / s          Cycle Parquet codec / Export Parquet / Export SQLite snapshot
       t / T / p          Cycle accent preset / Toggle Dark ↔ Light / Theme & Accent Studio
       / or ⌘P            Fuzzy jump across tables, columns, and SQL presets
       < / > / { / }      Resize sidebar / editor split (or drag Liquid-Glass handles in GUI)
       ? / Esc / q        Help / Close modal or toast / Quit
     """
+}
+
+priv fn run_cli_exports(cfg: LaunchConfig) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let loaded = sql_workbench.engine.load_database(cfg.path)
+    let state = sql_workbench.state.initial_state(cfg.path)
+    let _ = sql_workbench.state.reduce(mut state, move loaded)
+    if state.error_text != "" {
+        std.sys.Stdio.eprintln("error: ${state.error_text}")
+        return 1u8
+    }
+
+    let ok = true
+    if cfg.export_parquet != "" {
+        let pq_bytes = try {
+            Option.Some(sql_workbench.engine.export_query_to_parquet(state.result, cfg.codec)?)
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("parquet export error: $e")
+                ok = false
+                .None
+            }
+        }
+        if pq_bytes is .Some(bytes) {
+            let nbytes = bytes.len()
+            let summary = sql_workbench.engine.inspect_parquet_bytes(cfg.export_parquet, bytes)
+            let write_err = try {
+                std.sys.Fs.write(cfg.export_parquet, bytes)?
+                ""
+            } catch {
+                std.sys.IoError { kind, .. } => "parquet write I/O error ($kind): ${cfg.export_parquet}"
+            }
+            if write_err == "" {
+                std.sys.Stdio.write_out("Parquet exported: ${cfg.export_parquet} (${summary.num_rows} rows, ${summary.columns.len()} cols, $nbytes bytes, codec=${cfg.codec.label()}, writer=${summary.created_by})\n")?
+            } else {
+                std.sys.Stdio.eprintln(write_err)
+                ok = false
+            }
+        }
+    }
+
+    if cfg.export_sqlite != "" {
+        let sq_bytes = try {
+            Option.Some(sql_workbench.engine.snapshot_database_bytes(state.snapshot.db_path)?)
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("sqlite snapshot error: ${bsqlite.error_text(e)}")
+                ok = false
+                .None
+            }
+        }
+        if sq_bytes is .Some(bytes) {
+            let nbytes = bytes.len()
+            let write_err = try {
+                std.sys.Fs.write(cfg.export_sqlite, bytes)?
+                ""
+            } catch {
+                std.sys.IoError { kind, .. } => "sqlite snapshot I/O error ($kind): ${cfg.export_sqlite}"
+            }
+            if write_err == "" {
+                std.sys.Stdio.write_out("SQLite snapshot exported: ${cfg.export_sqlite} ($nbytes bytes)\n")?
+            } else {
+                std.sys.Stdio.eprintln(write_err)
+                ok = false
+            }
+        }
+    }
+
+    if ok { 0u8 } else { 1u8 }
 }
 
 /// Unified dual-frontend entrypoint.
@@ -105,11 +224,12 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 let dir = if cfg.out_dir != "" { cfg.out_dir } else { "." }
                 sql_workbench.tui.render_tui_snapshots(cfg.path, dir)?
             }
+            .ExportCli => run_cli_exports(cfg)?
         }
     }
 }
 
-test "parse_args handles gui, tui, screenshot, tui-dump, help, and path" {
+test "parse_args handles gui, tui, screenshot, tui-dump, export-parquet, export-sqlite, help, and path" {
     let c1 = parse_args([])
     assert c1.mode is .Gui && c1.path == ""
 
@@ -124,4 +244,11 @@ test "parse_args handles gui, tui, screenshot, tui-dump, help, and path" {
 
     let c5 = parse_args(["--help"])
     assert c5.mode is .Help
+
+    let c6 = parse_args(["--export-parquet", "/tmp/q.parquet", "--codec", "zstd", "--export-sqlite", "/tmp/s.db", "/tmp/in.db"])
+    assert c6.mode is .ExportCli
+    assert c6.export_parquet == "/tmp/q.parquet"
+    assert c6.export_sqlite == "/tmp/s.db"
+    assert c6.codec is .Zstd
+    assert c6.path == "/tmp/in.db"
 }

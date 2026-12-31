@@ -436,3 +436,89 @@ test "pkg/watch attaches to a live TempDir markdown workspace and closes cleanly
         let _ = w.next_batch(mut evs, 50u64)?
     }
 }
+
+test "pkg/text/font SFNT metrics compute exact glyph advances, line metrics, and PDF column wrapping" {
+    let sfnt = md_studio.pdf_export.build_editorial_sfnt_bytes()
+    // Verify table and head checksums via `text.font.verify_checksums`.
+    let csum_ok = try {
+        text.font.verify_checksums(sfnt.view_of(), 0)?
+        true
+    } catch {
+        text.font.Error { .. } => false
+    }
+    assert csum_ok
+
+    // Inspect raw `text.font.Face` glyph mapping & advance widths directly.
+    let face_res: Result<(u16, u16, f32), text.font.Error> = try {
+        let face = text.font.Face.from_bytes(sfnt.view_of(), 0)?
+        let gid_i = face.glyph_id('i') ?? text.font.GlyphId.NOTDEF
+        let gid_w = face.glyph_id('W') ?? text.font.GlyphId.NOTDEF
+        let adv_i = face.advance_width(gid_i)
+        let adv_w = face.advance_width(gid_w)
+        let lm = face.line_metrics(12.0)?
+        .Ok((adv_i, adv_w, lm.line_height))
+    } catch {
+        e => .Err(e)
+    }
+    assert face_res.is_ok()
+    if face_res is .Ok((adv_i, adv_w, lh)) {
+        assert adv_w > adv_i * 2
+        // (720 - (-210) + 70) / 1000 * 12 = 12.0 pt
+        assert lh > 11.9 && lh < 12.1
+    }
+
+    // Verify `PdfFontMetrics` store wrapper and width-aware wrapping.
+    let fm_res: Result<md_studio.pdf_export.PdfFontMetrics, text.font.Error> = try {
+        .Ok(md_studio.pdf_export.PdfFontMetrics.editorial_serif()?)
+    } catch {
+        e => .Err(e)
+    }
+    assert fm_res.is_ok()
+    let .Ok(fm) = move fm_res else { return }
+    let w_narrow = fm.measure_text_pt("iiiiii", 12.0)
+    let w_wide = fm.measure_text_pt("WWWWWW", 12.0)
+    assert w_wide > w_narrow * 2.5
+
+    let prose = "Variational typography measures exact TrueType glyph advances rather than fixed character counts."
+    let wrapped = md_studio.pdf_export.wrap_lines_measured(fm, prose, 11.0, 220.0)
+    assert wrapped.len() >= 2
+    for ln in wrapped {
+        assert fm.measure_text_pt(ln, 11.0) <= 220.5
+    }
+}
+
+test "ui.doc.LengthLimit enforces grapheme-safe bounds and Document.last_caret tracks edit/undo/redo" {
+    let s = md_studio.state.initial_state()
+    let _ = md_studio.state.reduce(mut s, .LoadExternalContent {
+        path: "limit.md"
+        content: "Hi "
+        from_watch: false
+    })
+    // Before any committed edit on the freshly created Document, `last_caret()` is `.None`.
+    assert md_studio.state.last_committed_caret(s) is .None
+
+    // Move caret to end ("Hi " -> 3 bytes) and insert with a 5-grapheme limit.
+    let _ = md_studio.state.apply_editor_op(mut s, .SetCaret { pos: 3 })
+    // "e\u{0301}" is 1 extended grapheme cluster (3 UTF-8 bytes); "ab" adds 2 more -> total 5 graphemes ("H","i"," ","é","a")
+    let limit = ui.doc.LengthLimit { unit: .Graphemes, max: 5 }
+    let changed = md_studio.state.apply_insert_with_limit(mut s, "e\u{0301}abc", limit)
+    assert changed
+    let after_txt = s.doc.to_str()
+    assert md_studio.state.fits_length_limit(after_txt, limit)
+    assert limit.measure(after_txt) == 5
+    // Combining acute accent stayed intact with its base 'e', followed by 'a' (not split mid-cluster).
+    assert after_txt == "Hi e\u{0301}a"
+    assert md_studio.state.last_committed_caret(s) == .Some(after_txt.len())
+    assert s.caret == after_txt.len()
+
+    // Undo restores pre-edit caret (3), Redo restores post-edit caret (after_txt.len()).
+    let _ = md_studio.state.apply_editor_op(mut s, .Undo)
+    assert s.doc.to_str() == "Hi "
+    assert md_studio.state.last_committed_caret(s) == .Some(3)
+    assert s.caret == 3
+
+    let _ = md_studio.state.apply_editor_op(mut s, .Redo)
+    assert s.doc.to_str() == "Hi e\u{0301}a"
+    assert md_studio.state.last_committed_caret(s) == .Some(after_txt.len())
+    assert s.caret == after_txt.len()
+}

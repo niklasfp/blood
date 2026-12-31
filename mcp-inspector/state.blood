@@ -1,0 +1,245 @@
+namespace mcp_inspector.state
+
+/// Creates initial live state from the MCP 2026-07-28 + AWS-LC engine.
+pub fn initial_state() -> mcp_inspector.model.AppState needs {
+    crypto.awslc.Sys,
+    tls.awslc.Sys,
+    std.sys.TlsRoots,
+} {
+    mcp_inspector.engine.bootstrap_state(0u64)
+}
+
+/// Pure, zero-allocation index step helper used by both GUI/TUI navigation and `@budget(max_heap_allocs: 0)` tests.
+pub fn clamp_step_index(current: u64, len: u64, delta_up: bool) -> u64 {
+    if len == 0u64 { return 0u64 }
+    if delta_up {
+        if current == 0u64 { len - 1u64 } else { current - 1u64 }
+    } else {
+        (current + 1u64) % len
+    }
+}
+
+/// Elm/TEA state reducer shared across GUI, TUI, and formal conformance tests.
+pub fn reduce(
+    mut s: mcp_inspector.model.AppState,
+    move msg: mcp_inspector.model.Msg,
+) needs { crypto.awslc.Sys, tls.awslc.Sys, std.sys.TlsRoots } {
+    match msg {
+        .SelectTab { tab } => {
+            s.active_tab = tab
+        }
+        .NextTab => {
+            s.active_tab = s.active_tab.next()
+        }
+        .PrevTab => {
+            s.active_tab = s.active_tab.prev()
+        }
+        .ToggleTheme => {
+            s.theme = s.theme.toggle()
+            s.toast_text = "Switched to ${s.theme.label()} theme"
+            s.toast_ok = true
+        }
+        .SetTheme { theme } => {
+            s.theme = theme
+        }
+        .SelectTool { idx } => {
+            if idx < s.tools.len() {
+                s.selected_tool = idx
+            }
+        }
+        .ExecuteSelectedTool => {
+            if s.selected_tool < s.tools.len() {
+                let tool_name = s.tools[s.selected_tool].name.clone()
+                let args_json = s.tools[s.selected_tool].sample_args_json.clone()
+                s.tool_exec_count += 1u64
+                let rec = mcp_inspector.engine.execute_live_tool(
+                    tool_name.clone(),
+                    args_json,
+                    s.tool_exec_count,
+                    mut s.wire_log,
+                    mut s.subscription,
+                )
+                s.toast_ok = !rec.is_error
+                s.toast_text = "tools/call $tool_name -> ${rec.result_text}"
+                s.last_tool_exec = .Some(move rec)
+                if s.wire_log.len() > 0u64 {
+                    s.selected_wire = s.wire_log.len() - 1u64
+                }
+            }
+        }
+        .SelectResource { idx } => {
+            if idx < s.resources.len() {
+                s.selected_resource = idx
+                let uri = s.resources[idx].uri.clone()
+                if mcp_inspector.engine.execute_live_resource_read(uri.clone(), mut s.wire_log, mut s.subscription) is .Some(rr) {
+                    s.resource_read = .Some(move rr)
+                    s.toast_text = "resources/read $uri"
+                    s.toast_ok = true
+                    if s.wire_log.len() > 0u64 {
+                        s.selected_wire = s.wire_log.len() - 1u64
+                    }
+                }
+            }
+        }
+        .ReadSelectedResource => {
+            if s.selected_resource < s.resources.len() {
+                let uri = s.resources[s.selected_resource].uri.clone()
+                if mcp_inspector.engine.execute_live_resource_read(uri.clone(), mut s.wire_log, mut s.subscription) is .Some(rr) {
+                    s.resource_read = .Some(move rr)
+                    s.toast_text = "Read $uri (CachePolicy refreshed)"
+                    s.toast_ok = true
+                    if s.wire_log.len() > 0u64 {
+                        s.selected_wire = s.wire_log.len() - 1u64
+                    }
+                }
+            }
+        }
+        .SelectPrompt { idx } => {
+            if idx < s.prompts.len() {
+                s.selected_prompt = idx
+                let pname = s.prompts[idx].name.clone()
+                if mcp_inspector.engine.execute_live_prompt_get(pname.clone(), mut s.wire_log, mut s.subscription) is .Some(pp) {
+                    s.prompt_preview = .Some(move pp)
+                    s.toast_text = "prompts/get $pname"
+                    s.toast_ok = true
+                    if s.wire_log.len() > 0u64 {
+                        s.selected_wire = s.wire_log.len() - 1u64
+                    }
+                }
+            }
+        }
+        .GetSelectedPrompt => {
+            if s.selected_prompt < s.prompts.len() {
+                let pname = s.prompts[s.selected_prompt].name.clone()
+                if mcp_inspector.engine.execute_live_prompt_get(pname.clone(), mut s.wire_log, mut s.subscription) is .Some(pp) {
+                    s.prompt_preview = .Some(move pp)
+                    s.toast_text = "Loaded prompt $pname"
+                    s.toast_ok = true
+                    if s.wire_log.len() > 0u64 {
+                        s.selected_wire = s.wire_log.len() - 1u64
+                    }
+                }
+            }
+        }
+        .SelectOAuthPreset { idx } => {
+            s.oauth = mcp_inspector.engine.run_oauth_audit(idx)
+            s.toast_text = "OAuth 2.1 RFC 9728 audited: ${s.oauth.preset_name}"
+            s.toast_ok = s.oauth.prm_ok && s.oauth.as_ok
+        }
+        .CycleOAuthPreset => {
+            let next_idx = (s.oauth.preset_idx + 1u64) % 3u64
+            s.oauth = mcp_inspector.engine.run_oauth_audit(next_idx)
+            s.toast_text = "OAuth preset -> ${s.oauth.preset_name}"
+            s.toast_ok = s.oauth.prm_ok && s.oauth.as_ok
+        }
+        .SelectTask { idx } => {
+            if idx < s.tasks.len() {
+                s.selected_task = idx
+            }
+        }
+        .AdvanceSelectedTask => {
+            if s.selected_task < s.tasks.len() {
+                let next_task = mcp_inspector.engine.advance_task_snapshot(s.tasks[s.selected_task].clone())
+                let label = "${next_task.task_id} -> ${next_task.status_str}"
+                s.tasks[s.selected_task] = move next_task
+                s.toast_text = "Task transitioned: $label"
+                s.toast_ok = true
+            }
+        }
+        .ResignWebhook => {
+            let next_seq = s.webhook_audit.sign_count + 1u64
+            let (ev_cat, wh) = mcp_inspector.engine.run_events_and_awslc_audit(next_seq, mut s.wire_log)
+            s.events_catalog = move ev_cat
+            s.toast_ok = wh.verified_ok && wh.tamper_rejected
+            s.toast_text = "AWS-LC signed ${wh.webhook_id} (verified=${wh.verified_ok}, tamper_blocked=${wh.tamper_rejected})"
+            s.webhook_audit = move wh
+            if s.wire_log.len() > 0u64 {
+                s.selected_wire = s.wire_log.len() - 1u64
+            }
+        }
+        .SelectSkill { idx } => {
+            if idx < s.skills.len() {
+                s.selected_skill = idx
+            }
+        }
+        .SelectHttpExchange { idx } => {
+            if idx < s.http_exchanges.len() {
+                s.selected_http = idx
+            }
+        }
+        .RunHttpProbe => {
+            s.http_exchanges = mcp_inspector.engine.run_http_server_probes(mut s.wire_log)
+            s.tls_probe = mcp_inspector.engine.run_tls_awslc_probe(mut s.wire_log)
+            s.selected_http = 0u64
+            s.toast_text = "Re-ran Streamable HTTP Dual-Era + AWS-LC TLS 1.3 probe (${s.tls_probe.client_hello_bytes}B ClientHello)"
+            s.toast_ok = s.tls_probe.client_hello_ok
+            if s.wire_log.len() > 0u64 {
+                s.selected_wire = s.wire_log.len() - 1u64
+            }
+        }
+        .SelectWire { idx } => {
+            if idx < s.wire_log.len() {
+                s.selected_wire = idx
+            }
+        }
+        .MoveUp => match s.active_tab {
+            .SessionTools => s.selected_tool = clamp_step_index(s.selected_tool, s.tools.len(), true)
+            .ResourcesPrompts => s.selected_resource = clamp_step_index(s.selected_resource, s.resources.len(), true)
+            .OAuthDiscovery => {
+                let prev = (s.oauth.preset_idx + 2u64) % 3u64
+                s.oauth = mcp_inspector.engine.run_oauth_audit(prev)
+            }
+            .TasksEventsSkills => s.selected_task = clamp_step_index(s.selected_task, s.tasks.len(), true)
+            .HttpStdio => s.selected_http = clamp_step_index(s.selected_http, s.http_exchanges.len(), true)
+        }
+        .MoveDown => match s.active_tab {
+            .SessionTools => s.selected_tool = clamp_step_index(s.selected_tool, s.tools.len(), false)
+            .ResourcesPrompts => s.selected_resource = clamp_step_index(s.selected_resource, s.resources.len(), false)
+            .OAuthDiscovery => {
+                let next = (s.oauth.preset_idx + 1u64) % 3u64
+                s.oauth = mcp_inspector.engine.run_oauth_audit(next)
+            }
+            .TasksEventsSkills => s.selected_task = clamp_step_index(s.selected_task, s.tasks.len(), false)
+            .HttpStdio => s.selected_http = clamp_step_index(s.selected_http, s.http_exchanges.len(), false)
+        }
+        .TriggerPrimaryAction => match s.active_tab {
+            .SessionTools => reduce(mut s, .ExecuteSelectedTool)
+            .ResourcesPrompts => reduce(mut s, .ReadSelectedResource)
+            .OAuthDiscovery => reduce(mut s, .CycleOAuthPreset)
+            .TasksEventsSkills => reduce(mut s, .ResignWebhook)
+            .HttpStdio => reduce(mut s, .RunHttpProbe)
+        }
+        .RequestResetAlert => {
+            s.pending_reset_alert = true
+        }
+        .ConfirmResetSession => {
+            let keep_theme = s.theme
+            let keep_tab = s.active_tab
+            let next_resets = s.session_reset_count + 1u64
+            let fresh = mcp_inspector.engine.bootstrap_state(next_resets)
+            s = move fresh
+            s.theme = keep_theme
+            s.active_tab = keep_tab
+            s.pending_reset_alert = false
+            s.toast_text = "MCP 2026-07-28 session & wire trace reset (#$next_resets)"
+            s.toast_ok = true
+        }
+        .CancelResetSession => {
+            s.pending_reset_alert = false
+            s.toast_text = "Session reset cancelled"
+            s.toast_ok = true
+        }
+        .ToggleHelp => {
+            s.modal = if s.modal is .Help { .None } else { .Help }
+        }
+        .CloseModal => {
+            s.modal = .None
+        }
+        .DismissToast => {
+            s.toast_text = ""
+        }
+        .Quit => {
+            s.should_quit = true
+        }
+    }
+}

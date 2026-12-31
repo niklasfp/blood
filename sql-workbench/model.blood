@@ -80,6 +80,60 @@ pub fn CsvDelimiter.ext(d: CsvDelimiter) -> str {
     }
 }
 
+/// Compression codec for pure-Blood `pkg/parquet` exports.
+@derive(Copy, Eq, Hash, Show)
+pub enum ParquetCodec {
+    Snappy
+    Gzip
+    Zstd
+    Uncompressed
+}
+
+pub fn ParquetCodec.next(c: ParquetCodec) -> ParquetCodec {
+    match c {
+        .Snappy => .Gzip
+        .Gzip => .Zstd
+        .Zstd => .Uncompressed
+        .Uncompressed => .Snappy
+    }
+}
+
+pub fn ParquetCodec.label(c: ParquetCodec) -> str {
+    match c {
+        .Snappy => "Snappy"
+        .Gzip => "Gzip"
+        .Zstd => "Zstd"
+        .Uncompressed => "Uncompressed"
+    }
+}
+
+pub fn ParquetCodec.index(c: ParquetCodec) -> u64 {
+    match c {
+        .Snappy => 0
+        .Gzip => 1
+        .Zstd => 2
+        .Uncompressed => 3
+    }
+}
+
+pub fn ParquetCodec.from_index(idx: u64) -> ParquetCodec {
+    match idx {
+        1 => .Gzip
+        2 => .Zstd
+        3 => .Uncompressed
+        _ => .Snappy
+    }
+}
+
+pub fn ParquetCodec.to_parquet_codec(c: ParquetCodec) -> parquet.CompressionCodec {
+    match c {
+        .Snappy => .Snappy
+        .Gzip => .Gzip
+        .Zstd => .Zstd
+        .Uncompressed => .Uncompressed
+    }
+}
+
 /// Theme polarity synchronized across GUI and TUI frontends.
 @derive(Copy, Eq, Hash, Show)
 pub enum ThemeMode {
@@ -346,6 +400,11 @@ pub struct AppState {
     pub csv_delimiter: CsvDelimiter = .Comma
     pub csv_preview: str = ""
     pub csv_export_path: str = "export_query.csv"
+    pub parquet_codec: ParquetCodec = .Snappy
+    pub parquet_export_path: str = "export_query.parquet"
+    pub last_parquet_bytes: u64 = 0
+    pub sqlite_export_path: str = "snapshot.sqlite"
+    pub last_sqlite_snapshot_bytes: u64 = 0
     pub import_table_name: str = "imported_csv"
     pub import_csv_path: str = ""
     pub parquet_input_path: str = ""
@@ -398,6 +457,12 @@ pub enum Msg {
     ToggleCsvDelimiter
     SetExportPath { path: str }
     ExportCsvNow
+    CycleParquetCodec
+    SetParquetCodec { codec: ParquetCodec }
+    SetParquetExportPath { path: str }
+    ExportParquet
+    SetSqliteExportPath { path: str }
+    ExportSqliteSnapshot
     OpenImportModal
     SetImportPath { path: str }
     SubmitImportCsv
@@ -432,6 +497,10 @@ pub enum Msg {
     QueryCompleted { sql: str, result: QueryResult }
     CsvExported { path: str, rows: u64, bytes: u64 }
     CsvExportFailed { error: str }
+    ParquetExported { path: str, rows: u64, bytes: u64, codec: ParquetCodec, summary: ParquetSummary }
+    ParquetExportFailed { error: str }
+    SqliteSnapshotExported { path: str, bytes: u64 }
+    SqliteSnapshotFailed { error: str }
     CsvImported { table_name: str, rows: u64 }
     CsvImportFailed { error: str }
     ParquetLoaded { summary: ParquetSummary }
@@ -443,6 +512,8 @@ pub enum AppEffect {
     LoadDb { path: str }
     ExecuteQuery { db_path: str, sql: str }
     WriteCsv { path: str, content: str, rows: u64 }
+    WriteParquet { path: str, result: QueryResult, codec: ParquetCodec }
+    ExportSqliteSnapshotFile { db_path: str, out_path: str }
     ImportCsvFile { db_path: str, csv_path: str, table_name: str }
     InspectParquetFile { path: str }
     Quit

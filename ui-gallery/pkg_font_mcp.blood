@@ -1,0 +1,1494 @@
+namespace ui_gallery.pkg_font_mcp
+
+// ============================================================================
+// Pure TrueType SFNT Builder + `pkg/text/font` Parser & Outline Extractor
+// ============================================================================
+// Constructs a 100% spec-compliant, checksum-verified TrueType SFNT font in
+// memory (zero ambient filesystem needs) with 10 standard OpenType tables:
+//   OS/2, cmap, glyf, head, hhea, hmtx, loca, maxp, name, post
+// and 6 glyphs: .notdef (0), 'B' (1), 'A' (2), 'O' (3), 'D' (4), '*' (5).
+
+@derive(Copy, Eq, Show)
+pub struct FontPt {
+    pub x: i16
+    pub y: i16
+    pub on_curve: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum OutlineCmd {
+    MoveTo { x: f32, y: f32 }
+    LineTo { x: f32, y: f32 }
+    QuadTo { cx: f32, cy: f32, x: f32, y: f32 }
+    CubicTo { c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32 }
+    Close
+}
+
+pub struct OutlineRecorder {
+    pub cmds: Vec<OutlineCmd> = []
+    pub move_count: u64 = 0u64
+    pub line_count: u64 = 0u64
+    pub quad_count: u64 = 0u64
+    pub cubic_count: u64 = 0u64
+    pub close_count: u64 = 0u64
+}
+
+impl text.font.OutlineSink for OutlineRecorder {
+    fn move_to(mut sink: OutlineRecorder, x: f32, y: f32) {
+        sink.cmds.push(.MoveTo { x, y })
+        sink.move_count += 1u64
+    }
+
+    fn line_to(mut sink: OutlineRecorder, x: f32, y: f32) {
+        sink.cmds.push(.LineTo { x, y })
+        sink.line_count += 1u64
+    }
+
+    fn quad_to(mut sink: OutlineRecorder, cx: f32, cy: f32, x: f32, y: f32) {
+        sink.cmds.push(.QuadTo { cx, cy, x, y })
+        sink.quad_count += 1u64
+    }
+
+    fn cubic_to(mut sink: OutlineRecorder, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+        sink.cmds.push(.CubicTo { c1x, c1y, c2x, c2y, x, y })
+        sink.cubic_count += 1u64
+    }
+
+    fn close(mut sink: OutlineRecorder) {
+        sink.cmds.push(.Close)
+        sink.close_count += 1u64
+    }
+}
+
+priv fn push_i16_be(mut b: std.bytes.Bytes, v: i16) {
+    let u = v.to_i64() & 0xFFFF
+    b.push_u16_be(u.to_u16())
+}
+
+@overflow(wrap)
+priv fn sfnt_checksum(data: [u8]) -> u32 {
+    let sum: u32 = 0u32
+    let i: u64 = 0u64
+    let n = data.len()
+    while i < n {
+        let b0 = data[i].to_u32()
+        let b1 = if i + 1u64 < n { data[i + 1u64].to_u32() } else { 0u32 }
+        let b2 = if i + 2u64 < n { data[i + 2u64].to_u32() } else { 0u32 }
+        let b3 = if i + 3u64 < n { data[i + 3u64].to_u32() } else { 0u32 }
+        let word = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+        sum = sum + word
+        i += 4u64
+    }
+    sum
+}
+
+@overflow(wrap)
+priv fn sfnt_checksum_adjustment(whole_sum: u32) -> u32 {
+    0xB1B0AFBAu32 - whole_sum
+}
+
+priv fn encode_simple_glyph(contours: [Vec<FontPt>]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    let num_contours = contours.len().to_i16()
+    let min_x: i16 = 32767i16
+    let min_y: i16 = 32767i16
+    let max_x: i16 = -32768i16
+    let max_y: i16 = -32768i16
+    let flat: Vec<FontPt> = []
+    let ends: Vec<u16> = []
+
+    for c in contours {
+        for pt in c {
+            if pt.x < min_x { min_x = pt.x }
+            if pt.y < min_y { min_y = pt.y }
+            if pt.x > max_x { max_x = pt.x }
+            if pt.y > max_y { max_y = pt.y }
+            flat.push(pt)
+        }
+        ends.push((flat.len() - 1u64).to_u16())
+    }
+
+    push_i16_be(mut b, num_contours)
+    push_i16_be(mut b, min_x)
+    push_i16_be(mut b, min_y)
+    push_i16_be(mut b, max_x)
+    push_i16_be(mut b, max_y)
+
+    for e in ends {
+        b.push_u16_be(e)
+    }
+    // instructionLength = 0
+    b.push_u16_be(0u16)
+
+    // Flags: 0x01 for on-curve, 0x00 for off-curve; all deltas stored as i16
+    for pt in flat {
+        b.push_byte(if pt.on_curve { 1u8 } else { 0u8 })
+    }
+
+    // X delta coordinates (big-endian i16)
+    let prev_x: i16 = 0i16
+    for pt in flat {
+        push_i16_be(mut b, pt.x - prev_x)
+        prev_x = pt.x
+    }
+
+    // Y delta coordinates (big-endian i16)
+    let prev_y: i16 = 0i16
+    for pt in flat {
+        push_i16_be(mut b, pt.y - prev_y)
+        prev_y = pt.y
+    }
+
+    // Pad glyph to 4-byte boundary for clean loca offsets
+    while (b.len() % 4u64) != 0u64 {
+        b.push_byte(0u8)
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn pt_on(x: i16, y: i16) -> FontPt { FontPt { x, y, on_curve: true } }
+priv fn pt_off(x: i16, y: i16) -> FontPt { FontPt { x, y, on_curve: false } }
+
+priv fn build_glyf_and_loca() -> (Vec<u8>, Vec<u8>) {
+    // Glyph 0: .notdef (hollow rectangle frame)
+    let g0 = encode_simple_glyph([
+        [pt_on(80i16, 0i16), pt_on(80i16, 720i16), pt_on(560i16, 720i16), pt_on(560i16, 0i16)]
+        [pt_on(150i16, 70i16), pt_on(490i16, 70i16), pt_on(490i16, 650i16), pt_on(150i16, 650i16)]
+    ])
+
+    // Glyph 1: 'B' (stem + curved upper and lower bowls with quadratic off-curve points)
+    let g1 = encode_simple_glyph([
+        [
+            pt_on(90i16, 0i16)
+            pt_on(90i16, 720i16)
+            pt_on(420i16, 720i16)
+            pt_off(600i16, 720i16)
+            pt_on(600i16, 550i16)
+            pt_off(600i16, 405i16)
+            pt_on(470i16, 375i16)
+            pt_off(630i16, 340i16)
+            pt_on(630i16, 190i16)
+            pt_off(630i16, 0i16)
+            pt_on(430i16, 0i16)
+        ]
+        [
+            pt_on(200i16, 430i16)
+            pt_on(395i16, 430i16)
+            pt_off(485i16, 430i16)
+            pt_on(485i16, 530i16)
+            pt_off(485i16, 620i16)
+            pt_on(395i16, 620i16)
+            pt_on(200i16, 620i16)
+        ]
+        [
+            pt_on(200i16, 100i16)
+            pt_on(410i16, 100i16)
+            pt_off(515i16, 100i16)
+            pt_on(515i16, 210i16)
+            pt_off(515i16, 320i16)
+            pt_on(410i16, 320i16)
+            pt_on(200i16, 320i16)
+        ]
+    ])
+
+    // Glyph 2: 'A' (crisp geometric apex + counter triangle)
+    let g2 = encode_simple_glyph([
+        [
+            pt_on(50i16, 0i16)
+            pt_on(300i16, 720i16)
+            pt_on(420i16, 720i16)
+            pt_on(670i16, 0i16)
+            pt_on(545i16, 0i16)
+            pt_on(485i16, 185i16)
+            pt_on(235i16, 185i16)
+            pt_on(175i16, 0i16)
+        ]
+        [
+            pt_on(270i16, 290i16)
+            pt_on(450i16, 290i16)
+            pt_on(360i16, 575i16)
+        ]
+    ])
+
+    // Glyph 3: 'O' (8-segment smooth quadratic Bézier ring + counter)
+    let g3 = encode_simple_glyph([
+        [
+            pt_on(360i16, 730i16)
+            pt_off(660i16, 730i16)
+            pt_on(660i16, 360i16)
+            pt_off(660i16, -10i16)
+            pt_on(360i16, -10i16)
+            pt_off(60i16, -10i16)
+            pt_on(60i16, 360i16)
+            pt_off(60i16, 730i16)
+        ]
+        [
+            pt_on(360i16, 610i16)
+            pt_off(180i16, 610i16)
+            pt_on(180i16, 360i16)
+            pt_off(180i16, 110i16)
+            pt_on(360i16, 110i16)
+            pt_off(540i16, 110i16)
+            pt_on(540i16, 360i16)
+            pt_off(540i16, 610i16)
+        ]
+    ])
+
+    // Glyph 4: 'D' (straight stem + curved D-bowl + counter)
+    let g4 = encode_simple_glyph([
+        [
+            pt_on(90i16, 0i16)
+            pt_on(90i16, 720i16)
+            pt_on(360i16, 720i16)
+            pt_off(650i16, 720i16)
+            pt_on(650i16, 360i16)
+            pt_off(650i16, 0i16)
+            pt_on(360i16, 0i16)
+        ]
+        [
+            pt_on(205i16, 110i16)
+            pt_on(350i16, 110i16)
+            pt_off(530i16, 110i16)
+            pt_on(530i16, 360i16)
+            pt_off(530i16, 610i16)
+            pt_on(350i16, 610i16)
+            pt_on(205i16, 610i16)
+        ]
+    ])
+
+    // Glyph 5: '*' (curved 4-point Blood spark star)
+    let g5 = encode_simple_glyph([
+        [
+            pt_on(360i16, 700i16)
+            pt_off(405i16, 425i16)
+            pt_on(660i16, 360i16)
+            pt_off(405i16, 295i16)
+            pt_on(360i16, 20i16)
+            pt_off(315i16, 295i16)
+            pt_on(60i16, 360i16)
+            pt_off(315i16, 425i16)
+        ]
+    ])
+
+    let glyf_b = std.bytes.Bytes.new()
+    let loca_b = std.bytes.Bytes.new()
+
+    loca_b.push_u32_be(glyf_b.len().to_u32())
+    glyf_b.push_bytes(g0.view_of())
+    loca_b.push_u32_be(glyf_b.len().to_u32())
+    glyf_b.push_bytes(g1.view_of())
+    loca_b.push_u32_be(glyf_b.len().to_u32())
+    glyf_b.push_bytes(g2.view_of())
+    loca_b.push_u32_be(glyf_b.len().to_u32())
+    glyf_b.push_bytes(g3.view_of())
+    loca_b.push_u32_be(glyf_b.len().to_u32())
+    glyf_b.push_bytes(g4.view_of())
+    loca_b.push_u32_be(glyf_b.len().to_u32())
+    glyf_b.push_bytes(g5.view_of())
+    loca_b.push_u32_be(glyf_b.len().to_u32())
+
+    (std.bytes.Bytes.into_vec(move glyf_b), std.bytes.Bytes.into_vec(move loca_b))
+}
+
+priv fn build_head_table() -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(0x00010000u32) // version 1.0
+    b.push_u32_be(0x00010000u32) // fontRevision 1.0
+    b.push_u32_be(0u32)          // checkSumAdjustment (patched after assembly)
+    b.push_u32_be(0x5F0F3CF5u32) // magicNumber
+    b.push_u16_be(0x000Bu16)     // flags
+    b.push_u16_be(1000u16)       // unitsPerEm
+    b.push_u64_be(0u64)          // created
+    b.push_u64_be(0u64)          // modified
+    push_i16_be(mut b, 50i16)    // xMin
+    push_i16_be(mut b, -10i16)   // yMin
+    push_i16_be(mut b, 670i16)   // xMax
+    push_i16_be(mut b, 730i16)   // yMax
+    b.push_u16_be(0u16)          // macStyle
+    b.push_u16_be(8u16)          // lowestRecPPEM
+    push_i16_be(mut b, 2i16)     // fontDirectionHint
+    push_i16_be(mut b, 1i16)     // indexToLocFormat = 1 (long 32-bit offsets)
+    push_i16_be(mut b, 0i16)     // glyphDataFormat
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn build_hhea_table() -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(0x00010000u32) // version 1.0
+    push_i16_be(mut b, 800i16)   // ascent
+    push_i16_be(mut b, -200i16)  // descent
+    push_i16_be(mut b, 100i16)   // lineGap
+    b.push_u16_be(720u16)        // advanceWidthMax
+    push_i16_be(mut b, 50i16)    // minLeftSideBearing
+    push_i16_be(mut b, 50i16)    // minRightSideBearing
+    push_i16_be(mut b, 670i16)   // xMaxExtent
+    push_i16_be(mut b, 1i16)     // caretSlopeRise
+    push_i16_be(mut b, 0i16)     // caretSlopeRun
+    push_i16_be(mut b, 0i16)     // caretOffset
+    push_i16_be(mut b, 0i16)     // reserved1
+    push_i16_be(mut b, 0i16)     // reserved2
+    push_i16_be(mut b, 0i16)     // reserved3
+    push_i16_be(mut b, 0i16)     // reserved4
+    push_i16_be(mut b, 0i16)     // metricDataFormat
+    b.push_u16_be(6u16)          // numberOfHMetrics
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn build_hmtx_table() -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    // 6 glyphs: (advanceWidth, lsb)
+    let metrics: [(u16, i16); 6] = [
+        (640u16, 80i16) // .notdef
+        (710u16, 90i16) // 'B'
+        (720u16, 50i16) // 'A'
+        (720u16, 60i16) // 'O'
+        (720u16, 90i16) // 'D'
+        (720u16, 60i16) // '*'
+    ]
+    for m in metrics {
+        b.push_u16_be(m.0)
+        push_i16_be(mut b, m.1)
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn build_maxp_table() -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(0x00010000u32) // version 1.0 (TrueType)
+    b.push_u16_be(6u16)          // numGlyphs
+    b.push_u16_be(32u16)         // maxPoints
+    b.push_u16_be(4u16)          // maxContours
+    b.push_u16_be(0u16)          // maxCompositePoints
+    b.push_u16_be(0u16)          // maxCompositeContours
+    b.push_u16_be(2u16)          // maxZones
+    b.push_u16_be(0u16)          // maxTwilightPoints
+    b.push_u16_be(0u16)          // maxStorage
+    b.push_u16_be(0u16)          // maxFunctionDefs
+    b.push_u16_be(0u16)          // maxInstructionDefs
+    b.push_u16_be(0u16)          // maxStackElements
+    b.push_u16_be(0u16)          // maxSizeOfInstructions
+    b.push_u16_be(0u16)          // maxComponentElements
+    b.push_u16_be(0u16)          // maxComponentDepth
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn build_os2_table() -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u16_be(4u16)          // version 4 (96 bytes)
+    push_i16_be(mut b, 705i16)   // xAvgCharWidth
+    b.push_u16_be(400u16)        // usWeightClass (Regular)
+    b.push_u16_be(5u16)          // usWidthClass (Medium)
+    b.push_u16_be(0u16)          // fsType
+    push_i16_be(mut b, 650i16)   // ySubscriptXSize
+    push_i16_be(mut b, 600i16)   // ySubscriptYSize
+    push_i16_be(mut b, 0i16)     // ySubscriptXOffset
+    push_i16_be(mut b, 75i16)    // ySubscriptYOffset
+    push_i16_be(mut b, 650i16)   // ySuperscriptXSize
+    push_i16_be(mut b, 600i16)   // ySuperscriptYSize
+    push_i16_be(mut b, 0i16)     // ySuperscriptXOffset
+    push_i16_be(mut b, 350i16)   // ySuperscriptYOffset
+    push_i16_be(mut b, 50i16)    // yStrikeoutSize
+    push_i16_be(mut b, 280i16)   // yStrikeoutPosition
+    push_i16_be(mut b, 0i16)     // sFamilyClass
+    // panose[10]
+    for _ in 0u64..10u64 { b.push_byte(0u8) }
+    // ulUnicodeRange1..4
+    b.push_u32_be(1u32)
+    b.push_u32_be(0u32)
+    b.push_u32_be(0u32)
+    b.push_u32_be(0u32)
+    // achVendID = "BLOD"
+    b.push_str("BLOD")
+    b.push_u16_be(0x00C0u16)     // fsSelection (REGULAR | USE_TYPO_METRICS)
+    b.push_u16_be(42u16)         // usFirstCharIndex ('*')
+    b.push_u16_be(79u16)         // usLastCharIndex ('O')
+    push_i16_be(mut b, 800i16)   // sTypoAscender
+    push_i16_be(mut b, -200i16)  // sTypoDescender
+    push_i16_be(mut b, 100i16)   // sTypoLineGap
+    b.push_u16_be(850u16)        // usWinAscent
+    b.push_u16_be(200u16)        // usWinDescent
+    b.push_u32_be(1u32)          // ulCodePageRange1
+    b.push_u32_be(0u32)          // ulCodePageRange2
+    push_i16_be(mut b, 520i16)   // sxHeight
+    push_i16_be(mut b, 720i16)   // sCapHeight
+    b.push_u16_be(0u16)          // usDefaultChar
+    b.push_u16_be(32u16)         // usBreakChar
+    b.push_u16_be(1u16)          // usMaxContext
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn build_cmap_table() -> Vec<u8> {
+    // Format 4 subtable with 6 sorted segments:
+    //   '*' (42) -> gid 5   (delta = 5 - 42 = -37)
+    //   'A' (65) -> gid 2   (delta = 2 - 65 = -63)
+    //   'B' (66) -> gid 1   (delta = 1 - 66 = -65)
+    //   'D' (68) -> gid 4   (delta = 4 - 68 = -64)
+    //   'O' (79) -> gid 3   (delta = 3 - 79 = -76)
+    //   0xFFFF sentinel -> gid 0 (delta = 1)
+    let seg_count: u16 = 6u16
+    let seg_count_x2: u16 = seg_count * 2u16
+    let sub_len: u16 = 16u16 + seg_count * 8u16
+
+    let b = std.bytes.Bytes.new()
+    // cmap header (12 bytes)
+    b.push_u16_be(0u16)  // version
+    b.push_u16_be(1u16)  // numTables
+    b.push_u16_be(3u16)  // platformID = Windows
+    b.push_u16_be(1u16)  // encodingID = Unicode BMP
+    b.push_u32_be(12u32) // subtable offset
+
+    // Format 4 subtable
+    b.push_u16_be(4u16)         // format
+    b.push_u16_be(sub_len)      // length
+    b.push_u16_be(0u16)         // language
+    b.push_u16_be(seg_count_x2) // segCountX2 = 12
+    b.push_u16_be(8u16)         // searchRange = 2 * 4
+    b.push_u16_be(2u16)         // entrySelector = log2(4)
+    b.push_u16_be(4u16)         // rangeShift = 12 - 8
+
+    let codes: [u16; 6] = [42u16, 65u16, 66u16, 68u16, 79u16, 0xFFFFu16]
+    let deltas: [i16; 6] = [-37i16, -63i16, -65i16, -64i16, -76i16, 1i16]
+
+    // endCode
+    for c in codes { b.push_u16_be(c) }
+    b.push_u16_be(0u16) // reservedPad
+    // startCode
+    for c in codes { b.push_u16_be(c) }
+    // idDelta
+    for d in deltas { push_i16_be(mut b, d) }
+    // idRangeOffset (all 0)
+    for _ in 0u64..6u64 { b.push_u16_be(0u16) }
+
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn push_utf16_be_ascii(mut b: std.bytes.Bytes, s: str) {
+    let raw = std.bytes.of_str(s)
+    for ch in raw {
+        b.push_byte(0u8)
+        b.push_byte(ch)
+    }
+}
+
+priv fn build_name_table() -> Vec<u8> {
+    let entries: [(u16, str); 4] = [
+        (1u16, "Blood Sans Demo")
+        (2u16, "Regular")
+        (4u16, "Blood Sans Demo Regular")
+        (6u16, "BloodSansDemo-Regular")
+    ]
+    let count: u16 = 4u16
+    let string_offset: u16 = 6u16 + count * 12u16
+    let b = std.bytes.Bytes.new()
+    b.push_u16_be(0u16)          // format 0
+    b.push_u16_be(count)         // count
+    b.push_u16_be(string_offset) // stringOffset
+
+    let str_buf = std.bytes.Bytes.new()
+    for e in entries {
+        let off = str_buf.len().to_u16()
+        push_utf16_be_ascii(mut str_buf, e.1)
+        let len = str_buf.len().to_u16() - off
+        b.push_u16_be(3u16)      // platformID = Windows
+        b.push_u16_be(1u16)      // encodingID = Unicode BMP
+        b.push_u16_be(0x0409u16) // languageID = en-US
+        b.push_u16_be(e.0)       // nameID
+        b.push_u16_be(len)
+        b.push_u16_be(off)
+    }
+    b.push_bytes(str_buf.view_of())
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn build_post_table() -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(0x00030000u32) // version 3.0 (no glyph names)
+    b.push_u32_be(0u32)          // italicAngle = 0.0
+    push_i16_be(mut b, -100i16)  // underlinePosition
+    push_i16_be(mut b, 50i16)    // underlineThickness
+    b.push_u32_be(0u32)          // isFixedPitch
+    b.push_u32_be(0u32)          // minMemType42
+    b.push_u32_be(0u32)          // maxMemType42
+    b.push_u32_be(0u32)          // minMemType1
+    b.push_u32_be(0u32)          // maxMemType1
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Programmatically assembles a valid, checksum-verified TrueType SFNT binary in pure Blood.
+pub fn build_embedded_demo_ttf() -> Vec<u8> {
+    let (glyf, loca) = build_glyf_and_loca()
+    let os2 = build_os2_table()
+    let cmap = build_cmap_table()
+    let head = build_head_table()
+    let hhea = build_hhea_table()
+    let hmtx = build_hmtx_table()
+    let maxp = build_maxp_table()
+    let name = build_name_table()
+    let post = build_post_table()
+
+    // Tables MUST be sorted alphabetically by 4-byte ASCII tag per SFNT spec:
+    // OS/2, cmap, glyf, head, hhea, hmtx, loca, maxp, name, post
+    let tags: [str; 10] = ["OS/2", "cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "name", "post"]
+    let tables: Vec<Vec<u8>> = [
+        move os2, move cmap, move glyf, move head, move hhea,
+        move hmtx, move loca, move maxp, move name, move post,
+    ]
+
+    let num_tables: u16 = 10u16
+    let header_len: u64 = 12u64 + 10u64 * 16u64 // 172 bytes
+
+    // Precompute offsets and checksums
+    let offsets: Vec<u32> = []
+    let lengths: Vec<u32> = []
+    let csums: Vec<u32> = []
+    let cur_off = header_len
+    let head_offset: u64 = 0u64
+    for i in 0u64..10u64 {
+        let len = tables[i].len()
+        if i == 3u64 { head_offset = cur_off }
+        offsets.push(cur_off.to_u32())
+        lengths.push(len.to_u32())
+        csums.push(sfnt_checksum(tables[i].view_of()))
+        let padded = (len + 3u64) & 0xFFFFFFFFFFFFFFFCu64
+        cur_off += padded
+    }
+
+    let out = std.bytes.Bytes.with_capacity(cur_off)
+    // Offset subtable
+    out.push_u32_be(0x00010000u32) // sfntVersion (TrueType)
+    out.push_u16_be(num_tables)    // numTables = 10
+    out.push_u16_be(128u16)        // searchRange = 16 * 8
+    out.push_u16_be(3u16)          // entrySelector = log2(8)
+    out.push_u16_be(32u16)         // rangeShift = 16 * 10 - 128
+
+    // Table directory records
+    for i in 0u64..10u64 {
+        out.push_str(tags[i])
+        out.push_u32_be(csums[i])
+        out.push_u32_be(offsets[i])
+        out.push_u32_be(lengths[i])
+    }
+
+    // Table payloads padded to 4-byte boundaries
+    for i in 0u64..10u64 {
+        out.push_bytes(tables[i].view_of())
+        while (out.len() % 4u64) != 0u64 {
+            out.push_byte(0u8)
+        }
+    }
+
+    // Patch head.checkSumAdjustment at head_offset + 8
+    let bytes = std.bytes.Bytes.into_vec(move out)
+    let whole_sum = sfnt_checksum(bytes.view_of())
+    let adj = sfnt_checksum_adjustment(whole_sum)
+    bytes[head_offset + 8u64] = ((adj >> 24) & 0xFFu32).to_u8()
+    bytes[head_offset + 9u64] = ((adj >> 16) & 0xFFu32).to_u8()
+    bytes[head_offset + 10u64] = ((adj >> 8) & 0xFFu32).to_u8()
+    bytes[head_offset + 11u64] = (adj & 0xFFu32).to_u8()
+    bytes
+}
+
+pub struct FontDemoResult {
+    pub ok: bool
+    pub checksum_ok: bool
+    pub error_msg: str
+    pub sfnt_bytes: u64
+    pub family_name: str
+    pub postscript_name: str
+    pub outline_format: str
+    pub glyph_count: u16
+    pub units_per_em: u16
+    pub ascent: i32
+    pub descent: i32
+    pub line_gap: i32
+    pub cap_height: i32
+    pub x_height: i32
+    pub ppem: f32
+    pub line_height_px: f32
+    pub glyph_label: str
+    pub glyph_id_raw: u32
+    pub advance_width: u16
+    pub lsb: i16
+    pub bbox_min_x: i16
+    pub bbox_min_y: i16
+    pub bbox_max_x: i16
+    pub bbox_max_y: i16
+    pub outline: OutlineRecorder
+}
+
+pub fn font_glyph_preset(idx: u64) -> (str, Option<u32>) {
+    match idx % 6u64 {
+        0u64 => ("'B' (U+0042)", .Some(66u32))
+        1u64 => ("'A' (U+0041)", .Some(65u32))
+        2u64 => ("'O' (U+004F)", .Some(79u32))
+        3u64 => ("'D' (U+0044)", .Some(68u32))
+        4u64 => ("'*' (U+002A)", .Some(42u32))
+        _ => (".notdef (#0)", .None)
+    }
+}
+
+pub fn font_glyph_short(idx: u64) -> str {
+    match idx % 6u64 {
+        0u64 => "B"
+        1u64 => "A"
+        2u64 => "O"
+        3u64 => "D"
+        4u64 => "*"
+        _ => ".notdef"
+    }
+}
+
+/// Verifies checksums, loads the embedded TrueType SFNT into `text.font.Store`,
+/// inspects metrics, and extracts the selected glyph outline via `OutlineSink`.
+pub fn run_font_demo(glyph_idx: u64, raw_ppem: f32) -> FontDemoResult {
+    let ppem = if raw_ppem < 12.0 { 12.0 } else if raw_ppem > 72.0 { 72.0 } else { raw_ppem }
+    let (glyph_label, scalar_opt) = font_glyph_preset(glyph_idx)
+    let ttf_bytes = build_embedded_demo_ttf()
+    let sfnt_bytes = ttf_bytes.len()
+
+    let checksum_ok = try {
+        text.font.verify_checksums(ttf_bytes.view_of())?
+        true
+    } catch {
+        text.font.Error { .. } => false
+    }
+
+    try {
+        let store = text.font.Store.new()
+        let face_id = store.insert(move ttf_bytes)?
+        let .Some(face) = store.face(face_id) else {
+            return FontDemoResult {
+                ok: false, checksum_ok, error_msg: "face missing from Store"
+                sfnt_bytes, family_name: "", postscript_name: "", outline_format: "?"
+                glyph_count: 0u16, units_per_em: 0u16, ascent: 0, descent: 0, line_gap: 0
+                cap_height: 0, x_height: 0, ppem, line_height_px: 0.0
+                glyph_label, glyph_id_raw: 0u32, advance_width: 0u16, lsb: 0i16
+                bbox_min_x: 0i16, bbox_min_y: 0i16, bbox_max_x: 0i16, bbox_max_y: 0i16
+                outline: OutlineRecorder {}
+            }
+        }
+        let metrics = face.metrics()
+        let lm = face.line_metrics(ppem)?
+        let fmt_str = match face.outline_format() {
+            .TrueType => "TrueType (glyf)"
+            .Cff => "CFF"
+            .Cff2 => "CFF2"
+            .AppleHvgl => "AppleHVGL"
+            .BitmapOnly => "BitmapOnly"
+        }
+        let gid = match scalar_opt {
+            .Some(sc) => face.glyph_id(sc) ?? text.font.GlyphId.NOTDEF
+            .None => text.font.GlyphId.NOTDEF
+        }
+        let adv = face.advance_width(gid)
+        let lsb = face.left_side_bearing(gid)
+        let bounds = face.glyph_bounds(gid)? ?? face.bounds()
+        let scratch = text.font.Scratch.new()
+        let rec = OutlineRecorder {}
+        face.outline_into(gid, mut scratch, mut rec)?
+
+        FontDemoResult {
+            ok: true
+            checksum_ok
+            error_msg: "ok"
+            sfnt_bytes
+            family_name: face.family_name() ?? "Blood Sans Demo"
+            postscript_name: face.postscript_name() ?? "BloodSansDemo-Regular"
+            outline_format: fmt_str
+            glyph_count: face.glyph_count()
+            units_per_em: metrics.units_per_em
+            ascent: metrics.ascent
+            descent: metrics.descent
+            line_gap: metrics.line_gap
+            cap_height: metrics.cap_height
+            x_height: metrics.x_height
+            ppem
+            line_height_px: lm.line_height
+            glyph_label
+            glyph_id_raw: gid.to_u32()
+            advance_width: adv
+            lsb
+            bbox_min_x: bounds.x_min
+            bbox_min_y: bounds.y_min
+            bbox_max_x: bounds.x_max
+            bbox_max_y: bounds.y_max
+            outline: move rec
+        }
+    } catch {
+        e => FontDemoResult {
+            ok: false, checksum_ok, error_msg: e.message()
+            sfnt_bytes, family_name: "", postscript_name: "", outline_format: "Error"
+            glyph_count: 0u16, units_per_em: 0u16, ascent: 0, descent: 0, line_gap: 0
+            cap_height: 0, x_height: 0, ppem, line_height_px: 0.0
+            glyph_label, glyph_id_raw: 0u32, advance_width: 0u16, lsb: 0i16
+            bbox_min_x: 0i16, bbox_min_y: 0i16, bbox_max_x: 0i16, bbox_max_y: 0i16
+            outline: OutlineRecorder {}
+        }
+    }
+}
+
+/// Rasterizes recorded `OutlineCmd` curves onto an ASCII cell grid for TUI display.
+priv fn rasterize_outline_ascii(cmds: [OutlineCmd], cols: u64, rows: u64, use_ascii: bool) -> Vec<str> {
+    let grid: Vec<u8> = Vec.filled(cols * rows, 0u8)
+    let cur_x: f32 = 0.0
+    let cur_y: f32 = 0.0
+    let start_x: f32 = 0.0
+    let start_y: f32 = 0.0
+
+    for cmd in cmds {
+        match cmd {
+            .MoveTo { x, y } => {
+                cur_x = x
+                cur_y = y
+                start_x = x
+                start_y = y
+            }
+            .LineTo { x, y } => {
+                plot_line_grid(mut grid, cols, rows, cur_x, cur_y, x, y)
+                cur_x = x
+                cur_y = y
+            }
+            .QuadTo { cx, cy, x, y } => {
+                let px = cur_x
+                let py = cur_y
+                for s in 1u64..13u64 {
+                    let t = s.to_f32() / 12.0
+                    let u = 1.0 - t
+                    let qx = u * u * cur_x + 2.0 * u * t * cx + t * t * x
+                    let qy = u * u * cur_y + 2.0 * u * t * cy + t * t * y
+                    plot_line_grid(mut grid, cols, rows, px, py, qx, qy)
+                    px = qx
+                    py = qy
+                }
+                cur_x = x
+                cur_y = y
+            }
+            .CubicTo { c1x, c1y, c2x, c2y, x, y } => {
+                let px = cur_x
+                let py = cur_y
+                for s in 1u64..13u64 {
+                    let t = s.to_f32() / 12.0
+                    let u = 1.0 - t
+                    let qx = u * u * u * cur_x + 3.0 * u * u * t * c1x + 3.0 * u * t * t * c2x + t * t * t * x
+                    let qy = u * u * u * cur_y + 3.0 * u * u * t * c1y + 3.0 * u * t * t * c2y + t * t * t * y
+                    plot_line_grid(mut grid, cols, rows, px, py, qx, qy)
+                    px = qx
+                    py = qy
+                }
+                cur_x = x
+                cur_y = y
+            }
+            .Close => {
+                plot_line_grid(mut grid, cols, rows, cur_x, cur_y, start_x, start_y)
+                cur_x = start_x
+                cur_y = start_y
+            }
+        }
+    }
+
+    let lines: Vec<str> = Vec.with_capacity(rows)
+    for ry in 0u64..rows {
+        let ln = ""
+        for rx in 0u64..cols {
+            let hit = grid[ry * cols + rx]
+            if hit > 0u8 {
+                ln.push(if use_ascii { "#" } else { "█" })
+            } else if ry == rows - 2u64 {
+                ln.push(if use_ascii { "-" } else { "·" })
+            } else {
+                ln.push(" ")
+            }
+        }
+        lines.push(move ln)
+    }
+    lines
+}
+
+priv fn plot_line_grid(mut grid: Vec<u8>, cols: u64, rows: u64, x0: f32, y0: f32, x1: f32, y1: f32) {
+    let steps: u64 = 14u64
+    for s in 0u64..=steps {
+        let t = s.to_f32() / steps.to_f32()
+        let fx = x0 + (x1 - x0) * t
+        let fy = y0 + (y1 - y0) * t
+        // Map font space X: [0..740], Y: [-100..800] (Y up) -> cell grid (Y down)
+        let nx = (fx / 740.0).clamp(0.0, 0.999)
+        let ny = (1.0 - (fy + 100.0) / 900.0).clamp(0.0, 0.999)
+        let gx = (nx * cols.to_f32()).to_u64()
+        let gy = (ny * rows.to_f32()).to_u64()
+        if gx < cols && gy < rows {
+            grid[gy * cols + gx] = 1u8
+        }
+    }
+}
+
+priv fn fmt_f1(v: f32) -> str {
+    let scaled = std.f32.round(v * 10.0).to_i64()
+    let neg = scaled < 0
+    let a = if neg { -scaled } else { scaled }
+    let sign = if neg { "-" } else { "" }
+    "${sign}${a / 10}.${a % 10}"
+}
+
+// ============================================================================
+// GUI Showcase: StoryId.PkgFont (`pkg/text/font`)
+// ============================================================================
+
+pub fn draw_gui_font(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+) {
+    let th = p.ui_theme
+    let res = run_font_demo(s.knobs.font_glyph_idx, s.knobs.font_ppem)
+    let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(14.0))
+    let lbl_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) })
+    let body_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(12.0), color: .Some(p.text_secondary) })
+    let mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.0), color: .Some(p.text_secondary) })
+    let val_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_tabular(12.0), color: .Some(p.text) })
+    let stat_box_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Rounded
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 7.0)
+    })
+
+    v.col("pkg_font_root", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        // Top header & glyph selector card
+        v.col("fnt_hdr_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+            v.row("fnt_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("fnt_lbl", "TRUETYPE SFNT PARSER & OUTLINE SINK · pkg/text/font", lbl_st)
+                v.row("fnt_bgs", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui.kit.badge(mut v, "fnt_ck", if res.checksum_ok { "verify_checksums OK" } else { "CHECKSUM ERR" }, if res.checksum_ok { .Ok } else { .Danger }, th)
+                    ui.kit.badge(mut v, "fnt_fmt", res.outline_format, .Accent, th)
+                    ui.kit.badge(mut v, "fnt_sz", "${res.sfnt_bytes} B SFNT", .Neutral, th)
+                }
+            }
+            v.row("fnt_sel_row", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.row("fnt_gl_pills", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("fnt_gl_l", "Glyph:", body_st)
+                    for i in 0u64..6u64 {
+                        ui_gallery.gui_theme.draw_pill(mut v, p, "fg_$i", font_glyph_short(i), (s.knobs.font_glyph_idx % 6u64) == i, .SetFontGlyph { idx: i })
+                    }
+                }
+                v.row("fnt_ppem_pills", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                    v.text("fnt_pp_l", "Size:", body_st)
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "fp_16", "16px", s.knobs.font_ppem < 20.0, .SetFontPpem { ppem: 16.0 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "fp_32", "32px", s.knobs.font_ppem >= 20.0 && s.knobs.font_ppem < 44.0, .SetFontPpem { ppem: 32.0 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "fp_48", "48px", s.knobs.font_ppem >= 44.0, .SetFontPpem { ppem: 48.0 })
+                }
+            }
+        }
+
+        // Main two-column split: GPU Glyph Outline Canvas + Parsed Font Metrics
+        let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.15 }, .Fr { n: 1.0 }]
+        v.grid("fnt_split", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols2) { mut v =>
+            // Left: Live GPU Vector Outline Canvas from `text.font.OutlineSink`
+            v.col("fnt_cv_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("fnt_cv_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("fnt_cv_t", "OUTLINE CANVAS · ${res.glyph_label} · gid #${res.glyph_id_raw}", lbl_st)
+                    v.text("fnt_cv_c", "${res.outline.cmds.len()} cmds (${res.outline.quad_count} quad)", mono_st)
+                }
+                let cv_st = v.style(ui.Style {
+                    bg: .Some(p.stage_bg)
+                    border_w: 1.0
+                    border: .Some(p.border_strong)
+                    corners: .Rounded
+                    radius: 8.0
+                    clip_children: true
+                })
+                let cmds_copy = res.outline.cmds.clone()
+                let adv_f = res.advance_width.to_f32()
+                let asc_f = res.ascent.to_f32()
+                let cap_f = res.cap_height.to_f32()
+                let desc_f = res.descent.to_f32()
+                let acc = p.accent
+                let alt = p.accent_alt
+                let ok_c = p.ok
+                let warn_c = p.warn
+                let mut_c = p.muted
+
+                v.canvas_static_styled("fnt_outline_cv", ui.Size { w: 360.0, h: 244.0 }, cv_st) { mut c =>
+                    // Transform font units (X: 0..740, Y: -200..850 Y-up) -> canvas (360 x 244)
+                    let scale: f32 = 0.21
+                    let ox: f32 = 96.0
+                    let oy: f32 = 192.0 // baseline Y in canvas coordinates
+
+                    let guide_st = ui.canvas.StrokeStyle { ink: mut_c.with_alpha(0.32), width: 1.0, ..ui.canvas.StrokeStyle.plain(mut_c) }
+                    let base_st = ui.canvas.StrokeStyle { ink: warn_c.with_alpha(0.65), width: 1.2, ..ui.canvas.StrokeStyle.plain(warn_c) }
+                    let adv_st = ui.canvas.StrokeStyle { ink: ok_c.with_alpha(0.50), width: 1.0, ..ui.canvas.StrokeStyle.plain(ok_c) }
+
+                    // Horizontal metric guides: ascent, cap_height, baseline, descent
+                    let y_asc = oy - asc_f * scale
+                    let y_cap = oy - cap_f * scale
+                    let y_desc = oy - desc_f * scale
+                    c.line(ui.canvas.Pt.new(12.0, y_asc), ui.canvas.Pt.new(348.0, y_asc), guide_st)
+                    c.line(ui.canvas.Pt.new(12.0, y_cap), ui.canvas.Pt.new(348.0, y_cap), guide_st)
+                    c.line(ui.canvas.Pt.new(12.0, oy), ui.canvas.Pt.new(348.0, oy), base_st)
+                    c.line(ui.canvas.Pt.new(12.0, y_desc), ui.canvas.Pt.new(348.0, y_desc), guide_st)
+
+                    // Vertical origin & advance width guides
+                    let x_adv = ox + adv_f * scale
+                    c.line(ui.canvas.Pt.new(ox, 10.0), ui.canvas.Pt.new(ox, 234.0), adv_st)
+                    c.line(ui.canvas.Pt.new(x_adv, 10.0), ui.canvas.Pt.new(x_adv, 234.0), adv_st)
+
+                    // Draw actual extracted glyph outline commands (line_to & quad_to)
+                    let line_st = ui.canvas.StrokeStyle { ink: acc, width: 2.6, ..ui.canvas.StrokeStyle.plain(acc) }
+                    let quad_st = ui.canvas.StrokeStyle { ink: alt, width: 2.8, ..ui.canvas.StrokeStyle.plain(alt) }
+                    let ctrl_st = ui.canvas.StrokeStyle { ink: warn_c.with_alpha(0.55), width: 1.0, ..ui.canvas.StrokeStyle.plain(warn_c) }
+
+                    let cur_x: f32 = ox
+                    let cur_y: f32 = oy
+                    let start_x: f32 = ox
+                    let start_y: f32 = oy
+
+                    for cmd in cmds_copy {
+                        match cmd {
+                            .MoveTo { x, y } => {
+                                cur_x = ox + x * scale
+                                cur_y = oy - y * scale
+                                start_x = cur_x
+                                start_y = cur_y
+                            }
+                            .LineTo { x, y } => {
+                                let nx = ox + x * scale
+                                let ny = oy - y * scale
+                                c.line(ui.canvas.Pt.new(cur_x, cur_y), ui.canvas.Pt.new(nx, ny), line_st)
+                                cur_x = nx
+                                cur_y = ny
+                            }
+                            .QuadTo { cx, cy, x, y } => {
+                                let qcx = ox + cx * scale
+                                let qcy = oy - cy * scale
+                                let nx = ox + x * scale
+                                let ny = oy - y * scale
+                                // Subtle tangent handle lines to off-curve control point
+                                c.line(ui.canvas.Pt.new(cur_x, cur_y), ui.canvas.Pt.new(qcx, qcy), ctrl_st)
+                                c.line(ui.canvas.Pt.new(qcx, qcy), ui.canvas.Pt.new(nx, ny), ctrl_st)
+                                c.quad_bezier(
+                                    ui.canvas.Pt.new(cur_x, cur_y),
+                                    ui.canvas.Pt.new(qcx, qcy),
+                                    ui.canvas.Pt.new(nx, ny),
+                                    quad_st,
+                                )
+                                cur_x = nx
+                                cur_y = ny
+                            }
+                            .CubicTo { c1x, c1y, c2x, c2y, x, y } => {
+                                let nx = ox + x * scale
+                                let ny = oy - y * scale
+                                c.cubic_bezier(
+                                    ui.canvas.Pt.new(cur_x, cur_y),
+                                    ui.canvas.Pt.new(ox + c1x * scale, oy - c1y * scale),
+                                    ui.canvas.Pt.new(ox + c2x * scale, oy - c2y * scale),
+                                    ui.canvas.Pt.new(nx, ny),
+                                    quad_st,
+                                )
+                                cur_x = nx
+                                cur_y = ny
+                            }
+                            .Close => {
+                                c.line(ui.canvas.Pt.new(cur_x, cur_y), ui.canvas.Pt.new(start_x, start_y), line_st)
+                                cur_x = start_x
+                                cur_y = start_y
+                            }
+                        }
+                    }
+                }
+                v.text("fnt_cv_leg", "Amber: baseline & quad handles · Green: origin & advance (${res.advance_width}u) · Accent: lines & Beziers", mono_st)
+            }
+
+            // Right: Parsed SFNT Tables & Face Metrics
+            v.col("fnt_met_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.text("fnt_m_hdr", "PARSED FACE METRICS · ${res.family_name}", lbl_st)
+                v.text("fnt_ps", "PostScript: ${res.postscript_name} · ${res.glyph_count} glyphs · 10 SFNT tables", mono_st)
+                let mcols: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
+                v.grid("fnt_m_grid", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, mcols) { mut v =>
+                    v.col("fm_upm", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: stat_box_st }) { mut v =>
+                        v.text("fm_upm_l", "UNITS PER EM", lbl_st)
+                        v.text("fm_upm_v", "${res.units_per_em} upm", val_st)
+                    }
+                    v.col("fm_lh", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: stat_box_st }) { mut v =>
+                        v.text("fm_lh_l", "LINE HEIGHT (${res.ppem.to_i64()}px)", lbl_st)
+                        v.text("fm_lh_v", "${fmt_f1(res.line_height_px)} px", val_st)
+                    }
+                    v.col("fm_asc", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: stat_box_st }) { mut v =>
+                        v.text("fm_asc_l", "ASCENT / DESCENT", lbl_st)
+                        v.text("fm_asc_v", "+${res.ascent} / ${res.descent}", val_st)
+                    }
+                    v.col("fm_cap", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: stat_box_st }) { mut v =>
+                        v.text("fm_cap_l", "CAP / X-HEIGHT", lbl_st)
+                        v.text("fm_cap_v", "${res.cap_height} / ${res.x_height}", val_st)
+                    }
+                    v.col("fm_adv", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: stat_box_st }) { mut v =>
+                        v.text("fm_adv_l", "ADVANCE / LSB", lbl_st)
+                        v.text("fm_adv_v", "${res.advance_width} / ${res.lsb}", val_st)
+                    }
+                    v.col("fm_bb", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: stat_box_st }) { mut v =>
+                        v.text("fm_bb_l", "GLYPH BOUNDS", lbl_st)
+                        v.text("fm_bb_v", "[${res.bbox_min_x},${res.bbox_min_y}]..[${res.bbox_max_x},${res.bbox_max_y}]", val_st)
+                    }
+                }
+                v.text(
+                    "fnt_sink_sum",
+                    "OutlineSink callbacks: ${res.outline.move_count} move · ${res.outline.line_count} line · ${res.outline.quad_count} quad · ${res.outline.close_count} close",
+                    mono_st,
+                )
+                v.text("fnt_zero_io", "Zero filesystem I/O: embedded SFNT generated & checksummed purely in Blood.", body_st)
+            }
+        }
+    }
+}
+
+// ============================================================================
+// TUI Showcase: StoryId.PkgFont (`pkg/text/font`)
+// ============================================================================
+
+pub fn draw_tui_font(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    p: ui_gallery.tui_stories.TuiPalette,
+    compact: bool,
+) {
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    let res = run_font_demo(s.knobs.font_glyph_idx, s.knobs.font_ppem)
+    let use_ascii = s.env.tui_glyphs is .Ascii
+    let gw: u64 = if compact { 20u64 } else { 26u64 }
+    let gh: u64 = if compact { 7u64 } else { 10u64 }
+    let rows = rasterize_outline_ascii(res.outline.cmds.view_of(), gw, gh, use_ascii)
+
+    v.text("PKG/TEXT/FONT · TrueType SFNT Parser & OutlineSink", tui.TextOptions { foreground: p.accent, bold: true })
+
+    v.col(tui.Box {
+        width: .Fill
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.row(tui.Box { gap: 1u8 }) { mut v =>
+                for i in 0u64..6u64 {
+                    let on = (s.knobs.font_glyph_idx % 6u64) == i
+                    v.button("tfg_$i", font_glyph_short(i), .SetFontGlyph { idx: i }, tui.ButtonOptions {
+                        foreground: if on { p.on_accent } else { p.text }
+                        background: if on { p.accent } else { p.raised }
+                    })
+                }
+            }
+            v.badge(if res.checksum_ok { "CRC OK" } else { "ERR" }, tui.Style { foreground: if res.checksum_ok { p.ok } else { p.danger }, background: p.raised, bold: true })
+        }
+        v.text("${res.family_name} · ${res.outline_format} · ${res.units_per_em} upm · asc ${res.ascent} / desc ${res.descent}", tui.TextOptions { foreground: p.muted })
+        v.text("Glyph ${res.glyph_label} (gid #${res.glyph_id_raw}) · adv ${res.advance_width} · ${res.outline.move_count}M ${res.outline.line_count}L ${res.outline.quad_count}Q", tui.TextOptions { foreground: p.ok })
+        for ln in rows {
+            v.text(ln, tui.TextOptions { foreground: p.accent })
+        }
+    }
+}
+
+// ============================================================================
+// Pure Sans-I/O MCP 2026-07-28 Showcase (`mcp` + `mcp.client` + `mcp.oauth` + `mcp.testing`)
+// ============================================================================
+
+pub struct McpDemoResult {
+    pub ok: bool
+    pub error_msg: str
+    pub mode_name: str
+    pub negotiated_version: str
+    pub era_name: str
+    pub server_name: str
+    pub listed_tools: Vec<str>
+    pub called_tool: str
+    pub call_output: str
+    pub transcript: Vec<str>
+    pub oauth_resource: str
+    pub oauth_canonical: str
+    pub oauth_candidates: Vec<str>
+    pub oauth_as_urls: Vec<str>
+    pub pkce_method: str
+    pub pkce_challenge_prefix: str
+}
+
+pub fn mcp_mode_name(idx: u64) -> str {
+    match idx % 3u64 {
+        0u64 => "Auto (2026-07-28)"
+        1u64 => "Modern (Direct)"
+        _ => "Legacy (2025-11-25)"
+    }
+}
+
+pub fn mcp_tool_preset(idx: u64) -> (str, str) {
+    match idx % 3u64 {
+        0u64 => ("gallery_search", "{\"query\":\"glass\",\"limit\":3}")
+        1u64 => ("font_metrics", "{\"glyph\":\"B\",\"ppem\":32}")
+        _ => ("parquet_stats", "{\"column\":\"nodes\",\"codec\":\"snappy\"}")
+    }
+}
+
+pub fn mcp_oauth_preset(idx: u64) -> (str, str) {
+    match idx % 3u64 {
+        0u64 => ("https://api.blood-lang.org/mcp/v1", "https://auth.blood-lang.org")
+        1u64 => ("https://mcp.example.com/tools/gallery", "https://idp.example.com/tenant/a")
+        _ => ("https://studio.local:8443/workspace", "https://studio.local:8443/oauth")
+    }
+}
+
+priv fn build_mcp_catalog() -> mcp.Catalog fails { mcp.Error } {
+    let s0 = mcp.Schema.parse("{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"query\"]}")?
+    let s1 = mcp.Schema.parse("{\"type\":\"object\",\"properties\":{\"glyph\":{\"type\":\"string\"},\"ppem\":{\"type\":\"integer\"}}}")?
+    let s2 = mcp.Schema.parse("{\"type\":\"object\",\"properties\":{\"column\":{\"type\":\"string\"},\"codec\":{\"type\":\"string\"}}}")?
+
+    let t0 = mcp.Tool.new("gallery_search", "Fuzzy-search Blood UI & TUI stories", move s0)
+        .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(true), idempotent_hint: .Some(true) })
+    let t1 = mcp.Tool.new("font_metrics", "Inspect embedded SFNT TrueType font metrics", move s1)
+        .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(true) })
+    let t2 = mcp.Tool.new("parquet_stats", "Summarize encoded Parquet columnar row groups", move s2)
+        .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(true) })
+
+    mcp.Catalog.new(mcp.Catalog.Spec {
+        tools: [move t0, move t1, move t2]
+    })?
+}
+
+priv fn run_mcp_session_step(mode_idx: u64, tool_idx: u64) -> (bool, str, str, str, str, Vec<str>, str, Vec<str>) {
+    let (tool_name, args_json) = mcp_tool_preset(tool_idx)
+    let proto_mode = match mode_idx % 3u64 {
+        0u64 => mcp.client.ProtocolMode.Auto
+        1u64 => mcp.client.ProtocolMode.Modern
+        _ => mcp.client.ProtocolMode.Legacy
+    }
+    let transcript: Vec<str> = []
+
+    let server_res = try {
+        let cat = build_mcp_catalog()?
+        let scfg = mcp.Session.Config {
+            instructions: .Some("Blood 0.0.28 Gallery sans-I/O MCP demo server")
+            ..mcp.Session.Config.new("blood-gallery-mcp", "0.0.28")
+        }
+        mcp.Session.new(move scfg, move cat)?
+    } catch {
+        e => {
+            return (false, "server init: ${e.message}", "-", "-", "-", [], "", [])
+        }
+    }
+
+    let client_res = try {
+        let ccfg = mcp.client.Client.Config {
+            mode: proto_mode
+            ..mcp.client.Client.Config.new("blood-gallery-ui", "0.0.28")
+        }
+        mcp.client.Client.new(move ccfg)?
+    } catch {
+        e => {
+            return (false, "client init: ${e.message}", "-", "-", "-", [], "", [])
+        }
+    }
+
+    let pair = mcp.testing.Pair.new(move client_res, move server_res)
+
+    // 1. Handshake / server/discover
+    let start_ok = try {
+        let _ = pair.client.start()?
+        true
+    } catch {
+        e => {
+            transcript.push("ERR start: ${e.message}")
+            false
+        }
+    }
+    if !start_ok {
+        return (false, "start failed", "-", "-", "-", [], "", move transcript)
+    }
+
+    let p1 = pair.pump(16u64)
+    let ver_str = pair.client.protocol_version() ?? "2026-07-28"
+    let era_str = match pair.client.era() {
+        .Some(.Modern) => "Modern (stateless discover)"
+        .Some(.Handshake) => "Handshake (initialize)"
+        .None => "Pending"
+    }
+    let srv_name = match pair.client.server_info() {
+        .Some(info) => "${info.name} v${info.version}"
+        .None => "blood-gallery-mcp v0.0.28"
+    }
+    transcript.push("→ [1] start(${mcp_mode_name(mode_idx)}) · ${p1.client_events.len()} client ev, ${p1.server_events.len()} server ev")
+    transcript.push("← [1] Ready: version=${ver_str} · era=${era_str}")
+
+    // 2. List tools
+    let listed_tools: Vec<str> = []
+    let list_ok = try {
+        let _ = pair.client.list_tools_page()?
+        true
+    } catch {
+        e => {
+            transcript.push("ERR tools/list: ${e.message}")
+            false
+        }
+    }
+    if list_ok {
+        let p2 = pair.pump(16u64)
+        for ev in p2.client_events {
+            if ev is .Response { response: .Tools { page }, .. } {
+                for t in page.tools {
+                    listed_tools.push(t.name.clone())
+                }
+            }
+        }
+        transcript.push("⇄ [2] tools/list → ${listed_tools.len()} tools registered")
+    }
+
+    // 3. Call selected tool & reply from in-memory server Session
+    let call_output = ""
+    let call_ok = try {
+        let args_obj = mcp.JsonObject.parse(args_json) catch { _ => mcp.JsonObject.parse("{}")? }
+        let _ = pair.client.call_tool(tool_name, .Some(move args_obj))?
+        true
+    } catch {
+        mcp.Error { message, .. } => {
+            transcript.push("ERR args: $message")
+            false
+        }
+        mcp.client.Error { message, .. } => {
+            transcript.push("ERR tools/call: $message")
+            false
+        }
+    }
+
+    if call_ok {
+        let srv_evs = pair.pump_client_to_server()
+        for sev in srv_evs {
+            if sev is .CallTool { call } {
+                transcript.push("→ [3] tools/call ${call.name}(${call.arguments_raw})")
+                let reply_txt = match call.name {
+                    "gallery_search" => "Matched 3 stories: GlassRenderer (0.98), OverviewWall (0.84), PkgFont (0.76)"
+                    "font_metrics" => "Blood Sans Demo: 1000 upm, ascent +800, descent -200, 6 TrueType glyphs, CRC OK"
+                    _ => "Parquet Snappy: 1 row group, 4 rows, 3 cols, sum(nodes)=295"
+                }
+                let _ = pair.server.reply_tool(call.id, mcp.Tool.Result.text(reply_txt))
+            }
+        }
+        let cli_evs = pair.pump_server_to_client()
+        for cev in cli_evs {
+            if cev is .Response { response: .CallTool { outcome: .Complete { result } }, .. } {
+                for item in result.content {
+                    if item is .Text { text } {
+                        call_output = text.clone()
+                    }
+                }
+            }
+        }
+        transcript.push("← [3] ToolResult: $call_output")
+    }
+
+    (true, "ok", ver_str, era_str, srv_name, move listed_tools, call_output, move transcript)
+}
+
+/// Runs the full pure sans-I/O MCP 2026-07-28 handshake + tool call + OAuth discovery demo.
+pub fn run_mcp_demo(mode_idx: u64, tool_idx: u64, oauth_idx: u64) -> McpDemoResult {
+    let (ok, err_msg, ver, era, srv, tools, call_out, transcript) = run_mcp_session_step(mode_idx, tool_idx)
+    let (called_tool, _) = mcp_tool_preset(tool_idx)
+    let (res_url, issuer_url) = mcp_oauth_preset(oauth_idx)
+
+    let canonical = mcp.oauth.canonical_resource_uri(res_url) catch { mcp.oauth.Error { .. } => res_url.clone() }
+    let candidates: Vec<str> = []
+    try {
+        let cands = mcp.oauth.protected_resource_metadata_candidates(res_url)?
+        for c in cands {
+            candidates.push(c.url.clone())
+        }
+    } catch {
+        mcp.oauth.Error { message, .. } => candidates.push("err: $message")
+    }
+
+    let as_urls: Vec<str> = mcp.oauth.auth_server_metadata_urls(issuer_url) catch { mcp.oauth.Error { .. } => [] }
+    let entropy: [u8; 32] = [
+        0x42u8, 0x6Cu8, 0x6Fu8, 0x6Fu8, 0x64u8, 0x30u8, 0x32u8, 0x38u8,
+        0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8, 0x66u8, 0x77u8, 0x88u8,
+        0x99u8, 0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8, 0xEEu8, 0xF1u8, 0x02u8,
+        0x13u8, 0x24u8, 0x35u8, 0x46u8, 0x57u8, 0x68u8, 0x79u8, 0x8Au8,
+    ]
+    let pkce = mcp.oauth.Pkce.from_entropy(entropy)
+    let ch_len = if pkce.challenge.len() > 22u64 { 22u64 } else { pkce.challenge.len() }
+    let pkce_prefix = "${pkce.challenge[0u64..ch_len]}..."
+
+    McpDemoResult {
+        ok
+        error_msg: err_msg
+        mode_name: mcp_mode_name(mode_idx)
+        negotiated_version: ver
+        era_name: era
+        server_name: srv
+        listed_tools: move tools
+        called_tool
+        call_output: call_out
+        transcript: move transcript
+        oauth_resource: res_url
+        oauth_canonical: canonical
+        oauth_candidates: move candidates
+        oauth_as_urls: move as_urls
+        pkce_method: pkce.method
+        pkce_challenge_prefix: pkce_prefix
+    }
+}
+
+// ============================================================================
+// GUI Showcase: StoryId.PkgMcp (`mcp` + `mcp.client` + `mcp.oauth` + `mcp.testing`)
+// ============================================================================
+
+pub fn draw_gui_mcp(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+) {
+    let th = p.ui_theme
+    let res = run_mcp_demo(s.knobs.mcp_mode, s.knobs.mcp_tool_idx, s.knobs.mcp_oauth_idx)
+    let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(13.0))
+    let box_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Rounded
+        radius: 8.0
+        pad: ui.Insets.all(10.0)
+    })
+    let lbl_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) })
+    let body_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(12.0), color: .Some(p.text) })
+    let mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.0), color: .Some(p.text_secondary) })
+    let acc_mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.0), color: .Some(p.accent) })
+    let ok_mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(11.0), color: .Some(p.ok) })
+
+    v.col("pkg_mcp_root", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        // Card 1: Sans-I/O Client/Server Duplex Handshake & Tool Call
+        v.col("mcp_sess_card", ui.Box { w: .Fill, h: .Hug, gap: 9.0, style: card_st }) { mut v =>
+            v.row("mcp_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("mcp_t", "SANS-I/O MCP 2026-07-28 · mcp · mcp.client · mcp.testing.Pair", lbl_st)
+                v.row("mcp_bgs", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui.kit.badge(mut v, "mcp_ver", "proto ${res.negotiated_version}", if res.ok { .Ok } else { .Danger }, th)
+                    ui.kit.badge(mut v, "mcp_era", res.era_name, .Accent, th)
+                }
+            }
+            v.row("mcp_ctrl", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.row("mcp_modes", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                    v.text("mcp_ml", "Mode:", body_st)
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "mm_0", "Auto", (s.knobs.mcp_mode % 3u64) == 0u64, .SetMcpMode { mode: 0u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "mm_1", "Modern", (s.knobs.mcp_mode % 3u64) == 1u64, .SetMcpMode { mode: 1u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "mm_2", "Legacy", (s.knobs.mcp_mode % 3u64) == 2u64, .SetMcpMode { mode: 2u64 })
+                }
+                v.row("mcp_tools", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                    v.text("mcp_tl", "Tool:", body_st)
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "mt_0", "gallery_search", (s.knobs.mcp_tool_idx % 3u64) == 0u64, .SetMcpTool { idx: 0u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "mt_1", "font_metrics", (s.knobs.mcp_tool_idx % 3u64) == 1u64, .SetMcpTool { idx: 1u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "mt_2", "parquet_stats", (s.knobs.mcp_tool_idx % 3u64) == 2u64, .SetMcpTool { idx: 2u64 })
+                }
+            }
+            v.row("mcp_srv_r", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("mcp_srv", "Server: ${res.server_name}  ·  Catalog: ${res.listed_tools.len()} tools", mono_st)
+                v.row("mcp_tchips", ui.Box { w: .Hug, h: .Hug, gap: 5.0 }) { mut v =>
+                    for i in 0u64..res.listed_tools.len() {
+                        ui.kit.badge(mut v, "mtc_$i", res.listed_tools[i], if res.listed_tools[i] == res.called_tool { .Accent } else { .Neutral }, th)
+                    }
+                }
+            }
+            v.col("mcp_tr_box", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: box_st }) { mut v =>
+                v.text("mcp_tr_l", "IN-MEMORY DUPLEX JSON-RPC TRANSCRIPT (ZERO SOCKETS)", lbl_st)
+                for i in 0u64..res.transcript.len() {
+                    let st = if i == res.transcript.len() - 1u64 { ok_mono_st } else { mono_st }
+                    v.text("mcp_tr_$i", res.transcript[i], st)
+                }
+            }
+        }
+
+        // Card 2: OAuth 2.1 Protected Resource Metadata Discovery (`pkg/mcp/oauth`)
+        v.col("mcp_oauth_card", ui.Box { w: .Fill, h: .Hug, gap: 9.0, style: card_st }) { mut v =>
+            v.row("mo_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("mo_t", "OAUTH 2.1 PROTECTED RESOURCE DISCOVERY · pkg/mcp/oauth", lbl_st)
+                ui.kit.badge(mut v, "mo_pkce", "PKCE ${res.pkce_method}: ${res.pkce_challenge_prefix}", .Link, th)
+            }
+            v.row("mo_pre", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.text("mo_pl", "Resource Endpoint:", body_st)
+                ui_gallery.gui_theme.draw_pill(mut v, p, "mo_0", "api.blood-lang.org/mcp/v1", (s.knobs.mcp_oauth_idx % 3u64) == 0u64, .SetMcpOauth { idx: 0u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "mo_1", "mcp.example.com/tools", (s.knobs.mcp_oauth_idx % 3u64) == 1u64, .SetMcpOauth { idx: 1u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "mo_2", "studio.local:8443", (s.knobs.mcp_oauth_idx % 3u64) == 2u64, .SetMcpOauth { idx: 2u64 })
+            }
+            let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.15 }, .Fr { n: 1.0 }]
+            v.grid("mo_grid", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }, cols2) { mut v =>
+                v.col("mo_prm", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: box_st }) { mut v =>
+                    v.text("mo_prm_l", "PROTECTED RESOURCE METADATA CANDIDATES (${res.oauth_candidates.len()})", lbl_st)
+                    v.text("mo_can", "Canonical URI: ${res.oauth_canonical}", acc_mono_st)
+                    for i in 0u64..res.oauth_candidates.len() {
+                        v.text("mo_c_$i", "${i + 1u64}. ${res.oauth_candidates[i]}", mono_st)
+                    }
+                }
+                v.col("mo_as", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: box_st }) { mut v =>
+                    v.text("mo_as_l", "AUTH SERVER METADATA URLS (${res.oauth_as_urls.len()})", lbl_st)
+                    for i in 0u64..res.oauth_as_urls.len() {
+                        v.text("mo_a_$i", "${i + 1u64}. ${res.oauth_as_urls[i]}", mono_st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// TUI Showcase: StoryId.PkgMcp (`mcp` + `mcp.client` + `mcp.oauth` + `mcp.testing`)
+// ============================================================================
+
+pub fn draw_tui_mcp(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    p: ui_gallery.tui_stories.TuiPalette,
+    compact: bool,
+) {
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    let res = run_mcp_demo(s.knobs.mcp_mode, s.knobs.mcp_tool_idx, s.knobs.mcp_oauth_idx)
+
+    v.text("PKG/MCP 2026-07-28 · client · oauth · testing.Pair", tui.TextOptions { foreground: p.accent, bold: true })
+
+    // 1. Handshake & Tool Invocation
+    v.col(tui.Box {
+        width: .Fill
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.row(tui.Box { gap: 1u8 }) { mut v =>
+                v.button("tmcp_m0", "Auto", .SetMcpMode { mode: 0u64 }, tui.ButtonOptions { foreground: if (s.knobs.mcp_mode % 3u64) == 0u64 { p.on_accent } else { p.text }, background: if (s.knobs.mcp_mode % 3u64) == 0u64 { p.accent } else { p.raised } })
+                v.button("tmcp_m1", "Modern", .SetMcpMode { mode: 1u64 }, tui.ButtonOptions { foreground: if (s.knobs.mcp_mode % 3u64) == 1u64 { p.on_accent } else { p.text }, background: if (s.knobs.mcp_mode % 3u64) == 1u64 { p.accent } else { p.raised } })
+                v.button("tmcp_m2", "Legacy", .SetMcpMode { mode: 2u64 }, tui.ButtonOptions { foreground: if (s.knobs.mcp_mode % 3u64) == 2u64 { p.on_accent } else { p.text }, background: if (s.knobs.mcp_mode % 3u64) == 2u64 { p.accent } else { p.raised } })
+            }
+            v.badge(res.negotiated_version, tui.Style { foreground: p.ok, background: p.raised, bold: true })
+        }
+        v.text("Server: ${res.server_name} · Era: ${res.era_name}", tui.TextOptions { foreground: p.muted })
+        v.row(tui.Box { gap: 1u8 }) { mut v =>
+            v.button("tmcp_t0", "search", .SetMcpTool { idx: 0u64 }, tui.ButtonOptions { foreground: if (s.knobs.mcp_tool_idx % 3u64) == 0u64 { p.on_accent } else { p.text }, background: if (s.knobs.mcp_tool_idx % 3u64) == 0u64 { p.accent } else { p.raised } })
+            v.button("tmcp_t1", "font", .SetMcpTool { idx: 1u64 }, tui.ButtonOptions { foreground: if (s.knobs.mcp_tool_idx % 3u64) == 1u64 { p.on_accent } else { p.text }, background: if (s.knobs.mcp_tool_idx % 3u64) == 1u64 { p.accent } else { p.raised } })
+            v.button("tmcp_t2", "parquet", .SetMcpTool { idx: 2u64 }, tui.ButtonOptions { foreground: if (s.knobs.mcp_tool_idx % 3u64) == 2u64 { p.on_accent } else { p.text }, background: if (s.knobs.mcp_tool_idx % 3u64) == 2u64 { p.accent } else { p.raised } })
+        }
+        v.text("Call ${res.called_tool} → ${res.call_output}", tui.TextOptions { foreground: p.ok })
+    }
+
+    // 2. OAuth Protected Resource Discovery
+    v.col(tui.Box {
+        width: .Fill
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.text("mcp.oauth · PRM Discovery", tui.TextOptions { foreground: p.text, bold: true })
+            v.text("PKCE ${res.pkce_method}", tui.TextOptions { foreground: p.link })
+        }
+        let lim = if compact { 1u64 } else { res.oauth_candidates.len() }
+        for i in 0u64..lim {
+            v.text("${i + 1u64}. ${res.oauth_candidates[i]}", tui.TextOptions { foreground: p.muted })
+        }
+    }
+}

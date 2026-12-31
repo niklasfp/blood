@@ -517,3 +517,79 @@ test "live audio sequencer streams finite stereo PCM, advances playhead, respond
     assert !updated_paused
     assert pcm.len() == 0u64
 }
+
+@budget(max_heap_allocs: 0)
+priv fn run_zero_alloc_warm_sub_glide() -> bool {
+    let sub = audio.WarmSubOsc.new()
+    sub.set_tight(0.35)
+    // Trigger 55 Hz (A1) long enough to reach full envelope, then step into its sounding release tail.
+    sub.trigger(55.0, 0.9, 4800u64, 0.0, 0.0)
+    for _ in 0..5200u64 {
+        let x = sub.step(0.55)
+        if !std.f32.is_finite(x) { return false }
+    }
+    let before_hz = sub.current_hz()
+    // Re-trigger at 110 Hz (A2) with 60 ms glide during the sounding release tail.
+    sub.trigger(110.0, 0.9, 16000u64, 60.0, 0.0)
+    let at_retrigger_hz = sub.current_hz()
+    for _ in 0..1440u64 {
+        let x = sub.step(0.55)
+        if !std.f32.is_finite(x) { return false }
+    }
+    let mid_hz = sub.current_hz()
+    for _ in 0..12000u64 {
+        let x = sub.step(0.55)
+        if !std.f32.is_finite(x) { return false }
+    }
+    let after_hz = sub.current_hz()
+    // Glides smoothly across the release tail from 55 Hz -> intermediate -> ~110 Hz.
+    before_hz > 54.0 && before_hz < 56.0
+        && at_retrigger_hz > 54.0 && at_retrigger_hz < 56.0
+        && mid_hz > 65.0 && mid_hz < 98.0
+        && after_hz > 109.0 && after_hz < 111.0
+}
+
+test "Blood 0.0.28 WarmSubOsc release-tail pitch glide is zero-alloc and smooth" {
+    assert run_zero_alloc_warm_sub_glide()
+}
+
+test "Blood 0.0.28 HybridDrumRack bandlimited step > 1 resampling and choke groups stay finite and bounded" {
+    let (clips, clip_onsets) = synth_daw.dsp.build_hybrid_drum_clips()
+    assert clips.len() == 1 && clip_onsets.len() == 1
+    let rack = audio.HybridDrumRack.new()
+    // Trigger +12 semitones (2x playback rate, step > 1 bandlimited resampling) on OpenHat, then choke with ClosedHat.
+    rack.trigger(.OpenHat, clips.view_of(), clip_onsets.view_of(), 0.92, 12.0, .Some(0.25), 0.35, 0.7, 0.75, 0.25, 0xCAFEu64)
+    let peak: f32 = 0.0
+    for i in 0..600u64 {
+        let (dl, dr, rl, rr, _, _) = rack.step(clips.view_of(), (i & 63) == 0)
+        assert std.f32.is_finite(dl) && std.f32.is_finite(dr) && std.f32.is_finite(rl) && std.f32.is_finite(rr)
+        let m = if dl.abs() > dr.abs() { dl.abs() } else { dr.abs() }
+        if m > peak { peak = m }
+    }
+    assert peak > 0.05 && peak < 2.0
+
+    // Choke the open hat with a pitched ClosedHat (+7 semitones) and verify clean decay.
+    rack.trigger(.ClosedHat, clips.view_of(), clip_onsets.view_of(), 0.80, 7.0, .Some(-0.2), 0.95, 0.65, 0.7, 0.1, 0xBEEFu64)
+    let tail_pk: f32 = 0.0
+    for i in 0..3600u64 {
+        let (dl, dr, _, _, _, _) = rack.step(clips.view_of(), (i & 63) == 0)
+        assert std.f32.is_finite(dl) && std.f32.is_finite(dr)
+        if i > 2600u64 {
+            let m = if dl.abs() > dr.abs() { dl.abs() } else { dr.abs() }
+            if m > tail_pk { tail_pk = m }
+        }
+    }
+    assert tail_pk < 0.02
+
+    // Verify `mix_hybrid_drum_layer` integrates cleanly into a stereo buffer within [-1, 1].
+    let s = synth_daw.state.initial_state_fast()
+    let onsets: [u64; 4] = [0u64, 1024u64, 2048u64, 3072u64]
+    let buf = Vec.filled(4096u64 * 2, 0.0f32)
+    synth_daw.dsp.mix_hybrid_drum_layer(s, 4096u64, onsets, mut buf, 0.22)
+    let mix_pk: f32 = 0.0
+    for x in buf {
+        assert std.f32.is_finite(x) && x >= -1.0 && x <= 1.0
+        if x.abs() > mix_pk { mix_pk = x.abs() }
+    }
+    assert mix_pk > 0.02
+}

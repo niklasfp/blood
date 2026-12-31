@@ -13,6 +13,10 @@ OPTIONS:
                               gui-wgsl-aurora.png, gui-pbr-brass.png, gui-noise-lab.png,
                               gui-light-marble.png, gui-theme-studio.png
   --export OUT.png          Render a high-resolution (960x560) graded PNG directly to OUT.png
+  --crop X,Y,W,H            Optional viewport crop rectangle for --export (e.g. 160,80,640,400)
+  --size WxH                Optional resampled output size for --export (e.g. 480x300)
+  --filter NAME             Resample filter for --export: lanczos|bilinear|bicubic|nearest (default: lanczos)
+  --gamut SPACE             Source working gamut for --export: srgb|p3|rec2020|acescg (default: srgb)
   --mode wgsl|pbr|noise     Engine mode for --export (default: wgsl)
   --preset N                Preset index for --export (default: 0)
   --lut N                   3D .cube LUT index 0..4 for --export (default: 0)
@@ -31,7 +35,60 @@ HOTKEYS (IN GUI):
 """
 }
 
-priv fn run_export_cli(out_path: str, mode_name: str, preset_idx: u64, lut_idx: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+priv fn parse_crop_rect(spec: str) -> Option<image.Rect> {
+    let parts = spec.split(",")
+    if parts.len() != 4 { return .None }
+    let x = try { std.num.parse_u64(parts[0])? } catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    let y = try { std.num.parse_u64(parts[1])? } catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    let w = try { std.num.parse_u64(parts[2])? } catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    let h = try { std.num.parse_u64(parts[3])? } catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    if w == 0 || h == 0 { return .None }
+    .Some(image.Rect { x: x.to_u32(), y: y.to_u32(), w: w.to_u32(), h: h.to_u32() })
+}
+
+priv fn parse_size_spec(spec: str) -> Option<(u32, u32)> {
+    let parts = spec.split("x")
+    if parts.len() != 2 { return .None }
+    let w = try { std.num.parse_u64(parts[0])? } catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    let h = try { std.num.parse_u64(parts[1])? } catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    if w == 0 || h == 0 { return .None }
+    .Some((w.to_u32(), h.to_u32()))
+}
+
+priv fn parse_filter_name(name: str) -> image.Filter {
+    if name == "bilinear" {
+        .Bilinear
+    } else if name == "bicubic" {
+        .Bicubic
+    } else if name == "nearest" {
+        .Nearest
+    } else {
+        .Lanczos
+    }
+}
+
+priv fn parse_gamut_name(name: str) -> color.ColorSpace {
+    if name == "p3" || name == "display-p3" {
+        .LinearDisplayP3
+    } else if name == "rec2020" || name == "bt2020" {
+        .LinearRec2020
+    } else if name == "acescg" {
+        .AcesCg
+    } else {
+        .LinearSrgb
+    }
+}
+
+priv fn run_export_cli(
+    out_path: str,
+    mode_name: str,
+    preset_idx: u64,
+    lut_idx: u64,
+    crop_opt: Option<image.Rect>,
+    size_opt: Option<(u32, u32)>,
+    filter: image.Filter,
+    gamut: color.ColorSpace,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let luts = try { shader_studio.grading.load_lut_bank()? } catch {
         e => {
             std.sys.Stdio.eprintln("shader-studio: failed to parse 3D LUTs: $e")
@@ -54,8 +111,15 @@ priv fn run_export_cli(out_path: str, mode_name: str, preset_idx: u64, lut_idx: 
 
     let rgba: Vec<u8> = []
     let _ = shader_studio.state.render_frame_into(mut s, luts, mats.view_of(), 960, 560, mut rgba)
+    let _ = shader_studio.grading.convert_rgba_gamut_to_srgb(mut rgba, gamut)
+    let rect = crop_opt ?? image.Rect { x: 0u32, y: 0u32, w: 960u32, h: 560u32 }
+    let (out_w, out_h) = size_opt ?? (rect.w, rect.h)
     let encoded = try {
-        shader_studio.grading.encode_rgba_png(move rgba, 960u32, 560u32)?
+        if crop_opt is .None && out_w == 960u32 && out_h == 560u32 {
+            shader_studio.grading.encode_rgba_png(move rgba, 960u32, 560u32)?
+        } else {
+            shader_studio.grading.encode_cropped_region_png(move rgba, 960u32, 560u32, rect, out_w, out_h, filter)?
+        }
     } catch {
         e => {
             std.sys.Stdio.eprintln("shader-studio: PNG encode failed: $e")
@@ -65,7 +129,7 @@ priv fn run_export_cli(out_path: str, mode_name: str, preset_idx: u64, lut_idx: 
     let n = encoded.len()
     try {
         std.sys.Fs.write(out_path, encoded)?
-        std.sys.Stdio.write_out("Exported $out_path ($n bytes, 960x560, mode=${s.mode.label()}, lut=${s.lut.label()})\n")?
+        std.sys.Stdio.write_out("Exported $out_path ($n bytes, ${out_w}x${out_h}, mode=${s.mode.label()}, lut=${s.lut.label()})\n")?
         0u8
     } catch {
         e => {
@@ -83,6 +147,10 @@ pub fn main() -> u8 {
         let export_mode = "wgsl"
         let export_preset: u64 = 0
         let export_lut: u64 = 0
+        let export_crop: Option<image.Rect> = .None
+        let export_size: Option<(u32, u32)> = .None
+        let export_filter: image.Filter = .Lanczos
+        let export_gamut: color.ColorSpace = .LinearSrgb
 
         let i: u64 = 0
         while i < args.len() {
@@ -101,6 +169,28 @@ pub fn main() -> u8 {
                 i += 2
             } else if arg == "--export" && i + 1 < args.len() {
                 export_out = args[i + 1].clone()
+                i += 2
+            } else if arg == "--crop" && i + 1 < args.len() {
+                let parsed = parse_crop_rect(args[i + 1])
+                if parsed is .None {
+                    std.sys.Stdio.eprintln("shader-studio: invalid --crop '${args[i + 1]}' (expected X,Y,W,H)")
+                    return 2u8
+                }
+                export_crop = parsed
+                i += 2
+            } else if arg == "--size" && i + 1 < args.len() {
+                let parsed = parse_size_spec(args[i + 1])
+                if parsed is .None {
+                    std.sys.Stdio.eprintln("shader-studio: invalid --size '${args[i + 1]}' (expected WxH)")
+                    return 2u8
+                }
+                export_size = parsed
+                i += 2
+            } else if arg == "--filter" && i + 1 < args.len() {
+                export_filter = parse_filter_name(args[i + 1])
+                i += 2
+            } else if arg == "--gamut" && i + 1 < args.len() {
+                export_gamut = parse_gamut_name(args[i + 1])
                 i += 2
             } else if arg == "--mode" && i + 1 < args.len() {
                 export_mode = args[i + 1].clone()
@@ -137,7 +227,7 @@ pub fn main() -> u8 {
             return shader_studio.gui.render_screenshots(screenshot_dir)
         }
         if export_out != "" {
-            return run_export_cli(export_out, export_mode, export_preset, export_lut)
+            return run_export_cli(export_out, export_mode, export_preset, export_lut, export_crop, export_size, export_filter, export_gamut)
         }
         shader_studio.gui.run_gui()
     }

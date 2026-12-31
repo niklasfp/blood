@@ -802,6 +802,82 @@ pub fn draw_story_stage(
                         prev_y = ny
                     }
                 }
+
+                // v0.0.28 Discrete Mouse-Wheel Easing Lab (`motion.WheelEase` + `WheelCurve` + `WheelDeltaKind`)
+                ui.kit.divider_h(mut v, "mt_wh_div", th)
+                let wc_idx = s.knobs.wheel_curve % 4u64
+                let wc_name = match wc_idx {
+                    0u64 => "Chromium"
+                    1u64 => "FastStart"
+                    2u64 => "CubicBezier(0.16,1,0.3,1)"
+                    _ => "Spring(fast_start)"
+                }
+                let wcurve = match wc_idx {
+                    0u64 => motion.WheelCurve.Chromium
+                    1u64 => motion.WheelCurve.FastStart
+                    2u64 => motion.WheelCurve.CubicBezier { x1: 0.16, y1: 1.0, x2: 0.30, y2: 1.0 }
+                    _ => motion.WheelCurve.Spring(motion.WheelCurve.fast_start_spring())
+                }
+                let wkind = motion.WheelDeltaKind.new()
+                let is_notched_out = wkind.step(0.016, s.knobs.wheel_notched)
+                let kind_label = match wkind {
+                    .Notched { .. } => "Notched (discrete detent)"
+                    .Precise { .. } => "Precise (trackpad)"
+                    .Idle => "Idle"
+                }
+                let ease = motion.WheelEase.new(0.0, 120.0, 1.0, wcurve)
+                let total_dur = ease.duration()
+                let wheel_pts: Vec<f32> = Vec.with_capacity(49u64)
+                wheel_pts.push(0.0)
+                let dt_step: f64 = 0.008
+                for _ in 0u64..48u64 {
+                    ease.advance(dt_step, false)
+                    wheel_pts.push((ease.value() / 120.0).to_f32())
+                }
+                let final_val = ease.value()
+                let final_done = ease.done()
+
+                v.row("mt_wh_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("mt_wh_l", "WHEEL EASING · motion.WheelEase · ${wc_name} · ${kind_label}", lbl_st)
+                    ui.kit.badge(mut v, "mt_wh_bdg", if is_notched_out { "Eased Scroll" } else { "Direct 1:1" }, if is_notched_out { .Accent } else { .Ok }, th)
+                }
+                v.row("mt_wh_ctrl", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.row("mt_wh_curves", ui.Box { w: .Hug, h: .Hug, gap: 5.0 }) { mut v =>
+                        ui_gallery.gui_theme.draw_pill(mut v, p, "wc_0", "Chromium", wc_idx == 0u64, .SetWheelCurve { idx: 0u64 })
+                        ui_gallery.gui_theme.draw_pill(mut v, p, "wc_1", "FastStart", wc_idx == 1u64, .SetWheelCurve { idx: 1u64 })
+                        ui_gallery.gui_theme.draw_pill(mut v, p, "wc_2", "CubicBezier", wc_idx == 2u64, .SetWheelCurve { idx: 2u64 })
+                        ui_gallery.gui_theme.draw_pill(mut v, p, "wc_3", "Spring", wc_idx == 3u64, .SetWheelCurve { idx: 3u64 })
+                    }
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "wc_not", if s.knobs.wheel_notched { "Input: Notched" } else { "Input: Precise" }, s.knobs.wheel_notched, .ToggleWheelNotched)
+                }
+                let ok_c = p.ok
+                let alt_c = p.accent_alt
+                let w_cv_st = v.style(ui.Style { bg: .Some(p.surface), border_w: 1.0, border: .Some(p.border), radius: 8.0 })
+                v.canvas_static_styled("mt_wheel_cv", ui.Size { w: 460.0, h: 98.0 }, w_cv_st) { mut c =>
+                    let ax = ui.canvas.StrokeStyle { ink: muted_c.with_alpha(0.35), width: 1.0, ..ui.canvas.StrokeStyle.plain(muted_c) }
+                    c.line(ui.canvas.Pt.new(10.0, 16.0), ui.canvas.Pt.new(450.0, 16.0), ax)
+                    c.line(ui.canvas.Pt.new(10.0, 82.0), ui.canvas.Pt.new(450.0, 82.0), ax)
+                    let wst = ui.canvas.StrokeStyle { ink: ok_c, width: 2.4, ..ui.canvas.StrokeStyle.plain(ok_c) }
+                    let vst = ui.canvas.StrokeStyle { ink: alt_c.with_alpha(0.55), width: 1.4, ..ui.canvas.StrokeStyle.plain(alt_c) }
+                    let px: f32 = 10.0
+                    let py: f32 = 82.0
+                    for i in 1u64..wheel_pts.len() {
+                        let nx = 10.0 + (i.to_f64() / 48.0).to_f32() * 440.0
+                        let ny = (82.0 - wheel_pts[i] * 66.0).clamp(6.0, 92.0)
+                        c.line(ui.canvas.Pt.new(px, py), ui.canvas.Pt.new(nx, ny), wst)
+                        // Instantaneous step velocity bar
+                        let dv = (wheel_pts[i] - wheel_pts[i - 1u64]).clamp(0.0, 0.25)
+                        let vy = (82.0 - dv * 220.0).clamp(16.0, 82.0)
+                        c.line(ui.canvas.Pt.new(nx, 82.0), ui.canvas.Pt.new(nx, vy), vst)
+                        px = nx
+                        py = ny
+                    }
+                }
+                v.text(
+                    "mt_wh_stat",
+                    "Target: 120pt · Duration: ${(total_dur * 1000.0).to_i64()}ms · At 384ms: ${final_val.to_i64()}pt (${if final_done { "settled" } else { "easing" }}) · Delta: ${kind_label}",
+                    mono_st,
+                )
             }
         }
         .GlassRenderer => {
@@ -976,13 +1052,14 @@ pub fn draw_story_stage(
                     v.text("wn_tel", "GPU: ${s.telemetry.gpu_us}us · ${s.telemetry.tris} tris · ${s.telemetry.gui_nodes} nodes · ${s.telemetry.gui_a11y} a11y", mono_st)
                 }
                 ui.kit.divider_h(mut v, "wn_d2", th)
-                v.text("wn_dl", "NATIVE DESKTOP HOST (pkg/ui/desktop — Open/Save Dialogs, Dock Badge, Notifications)", lbl_st)
+                v.text("wn_dl", "NATIVE DESKTOP HOST & ALERTS (pkg/ui/desktop + ui.Window.show_alert / EV_ALERT)", lbl_st)
                 v.row("wn_dsk", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    ui.kit.button(mut v, "dk_al", "Show Native Alert", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, th, .DesktopShowAlert)
                     ui.kit.button(mut v, "dk_op", "Open File...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .DesktopOpenFile)
                     ui.kit.button(mut v, "dk_sv", "Save File...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .DesktopSaveFile)
-                    ui.kit.button(mut v, "dk_bd", if s.knobs.dock_badge_on { "Clear Dock Badge" } else { "Set Dock Badge '29'" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .DesktopToggleDockBadge)
-                    ui.kit.button(mut v, "dk_nt", "Send Notification", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, th, .DesktopNotify)
-                    ui.kit.button(mut v, "dk_up", "Check Blood Updates", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, th, .CheckBloodUpdate)
+                    ui.kit.button(mut v, "dk_bd", if s.knobs.dock_badge_on { "Clear Dock Badge" } else { "Dock Badge '31'" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .DesktopToggleDockBadge)
+                    ui.kit.button(mut v, "dk_nt", "Notify", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, th, .DesktopNotify)
+                    ui.kit.button(mut v, "dk_up", "Check Updates", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, th, .CheckBloodUpdate)
                 }
                 v.text("wn_res", "Desktop Host: ${s.knobs.desktop_result}", mono_st)
             }
@@ -998,6 +1075,8 @@ pub fn draw_story_stage(
         .PkgAudioShader => ui_gallery.pkg_audio_shader.draw_gui_audio_shader(mut v, p, s, shader_img)
         .PkgSecurityData => ui_gallery.pkg_pdf_sec.draw_gui_security_data(mut v, p, s)
         .PkgPdfArchives => ui_gallery.pkg_pdf_sec.draw_gui_pdf_archives(mut v, p, s)
+        .PkgFont => ui_gallery.pkg_font_mcp.draw_gui_font(mut v, p, s)
+        .PkgMcp => ui_gallery.pkg_font_mcp.draw_gui_mcp(mut v, p, s)
     }
 }
 
@@ -1077,7 +1156,7 @@ pub fn draw_code_tab(mut v: ui.View<ui_gallery.model.Msg>, p: ui_gallery.gui_the
     let lexer = syntax.start("rust")
     let lines = code.lines()
     v.col("code_view", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: box_st }) { mut v =>
-        v.text("cv_hdr", "EXACT BLOOD 0.0.23 API SNIPPET (updates live as you tweak knobs)", v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) }))
+        v.text("cv_hdr", "EXACT BLOOD 0.0.28 API SNIPPET (updates live as you tweak knobs)", v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) }))
         for li in 0u64..lines.len() {
             let line = lines[li]
             let spans: Vec<syntax.Span> = []

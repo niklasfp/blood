@@ -19,11 +19,13 @@ pub struct LaunchConfig {
     pub ticks: u64 = 48u64
     pub port: u16 = 8080u16
     pub out_dir: str = "."
+    pub tls_cert_path: str = ""
+    pub tls_key_path: str = ""
 }
 
 /// Parses CLI flags:
-/// `--gui` (default), `--tui`, `--sim [SCENARIO]`, `--serve [PORT]`, `--seed N`, `--ticks N`,
-/// `--screenshot DIR`, `--tui-dump DIR`, `--help`.
+/// `--gui` (default), `--tui`, `--sim [SCENARIO]`, `--serve [PORT] [--tls CERT_PEM KEY_PEM]`,
+/// `--seed N`, `--ticks N`, `--screenshot DIR`, `--tui-dump DIR`, `--help`.
 pub fn parse_args(args: [str]) -> LaunchConfig {
     let mode: LaunchMode = .Gui
     let scenario: chaos_gateway.model.ScenarioId = .ThunderingHerd
@@ -31,16 +33,31 @@ pub fn parse_args(args: [str]) -> LaunchConfig {
     let ticks: u64 = 48u64
     let port: u16 = 8080u16
     let out_dir = "."
+    let tls_cert_path = ""
+    let tls_key_path = ""
     let expect_dir = false
     let expect_seed = false
     let expect_ticks = false
     let expect_sim_scenario = false
     let expect_port = false
+    let expect_tls_cert = false
+    let expect_tls_key = false
 
     for a in args {
         if expect_dir {
             out_dir = a.clone()
             expect_dir = false
+            continue
+        }
+        if expect_tls_cert {
+            tls_cert_path = a.clone()
+            expect_tls_cert = false
+            expect_tls_key = true
+            continue
+        }
+        if expect_tls_key {
+            tls_key_path = a.clone()
+            expect_tls_key = false
             continue
         }
         if expect_seed {
@@ -82,6 +99,8 @@ pub fn parse_args(args: [str]) -> LaunchConfig {
             mode = .Serve
             scenario = .HealthySteady
             expect_port = true
+        } else if a == "--tls" {
+            expect_tls_cert = true
         } else if a == "--seed" {
             expect_seed = true
         } else if a == "--ticks" {
@@ -96,7 +115,16 @@ pub fn parse_args(args: [str]) -> LaunchConfig {
             scenario = sc
         }
     }
-    LaunchConfig { mode, scenario, seed, ticks, port, out_dir: move out_dir }
+    LaunchConfig {
+        mode
+        scenario
+        seed
+        ticks
+        port
+        out_dir: move out_dir
+        tls_cert_path: move tls_cert_path
+        tls_key_path: move tls_key_path
+    }
 }
 
 priv fn usage_text() -> str {
@@ -104,7 +132,7 @@ priv fn usage_text() -> str {
     chaos-gateway — Capability-Sandboxed API Gateway, Deterministic Chaos Simulator & Telemetry Cockpit
 
     Usage:
-      blood run -- [--gui | --tui | --sim [SCENARIO] | --serve [PORT]] [--seed N] [--ticks N]
+      blood run -- [--gui | --tui | --sim [SCENARIO] | --serve [PORT] [--tls CERT_PEM KEY_PEM]] [--seed N] [--ticks N]
       blood run -- --screenshot DIR [--seed N]
       blood run -- --tui-dump DIR [--seed N]
 
@@ -112,7 +140,8 @@ priv fn usage_text() -> str {
       --gui, -g          Launch native Metal GPU NOC Ops Wallboard (default)
       --tui, -t          Launch full-screen 24-bit truecolor terminal cockpit
       --serve [PORT]     Start real live HTTP/1.1 API gateway on 127.0.0.1:PORT (default: 8080)
-                         Live endpoints: /health, /metrics, /v1/*, /chaos/{healthy,storm,latency,herd,reset}
+                         Live endpoints: /health, /status, /metrics, /v1/*, /chaos/{healthy,storm,latency,herd,reset}
+      --tls CERT KEY     Enable cross-platform TLS 1.3 (AWS-LC) with PEM cert chain and private key
       --sim [SCENARIO]   Run deterministic chaos simulation and print metrics report
                          Scenarios: healthy | latency-storm | cascading-5xx | thundering-herd
       --seed N           Deterministic PRNG & OTel tracer seed (default: 42)
@@ -132,7 +161,7 @@ priv fn usage_text() -> str {
     """
 }
 
-/// Unified entrypoint dispatching to GUI, TUI, CLI simulation, or headless captures.
+/// Unified entrypoint dispatching to GUI, TUI, CLI simulation, live HTTP/TLS server, or headless captures.
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide {
         std.sys.Host,
@@ -155,7 +184,21 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 std.sys.Stdio.write_out(report)?
                 0u8
             }
-            .Serve => chaos_gateway.server.serve_live(cfg.port, cfg.scenario, cfg.seed)?
+            .Serve => {
+                if cfg.tls_cert_path != "" && cfg.tls_key_path != "" {
+                    provide { tls.awslc.Sys, tls.awslc.Live } {
+                        chaos_gateway.server.serve_live_tls(
+                            cfg.port,
+                            cfg.scenario,
+                            cfg.seed,
+                            cfg.tls_cert_path,
+                            cfg.tls_key_path,
+                        )?
+                    }
+                } else {
+                    chaos_gateway.server.serve_live(cfg.port, cfg.scenario, cfg.seed)?
+                }
+            }
             .Gui => chaos_gateway.gui.run_gui(cfg.scenario, cfg.seed, cfg.ticks)
             .Tui => chaos_gateway.tui.run_tui(cfg.scenario, cfg.seed, cfg.ticks)
             .Screenshot => chaos_gateway.gui.render_screenshots(cfg.out_dir, cfg.seed)

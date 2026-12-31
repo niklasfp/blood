@@ -1,0 +1,545 @@
+namespace mcp_inspector.verify_suite
+
+// =========================================================================
+// 1. Formal Model Checking (`pkg/verify` BFS + Tarjan SCC Liveness + Real `mcp.tasks.Store` Conformance + Mutation Gate)
+// =========================================================================
+
+@derive(Copy, Eq, Hash, Show)
+pub enum AbstractTaskStatus {
+    None
+    Working
+    InputRequired
+    Completed
+    Failed
+    Cancelled
+}
+
+/// Finite abstract state of an MCP 2026-07-28 Session + Long-Running Task lifecycle.
+@derive(Copy, Eq, Hash, Show)
+pub struct ProtocolState {
+    pub session_ready: bool
+    pub task: AbstractTaskStatus
+    pub terminal_mutated: bool
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ProtocolAct {
+    Discover
+    CreateTask
+    RequestInput
+    CompleteTask
+    FailTask
+    CancelTask
+    StayTerminal
+    ReopenTerminal
+}
+
+@derive(Copy)
+pub struct ProtocolModel {
+    pub plant_terminal_mutation_bug: bool = false
+}
+
+impl verify.Named<ProtocolAct> for ProtocolModel {
+    fn action_name(_m: ProtocolModel, a: ProtocolAct) -> str {
+        match a {
+            .Discover => "discover_2026_07_28"
+            .CreateTask => "create_task"
+            .RequestInput => "request_input"
+            .CompleteTask => "complete_task"
+            .FailTask => "fail_task"
+            .CancelTask => "cancel_task"
+            .StayTerminal => "stay_terminal"
+            .ReopenTerminal => "reopen_terminal"
+        }
+    }
+}
+
+impl verify.Model<ProtocolState, ProtocolAct> for ProtocolModel {
+    fn init(_m: ProtocolModel, mut out: Vec<ProtocolState>) {
+        out.push(ProtocolState {
+            session_ready: false
+            task: .None
+            terminal_mutated: false
+        })
+    }
+
+    fn actions(m: ProtocolModel, s: ProtocolState, mut out: Vec<ProtocolAct>) {
+        if !s.session_ready {
+            out.push(.Discover)
+            return
+        }
+        match s.task {
+            .None => out.push(.CreateTask)
+            .Working => {
+                out.push(.RequestInput)
+                out.push(.CompleteTask)
+                out.push(.FailTask)
+                out.push(.CancelTask)
+            }
+            .InputRequired => {
+                out.push(.CompleteTask)
+                out.push(.FailTask)
+                out.push(.CancelTask)
+            }
+            .Completed | .Failed | .Cancelled => {
+                out.push(.StayTerminal)
+                if m.plant_terminal_mutation_bug {
+                    out.push(.ReopenTerminal)
+                }
+            }
+        }
+    }
+
+    fn step(m: ProtocolModel, s: ProtocolState, a: ProtocolAct) -> Option<ProtocolState> {
+        match a {
+            .Discover => if !s.session_ready {
+                .Some(ProtocolState { session_ready: true, ..s })
+            } else { .None }
+            .CreateTask => if s.session_ready && (s.task is .None) {
+                .Some(ProtocolState { task: .Working, ..s })
+            } else { .None }
+            .RequestInput => if s.task is .Working {
+                .Some(ProtocolState { task: .InputRequired, ..s })
+            } else { .None }
+            .CompleteTask => if (s.task is .Working) || (s.task is .InputRequired) {
+                .Some(ProtocolState { task: .Completed, ..s })
+            } else { .None }
+            .FailTask => if (s.task is .Working) || (s.task is .InputRequired) {
+                .Some(ProtocolState { task: .Failed, ..s })
+            } else { .None }
+            .CancelTask => if (s.task is .Working) || (s.task is .InputRequired) {
+                .Some(ProtocolState { task: .Cancelled, ..s })
+            } else { .None }
+            .StayTerminal => match s.task {
+                .Completed | .Failed | .Cancelled => .Some(s)
+                _ => .None
+            }
+            .ReopenTerminal => if m.plant_terminal_mutation_bug {
+                match s.task {
+                    .Completed | .Failed | .Cancelled => .Some(ProtocolState { task: .Working, terminal_mutated: true, ..s })
+                    _ => .None
+                }
+            } else { .None }
+        }
+    }
+
+    fn check(_m: ProtocolModel, s: ProtocolState, mut broken: Vec<verify.FailureId>) {
+        if s.terminal_mutated {
+            broken.push(verify.FailureId.invariant("mcp_task", .Custom("terminal_state_mutated")))
+        }
+        if !s.session_ready && !(s.task is .None) {
+            broken.push(verify.FailureId.invariant("mcp_task", .Custom("task_before_session_ready")))
+        }
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ProtocolPred {
+    IsWorking
+    IsTerminal
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ProtocolLaw {
+    DiscoverLaw
+    CompleteLaw
+}
+
+impl verify.Temporal<ProtocolState, ProtocolAct, ProtocolPred, ProtocolLaw> for ProtocolModel {
+    fn holds(_m: ProtocolModel, p: ProtocolPred, s: ProtocolState) -> bool {
+        match p {
+            .IsWorking => (s.task is .Working) || (s.task is .InputRequired)
+            .IsTerminal => match s.task {
+                .Completed | .Failed | .Cancelled => true
+                _ => false
+            }
+        }
+    }
+
+    fn law(_m: ProtocolModel, a: ProtocolAct) -> Option<ProtocolLaw> {
+        match a {
+            .Discover => .Some(.DiscoverLaw)
+            .CompleteTask => .Some(.CompleteLaw)
+            _ => .None
+        }
+    }
+
+    fn law_bit(_m: ProtocolModel, law: ProtocolLaw) -> u8 {
+        match law {
+            .DiscoverLaw => 0u8
+            .CompleteLaw => 1u8
+        }
+    }
+
+    fn properties(
+        _m: ProtocolModel,
+        mut props: Vec<verify.Property<ProtocolPred>>,
+        mut fair: Vec<verify.Fairness<ProtocolLaw>>,
+    ) {
+        // Every active task eventually reaches a terminal state under Weak Fairness.
+        props.push(.LeadsTo { trigger: .IsWorking, response: .IsTerminal })
+        fair.push(.Weak { law: .DiscoverLaw })
+        fair.push(.Weak { law: .CompleteLaw })
+    }
+}
+
+/// Real SUT binding Blood's `mcp.tasks.Store` to `ProtocolModel` for conformance replay!
+pub struct RealTaskStoreSut {
+    pub store: mcp.tasks.Store
+    pub session_ready: bool
+    pub now_ns: u64
+    pub last_status: AbstractTaskStatus
+}
+
+impl verify.Sut<ProtocolState, ProtocolAct> for RealTaskStoreSut {
+    fn reset(mut sut: RealTaskStoreSut) {
+        if (try mcp.tasks.Store.new()).ok() is .Some(st) {
+            sut.store = move st
+        }
+        sut.session_ready = false
+        sut.now_ns = 1_000u64
+        sut.last_status = .None
+    }
+
+    fn apply(mut sut: RealTaskStoreSut, a: ProtocolAct) fails { verify.Refused } {
+        sut.now_ns += 100u64
+        match a {
+            .Discover => {
+                if sut.session_ready { fail verify.Refused {} }
+                sut.session_ready = true
+            }
+            .CreateTask => {
+                if !sut.session_ready { fail verify.Refused {} }
+                if sut.store.get("t1", sut.now_ns).is_some() { fail verify.Refused {} }
+                let dt = mcp.tasks.DetailedTask {
+                    task_id: "t1"
+                    state: .Working
+                    created_at: "2026-07-28T09:00:00Z"
+                    last_updated_at: "2026-07-28T09:00:01Z"
+                }
+                if (try sut.store.insert(move dt, sut.now_ns)).is_err() { fail verify.Refused {} }
+            }
+            .RequestInput => {
+                let .Ok(obj) = try mcp.JsonObject.parse("{\"ok\":{\"kind\":\"elicit_form\",\"message\":\"Confirm\"}}") else {
+                    fail verify.Refused {}
+                }
+                let next = mcp.tasks.DetailedTask {
+                    task_id: "t1"
+                    state: .InputRequired { input_requests: move obj }
+                    created_at: "2026-07-28T09:00:00Z"
+                    last_updated_at: "2026-07-28T09:00:02Z"
+                }
+                if (try sut.store.transition(move next, sut.now_ns)).is_err() { fail verify.Refused {} }
+            }
+            .CompleteTask => {
+                let .Ok(obj) = try mcp.JsonObject.parse("{\"done\":true}") else { fail verify.Refused {} }
+                let next = mcp.tasks.DetailedTask {
+                    task_id: "t1"
+                    state: .Completed { result: move obj }
+                    created_at: "2026-07-28T09:00:00Z"
+                    last_updated_at: "2026-07-28T09:00:03Z"
+                }
+                if (try sut.store.transition(move next, sut.now_ns)).is_err() { fail verify.Refused {} }
+            }
+            .FailTask => {
+                let next = mcp.tasks.DetailedTask {
+                    task_id: "t1"
+                    state: .Failed { error: jsonrpc.RpcError { code: -32000, message: "failed" } }
+                    created_at: "2026-07-28T09:00:00Z"
+                    last_updated_at: "2026-07-28T09:00:03Z"
+                }
+                if (try sut.store.transition(move next, sut.now_ns)).is_err() { fail verify.Refused {} }
+            }
+            .CancelTask => {
+                let next = mcp.tasks.DetailedTask {
+                    task_id: "t1"
+                    state: .Cancelled
+                    created_at: "2026-07-28T09:00:00Z"
+                    last_updated_at: "2026-07-28T09:00:03Z"
+                }
+                if (try sut.store.transition(move next, sut.now_ns)).is_err() { fail verify.Refused {} }
+            }
+            .StayTerminal => {
+                let cur = sut.store.get("t1", sut.now_ns)
+                let is_term = match cur {
+                    .Some(dt) => dt.status().is_terminal()
+                    .None => false
+                }
+                if !is_term { fail verify.Refused {} }
+            }
+            .ReopenTerminal => fail verify.Refused {}
+        }
+        sut.last_status = match sut.store.get("t1", sut.now_ns) {
+            .None => AbstractTaskStatus.None
+            .Some(dt) => match dt.status() {
+                .Working => .Working
+                .InputRequired => .InputRequired
+                .Completed => .Completed
+                .Failed => .Failed
+                .Cancelled => .Cancelled
+            }
+        }
+    }
+
+    fn observe(sut: RealTaskStoreSut) -> ProtocolState {
+        ProtocolState {
+            session_ready: sut.session_ready
+            task: sut.last_status
+            terminal_mutated: false
+        }
+    }
+}
+
+test "formal verification: BFS explore, Tarjan SCC liveness, and real mcp.tasks.Store conformance" {
+    let sp = verify.spec<ProtocolModel, ProtocolState, ProtocolAct>(ProtocolModel {})
+
+    // 1. Exhaustive BFS state-space exploration & deadlock check.
+    let space = sp.explore(verify.ExploreOptions { name: "mcp_task_lifecycle_fsm", deadlock: true })
+    assert space.states_len() == 7u64
+
+    // 2. Tarjan SCC liveness proof: Working/InputRequired ~> Terminal under Weak Fairness.
+    sp.liveness(space, verify.LivenessOptions { name: "mcp_task_liveness" })
+
+    // 3. Conformance replay of EVERY reachable edge against real `mcp.tasks.Store`.
+    let sut = RealTaskStoreSut {
+        store: mcp.tasks.Store.new()?
+        session_ready: false
+        now_ns: 1_000u64
+        last_status: .None
+    }
+    sp.conform(space, mut sut, verify.ConformOptions { name: "mcp_task_store_conform" })
+}
+
+test "mutation gate: verify.breaks catches terminal task state mutation bug" {
+    let mutant = verify.spec<ProtocolModel, ProtocolState, ProtocolAct>(ProtocolModel { plant_terminal_mutation_bug: true })
+    let explored = mutant.try_explore(verify.ExploreOptions { name: "mcp_task_mutant", deadlock: true })
+    verify.assert_all_break([
+        verify.breaks(
+            "terminal_task_must_never_reopen",
+            explored.verdict,
+            verify.BreakOptions {
+                op: .Some("mcp_task")
+                kind: .Some(.Custom("terminal_state_mutated"))
+            },
+        ),
+    ])
+}
+
+// =========================================================================
+// 2. Reducer Conformance & Zero-Allocation `@budget(max_heap_allocs: 0)`
+// =========================================================================
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_hot_path_probe() -> bool {
+    let idx = mcp_inspector.state.clamp_step_index(0u64, 5u64, true)
+    let idx2 = mcp_inspector.state.clamp_step_index(idx, 5u64, false)
+    let tab = mcp_inspector.model.InspectorTab.SessionTools.next().next().prev()
+    let c1 = mcp.tasks.Status.can_transition(.Working, .InputRequired)
+    let c2 = !mcp.tasks.Status.can_transition(.Completed, .Working)
+    let ts_ok = mcp.events.verify_webhook_timestamp("1785200000", 1_785_200_050i64, 300u64)
+    let ts_stale = !mcp.events.verify_webhook_timestamp("1785200000", 1_785_200_999i64, 300u64)
+    let tok_ok = mcp.client.is_http_token("Mcp-Session-Id")
+    let tok_bad = !mcp.client.is_http_token("bad header")
+    idx == 4u64 && idx2 == 0u64 && (tab is .ResourcesPrompts) && c1 && c2 && ts_ok && ts_stale && tok_ok && tok_bad
+}
+
+test "budget_zero_heap_alloc_hot_path" {
+    assert zero_alloc_hot_path_probe()
+}
+
+test "reducer_conformance_all_tabs_and_reset" {
+    provide { std.sys.Host, crypto.awslc.Sys, tls.awslc.Sys } {
+        let s = mcp_inspector.state.initial_state()
+        assert s.session_ready
+        assert s.protocol_version == "2026-07-28"
+        assert s.tools.len() == 4u64
+        assert s.resources.len() == 3u64
+        assert s.prompts.len() == 2u64
+        assert s.subscription.acknowledged
+
+        for _ in 0u64..5u64 {
+            mcp_inspector.state.reduce(mut s, .NextTab)
+            assert s.selected_tool < s.tools.len()
+            assert s.selected_resource < s.resources.len()
+            assert s.selected_task < s.tasks.len()
+            assert s.selected_http < s.http_exchanges.len()
+        }
+        assert s.active_tab is .SessionTools
+
+        mcp_inspector.state.reduce(mut s, .ToggleTheme)
+        assert s.theme is .Light
+        mcp_inspector.state.reduce(mut s, .ToggleTheme)
+        assert s.theme is .Dark
+
+        let before_calls = s.tool_exec_count
+        mcp_inspector.state.reduce(mut s, .SelectTool { idx: 0u64 })
+        mcp_inspector.state.reduce(mut s, .ExecuteSelectedTool)
+        assert s.tool_exec_count == before_calls + 1u64
+        if s.last_tool_exec is .Some(ex) {
+            assert ex.tool_name == "echo"
+            assert !ex.is_error
+        } else {
+            assert false
+        }
+
+        mcp_inspector.state.reduce(mut s, .RequestResetAlert)
+        assert s.pending_reset_alert
+        mcp_inspector.state.reduce(mut s, .CancelResetSession)
+        assert !s.pending_reset_alert
+        assert s.session_reset_count == 0u64
+
+        mcp_inspector.state.reduce(mut s, .RequestResetAlert)
+        mcp_inspector.state.reduce(mut s, .ConfirmResetSession)
+        assert !s.pending_reset_alert
+        assert s.session_reset_count == 1u64
+    }
+}
+
+// =========================================================================
+// 3. Per-Package Live Protocol & AWS-LC Integration Tests
+// =========================================================================
+
+test "mcp_session_client_testing_2026_07_28_handshake" {
+    let wire: Vec<mcp_inspector.model.WireEntry> = []
+    let sub = mcp_inspector.model.SubscriptionView {
+        method: mcp.METHOD_SUBSCRIPTIONS_LISTEN
+        acknowledged: false
+        subscription_id: "-"
+        tools_list_changed: false
+        resources_list_changed: false
+        watched_uri: ""
+        last_notification: ""
+    }
+    let (pair, _) = mcp_inspector.engine.open_live_pair(mut wire, mut sub)?
+    assert pair.client.phase() is .Ready { .. }
+    assert pair.client.protocol_version() == .Some("2026-07-28")
+    assert wire.len() >= 2u64
+}
+
+test "mcp_oauth_rfc9728_pkce_and_challenge" {
+    let r0 = mcp_inspector.engine.run_oauth_audit(0u64)
+    assert r0.prm_ok
+    assert r0.as_ok
+    assert r0.candidates.len() == 2u64
+    assert r0.candidates[0].url == "https://mcp.acme.dev/.well-known/oauth-protected-resource/v2/tools"
+    assert r0.candidates[1].url == "https://mcp.acme.dev/.well-known/oauth-protected-resource"
+    assert r0.pkce_method == "S256"
+    assert r0.auth_url.contains("code_challenge=")
+    assert r0.auth_url.contains("resource=")
+
+    let r1 = mcp_inspector.engine.run_oauth_audit(1u64)
+    assert r1.challenge_kind == "403 InsufficientScope"
+    assert r1.prm_ok && r1.as_ok
+}
+
+test "mcp_tasks_store_and_encode_detailed_task" {
+    let store = mcp.tasks.Store.new()?
+    let dt = mcp.tasks.DetailedTask {
+        task_id: "task-verify-1"
+        state: .Working
+        status_message: .Some("Working")
+        created_at: "2026-07-28T09:00:00Z"
+        last_updated_at: "2026-07-28T09:00:01Z"
+    }
+    let enc = mcp.tasks.encode_detailed_task(dt)?
+    assert enc.as_str().contains("\"taskId\":\"task-verify-1\"")
+    store.insert(move dt, 1_000u64)?
+    assert store.len() == 1u64
+
+    let done = mcp.tasks.DetailedTask {
+        task_id: "task-verify-1"
+        state: .Completed { result: mcp.JsonObject.parse("{\"ok\":true}")? }
+        status_message: .Some("Done")
+        created_at: "2026-07-28T09:00:00Z"
+        last_updated_at: "2026-07-28T09:00:05Z"
+    }
+    store.transition(move done, 2_000u64)?
+    let got = store.get("task-verify-1", 3_000u64)
+    assert got is .Some(_)
+}
+
+test "mcp_events_awslc_hmac_webhook_and_deduper" {
+    provide { crypto.awslc.Sys } {
+        let wire: Vec<mcp_inspector.model.WireEntry> = []
+        let (cat, audit) = mcp_inspector.engine.run_events_and_awslc_audit(1u64, mut wire)
+        assert cat.len() == 3u64
+        assert audit.verified_ok
+        assert audit.rotation_verified_ok
+        assert audit.tamper_rejected
+        assert audit.expired_rejected
+        assert audit.deduper_unique == 4u64
+        assert audit.deduper_dups_blocked == 2u64
+        assert audit.heartbeat_granted
+        assert !audit.heartbeat_dead
+        assert audit.signature.starts_with("v1,")
+    }
+}
+
+test "mcp_skills_manifest_sha256_verification" {
+    let skills = mcp_inspector.engine.build_verified_skills()
+    assert skills.len() == 2u64
+    for sk in skills {
+        assert sk.verified_ok
+        assert sk.tamper_rejected
+        assert mcp.skills.is_valid_digest(sk.digest_sha256)
+    }
+}
+
+test "mcp_http_dual_era_origin_and_with_session" {
+    let wire: Vec<mcp_inspector.model.WireEntry> = []
+    let exs = mcp_inspector.engine.run_http_server_probes(mut wire)
+    assert exs.len() == 4u64
+    assert exs[0].status == 200u16
+    assert exs[1].status == 200u16
+    assert exs[1].resp_body.contains("63")
+    assert exs[2].status == 403u16
+    assert exs[3].status == 200u16
+    assert exs[3].session_id == "sess_dual_2025_01"
+}
+
+test "tls_awslc_client_hello_and_server_config_validate" {
+    provide { std.sys.Host, tls.awslc.Sys } {
+        let wire: Vec<mcp_inspector.model.WireEntry> = []
+        let rep = mcp_inspector.engine.run_tls_awslc_probe(mut wire)
+        assert rep.client_hello_ok
+        assert rep.client_hello_bytes > 100u64
+        assert rep.server_config_rejected_empty
+    }
+}
+
+test "mcp_process_config_validation" {
+    let view = mcp_inspector.engine.build_stdio_config_view()
+    assert view.validated_ok
+    assert view.probe_timeout_ms == 3_000u64
+}
+
+test "gui_headless_tape_tab_navigation_and_render" {
+    provide { std.sys.Host, crypto.awslc.Sys, tls.awslc.Sys } {
+        let st = mcp_inspector.state.initial_state()
+        let scene = ui.Scene.new<mcp_inspector.model.Msg>(1380.0, 860.0)
+        let sh = ui.FakeShell {}
+        let tape = ui.Tape {
+            steps: [
+                .Key { key: ui.KeyIn.Char { ch: '3' } },
+                .Tick { now_ns: 650_000_000u64 },
+                .Key { key: ui.KeyIn.Char { ch: '4' } },
+                .Key { key: ui.KeyIn.Char { ch: '5' } },
+                .Key { key: ui.KeyIn.Char { ch: 'T' } },
+            ]
+        }
+        let run = tape.run_with(
+            mut scene,
+            mut st,
+            mut sh,
+            ui.OutlineText {},
+            mcp_inspector.gui.draw,
+            { mut s, move msg, move cmds =>
+                mcp_inspector.state.reduce(mut s, move msg)
+                move cmds
+            },
+        )
+        assert st.active_tab is .HttpStdio
+        assert st.theme is .Light
+        assert run.kinds.len() >= 5u64
+    }
+}

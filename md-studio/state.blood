@@ -137,6 +137,75 @@ priv fn move_vertical(text: view str, pos: u64, delta: i64) -> u64 {
     }
 }
 
+/// Default grapheme-safe document length cap enforced by the live editor (256 KiB UTF-8 bytes).
+pub const MAX_DOC_LIMIT: ui.doc.LengthLimit = ui.doc.LengthLimit { unit: .Bytes, max: 262_144 }
+
+/// Checks whether `text` fits within `limit` (counted in bytes, UTF-16 code units, or UAX #29 graphemes).
+pub fn fits_length_limit(text: str, limit: ui.doc.LengthLimit) -> bool {
+    limit.fits(text)
+}
+
+/// Truncates `insert` at a whole UAX #29 grapheme boundary so replacing `selection` in `base`
+/// stays within `limit`.
+pub fn clamp_insert_for_limit(
+    base: str,
+    selection: ui.doc.Selection,
+    insert: str,
+    limit: ui.doc.LengthLimit,
+) -> str {
+    let keep = limit.fit_replace(base, selection, insert)
+    let v: view str = insert[0..keep]
+    v.to_owned()
+}
+
+/// Returns the caret UTF-8 byte offset recorded by `ui.doc.Document.last_caret` for the most recent
+/// committed edit, or `.None` before any edit has been committed.
+pub fn last_committed_caret(s: md_studio.model.AppState) -> Option<u64> {
+    s.doc.last_caret()
+}
+
+/// Inserts `text` at the current selection while enforcing `limit` on whole UAX #29 grapheme clusters,
+/// syncing the editor caret from `Document.last_caret`.
+pub fn apply_insert_with_limit(
+    mut s: md_studio.model.AppState,
+    text: str,
+    limit: ui.doc.LengthLimit,
+) -> bool {
+    let len = s.doc.len()
+    let caret = if s.caret <= len { s.caret } else { len }
+    let anchor = if s.anchor <= len { s.anchor } else { len }
+    let sel = ui.doc.Selection { anchor, caret }
+    let cur = s.doc.to_str()
+    let rev = s.doc.rev()
+    let clamped = if fits_length_limit(cur, limit) {
+        clamp_insert_for_limit(cur, sel, text, limit)
+    } else {
+        clamp_insert_for_limit(cur, sel, text, limit)
+    }
+    if clamped.is_empty() && anchor == caret {
+        return false
+    }
+    let lo = if anchor <= caret { anchor } else { caret }
+    let ins_len = clamped.len()
+    if s.doc.apply(rev, .Replace { selection: sel, text: move clamped }) is .Some(_) {
+        s.caret = last_committed_caret(s) ?? (lo + ins_len)
+        s.anchor = s.caret
+        s.dirty = true
+        reparse_state(mut s)
+        let (cur_line, _) = line_and_col(s.doc.text(), s.caret)
+        if cur_line > 0 {
+            let zero_line = cur_line - 1
+            if zero_line < s.source_scroll {
+                s.source_scroll = zero_line
+            } else if zero_line > s.source_scroll + 26 {
+                s.source_scroll = zero_line - 26
+            }
+        }
+        return true
+    }
+    false
+}
+
 /// Applies one multiline editor operation to `s.doc` (supporting full undo/redo and live re-parse).
 /// Returns `true` if the document text changed.
 pub fn apply_editor_op(mut s: md_studio.model.AppState, op: md_studio.model.EditorEditOp) -> bool {
@@ -148,15 +217,7 @@ pub fn apply_editor_op(mut s: md_studio.model.AppState, op: md_studio.model.Edit
 
     match op {
         .InsertText { text } => {
-            let sel = ui.doc.Selection { anchor, caret }
-            let ins_len = text.len()
-            let lo = if anchor <= caret { anchor } else { caret }
-            if s.doc.apply(rev, .Replace { selection: sel, text: text.clone() }) is .Some(_) {
-                s.caret = lo + ins_len
-                s.anchor = s.caret
-                s.dirty = true
-                text_changed = true
-            }
+            return apply_insert_with_limit(mut s, text, MAX_DOC_LIMIT)
         }
         .Newline => {
             let sel = ui.doc.Selection { anchor, caret }
@@ -253,7 +314,8 @@ pub fn apply_editor_op(mut s: md_studio.model.AppState, op: md_studio.model.Edit
             if s.doc.apply(rev, .Undo) is .Some(delta) {
                 let next_sel = ui.doc.remap_selection(ui.doc.Selection { anchor, caret }, delta)
                 let new_len = s.doc.len()
-                s.caret = if next_sel.caret <= new_len { next_sel.caret } else { new_len }
+                let fallback = if next_sel.caret <= new_len { next_sel.caret } else { new_len }
+                s.caret = s.doc.last_caret() ?? fallback
                 s.anchor = s.caret
                 s.dirty = true
                 text_changed = true
@@ -263,7 +325,8 @@ pub fn apply_editor_op(mut s: md_studio.model.AppState, op: md_studio.model.Edit
             if s.doc.apply(rev, .Redo) is .Some(delta) {
                 let next_sel = ui.doc.remap_selection(ui.doc.Selection { anchor, caret }, delta)
                 let new_len = s.doc.len()
-                s.caret = if next_sel.caret <= new_len { next_sel.caret } else { new_len }
+                let fallback = if next_sel.caret <= new_len { next_sel.caret } else { new_len }
+                s.caret = s.doc.last_caret() ?? fallback
                 s.anchor = s.caret
                 s.dirty = true
                 text_changed = true

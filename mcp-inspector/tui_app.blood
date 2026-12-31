@@ -1,0 +1,519 @@
+namespace mcp_inspector.tui
+
+@derive(Copy)
+priv struct TuiPalette {
+    bg: ui.tokens.PackedColor
+    surface: ui.tokens.PackedColor
+    raised: ui.tokens.PackedColor
+    selected: ui.tokens.PackedColor
+    border: ui.tokens.PackedColor
+    accent: ui.tokens.PackedColor
+    text: ui.tokens.PackedColor
+    muted: ui.tokens.PackedColor
+    emerald: ui.tokens.PackedColor
+    emerald_bg: ui.tokens.PackedColor
+    amber: ui.tokens.PackedColor
+    amber_bg: ui.tokens.PackedColor
+    rose: ui.tokens.PackedColor
+    rose_bg: ui.tokens.PackedColor
+    cyan: ui.tokens.PackedColor
+    violet: ui.tokens.PackedColor
+}
+
+priv fn palette_for(mode: mcp_inspector.model.ThemeMode) -> TuiPalette {
+    match mode {
+        .Dark => TuiPalette {
+            bg: ui.tokens.PackedColor.hex(0x0B0E14u32)
+            surface: ui.tokens.PackedColor.hex(0x131823u32)
+            raised: ui.tokens.PackedColor.hex(0x1B2233u32)
+            selected: ui.tokens.PackedColor.hex(0x20304Eu32)
+            border: ui.tokens.PackedColor.hex(0x323D58u32)
+            accent: ui.tokens.PackedColor.hex(0x60A5FAu32)
+            text: ui.tokens.PackedColor.hex(0xEAEFF8u32)
+            muted: ui.tokens.PackedColor.hex(0x8C99B2u32)
+            emerald: ui.tokens.PackedColor.hex(0x34D399u32)
+            emerald_bg: ui.tokens.PackedColor.hex(0x0E3024u32)
+            amber: ui.tokens.PackedColor.hex(0xFBBF24u32)
+            amber_bg: ui.tokens.PackedColor.hex(0x3A280Cu32)
+            rose: ui.tokens.PackedColor.hex(0xFB7185u32)
+            rose_bg: ui.tokens.PackedColor.hex(0x3E121Cu32)
+            cyan: ui.tokens.PackedColor.hex(0x38BDF8u32)
+            violet: ui.tokens.PackedColor.hex(0xC084FCu32)
+        }
+        .Light => TuiPalette {
+            bg: ui.tokens.PackedColor.hex(0xEEF1F6u32)
+            surface: ui.tokens.PackedColor.hex(0xFFFFFFu32)
+            raised: ui.tokens.PackedColor.hex(0xE2E8F4u32)
+            selected: ui.tokens.PackedColor.hex(0xDBEAFEu32)
+            border: ui.tokens.PackedColor.hex(0xB4C0D8u32)
+            accent: ui.tokens.PackedColor.hex(0x2563EBu32)
+            text: ui.tokens.PackedColor.hex(0x141B2Bu32)
+            muted: ui.tokens.PackedColor.hex(0x58647Cu32)
+            emerald: ui.tokens.PackedColor.hex(0x0F804Eu32)
+            emerald_bg: ui.tokens.PackedColor.hex(0xDCFCE7u32)
+            amber: ui.tokens.PackedColor.hex(0xB05E08u32)
+            amber_bg: ui.tokens.PackedColor.hex(0xFEF3C7u32)
+            rose: ui.tokens.PackedColor.hex(0xBE183Cu32)
+            rose_bg: ui.tokens.PackedColor.hex(0xFFE4E6u32)
+            cyan: ui.tokens.PackedColor.hex(0x0876B0u32)
+            violet: ui.tokens.PackedColor.hex(0x7C3AEDu32)
+        }
+    }
+}
+
+priv fn clip_str(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes { return s.clone() }
+    let cut = s.floor_char_boundary(max_bytes)
+    let b = std.bytes.Bytes.new()
+    b.push_str(s[0u64..cut])
+    b.push_str("…")
+    b.to_str() ?? s.clone()
+}
+
+priv fn panel_hdr(mut v: tui.View<mcp_inspector.model.Msg>, title: str, col: ui.tokens.PackedColor, bg: ui.tokens.PackedColor) {
+    v.text(title, tui.TextOptions { width: .Fill, foreground: col, background: bg, bold: true })
+}
+
+priv fn draw_tab_1(s: mcp_inspector.model.AppState, p: TuiPalette, mut v: tui.View<mcp_inspector.model.Msg>) {
+    v.row_keyed("t1_body", tui.Box { width: .Fill, height: .Fill, gap: 1, background: p.bg }) { mut v =>
+        v.col_keyed("t1_left", tui.Box {
+            width: .Fixed { cells: 46 }
+            height: .Fill
+            background: p.surface
+            border: .Rounded
+            border_color: p.border
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            panel_hdr(mut v, "TOOL CATALOG (tools/list — Enter to execute)", p.accent, p.surface)
+            for i in 0u64..s.tools.len() {
+                let t = s.tools[i]
+                let sel = i == s.selected_tool
+                let bg = if sel { p.selected } else { p.surface }
+                v.rich(tui.TextOptions { width: .Fill, background: bg }) { mut v =>
+                    v.span(if sel { "▸ " } else { "  " }, tui.Style { foreground: p.accent, background: bg, bold: true })
+                    v.span(t.name, tui.Style { foreground: if sel { p.accent } else { p.text }, background: bg, bold: sel })
+                    v.span("  ", tui.Style { background: bg })
+                    if t.read_only {
+                        v.span("[RO]", tui.Style { foreground: p.emerald, background: bg })
+                    }
+                }
+                v.text("  ${clip_str(t.description, 40u64)}", tui.TextOptions { width: .Fill, foreground: p.muted, background: p.surface })
+            }
+            v.text("", tui.TextOptions { width: .Fill, background: p.surface })
+            panel_hdr(mut v, "SESSION METADATA", p.cyan, p.surface)
+            v.text("Protocol: ${s.protocol_version} (${s.protocol_era})", tui.TextOptions { width: .Fill, foreground: p.emerald, background: p.surface })
+            v.text("Server:   ${s.server_name} v${s.server_version}", tui.TextOptions { width: .Fill, foreground: p.text, background: p.surface })
+            v.text("Calls:    ${s.tool_exec_count}  Wire: ${s.wire_log.len()} frames", tui.TextOptions { width: .Fill, foreground: p.muted, background: p.surface })
+        }
+
+        v.col_keyed("t1_right", tui.Box {
+            width: .Fill
+            height: .Fill
+            gap: 1
+            background: p.bg
+        }) { mut v =>
+            v.col_keyed("t1_exec", tui.Box {
+                width: .Fill
+                height: .Fixed { cells: 13 }
+                background: p.surface
+                border: .Rounded
+                border_color: p.border
+                padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+            }) { mut v =>
+                panel_hdr(mut v, "LIVE TOOL EXECUTION OUTPUT (mcp.testing.Pair)", p.emerald, p.surface)
+                if s.last_tool_exec is .Some(ex) {
+                    v.text("tools/call ${ex.tool_name} (#${ex.call_seq})  [MCP ${ex.protocol_version}]", tui.TextOptions { width: .Fill, foreground: p.cyan, background: p.surface, bold: true })
+                    v.text(clip_str(ex.result_text, 76u64), tui.TextOptions { width: .Fill, foreground: p.emerald, background: p.surface })
+                    let lines = ex.structured_json.lines()
+                    let lim = if lines.len() > 8u64 { 8u64 } else { lines.len() }
+                    for li in 0u64..lim {
+                        v.text(clip_str(lines[li], 76u64), tui.TextOptions { width: .Fill, foreground: p.text, background: p.surface })
+                    }
+                }
+            }
+
+            v.col_keyed("t1_wire", tui.Box {
+                width: .Fill
+                height: .Fill
+                background: p.surface
+                border: .Rounded
+                border_color: p.border
+                padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+            }) { mut v =>
+                panel_hdr(mut v, "JSON-RPC 2.0 WIRE TRACE (${s.wire_log.len()} frames)", p.violet, p.surface)
+                let start = if s.wire_log.len() > 12u64 { s.wire_log.len() - 12u64 } else { 0u64 }
+                for i in start..s.wire_log.len() {
+                    let w = s.wire_log[i]
+                    v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                        v.span("#${w.seq} ", tui.Style { foreground: p.muted, background: p.surface })
+                        v.span("[${w.dir.badge()}] ", tui.Style { foreground: p.cyan, background: p.surface, bold: true })
+                        v.span(clip_str(w.summary, 58u64), tui.Style { foreground: p.text, background: p.surface })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_tab_2(s: mcp_inspector.model.AppState, p: TuiPalette, mut v: tui.View<mcp_inspector.model.Msg>) {
+    v.row_keyed("t2_body", tui.Box { width: .Fill, height: .Fill, gap: 1, background: p.bg }) { mut v =>
+        v.col_keyed("t2_left", tui.Box {
+            width: .Fixed { cells: 52 }
+            height: .Fill
+            background: p.surface
+            border: .Rounded
+            border_color: p.border
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            panel_hdr(mut v, "RESOURCES (resources/list)", p.accent, p.surface)
+            for i in 0u64..s.resources.len() {
+                let r = s.resources[i]
+                let sel = i == s.selected_resource
+                let bg = if sel { p.selected } else { p.surface }
+                v.text("${if sel { "▸ " } else { "  " }}${r.uri}", tui.TextOptions { width: .Fill, foreground: if sel { p.accent } else { p.text }, background: bg, bold: sel })
+            }
+            v.text("", tui.TextOptions { width: .Fill, background: p.surface })
+            panel_hdr(mut v, "PROMPTS (prompts/list)", p.violet, p.surface)
+            for i in 0u64..s.prompts.len() {
+                let pr = s.prompts[i]
+                v.text("  ${pr.name} (${pr.args_summary})", tui.TextOptions { width: .Fill, foreground: p.text, background: p.surface })
+            }
+            v.text("", tui.TextOptions { width: .Fill, background: p.surface })
+            panel_hdr(mut v, "2026-07-28 SUBSCRIPTIONS/LISTEN", p.emerald, p.surface)
+            v.text("Ack:   ${s.subscription.acknowledged} (id=${s.subscription.subscription_id})", tui.TextOptions { width: .Fill, foreground: p.emerald, background: p.surface })
+            v.text("Watch: ${s.subscription.watched_uri}", tui.TextOptions { width: .Fill, foreground: p.cyan, background: p.surface })
+            v.text("Push:  ${clip_str(s.subscription.last_notification, 44u64)}", tui.TextOptions { width: .Fill, foreground: p.violet, background: p.surface })
+        }
+
+        v.col_keyed("t2_right", tui.Box {
+            width: .Fill
+            height: .Fill
+            background: p.surface
+            border: .Rounded
+            border_color: p.border
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            panel_hdr(mut v, "RESOURCE READ (CachePolicy & _meta)", p.cyan, p.surface)
+            if s.resource_read is .Some(rr) {
+                v.text("URI:   ${rr.uri}  (${rr.mime_type})", tui.TextOptions { width: .Fill, foreground: p.text, background: p.surface, bold: true })
+                v.text("Cache: TTL=${rr.cache_ttl_ms}ms  Scope=${rr.cache_scope}", tui.TextOptions { width: .Fill, foreground: p.emerald, background: p.surface })
+                let lines = rr.text.lines()
+                let lim = if lines.len() > 10u64 { 10u64 } else { lines.len() }
+                for li in 0u64..lim {
+                    v.text(clip_str(lines[li], 70u64), tui.TextOptions { width: .Fill, foreground: p.text, background: p.surface })
+                }
+                v.text("_meta: ${clip_str(rr.meta_json, 64u64)}", tui.TextOptions { width: .Fill, foreground: p.amber, background: p.surface })
+            }
+            v.text("", tui.TextOptions { width: .Fill, background: p.surface })
+            panel_hdr(mut v, "PROMPT PREVIEW (prompts/get)", p.violet, p.surface)
+            if s.prompt_preview is .Some(pp) {
+                v.text("${pp.name} [${pp.role}]: ${clip_str(pp.description, 56u64)}", tui.TextOptions { width: .Fill, foreground: p.cyan, background: p.surface })
+                v.text(clip_str(pp.content_text, 70u64), tui.TextOptions { width: .Fill, foreground: p.text, background: p.surface })
+            }
+        }
+    }
+}
+
+priv fn draw_tab_3(s: mcp_inspector.model.AppState, p: TuiPalette, mut v: tui.View<mcp_inspector.model.Msg>) {
+    let o = s.oauth
+    v.col_keyed("t3_body", tui.Box {
+        width: .Fill
+        height: .Fill
+        background: p.surface
+        border: .Rounded
+        border_color: p.border
+        padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+    }) { mut v =>
+        panel_hdr(mut v, "OAUTH 2.1 DISCOVERY (mcp.oauth — Enter to cycle preset) — ${o.preset_name}", p.accent, p.surface)
+        v.text("Input Resource URL:  ${o.resource_url}", tui.TextOptions { width: .Fill, foreground: p.text, background: p.surface })
+        v.text("Canonical Resource:  ${o.canonical_uri}", tui.TextOptions { width: .Fill, foreground: p.emerald, background: p.surface })
+        v.text("WWW-Authenticate:    ${o.challenge_kind} (realm=${o.challenge_realm}, scope=${o.challenge_scope})", tui.TextOptions { width: .Fill, foreground: p.amber, background: p.surface })
+        v.text("", tui.TextOptions { width: .Fill, background: p.surface })
+        panel_hdr(mut v, "RFC 9728 METADATA CANDIDATES (Priority Order)", p.cyan, p.surface)
+        for i in 0u64..o.candidates.len() {
+            let c = o.candidates[i]
+            v.text("  #${i + 1u64} ${c.url}", tui.TextOptions { width: .Fill, foreground: p.cyan, background: p.surface })
+            v.text("     expected_resource = ${c.expected_resource}", tui.TextOptions { width: .Fill, foreground: p.muted, background: p.surface })
+        }
+        v.text("", tui.TextOptions { width: .Fill, background: p.surface })
+        panel_hdr(mut v, "PRM + AS VALIDATION & PKCE S256", p.emerald, p.surface)
+        v.text("PRM Valid: ${o.prm_ok}  AS Valid: ${o.as_ok}  Issuer: ${o.as_issuer}", tui.TextOptions { width: .Fill, foreground: p.emerald, background: p.surface })
+        v.text("Registration: ${o.selected_registration}", tui.TextOptions { width: .Fill, foreground: p.violet, background: p.surface })
+        v.text("PKCE (${o.pkce_method}): challenge=${o.pkce_challenge}", tui.TextOptions { width: .Fill, foreground: p.amber, background: p.surface })
+        v.text("Auth URL: ${clip_str(o.auth_url, 114u64)}", tui.TextOptions { width: .Fill, foreground: p.cyan, background: p.surface })
+    }
+}
+
+priv fn draw_tab_4(s: mcp_inspector.model.AppState, p: TuiPalette, mut v: tui.View<mcp_inspector.model.Msg>) {
+    let wh = s.webhook_audit
+    v.row_keyed("t4_body", tui.Box { width: .Fill, height: .Fill, gap: 1, background: p.bg }) { mut v =>
+        v.col_keyed("t4_left", tui.Box {
+            width: .Fixed { cells: 52 }
+            height: .Fill
+            background: p.surface
+            border: .Rounded
+            border_color: p.border
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            panel_hdr(mut v, "MCP TASKS (mcp.tasks.Store)", p.accent, p.surface)
+            for i in 0u64..s.tasks.len() {
+                let tk = s.tasks[i]
+                let sel = i == s.selected_task
+                let bg = if sel { p.selected } else { p.surface }
+                v.text("${if sel { "▸ " } else { "  " }}${tk.task_id} [${tk.status_str}]", tui.TextOptions { width: .Fill, foreground: if sel { p.accent } else { p.text }, background: bg, bold: sel })
+                v.text("  ${clip_str(tk.status_message, 46u64)}", tui.TextOptions { width: .Fill, foreground: p.muted, background: p.surface })
+            }
+            v.text("", tui.TextOptions { width: .Fill, background: p.surface })
+            panel_hdr(mut v, "MCP SKILLS (SHA-256 Verified)", p.emerald, p.surface)
+            for sk in s.skills {
+                v.text("  ${sk.name}  verified=${sk.verified_ok}  tamper_blocked=${sk.tamper_rejected}", tui.TextOptions { width: .Fill, foreground: p.emerald, background: p.surface })
+                v.text("  ${clip_str(sk.digest_sha256, 46u64)}", tui.TextOptions { width: .Fill, foreground: p.muted, background: p.surface })
+            }
+        }
+
+        v.col_keyed("t4_right", tui.Box {
+            width: .Fill
+            height: .Fill
+            background: p.surface
+            border: .Rounded
+            border_color: p.border
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            panel_hdr(mut v, "AWS-LC HMAC WEBHOOK VERIFICATION (crypto.awslc.Live — Enter to re-sign)", p.emerald, p.surface)
+            v.text("Backend:    ${wh.crypto_backend}", tui.TextOptions { width: .Fill, foreground: p.emerald, background: p.surface })
+            v.text("Webhook ID: ${wh.webhook_id} @ ${wh.timestamp_secs}s", tui.TextOptions { width: .Fill, foreground: p.text, background: p.surface })
+            v.text("Signature:  ${clip_str(wh.signature, 62u64)}", tui.TextOptions { width: .Fill, foreground: p.amber, background: p.surface })
+            v.text("Checks:     valid=${wh.verified_ok} · rotation=${wh.rotation_verified_ok} · tamper_blocked=${wh.tamper_rejected} · expired_blocked=${wh.expired_rejected}", tui.TextOptions { width: .Fill, foreground: p.emerald, background: p.surface })
+            v.text("Deduper:    unique=${wh.deduper_unique} · blocked_dups=${wh.deduper_dups_blocked}", tui.TextOptions { width: .Fill, foreground: p.cyan, background: p.surface })
+            v.text("Heartbeat:  granted=${wh.heartbeat_granted} · interval=${wh.heartbeat_interval_ms}ms · dead=${wh.heartbeat_dead}", tui.TextOptions { width: .Fill, foreground: p.violet, background: p.surface })
+            v.text("", tui.TextOptions { width: .Fill, background: p.surface })
+            panel_hdr(mut v, "EVENTS CATALOG (mcp.events.Catalog)", p.cyan, p.surface)
+            for ev in s.events_catalog {
+                v.text("  ${ev.name}  [${ev.delivery_modes}]", tui.TextOptions { width: .Fill, foreground: p.cyan, background: p.surface })
+                v.text("    ${clip_str(ev.description, 66u64)}", tui.TextOptions { width: .Fill, foreground: p.muted, background: p.surface })
+            }
+        }
+    }
+}
+
+priv fn draw_tab_5(s: mcp_inspector.model.AppState, p: TuiPalette, mut v: tui.View<mcp_inspector.model.Msg>) {
+    let tl = s.tls_probe
+    v.row_keyed("t5_body", tui.Box { width: .Fill, height: .Fill, gap: 1, background: p.bg }) { mut v =>
+        v.col_keyed("t5_left", tui.Box {
+            width: .Fixed { cells: 56 }
+            height: .Fill
+            background: p.surface
+            border: .Rounded
+            border_color: p.border
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            panel_hdr(mut v, "STREAMABLE HTTP (mcp.http.Server — EraPolicy.Dual)", p.accent, p.surface)
+            for i in 0u64..s.http_exchanges.len() {
+                let ex = s.http_exchanges[i]
+                let sel = i == s.selected_http
+                let bg = if sel { p.selected } else { p.surface }
+                let col = if ex.status == 200u16 { p.emerald } else { p.rose }
+                v.text("${if sel { "▸ " } else { "  " }}[${ex.status}] ${clip_str(ex.label, 42u64)}", tui.TextOptions { width: .Fill, foreground: col, background: bg, bold: sel })
+                v.text("    session=${ex.session_id} rpc=${ex.rpc_id}", tui.TextOptions { width: .Fill, foreground: p.muted, background: p.surface })
+            }
+            v.text("", tui.TextOptions { width: .Fill, background: p.surface })
+            panel_hdr(mut v, "STDIO CONFIG (mcp.process.Config)", p.amber, p.surface)
+            v.text("Validated: ${s.stdio_cfg.validated_ok}  probe=${s.stdio_cfg.probe_timeout_ms}ms  read=${s.stdio_cfg.read_timeout_ms}ms", tui.TextOptions { width: .Fill, foreground: p.text, background: p.surface })
+            v.text("Live CLI:  ${s.stdio_cfg.probe_command}", tui.TextOptions { width: .Fill, foreground: p.amber, background: p.surface })
+        }
+
+        v.col_keyed("t5_right", tui.Box {
+            width: .Fill
+            height: .Fill
+            background: p.surface
+            border: .Rounded
+            border_color: p.border
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            panel_hdr(mut v, "AWS-LC TLS 1.3 READINESS (tls.awslc.Live)", p.emerald, p.surface)
+            v.text("Backend: ${tl.backend_name}", tui.TextOptions { width: .Fill, foreground: p.emerald, background: p.surface })
+            v.text("SNI:     ${tl.sni_host}  ALPN: ${tl.alpn_offered}", tui.TextOptions { width: .Fill, foreground: p.cyan, background: p.surface })
+            v.text("Hello:   ${tl.client_hello_bytes}B (${tl.record_header_hex}) ok=${tl.client_hello_ok}", tui.TextOptions { width: .Fill, foreground: p.amber, background: p.surface })
+            v.text("Suites:  ${tl.suites_summary}", tui.TextOptions { width: .Fill, foreground: p.text, background: p.surface })
+            v.text("Groups:  ${tl.groups_summary}  Roots: ${tl.system_roots_count}", tui.TextOptions { width: .Fill, foreground: p.text, background: p.surface })
+            v.text("Guard:   ${clip_str(tl.server_config_err, 62u64)}", tui.TextOptions { width: .Fill, foreground: p.violet, background: p.surface })
+            v.text("", tui.TextOptions { width: .Fill, background: p.surface })
+            panel_hdr(mut v, "SELECTED HTTP RESPONSE BODY", p.cyan, p.surface)
+            if s.selected_http < s.http_exchanges.len() {
+                let lines = s.http_exchanges[s.selected_http].resp_body.lines()
+                let lim = if lines.len() > 10u64 { 10u64 } else { lines.len() }
+                for li in 0u64..lim {
+                    v.text(clip_str(lines[li], 66u64), tui.TextOptions { width: .Fill, foreground: p.text, background: p.surface })
+                }
+            }
+        }
+    }
+}
+
+/// Top-level 24-bit truecolor TUI declarative view.
+pub fn draw(s: mcp_inspector.model.AppState, mut v: tui.View<mcp_inspector.model.Msg>) {
+    let p = palette_for(s.theme)
+    v.col_keyed("root", tui.Box { width: .Fill, height: .Fill, background: p.bg }) { mut v =>
+        // Top Header Bar
+        v.row_keyed("header", tui.Box {
+            width: .Fill
+            height: .Fixed { cells: 1 }
+            background: p.raised
+            padding: tui.Insets { left: 1, right: 1 }
+        }) { mut v =>
+            v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+                v.span(" ◆ MCP Inspector ", tui.Style { foreground: p.bg, background: p.accent, bold: true })
+                v.span(" ${s.protocol_version} ", tui.Style { foreground: p.emerald, background: p.emerald_bg, bold: true })
+                v.span(" ", tui.Style { background: p.raised })
+                let tabs: [mcp_inspector.model.InspectorTab; 5] = [
+                    .SessionTools,
+                    .ResourcesPrompts,
+                    .OAuthDiscovery,
+                    .TasksEventsSkills,
+                    .HttpStdio,
+                ]
+                for i in 0u64..5u64 {
+                    let t = tabs[i]
+                    let active = t == s.active_tab
+                    v.span(
+                        " [${i + 1u64}] ${t.label()} ",
+                        tui.Style {
+                            foreground: if active { p.bg } else { p.muted }
+                            background: if active { p.accent } else { p.surface }
+                            bold: active
+                        },
+                    )
+                    v.span(" ", tui.Style { background: p.raised })
+                }
+            }
+        }
+
+        // Active Tab Body
+        v.col_keyed("main", tui.Box { width: .Fill, height: .Fill, padding: tui.Insets.all(1), background: p.bg }) { mut v =>
+            match s.active_tab {
+                .SessionTools => draw_tab_1(s, p, mut v)
+                .ResourcesPrompts => draw_tab_2(s, p, mut v)
+                .OAuthDiscovery => draw_tab_3(s, p, mut v)
+                .TasksEventsSkills => draw_tab_4(s, p, mut v)
+                .HttpStdio => draw_tab_5(s, p, mut v)
+            }
+        }
+
+        // Footer Hint Strip
+        v.row_keyed("footer", tui.Box {
+            width: .Fill
+            height: .Fixed { cells: 1 }
+            background: p.raised
+            padding: tui.Insets { left: 1, right: 1 }
+        }) { mut v =>
+            v.rich(tui.TextOptions { width: .Fill, background: p.raised }) { mut v =>
+                v.span("1-5", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span(" Tabs  ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("j/k", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span(" Select  ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("Enter", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span(" Execute  ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("T", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span(" Theme(${s.theme.label()})  ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("r", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span(" Reset  ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("q", tui.Style { foreground: p.accent, background: p.raised, bold: true })
+                v.span(" Quit", tui.Style { foreground: p.muted, background: p.raised })
+            }
+        }
+    }
+}
+
+/// Translates terminal input events into Elm/TEA `Msg`.
+pub fn handle_event(ev: terminal.Event) -> Option<mcp_inspector.model.Msg> {
+    let terminal.Event.Key { code, kind, .. } = ev else { return .None }
+    if kind == terminal.KEY_RELEASE { return .None }
+    if code == 'q' || code == terminal.KEY_ESCAPE { return .Some(.Quit) }
+    if code == '1' { return .Some(.SelectTab { tab: .SessionTools }) }
+    if code == '2' { return .Some(.SelectTab { tab: .ResourcesPrompts }) }
+    if code == '3' { return .Some(.SelectTab { tab: .OAuthDiscovery }) }
+    if code == '4' { return .Some(.SelectTab { tab: .TasksEventsSkills }) }
+    if code == '5' { return .Some(.SelectTab { tab: .HttpStdio }) }
+    if code == terminal.KEY_TAB { return .Some(.NextTab) }
+    if code == 'j' || code == terminal.KEY_DOWN { return .Some(.MoveDown) }
+    if code == 'k' || code == terminal.KEY_UP { return .Some(.MoveUp) }
+    if code == terminal.KEY_ENTER || code == ' ' { return .Some(.TriggerPrimaryAction) }
+    if code == 'T' || code == 't' { return .Some(.ToggleTheme) }
+    if code == 'r' || code == 'R' { return .Some(.ConfirmResetSession) }
+    .None
+}
+
+/// Renders 24-bit truecolor ANSI TUI snapshots into `out_dir` (`--tui-snap <DIR>`).
+pub fn render_tui_snapshots(out_dir: str) -> u8 needs {
+    std.sys.Fs,
+    crypto.awslc.Sys,
+    tls.awslc.Sys,
+    std.sys.TlsRoots,
+} fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(out_dir)?
+
+    let s1 = mcp_inspector.state.initial_state()
+    let app1 = tui.TestApp.new<mcp_inspector.model.Msg>(128, 36)
+    let _ = app1.draw { mut v => draw(s1, mut v) }
+    std.sys.write_text(std.path.join(out_dir, "01-session-tools.ansi"), app1.ansi_str())?
+
+    mcp_inspector.state.reduce(mut s1, .SelectTab { tab: .OAuthDiscovery })
+    let app2 = tui.TestApp.new<mcp_inspector.model.Msg>(128, 36)
+    let _ = app2.draw { mut v => draw(s1, mut v) }
+    std.sys.write_text(std.path.join(out_dir, "02-oauth-discovery.ansi"), app2.ansi_str())?
+
+    mcp_inspector.state.reduce(mut s1, .SelectTab { tab: .TasksEventsSkills })
+    let app3 = tui.TestApp.new<mcp_inspector.model.Msg>(128, 36)
+    let _ = app3.draw { mut v => draw(s1, mut v) }
+    std.sys.write_text(std.path.join(out_dir, "03-events-awslc.ansi"), app3.ansi_str())?
+
+    mcp_inspector.state.reduce(mut s1, .SelectTab { tab: .HttpStdio })
+    mcp_inspector.state.reduce(mut s1, .SetTheme { theme: .Light })
+    let app4 = tui.TestApp.new<mcp_inspector.model.Msg>(128, 36)
+    let _ = app4.draw { mut v => draw(s1, mut v) }
+    std.sys.write_text(std.path.join(out_dir, "04-http-tls-light.ansi"), app4.ansi_str())?
+
+    0u8
+}
+
+/// Runs the interactive 24-bit truecolor TUI.
+pub fn run_tui() -> u8 needs {
+    std.sys.Host,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    terminal.TermWakeSys,
+    crypto.awslc.Sys,
+    tls.awslc.Sys,
+} {
+    let config = tui.RunConfig { title: "MCP Inspector 2026-07-28", mouse: true }
+    let rt = tui.Runtime.new<mcp_inspector.model.Msg>(128, 36, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+    let wake = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let ch = std.sync.Channel.new<mcp_inspector.model.Msg>(32)
+    defer std.sync.Channel.release(move ch)
+
+    let state = mcp_inspector.state.initial_state()
+    let code = tui.run(
+        mut rt,
+        mut state,
+        config,
+        wake,
+        ch,
+        { mut s, mut v => draw(s, mut v) },
+        { mut s, move msg =>
+            mcp_inspector.state.reduce(mut s, move msg)
+            if s.should_quit { tui.Action.Quit } else { tui.Action.Redraw }
+        },
+        { mut s, ev, _ =>
+            if handle_event(ev) is .Some(msg) {
+                mcp_inspector.state.reduce(mut s, move msg)
+                if s.should_quit { tui.Action.Quit } else { tui.Action.Redraw }
+            } else {
+                tui.Action.None
+            }
+        },
+    )
+    if code == 0i32 { 0u8 } else { 1u8 }
+}

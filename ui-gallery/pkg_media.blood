@@ -788,21 +788,23 @@ priv fn material_short_label(slot: u64) -> str {
     }
 }
 
-priv struct ColorReadout {
-    hue_deg: u64
-    oklch_css: str
-    srgb_r: u8
-    srgb_g: u8
-    srgb_b: u8
-    hex: str
-    lin: color.Rgb
-    p3: color.Rgb
-    luma: f64
-    contrast_black: f64
-    contrast_white: f64
+pub struct ColorReadout {
+    pub hue_deg: u64
+    pub oklch_css: str
+    pub srgb_r: u8
+    pub srgb_g: u8
+    pub srgb_b: u8
+    pub hex: str
+    pub lin: color.Rgb
+    pub p3: color.Rgb
+    pub bradford_ok: bool
+    pub bradford: color.Rgb
+    pub luma: f64
+    pub contrast_black: f64
+    pub contrast_white: f64
 }
 
-priv fn eval_oklch_hue(hue_raw: f32) -> ColorReadout {
+pub fn eval_oklch_hue(hue_raw: f32) -> ColorReadout {
     let wrapped = std.f32.rem_euclid(hue_raw, 360.0)
     let hue_deg = std.f32.round(wrapped).to_u64() % 360u64
     let oklch_css = "oklch(0.68 0.17 ${hue_deg}deg)"
@@ -813,6 +815,17 @@ priv fn eval_oklch_hue(hue_raw: f32) -> ColorReadout {
     let sb = ((packed >> 8) & 0xFFu32).to_u8()
     let lin = color.from_rgba_u32(packed).rgb()
     let p3 = color.convert_space(lin, .LinearSrgb, .LinearDisplayP3)
+    // Bradford chromatic adaptation from D50 ICC sRGB->XYZ to D65 linear sRGB (v0.0.28)
+    let d50_to_xyz = color.ColorMatrix {
+        x: [0.4360747, 0.3850649, 0.1430804]
+        y: [0.2225045, 0.7168786, 0.0606169]
+        z: [0.0139322, 0.0971045, 0.7141733]
+    }
+    let d50_white: [f64; 3] = [0.96422, 1.0, 0.82521]
+    let (bradford_ok, bradford) = match color.ColorMatrix.to_linear_srgb(d50_to_xyz, d50_white) {
+        .Some(mat) => (true, mat.apply(lin))
+        .None => (false, lin)
+    }
     let luma = lin.relative_luminance()
     let cb = color.contrast_ratio(lin, color.Rgb.new(0.0, 0.0, 0.0))
     let cw = color.contrast_ratio(lin, color.Rgb.new(1.0, 1.0, 1.0))
@@ -825,6 +838,8 @@ priv fn eval_oklch_hue(hue_raw: f32) -> ColorReadout {
         hex: fmt_hex_rgb(sr, sg, sb)
         lin
         p3
+        bradford_ok
+        bradford
         luma
         contrast_black: cb
         contrast_white: cw
@@ -1011,16 +1026,22 @@ pub fn draw_gui_markdown(
     }
 }
 
-priv struct ImageCodecSummary {
-    tga_bytes: u64
-    tga_ok: bool
-    tiff16_bytes: u64
-    tiff16_ok: bool
-    err_note: str
+pub struct ImageCodecSummary {
+    pub tga_bytes: u64
+    pub tga_ok: bool
+    pub tiff16_bytes: u64
+    pub tiff16_ok: bool
+    pub crop_ok: bool
+    pub crop_w: u32
+    pub crop_h: u32
+    pub resample_ok: bool
+    pub resample_w: u32
+    pub resample_h: u32
+    pub err_note: str
 }
 
-/// Runs live `pkg/image` (0.0.26) TGA RLE & 16-bit Deflate TIFF (`Image16`) round-trip verification.
-priv fn run_image16_codec_demo(seed: u64) -> ImageCodecSummary {
+/// Runs live `pkg/image` (0.0.28) TGA RLE, 16-bit Deflate TIFF (`Image16`), `image.crop`, and `image.resample_region`.
+pub fn run_image16_codec_demo(seed: u64) -> ImageCodecSummary {
     let w: u32 = 24u32
     let h: u32 = 24u32
     let px8: Vec<u8> = Vec.with_capacity(24u64 * 24u64 * 4u64)
@@ -1062,8 +1083,22 @@ priv fn run_image16_codec_demo(seed: u64) -> ImageCodecSummary {
         e => (0u64, false, "TIFF16: $e")
     }
 
-    let err_note = if tga_err != "" { tga_err } else { tiff_err }
-    ImageCodecSummary { tga_bytes, tga_ok, tiff16_bytes, tiff16_ok, err_note }
+    let (crop_ok, crop_w, crop_h, crop_err) = try {
+        let sub = image.crop(img8, image.Rect { x: 4u32, y: 4u32, w: 12u32, h: 12u32 })?
+        (sub.w == 12u32 && sub.h == 12u32 && sub.pixels.len() == 12u64 * 12u64 * 4u64, sub.w, sub.h, "")
+    } catch {
+        e => (false, 0u32, 0u32, "crop: $e")
+    }
+
+    let (resample_ok, resample_w, resample_h, res_err) = try {
+        let up = image.resample_region(img8, image.Rect { x: 2u32, y: 2u32, w: 16u32, h: 16u32 }, 32u32, 32u32, .Lanczos)?
+        (up.w == 32u32 && up.h == 32u32 && up.pixels.len() == 32u64 * 32u64 * 4u64, up.w, up.h, "")
+    } catch {
+        e => (false, 0u32, 0u32, "resample: $e")
+    }
+
+    let err_note = if tga_err != "" { tga_err } else if tiff_err != "" { tiff_err } else if crop_err != "" { crop_err } else { res_err }
+    ImageCodecSummary { tga_bytes, tga_ok, tiff16_bytes, tiff16_ok, crop_ok, crop_w, crop_h, resample_ok, resample_w, resample_h, err_note }
 }
 
 // ============================================================================
@@ -1218,7 +1253,7 @@ pub fn draw_gui_procedural(
                     )
                     v.text(
                         "col_wcag",
-                        "WCAG 2.1 contrast: ${ui_gallery.gui_theme.format_ratio(col_info.contrast_black.to_f32())} on #000  ·  ${ui_gallery.gui_theme.format_ratio(col_info.contrast_white.to_f32())} on #FFF",
+                        "Bradford D50→D65: (${fmt_f3(col_info.bradford.r)}, ${fmt_f3(col_info.bradford.g)}, ${fmt_f3(col_info.bradford.b)}) · WCAG ${ui_gallery.gui_theme.format_ratio(col_info.contrast_black.to_f32())}/#000 · ${ui_gallery.gui_theme.format_ratio(col_info.contrast_white.to_f32())}/#FFF",
                         stat_st,
                     )
                 }
@@ -1228,14 +1263,15 @@ pub fn draw_gui_procedural(
             v.row("col_img_row", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
                 v.text(
                     "col_img_txt",
-                    "pkg/image (0.0.26): 24×24 TGA-RLE ${img_codec.tga_bytes} B  ·  16-bit Image16 Deflate TIFF ${img_codec.tiff16_bytes} B → RGBA8",
+                    "pkg/image (0.0.28): TGA-RLE ${img_codec.tga_bytes}B · TIFF16 ${img_codec.tiff16_bytes}B · crop ${img_codec.crop_w}×${img_codec.crop_h} · Lanczos resample ${img_codec.resample_w}×${img_codec.resample_h}",
                     mono_st,
                 )
+                let all_img_ok = img_codec.tga_ok && img_codec.tiff16_ok && img_codec.crop_ok && img_codec.resample_ok
                 ui.kit.badge(
                     mut v,
                     "col_img_bdg",
-                    if img_codec.tga_ok && img_codec.tiff16_ok { "TGA + TIFF16 OK" } else { "ERR" },
-                    if img_codec.tga_ok && img_codec.tiff16_ok { .Ok } else { .Danger },
+                    if all_img_ok { "CROP + RESAMPLE OK" } else { "ERR" },
+                    if all_img_ok { .Ok } else { .Danger },
                     p.ui_theme,
                 )
             }
@@ -1438,7 +1474,7 @@ pub fn draw_tui_procedural(
             padding: tui.Insets.xy(1u8, 0u8)
         }) { mut v =>
             v.text("OKLCH · ${col_info.oklch_css}", tui.TextOptions { foreground: p.accent, bold: true })
-            v.text("sRGB ${col_info.hex} · rgb(${col_info.srgb_r},${col_info.srgb_g},${col_info.srgb_b})", tui.TextOptions { foreground: p.ok })
+            v.text("sRGB ${col_info.hex} · Bradford D50→D65: (${fmt_f2(col_info.bradford.r)},${fmt_f2(col_info.bradford.g)},${fmt_f2(col_info.bradford.b)})", tui.TextOptions { foreground: p.ok })
             v.text("Lin (${fmt_f2(col_info.lin.r)},${fmt_f2(col_info.lin.g)},${fmt_f2(col_info.lin.b)}) · Y=${fmt_f2(col_info.luma.to_f32())}", tui.TextOptions { foreground: p.muted })
         }
     }

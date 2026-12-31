@@ -105,12 +105,58 @@ priv fn basename_of(path: str) -> str {
     path.clone()
 }
 
+/// Pending destructive PDF action awaiting confirmation from a native `ui.Alert` sheet.
+@derive(Copy, Eq, Show)
+pub enum PendingDestructive {
+    DeletePage { page_index: u64 }
+    DiscardEditsForSample
+}
+
+/// Builds a native macOS `ui.Alert` confirmation sheet for destructive PDF edit actions.
+pub fn build_destructive_alert(action: PendingDestructive) -> ui.Alert {
+    match action {
+        .DeletePage { page_index } => ui.Alert {
+            title: "Delete Page ${page_index + 1u64}?"
+            message: "Remove Page ${page_index + 1u64} from the active PDF? You can still undo this edit before saving."
+            confirm: "Delete Page"
+            cancel: .Some("Cancel")
+            style: .Warning
+            action: .Destructive
+            replace: true
+        }
+        .DiscardEditsForSample => ui.Alert {
+            title: "Discard Unsaved PDF Edits?"
+            message: "Loading the built-in sample document will discard all unsaved page edits."
+            confirm: "Discard Edits"
+            cancel: .Some("Cancel")
+            style: .Warning
+            action: .Destructive
+            replace: true
+        }
+    }
+}
+
+/// Decodes a raw `ui.EV_ALERT` `HostEvent` against `pending_id`:
+/// returns `.Some(true)` on `ui.ALERT_CONFIRM`, `.Some(false)` on cancel, or `.None` if unrelated.
+pub fn match_alert_event(pending_id: Option<ui.AlertId>, ev: ui.engine.HostEvent) -> Option<bool> {
+    if ev.kind != ui.EV_ALERT {
+        return .None
+    }
+    let .Some(id) = pending_id else { return .None }
+    if ev.a != id.raw() {
+        return .None
+    }
+    .Some(ev.b == ui.ALERT_CONFIRM)
+}
+
 /// Active viewer session holding logical `AppState`, open Darkline doc, and live edit session.
 pub struct ViewerSession {
     pub state: pdf_viewer.model.AppState = pdf_viewer.model.AppState {}
     pub doc: Option<pdf_viewer.darkline.ReaderDoc> = .None
     pub edit: Option<pdf_viewer.darkline.EditSession> = .None
     pub staged_path: str = ""
+    pub pending_alert_id: Option<ui.AlertId> = .None
+    pub pending_destructive: Option<PendingDestructive> = .None
 }
 
 /// Closes any open Darkline document and edit session inside `session`.
@@ -1397,9 +1443,29 @@ pub fn pure_on(
     move cmds
 }
 
+/// Executes a confirmed (or non-native fallback) page deletion on `sess`.
+priv fn execute_delete_page(
+    mut sess: ViewerSession,
+    mut cache: GpuCache,
+    page_index: u64,
+) needs { pdf_viewer.darkline.DarklineSys, std.Unsafe } {
+    if sess.edit is .Some(ed) && sess.state.page_count > 1u64 {
+        let cur = if page_index < sess.state.page_count { page_index } else { sess.state.page_count - 1u64 }
+        let order = pdf_viewer.ops.order_after_delete(sess.state.page_count, cur)
+        let res = try { ed.set_pages(order.view_of())? }
+        match res {
+            .Ok(est) => {
+                refresh_from_edit(mut sess, est, cur, "Deleted Page ${cur + 1u64}")
+                cache.thumbs_ready = false
+            }
+            .Err(e) => sess.state.toast = "Delete page failed: $e"
+        }
+    }
+}
+
 /// Handles a dispatched `Msg` inside the live desktop window loop (including native Open dialog).
 priv fn handle_live_msg(
-    mut sh: ui.Window,
+    sh: ui.Window,
     mut sess: ViewerSession,
     mut cache: GpuCache,
     move msg: pdf_viewer.model.Msg,
@@ -1587,16 +1653,13 @@ priv fn handle_live_msg(
             }
         }
     } else if outcome.delete_page {
-        if sess.edit is .Some(ed) && sess.state.page_count > 1u64 {
-            let cur = sess.state.current_page
-            let order = pdf_viewer.ops.order_after_delete(sess.state.page_count, cur)
-            let res = try { ed.set_pages(order.view_of())? }
-            match res {
-                .Ok(est) => {
-                    refresh_from_edit(mut sess, est, cur, "Deleted Page ${cur + 1u64}")
-                    cache.thumbs_ready = false
-                }
-                .Err(e) => sess.state.toast = "Delete page failed: $e"
+        if sess.edit is .Some(_) && sess.state.page_count > 1u64 {
+            let act = PendingDestructive.DeletePage { page_index: sess.state.current_page }
+            if sh.show_alert(build_destructive_alert(act)) is .Some(aid) {
+                sess.pending_alert_id = .Some(aid)
+                sess.pending_destructive = .Some(act)
+            } else {
+                execute_delete_page(mut sess, mut cache, sess.state.current_page)
             }
         }
     } else if outcome.merge_pdf {
@@ -1768,7 +1831,16 @@ priv fn handle_live_msg(
             }
         }
     } else if outcome.load_builtin_sample {
-        if load_document(mut sess, "", true) {
+        if sess.state.unsaved_edits {
+            let act = PendingDestructive.DiscardEditsForSample
+            if sh.show_alert(build_destructive_alert(act)) is .Some(aid) {
+                sess.pending_alert_id = .Some(aid)
+                sess.pending_destructive = .Some(act)
+            } else if load_document(mut sess, "", true) {
+                cache.thumbs_ready = false
+                let _ = sh.set_title("Blood PDF Viewer")
+            }
+        } else if load_document(mut sess, "", true) {
             cache.thumbs_ready = false
             let _ = sh.set_title("Blood PDF Viewer")
         }
@@ -1777,6 +1849,12 @@ priv fn handle_live_msg(
         cache.thumbs_ready = false
     }
     move cmds
+}
+
+priv struct LiveAppState {
+    sess: ViewerSession
+    cache: GpuCache
+    pending_msgs: Vec<pdf_viewer.model.Msg>
 }
 
 /// Launches the live native macOS Metal desktop PDF viewer window.
@@ -1807,59 +1885,113 @@ pub fn run_live(initial_path: str) -> u8 needs {
     }
     defer sh.close()
 
-    let sess = ViewerSession {}
-    defer close_session(mut sess)
-    let _ = load_document(mut sess, initial_path, initial_path == "")
-    if !sess.state.is_builtin_sample {
-        let _ = sh.set_title("${sess.state.doc_title} — Blood PDF Viewer")
+    let live = LiveAppState {
+        sess: ViewerSession {}
+        cache: GpuCache {}
+        pending_msgs: []
     }
-
-    let cache = GpuCache {}
-    defer release_gpu_cache(mut sh, mut cache)
+    defer {
+        release_gpu_cache(mut sh, mut live.cache)
+        close_session(mut live.sess)
+    }
+    let _ = load_document(mut live.sess, initial_path, initial_path == "")
+    if !live.sess.state.is_builtin_sample {
+        let _ = sh.set_title("${live.sess.state.doc_title} — Blood PDF Viewer")
+    }
 
     let scene = ui.Scene.new<pdf_viewer.model.Msg>(1440.0, 900.0)
-    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
-    let done = false
+    let empty_ev = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+    let evs: [ui.engine.HostEvent; 32] = [empty_ev; 32]
     let last_light = false
-    defer { if !done { drv.abort(mut scene) } }
+    let host_hidden = false
 
     loop {
-        match move pump {
-            .Done => break
-            .Draw => {
-                let is_light = sess.state.chrome_theme is .MatteLight
-                if is_light != last_light {
-                    last_light = is_light
-                    let _ = sh.set_theme(if is_light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark })
-                }
-                // Sync logical window dimensions when the user resizes the native macOS window
-                let ps = sh.pixel_size()
-                let scale = sh.ui_scale()
-                let eff_scale = if scale > 0.5 { scale } else { 2.0f32 }
-                let cur_w = ps.w.to_f32() / eff_scale
-                let cur_h = ps.h.to_f32() / eff_scale
-                if cur_w >= 480.0 && cur_h >= 360.0 {
-                    let _ = pdf_viewer.model.reduce(mut sess.state, .WindowResized { width: cur_w, height: cur_h })
-                }
-
-                sync_thumbnails(mut sh, sess, mut cache)
-                sync_active_page(mut sh, mut sess, mut cache, eff_scale)
-                let texs = snapshot_textures(cache)
-                draw_with_textures(sess.state, texs, mut scene.draft)
-
-                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
-                drv = move next_d
-                pump = move next_p
-            }
-            .On { msg } => {
-                let sink = ui.dispatch_prepare(mut scene)
-                let sink2 = handle_live_msg(mut sh, mut sess, mut cache, move msg, move sink)
-                ui.dispatch_enqueue(mut scene, move sink2)
-                pump = drv.after_on(mut scene)
+        if host_hidden {
+            let h = sh.host_handle()
+            if h == 0u64 || ui.WindowHost.set_visible(h, 1u64) == 1u64 {
+                host_hidden = false
+                scene.invalidate()
             }
         }
+
+        let is_light = live.sess.state.chrome_theme is .MatteLight
+        if is_light != last_light {
+            last_light = is_light
+            let _ = sh.set_theme(if is_light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark })
+        }
+        // Sync logical window dimensions when the user resizes the native macOS window
+        let ps = sh.pixel_size()
+        let scale = sh.ui_scale()
+        let eff_scale = if scale > 0.5 { scale } else { 2.0f32 }
+        let cur_w = ps.w.to_f32() / eff_scale
+        let cur_h = ps.h.to_f32() / eff_scale
+        if cur_w >= 480.0 && cur_h >= 360.0 {
+            let _ = pdf_viewer.model.reduce(mut live.sess.state, .WindowResized { width: cur_w, height: cur_h })
+        }
+
+        sync_thumbnails(mut sh, live.sess, mut live.cache)
+        sync_active_page(mut sh, mut live.sess, mut live.cache, eff_scale)
+        let texs = snapshot_textures(live.cache)
+        let kind = scene.step_host_with(live.sess.state, mut sh) { st, mut v => draw_with_textures(st, texs, mut v) }
+        let active = scene.wants_frame()
+        if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
+            let _ = sh.present(mut scene, kind, active)
+        }
+        if scene.quit { break }
+
+        let n = sh.poll_window(16u64, mut evs, mut scene, ui.OutlineText {})
+        let alive = for i in 0..n {
+            let ev = evs[i]
+            if ev.kind == ui.EV_HIDDEN {
+                host_hidden = true
+                continue
+            }
+            if ev.kind == ui.EV_ALERT {
+                if match_alert_event(live.sess.pending_alert_id, ev) is .Some(confirmed) {
+                    let act_opt = live.sess.pending_destructive
+                    live.sess.pending_alert_id = .None
+                    live.sess.pending_destructive = .None
+                    if confirmed && act_opt is .Some(act) {
+                        match act {
+                            .DeletePage { page_index } => execute_delete_page(mut live.sess, mut live.cache, page_index)
+                            .DiscardEditsForSample => {
+                                if load_document(mut live.sess, "", true) {
+                                    live.cache.thumbs_ready = false
+                                    let _ = sh.set_title("Blood PDF Viewer")
+                                }
+                            }
+                        }
+                    } else if !confirmed {
+                        live.sess.state.toast = "Action cancelled"
+                    }
+                    scene.invalidate()
+                }
+                continue
+            }
+            let routed = sh.route_event_with(
+                ev,
+                mut scene,
+                mut live,
+                { st, mut v => draw_with_textures(st.sess.state, texs, mut v) },
+                { mut st, move msg, move sink => {
+                    st.pending_msgs.push(move msg)
+                    move sink
+                } },
+            )
+            let batch = std.mem.take(mut live.pending_msgs)
+            for msg in move batch {
+                let sink = ui.dispatch_prepare(mut scene)
+                let sink2 = handle_live_msg(sh, mut live.sess, mut live.cache, move msg, move sink)
+                ui.dispatch_enqueue(mut scene, move sink2)
+            }
+            if !routed || scene.quit {
+                break false
+            }
+        } else {
+            true
+        }
+        if !alive { break }
     }
-    done = true
     0u8
 }
 

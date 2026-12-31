@@ -1,6 +1,6 @@
 namespace ui_gallery.state
 
-/// Returns the ordered catalog of all 18 gallery stories (shared by GUI, TUI, and fuzzy palette).
+/// Returns the ordered catalog of all 31 gallery stories (shared by GUI, TUI, and fuzzy palette).
 pub fn all_stories() -> Vec<ui_gallery.model.StoryMeta> {
     [
         ui_gallery.model.StoryMeta {
@@ -237,13 +237,13 @@ pub fn all_stories() -> Vec<ui_gallery.model.StoryMeta> {
         ui_gallery.model.StoryMeta {
             id: .PkgDataFormats
             slug: "pkg/formats"
-            title: "TOML, YAML, CSV & SemVer"
+            title: "TOML, YAML, CSV & Parquet"
             category: .Packages
-            api_tag: "toml · yaml · csv · semver"
-            summary: "Live TOML/YAML/CSV parsing, pkg/semver requirement matching, and exact pkg/decimal math."
+            api_tag: "toml · yaml · csv · parquet"
+            summary: "Live TOML/YAML/CSV parsing, Parquet columnar encode/stats, SemVer matching & exact Decimal math."
             has_gui: true
             has_tui: true
-            keywords: "toml yaml csv tsv semver version decimal money finance exact format"
+            keywords: "toml yaml csv tsv parquet columnar semver version decimal money finance exact format"
         }
         ui_gallery.model.StoryMeta {
             id: .PkgAlgorithms
@@ -322,6 +322,28 @@ pub fn all_stories() -> Vec<ui_gallery.model.StoryMeta> {
             has_tui: true
             keywords: "pdf document page extract zip archive deflate crc32 uint256 rational fraction"
         }
+        ui_gallery.model.StoryMeta {
+            id: .PkgFont
+            slug: "pkg/font"
+            title: "TrueType Font"
+            category: .Packages
+            api_tag: "text.font"
+            summary: "Zero-I/O embedded TrueType SFNT checksum verification, metrics, and OutlineSink Bezier rendering."
+            has_gui: true
+            has_tui: true
+            keywords: "font truetype opentype sfnt glyph outline bezier kerning cmap metrics text.font"
+        }
+        ui_gallery.model.StoryMeta {
+            id: .PkgMcp
+            slug: "pkg/mcp"
+            title: "MCP 2026-07-28 & OAuth"
+            category: .Packages
+            api_tag: "mcp · client · oauth"
+            summary: "Pure sans-I/O MCP 2026-07-28 client/server Pair handshake, tool calls, and OAuth 2.1 discovery."
+            has_gui: true
+            has_tui: true
+            keywords: "mcp model context protocol client server oauth pkce discovery jsonrpc tools"
+        }
     ]
 }
 
@@ -353,7 +375,7 @@ pub fn find_story_by_slug(slug: str) -> Option<ui_gallery.model.StoryId> {
     .None
 }
 
-/// Returns the index (`0..29`) of a `StoryId`.
+/// Returns the index (`0..31`) of a `StoryId`.
 @budget(max_heap_allocs: 0)
 pub fn story_index(id: ui_gallery.model.StoryId) -> u64 {
     match id {
@@ -386,13 +408,15 @@ pub fn story_index(id: ui_gallery.model.StoryId) -> u64 {
         .PkgAudioShader => 26u64
         .PkgSecurityData => 27u64
         .PkgPdfArchives => 28u64
+        .PkgFont => 29u64
+        .PkgMcp => 30u64
     }
 }
 
-/// Converts an index (`0..29`) back to `StoryId` (wrapping modulo 29).
+/// Converts an index (`0..31`) back to `StoryId` (wrapping modulo 31).
 @budget(max_heap_allocs: 0)
 pub fn story_by_index(ix: u64) -> ui_gallery.model.StoryId {
-    match ix % 29u64 {
+    match ix % 31u64 {
         0u64 => .OverviewWall
         1u64 => .Buttons
         2u64 => .Toggles
@@ -421,7 +445,9 @@ pub fn story_by_index(ix: u64) -> ui_gallery.model.StoryId {
         25u64 => .PkgWebHtml
         26u64 => .PkgAudioShader
         27u64 => .PkgSecurityData
-        _ => .PkgPdfArchives
+        28u64 => .PkgPdfArchives
+        29u64 => .PkgFont
+        _ => .PkgMcp
     }
 }
 
@@ -463,7 +489,7 @@ pub fn initial_state() -> ui_gallery.model.AppState {
         id: 1u64
         tone: 1u64
         title: "Metal + TUI Engine Ready"
-        detail: "18 interactive stories · Live Twin enabled"
+        detail: "31 interactive stories · Live Twin enabled"
     })
     s.toasts.push(ui_gallery.model.GalleryToast {
         id: 2u64
@@ -567,7 +593,7 @@ ui.kit.accordion(mut v, "acc0", "Section 1", ${if s.knobs.acc_open_0 { "true" } 
 """
         }
         .Display => """
-ui.kit.badge(mut v, "bdg", "v0.0.26", ui.kit.BadgeTone.Accent, ${th})
+ui.kit.badge(mut v, "bdg", "v0.0.28", ui.kit.BadgeTone.Accent, ${th})
 ui.kit.kbd(mut v, "kbd", "⌘K", ${th})
 ui.kit.avatar_initials(mut v, "av", "BL", ${s.knobs.avatar_size.to_i64()}.0, accent, on_accent, ui.kit.AvatarShape.${if s.knobs.avatar_rounded { "Rounded" } else { "Circle" }})
 v.system_symbol("sym", "sparkles", 24.0, 18.0, ${s.knobs.symbol_weight}u8, ui.IconTint.StyleInk)
@@ -615,7 +641,11 @@ let st = v.style(ui.Style {
         .Motion => """
 // MotionPref: Full | Reduced | Instant  ·  Clock scale: ${s.env.clock.scale_milli()} milli
 let pos = v.spring("demo_spring", target, motion.${motion_token_name(s.knobs.motion_token)})
-let st = v.style(ui.Style { animate: true, fade_enter: true, transition: .Inherit })
+// Discrete mouse-wheel easing (v0.0.28):
+let ease = motion.WheelEase.new(0.0, 120.0, 1.0, motion.WheelCurve.Chromium)
+ease.advance(0.016, false)
+let kind = motion.WheelDeltaKind.new()
+let _ = kind.step(0.016, true) // Notched vs Precise
 """
         .GlassRenderer => """
 let st = v.style(ui.Style {
@@ -650,8 +680,9 @@ v.box(tui.Box { border: tui.Border.${s.env.tui_border.name()}, padding: tui.Inse
 let sh = ui.Window.open(1280.0, 820.0, "Blood UI Gallery", ${th}, ui.SurfaceMode.Standard {
     unified_toolbar: true, tabbed: false, min_w_pt: 960.0, min_h_pt: 620.0
 })
-// macOS toolbar safe inset: pad.left = 84.0 (traffic lights live at x: 12..74pt)
-// Cursors: Default | Pointer | Text | ResizeEW | ResizeNS
+// Native window-attached alert sheet (v0.0.28):
+let id = sh.show_alert(ui.Alert { title: "Confirm", confirm: "OK", cancel: .Some("Cancel"), style: .Informational })
+// Delivered via HostEvent { kind: ui.EV_ALERT, a: id.raw(), b: ui.ALERT_CONFIRM | ui.ALERT_CANCEL }
 """
         .PkgMarkdown => """
 // pkg/md + pkg/mermaid + pkg/svg + pkg/math.tex
@@ -661,9 +692,10 @@ let raster = svg.render(svg_xml, 320u32, 160u32)?
 let eq = math.tex.layout(latex_expr)
 """
         .PkgProcedural => """
-// pkg/noise + pkg/materials + pkg/color
-// Seed ${s.knobs.noise_seed} · Freq ${s.knobs.noise_freq} · OpenPBR material #${s.knobs.material_idx}
-// Convert OKLCH / sRGB / Linear via pkg/color & upload RGBA to v.image
+// pkg/noise + pkg/materials + pkg/color (Bradford ColorMatrix) + pkg/image (crop/resample_region)
+let adapted = color.ColorMatrix.to_linear_srgb(to_xyz, [0.96422, 1.0, 0.82521])
+let sub = image.crop(img, image.Rect { x: 4u32, y: 4u32, w: 12u32, h: 12u32 })?
+let up = image.resample_region(img, rect, 32u32, 32u32, .Lanczos)?
 """
         .PkgTextTools => """
 // pkg/regex + pkg/fuzzy + pkg/syntax
@@ -672,8 +704,10 @@ let matcher = fuzzy.Matcher.new(.Smart)
 let lexer = syntax.start("rust")
 """
         .PkgDataFormats => """
-// pkg/toml + pkg/yaml + pkg/csv + pkg/semver + pkg/decimal
-// Exact financial math (0.1 + 0.2 == 0.3) & SemVer constraint checks
+// pkg/toml + pkg/yaml + pkg/csv + pkg/semver + pkg/decimal + pkg/parquet
+let pq = parquet.encode(schema, cols, parquet.Writer.Options { codec: .Snappy })?
+let meta = parquet.read_metadata_slice(pq)?
+let sum = parquet.sum_column_slice(pq, meta, 1u64)?
 """
         .PkgAlgorithms => """
 // pkg/graph (Dijkstra) + pkg/sketch (Bloom/HLL) + pkg/ratelimit + pkg/kmeans
@@ -703,17 +737,32 @@ let lexer = syntax.start("rust")
 // pkg/pdf (PDF 1.7 build/parse/extract) + pkg/zip + pkg/uint (256-bit) + pkg/rational
 // Build & parse PDFs in memory, pack ZIP archives, exact fractions & wide integers
 """
+        .PkgFont => """
+// pkg/text/font — pure TrueType/OpenType SFNT parser & OutlineSink
+text.font.verify_checksums(ttf_bytes)?
+let store = text.font.Store.new()
+let face_id = store.insert(move ttf_bytes)?
+let .Some(face) = store.face(face_id) else { return }
+face.outline_into(gid, mut scratch, mut sink)?
+"""
+        .PkgMcp => """
+// pkg/mcp + pkg/mcp/client + pkg/mcp/oauth + pkg/mcp/testing (MCP 2026-07-28)
+let pair = mcp.testing.Pair.new(move client, move server)
+let _ = pair.client.start()?
+let _ = pair.pump()
+let cands = mcp.oauth.protected_resource_metadata_candidates(url)?
+"""
     }
 }
 
 /// Machine-readable coverage inventory printed by `--coverage` for automated Blood drift checks (`scripts/sync_blood.sh`).
 pub fn coverage_report() -> str {
     """
-    blood_version: 0.0.26
-    stories_count: 29
+    blood_version: 0.0.28
+    stories_count: 31
     ui_kit_covered: accordion,avatar,badge,button,card,checkbox,controls,dialog,divider,drawer,feedback,menu,popover,progress,radio,rolling_number,segments_choice,select,skeleton,slider,surface,switch,tabs,toast,tooltip
     tui_kit_covered: chrome,dialog,feedback,table
-    packages_covered: ansi,audio,bitmap,brotli,bsqlite,cache,cbor,color,csv,decimal,diff,fuzzy,graph,html,image,jsonrpc,kmeans,lua,lz4,materials,math.tex,md,merkle,mermaid,motion,msgpack,noise,pdf,ratelimit,rational,regex,semver,shader,sketch,svg,syntax,terminal,timeline,toml,trie,tui,ui,ui.authority,ui.desktop,ui.doc,ui.tokens,uint,verify,vt,xml,yaml,zip
+    packages_covered: ansi,audio,bitmap,brotli,bsqlite,cache,cbor,color,csv,decimal,diff,fuzzy,graph,html,image,jsonrpc,kmeans,lua,lz4,materials,math.tex,mcp,mcp.client,mcp.oauth,mcp.testing,md,merkle,mermaid,motion,msgpack,noise,parquet,pdf,ratelimit,rational,regex,semver,shader,sketch,svg,syntax,terminal,text.font,timeline,toml,trie,tui,ui,ui.authority,ui.desktop,ui.doc,ui.tokens,uint,verify,vt,xml,yaml,zip
     """
 }
 
@@ -737,7 +786,7 @@ pub fn reduce(mut s: ui_gallery.model.AppState, move msg: ui_gallery.model.Msg) 
             true
         }
         .NextStory => {
-            let next_ix = (story_index(s.story) + 1u64) % 29u64
+            let next_ix = (story_index(s.story) + 1u64) % 31u64
             s.story = story_by_index(next_ix)
             let m = story_meta(s.story)
             s.status_line = "${m.title} (${m.slug})"
@@ -745,7 +794,7 @@ pub fn reduce(mut s: ui_gallery.model.AppState, move msg: ui_gallery.model.Msg) 
         }
         .PrevStory => {
             let cur = story_index(s.story)
-            let prev_ix = if cur == 0u64 { 28u64 } else { cur - 1u64 }
+            let prev_ix = if cur == 0u64 { 30u64 } else { cur - 1u64 }
             s.story = story_by_index(prev_ix)
             let m = story_meta(s.story)
             s.status_line = "${m.title} (${m.slug})"
@@ -1289,6 +1338,14 @@ pub fn reduce(mut s: ui_gallery.model.AppState, move msg: ui_gallery.model.Msg) 
             s.knobs.motion_toggled = !s.knobs.motion_toggled
             true
         }
+        .SetWheelCurve { idx } => {
+            s.knobs.wheel_curve = idx % 4u64
+            true
+        }
+        .ToggleWheelNotched => {
+            s.knobs.wheel_notched = !s.knobs.wheel_notched
+            true
+        }
         .StepAnimTick => {
             s.anim_tick += 1u64
             s.knobs.canvas_phase = (s.knobs.canvas_phase + 1u64) % 360u64
@@ -1310,10 +1367,10 @@ pub fn reduce(mut s: ui_gallery.model.AppState, move msg: ui_gallery.model.Msg) 
             s.knobs.card_opacity = clamp_f32(alpha, 0.25, 1.0)
             true
         }
-        .DesktopOpenFile | .DesktopSaveFile | .DesktopNotify | .CheckBloodUpdate => true
+        .DesktopOpenFile | .DesktopSaveFile | .DesktopNotify | .DesktopShowAlert | .CheckBloodUpdate => true
         .DesktopToggleDockBadge => {
             s.knobs.dock_badge_on = !s.knobs.dock_badge_on
-            s.knobs.desktop_result = if s.knobs.dock_badge_on { "Dock badge set to '18'" } else { "Dock badge cleared" }
+            s.knobs.desktop_result = if s.knobs.dock_badge_on { "Dock badge set to '31'" } else { "Dock badge cleared" }
             true
         }
         .SetDesktopResult { text } => {
@@ -1456,6 +1513,30 @@ pub fn reduce(mut s: ui_gallery.model.AppState, move msg: ui_gallery.model.Msg) 
         }
         .BumpRatNum => {
             s.knobs.rat_num = (s.knobs.rat_num % 11u64) + 1u64
+            true
+        }
+        .SetParquetCodec { idx } => {
+            s.knobs.parquet_codec = idx % 3u64
+            true
+        }
+        .SetFontGlyph { idx } => {
+            s.knobs.font_glyph_idx = idx % 6u64
+            true
+        }
+        .SetFontPpem { ppem } => {
+            s.knobs.font_ppem = clamp_f32(ppem, 12.0, 72.0)
+            true
+        }
+        .SetMcpMode { mode } => {
+            s.knobs.mcp_mode = mode % 3u64
+            true
+        }
+        .SetMcpTool { idx } => {
+            s.knobs.mcp_tool_idx = idx % 3u64
+            true
+        }
+        .SetMcpOauth { idx } => {
+            s.knobs.mcp_oauth_idx = idx % 3u64
             true
         }
         .ResetDefaults => {

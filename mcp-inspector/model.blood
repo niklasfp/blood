@@ -1,0 +1,493 @@
+namespace mcp_inspector.model
+
+/// Top-level inspector tabs shared across GUI and TUI.
+@derive(Copy, Eq, Hash, Show)
+pub enum InspectorTab {
+    SessionTools
+    ResourcesPrompts
+    OAuthDiscovery
+    TasksEventsSkills
+    HttpStdio
+}
+
+pub fn InspectorTab.index(t: InspectorTab) -> u64 {
+    match t {
+        .SessionTools => 0u64
+        .ResourcesPrompts => 1u64
+        .OAuthDiscovery => 2u64
+        .TasksEventsSkills => 3u64
+        .HttpStdio => 4u64
+    }
+}
+
+pub fn InspectorTab.from_index(i: u64) -> InspectorTab {
+    match i % 5u64 {
+        0u64 => .SessionTools
+        1u64 => .ResourcesPrompts
+        2u64 => .OAuthDiscovery
+        3u64 => .TasksEventsSkills
+        _ => .HttpStdio
+    }
+}
+
+pub fn InspectorTab.next(t: InspectorTab) -> InspectorTab {
+    InspectorTab.from_index(t.index() + 1u64)
+}
+
+pub fn InspectorTab.prev(t: InspectorTab) -> InspectorTab {
+    InspectorTab.from_index((t.index() + 4u64) % 5u64)
+}
+
+pub fn InspectorTab.label(t: InspectorTab) -> str {
+    match t {
+        .SessionTools => "Tools"
+        .ResourcesPrompts => "Resources"
+        .OAuthDiscovery => "OAuth 2.1"
+        .TasksEventsSkills => "Events & Crypto"
+        .HttpStdio => "HTTP & TLS"
+    }
+}
+
+/// Visual theme shared across GUI and TUI.
+@derive(Copy, Eq, Hash, Show)
+pub enum ThemeMode {
+    Dark
+    Light
+}
+
+pub fn ThemeMode.toggle(m: ThemeMode) -> ThemeMode {
+    match m {
+        .Dark => .Light
+        .Light => .Dark
+    }
+}
+
+pub fn ThemeMode.label(m: ThemeMode) -> str {
+    match m {
+        .Dark => "Dark"
+        .Light => "Light"
+    }
+}
+
+/// Direction / layer tag for wire log entries.
+@derive(Copy, Eq, Show)
+pub enum WireDir {
+    ClientToServer
+    ServerToClient
+    HttpExchange
+    CryptoAwsLc
+    TlsAwsLc
+}
+
+pub fn WireDir.badge(d: WireDir) -> str {
+    match d {
+        .ClientToServer => "C->S"
+        .ServerToClient => "S->C"
+        .HttpExchange => "HTTP"
+        .CryptoAwsLc => "HMAC"
+        .TlsAwsLc => "TLS13"
+    }
+}
+
+/// One captured JSON-RPC / HTTP / Crypto wire frame.
+@derive(Eq, Show)
+pub struct WireEntry {
+    pub seq: u64
+    pub dir: WireDir
+    pub method: str
+    pub summary: str
+    pub raw_json: str
+    pub byte_len: u64
+}
+
+/// One discovered MCP tool from `tools/list`.
+@derive(Eq, Show)
+pub struct ToolCatalogItem {
+    pub name: str
+    pub title: str
+    pub description: str
+    pub read_only: bool
+    pub idempotent: bool
+    pub open_world: bool
+    pub sample_args_json: str
+    pub input_schema_json: str
+}
+
+/// Outcome of an executed `tools/call`.
+@derive(Eq, Show)
+pub struct ToolExecRecord {
+    pub call_seq: u64
+    pub tool_name: str
+    pub args_json: str
+    pub result_text: str
+    pub structured_json: str
+    pub is_error: bool
+    pub protocol_version: str
+}
+
+/// One discovered MCP resource from `resources/list`.
+@derive(Eq, Show)
+pub struct ResourceItem {
+    pub uri: str
+    pub name: str
+    pub title: str
+    pub mime_type: str
+    pub description: str
+    pub size_bytes: u64
+}
+
+/// Result of `resources/read` including `CachePolicy` and `_meta`.
+@derive(Eq, Show)
+pub struct ResourceReadView {
+    pub uri: str
+    pub mime_type: str
+    pub text: str
+    pub cache_ttl_ms: u64
+    pub cache_scope: str
+    pub meta_json: str
+}
+
+/// One discovered MCP prompt from `prompts/list`.
+@derive(Eq, Show)
+pub struct PromptItem {
+    pub name: str
+    pub title: str
+    pub description: str
+    pub args_summary: str
+}
+
+/// Result of `prompts/get`.
+@derive(Eq, Show)
+pub struct PromptPreview {
+    pub name: str
+    pub description: str
+    pub role: str
+    pub content_text: str
+}
+
+/// `2026-07-28` `subscriptions/listen` capability & acknowledgment snapshot.
+@derive(Eq, Show)
+pub struct SubscriptionView {
+    pub method: str
+    pub acknowledged: bool
+    pub subscription_id: str
+    pub tools_list_changed: bool
+    pub resources_list_changed: bool
+    pub watched_uri: str
+    pub last_notification: str
+}
+
+/// One RFC 9728 Protected Resource Metadata discovery candidate.
+@derive(Eq, Show)
+pub struct OAuthCandidateView {
+    pub url: str
+    pub expected_resource: str
+}
+
+/// Live `mcp.oauth` 2.1 discovery, challenge, PKCE, and registration audit.
+@derive(Eq, Show)
+pub struct OAuthAuditReport {
+    pub preset_idx: u64
+    pub preset_name: str
+    pub resource_url: str
+    pub canonical_uri: str
+    pub www_auth_header: str
+    pub challenge_kind: str
+    pub challenge_realm: str
+    pub challenge_scope: str
+    pub challenge_resource_metadata: str
+    pub candidates: Vec<OAuthCandidateView>
+    pub prm_ok: bool
+    pub prm_resource: str
+    pub prm_auth_server: str
+    pub prm_scopes: str
+    pub as_ok: bool
+    pub as_issuer: str
+    pub as_auth_endpoint: str
+    pub as_token_endpoint: str
+    pub as_pkce_methods: str
+    pub pkce_method: str
+    pub pkce_verifier: str
+    pub pkce_challenge: str
+    pub selected_scope: str
+    pub selected_registration: str
+    pub auth_url: str
+    pub error_note: str
+}
+
+/// Snapshot of a `mcp.tasks.DetailedTask`.
+@derive(Eq, Show)
+pub struct TaskSnapshot {
+    pub task_id: str
+    pub title: str
+    pub status_str: str
+    pub status_message: str
+    pub is_terminal: bool
+    pub encoded_json: str
+    pub valid_transitions: str
+}
+
+/// Snapshot of a registered `mcp.events.EventType`.
+@derive(Eq, Show)
+pub struct EventTypeView {
+    pub name: str
+    pub title: str
+    pub description: str
+    pub delivery_modes: str
+}
+
+/// Live `mcp.events` + `crypto.awslc.Live` webhook cryptographic verification report.
+@derive(Eq, Show)
+pub struct WebhookAudit {
+    pub crypto_backend: str
+    pub webhook_id: str
+    pub secret_preview: str
+    pub timestamp_secs: i64
+    pub body_json: str
+    pub signature: str
+    pub verified_ok: bool
+    pub rotation_verified_ok: bool
+    pub tamper_rejected: bool
+    pub expired_rejected: bool
+    pub deduper_unique: u64
+    pub deduper_dups_blocked: u64
+    pub heartbeat_granted: bool
+    pub heartbeat_interval_ms: u64
+    pub heartbeat_dead: bool
+    pub sign_count: u64
+}
+
+/// Snapshot of a verified `mcp.skills.Skill`.
+@derive(Eq, Show)
+pub struct SkillView {
+    pub uri: str
+    pub name: str
+    pub description: str
+    pub manifest_files: u64
+    pub digest_sha256: str
+    pub verified_ok: bool
+    pub tamper_rejected: bool
+}
+
+/// Snapshot of one sans-I/O `mcp.http.Server` request/response exchange.
+@derive(Eq, Show)
+pub struct HttpExchange {
+    pub label: str
+    pub method: str
+    pub status: u16
+    pub era_policy: str
+    pub origin_policy: str
+    pub header_policy: str
+    pub session_id: str
+    pub rpc_id: str
+    pub req_headers: str
+    pub resp_headers: str
+    pub resp_body: str
+    pub accepted: bool
+}
+
+/// Live `tls.awslc.Live` + `tls.ServerConfig.validate` readiness probe report.
+@derive(Eq, Show)
+pub struct TlsProbeReport {
+    pub backend_name: str
+    pub tls_version: str
+    pub sni_host: str
+    pub alpn_offered: str
+    pub client_hello_bytes: u64
+    pub record_header_hex: str
+    pub client_hello_ok: bool
+    pub server_config_rejected_empty: bool
+    pub server_config_err: str
+    pub suites_summary: str
+    pub groups_summary: str
+    pub system_roots_count: u64
+}
+
+/// Validated `mcp.process.Config` & stdio probe status.
+@derive(Eq, Show)
+pub struct StdioConfigView {
+    pub startup_timeout_ms: u64
+    pub probe_timeout_ms: u64
+    pub read_timeout_ms: u64
+    pub close_grace_ms: u64
+    pub max_stderr_bytes: u64
+    pub validated_ok: bool
+    pub probe_command: str
+    pub probe_note: str
+}
+
+/// Active modal dialog.
+@derive(Copy, Eq, Show)
+pub enum ModalKind {
+    None
+    Help
+}
+
+/// Complete Elm/TEA application state shared by GUI, TUI, and CLI modes.
+@derive(Eq, Show)
+pub struct AppState {
+    pub active_tab: InspectorTab = .SessionTools
+    pub theme: ThemeMode = .Dark
+    pub modal: ModalKind = .None
+
+    // Negotiated MCP 2026-07-28 session metadata
+    pub protocol_version: str = ""
+    pub protocol_era: str = ""
+    pub server_name: str = ""
+    pub server_version: str = ""
+    pub server_instructions: str = ""
+    pub capabilities_json: str = ""
+    pub session_ready: bool = false
+    pub session_reset_count: u64 = 0u64
+
+    // Tab 1: Tools
+    pub tools: Vec<ToolCatalogItem> = []
+    pub selected_tool: u64 = 0u64
+    pub tool_exec_count: u64 = 0u64
+    pub last_tool_exec: Option<ToolExecRecord> = .None
+
+    // Tab 2: Resources, Prompts & Subscriptions
+    pub resources: Vec<ResourceItem> = []
+    pub selected_resource: u64 = 0u64
+    pub resource_read: Option<ResourceReadView> = .None
+    pub prompts: Vec<PromptItem> = []
+    pub selected_prompt: u64 = 0u64
+    pub prompt_preview: Option<PromptPreview> = .None
+    pub subscription: SubscriptionView = SubscriptionView {
+        method: "subscriptions/listen"
+        acknowledged: false
+        subscription_id: "-"
+        tools_list_changed: false
+        resources_list_changed: false
+        watched_uri: ""
+        last_notification: ""
+    }
+
+    // Tab 3: OAuth 2.1 Discovery
+    pub oauth: OAuthAuditReport = OAuthAuditReport {
+        preset_idx: 0u64
+        preset_name: ""
+        resource_url: ""
+        canonical_uri: ""
+        www_auth_header: ""
+        challenge_kind: ""
+        challenge_realm: ""
+        challenge_scope: ""
+        challenge_resource_metadata: ""
+        candidates: []
+        prm_ok: false
+        prm_resource: ""
+        prm_auth_server: ""
+        prm_scopes: ""
+        as_ok: false
+        as_issuer: ""
+        as_auth_endpoint: ""
+        as_token_endpoint: ""
+        as_pkce_methods: ""
+        pkce_method: ""
+        pkce_verifier: ""
+        pkce_challenge: ""
+        selected_scope: ""
+        selected_registration: ""
+        auth_url: ""
+        error_note: ""
+    }
+
+    // Tab 4: Tasks, Events & Skills
+    pub tasks: Vec<TaskSnapshot> = []
+    pub selected_task: u64 = 0u64
+    pub events_catalog: Vec<EventTypeView> = []
+    pub webhook_audit: WebhookAudit = WebhookAudit {
+        crypto_backend: "crypto.awslc.Live"
+        webhook_id: ""
+        secret_preview: ""
+        timestamp_secs: 0i64
+        body_json: ""
+        signature: ""
+        verified_ok: false
+        rotation_verified_ok: false
+        tamper_rejected: false
+        expired_rejected: false
+        deduper_unique: 0u64
+        deduper_dups_blocked: 0u64
+        heartbeat_granted: false
+        heartbeat_interval_ms: 0u64
+        heartbeat_dead: false
+        sign_count: 0u64
+    }
+    pub skills: Vec<SkillView> = []
+    pub selected_skill: u64 = 0u64
+
+    // Tab 5: Streamable HTTP, TLS 1.3 & Stdio
+    pub http_exchanges: Vec<HttpExchange> = []
+    pub selected_http: u64 = 0u64
+    pub tls_probe: TlsProbeReport = TlsProbeReport {
+        backend_name: "tls.awslc.Live"
+        tls_version: "TLS 1.3"
+        sni_host: ""
+        alpn_offered: ""
+        client_hello_bytes: 0u64
+        record_header_hex: ""
+        client_hello_ok: false
+        server_config_rejected_empty: false
+        server_config_err: ""
+        suites_summary: ""
+        groups_summary: ""
+        system_roots_count: 0u64
+    }
+    pub stdio_cfg: StdioConfigView = StdioConfigView {
+        startup_timeout_ms: 0u64
+        probe_timeout_ms: 0u64
+        read_timeout_ms: 0u64
+        close_grace_ms: 0u64
+        max_stderr_bytes: 0u64
+        validated_ok: false
+        probe_command: ""
+        probe_note: ""
+    }
+
+    // Shared JSON-RPC / Protocol wire trace
+    pub wire_log: Vec<WireEntry> = []
+    pub selected_wire: u64 = 0u64
+
+    // UI Feedback & Native Alert Bridge
+    pub toast_text: str = ""
+    pub toast_ok: bool = true
+    pub pending_reset_alert: bool = false
+    pub should_quit: bool = false
+}
+
+/// Elm/TEA messages for all GUI and TUI interactions.
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    SelectTab { tab: InspectorTab }
+    NextTab
+    PrevTab
+    ToggleTheme
+    SetTheme { theme: ThemeMode }
+    SelectTool { idx: u64 }
+    ExecuteSelectedTool
+    SelectResource { idx: u64 }
+    ReadSelectedResource
+    SelectPrompt { idx: u64 }
+    GetSelectedPrompt
+    SelectOAuthPreset { idx: u64 }
+    CycleOAuthPreset
+    SelectTask { idx: u64 }
+    AdvanceSelectedTask
+    ResignWebhook
+    SelectSkill { idx: u64 }
+    SelectHttpExchange { idx: u64 }
+    RunHttpProbe
+    SelectWire { idx: u64 }
+    MoveUp
+    MoveDown
+    TriggerPrimaryAction
+    RequestResetAlert
+    ConfirmResetSession
+    CancelResetSession
+    ToggleHelp
+    CloseModal
+    DismissToast
+    Quit
+}
