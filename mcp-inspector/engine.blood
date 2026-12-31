@@ -2261,13 +2261,13 @@ pub fn read_external_resource(
                                     meta_json: move meta_str
                                 }), "")
                             }
-                            .Blob { uri: ruri, mime_type, blob, meta } => {
+                            .Blob { uri: ruri, mime_type, blob_base64, meta } => {
                                 let meta_str = if meta is .Some(m) {
                                     (try std.json.format_pretty(m.as_str())).ok() ?? m.as_str().clone()
                                 } else {
                                     "{}"
                                 }
-                                let summary = "[binary blob · ${blob.len()} base64 chars]"
+                                let summary = "[binary blob · ${blob_base64.len()} base64 chars]"
                                 push_wire(mut wire_log, .ServerToClient, "resources/read", "Read blob $ruri", summary)
                                 return (.Some(mcp_inspector.model.ResourceReadView {
                                     uri: ruri.clone()
