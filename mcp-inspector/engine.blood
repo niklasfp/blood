@@ -2118,7 +2118,7 @@ pub fn execute_external_tool(
     }
 
     for _ in 0u64..16u64 {
-        let step_res = try conn.child.next(mut conn.client, .Some(std.time.seconds(15i64)))
+        let step_res = try conn.child.next(mut conn.client, .Some(std.time.seconds(6i64)))
         let .Ok(step) = step_res else { break }
         match step {
             .Event { event } => match event {
@@ -2186,6 +2186,19 @@ pub fn execute_external_tool(
                         protocol_version: ver
                     }
                 }
+                .InvalidMessage { error } => {
+                    let msg = error.message.clone()
+                    push_wire(mut wire_log, .ServerToClient, "tools/call invalid", msg, "{\"error\":\"$msg\"}")
+                    return mcp_inspector.model.ToolExecRecord {
+                        call_seq
+                        tool_name: tool_name.clone()
+                        args_json: clean_args
+                        result_text: msg
+                        structured_json: "{}"
+                        is_error: true
+                        protocol_version: ver
+                    }
+                }
                 _ => {}
             }
             .Timeout => break
@@ -2205,75 +2218,164 @@ pub fn execute_external_tool(
 }
 
 /// Executes a live `resources/read` against a connected external stdio MCP server.
+/// Always terminates immediately on `.Failed`, `.InvalidMessage`, `.Timeout`, or `.Closed`.
 pub fn read_external_resource(
     mut conn: LiveStdioConn,
     uri: str,
     mut wire_log: Vec<mcp_inspector.model.WireEntry>,
-) -> Option<mcp_inspector.model.ResourceReadView> needs { std.sys.Process, std.sys.Clock } {
+) -> (Option<mcp_inspector.model.ResourceReadView>, str) needs { std.sys.Process, std.sys.Clock } {
     push_wire(mut wire_log, .ClientToServer, "resources/read", "External resources/read $uri", "{\"method\":\"resources/read\",\"params\":{\"uri\":\"$uri\"}}")
     if (try conn.client.read_resource(uri)).is_err() || (try conn.child.flush(mut conn.client)).is_err() {
-        return .None
+        return (.None, "Failed to send resources/read to stdio pipe")
     }
     for _ in 0u64..12u64 {
-        let step_res = try conn.child.next(mut conn.client, .Some(std.time.seconds(8i64)))
-        let .Ok(step) = step_res else { break }
-        if step is .Event { event: .Response { response: .ReadResource { result }, .. } } {
-            let ttl_ms = if result.cache is .Some(ch) { ch.ttl_ms } else { 0u64 }
-            let scope = if result.cache is .Some(ch) { ch.scope.to_str() } else { "none" }
-            if result.contents.len() > 0u64 {
-                if result.contents[0] is .Text { uri: ruri, mime_type, text, meta } {
-                    let meta_str = if meta is .Some(m) {
-                        (try std.json.format_pretty(m.as_str())).ok() ?? m.as_str().clone()
-                    } else {
-                        "{}"
-                    }
-                    push_wire(mut wire_log, .ServerToClient, "resources/read", "Read $ruri (${text.len()} B)", text.clone())
-                    return .Some(mcp_inspector.model.ResourceReadView {
-                        uri: ruri.clone()
-                        mime_type: (mime_type ?? "text/plain").clone()
-                        text: text.clone()
-                        cache_ttl_ms: ttl_ms
-                        cache_scope: scope
-                        meta_json: move meta_str
-                    })
-                }
+        let step_res = try conn.child.next(mut conn.client, .Some(std.time.seconds(4i64)))
+        let step = match step_res {
+            .Ok(st) => st
+            .Err(e) => {
+                let msg = e.message.clone()
+                push_wire(mut wire_log, .ServerToClient, "resources/read error", msg, "{\"error\":\"$msg\"}")
+                return (.None, msg)
             }
-            return .None
+        }
+        match step {
+            .Event { event } => match event {
+                .Response { response: .ReadResource { result }, .. } => {
+                    let ttl_ms = if result.cache is .Some(ch) { ch.ttl_ms } else { 0u64 }
+                    let scope = if result.cache is .Some(ch) { ch.scope.to_str() } else { "none" }
+                    if result.contents.len() > 0u64 {
+                        match result.contents[0] {
+                            .Text { uri: ruri, mime_type, text, meta } => {
+                                let meta_str = if meta is .Some(m) {
+                                    (try std.json.format_pretty(m.as_str())).ok() ?? m.as_str().clone()
+                                } else {
+                                    "{}"
+                                }
+                                push_wire(mut wire_log, .ServerToClient, "resources/read", "Read $ruri (${text.len()} B)", text.clone())
+                                return (.Some(mcp_inspector.model.ResourceReadView {
+                                    uri: ruri.clone()
+                                    mime_type: (mime_type ?? "text/plain").clone()
+                                    text: text.clone()
+                                    cache_ttl_ms: ttl_ms
+                                    cache_scope: scope
+                                    meta_json: move meta_str
+                                }), "")
+                            }
+                            .Blob { uri: ruri, mime_type, blob, meta } => {
+                                let meta_str = if meta is .Some(m) {
+                                    (try std.json.format_pretty(m.as_str())).ok() ?? m.as_str().clone()
+                                } else {
+                                    "{}"
+                                }
+                                let summary = "[binary blob · ${blob.len()} base64 chars]"
+                                push_wire(mut wire_log, .ServerToClient, "resources/read", "Read blob $ruri", summary)
+                                return (.Some(mcp_inspector.model.ResourceReadView {
+                                    uri: ruri.clone()
+                                    mime_type: (mime_type ?? "application/octet-stream").clone()
+                                    text: summary
+                                    cache_ttl_ms: ttl_ms
+                                    cache_scope: scope
+                                    meta_json: move meta_str
+                                }), "")
+                            }
+                        }
+                    }
+                    return (.None, "Server returned empty resource contents")
+                }
+                .Failed { error, .. } => {
+                    let msg = error.message.clone()
+                    push_wire(mut wire_log, .ServerToClient, "resources/read error", msg, "{\"error\":\"$msg\"}")
+                    return (.None, msg)
+                }
+                .InvalidMessage { error } => {
+                    let msg = error.message.clone()
+                    push_wire(mut wire_log, .ServerToClient, "resources/read invalid", msg, "{\"error\":\"$msg\"}")
+                    return (.None, msg)
+                }
+                _ => {}
+            }
+            .Timeout => {
+                push_wire(mut wire_log, .ServerToClient, "resources/read timeout", "Timed out waiting for $uri", "{\"error\":\"timeout\"}")
+                return (.None, "Timed out waiting for resources/read response")
+            }
+            .Closed { .. } => {
+                return (.None, "External stdio server closed connection")
+            }
         }
     }
-    .None
+    (.None, "No response received for resources/read")
 }
 
 /// Executes a live `prompts/get` against a connected external stdio MCP server.
+/// Always terminates immediately on `.Failed`, `.InvalidMessage`, `.Timeout`, or `.Closed`.
 pub fn get_external_prompt(
     mut conn: LiveStdioConn,
     name: str,
     mut wire_log: Vec<mcp_inspector.model.WireEntry>,
-) -> Option<mcp_inspector.model.PromptPreview> needs { std.sys.Process, std.sys.Clock } {
+) -> (Option<mcp_inspector.model.PromptPreview>, str) needs { std.sys.Process, std.sys.Clock } {
     push_wire(mut wire_log, .ClientToServer, "prompts/get", "External prompts/get $name", "{\"method\":\"prompts/get\",\"params\":{\"name\":\"$name\"}}")
     if (try conn.client.get_prompt(name)).is_err() || (try conn.child.flush(mut conn.client)).is_err() {
-        return .None
+        return (.None, "Failed to send prompts/get to stdio pipe")
     }
     for _ in 0u64..12u64 {
-        let step_res = try conn.child.next(mut conn.client, .Some(std.time.seconds(8i64)))
-        let .Ok(step) = step_res else { break }
-        if step is .Event { event: .Response { response: .GetPrompt { result }, .. } } {
-            let role_s = "user"
-            let content_s = ""
-            if result.messages.len() > 0u64 {
-                role_s = result.messages[0].role.to_str()
-                if result.messages[0].content is .Text { text } { content_s = text.clone() }
+        let step_res = try conn.child.next(mut conn.client, .Some(std.time.seconds(4i64)))
+        let step = match step_res {
+            .Ok(st) => st
+            .Err(e) => {
+                let msg = e.message.clone()
+                push_wire(mut wire_log, .ServerToClient, "prompts/get error", msg, "{\"error\":\"$msg\"}")
+                return (.None, msg)
             }
-            push_wire(mut wire_log, .ServerToClient, "prompts/get", "Loaded prompt $name", content_s)
-            return .Some(mcp_inspector.model.PromptPreview {
-                name: name.clone()
-                description: (result.description ?? "").clone()
-                role: role_s
-                content_text: move content_s
-            })
+        }
+        match step {
+            .Event { event } => match event {
+                .Response { response: .GetPrompt { result }, .. } => {
+                    let role_s = "user"
+                    let content_s = ""
+                    for i in 0u64..result.messages.len() {
+                        let m = result.messages[i]
+                        if i == 0u64 { role_s = m.role.to_str() }
+                        if m.content is .Text { text } {
+                            if !content_s.is_empty() { content_s.push("\n\n") }
+                            content_s.push(text)
+                        }
+                    }
+                    if content_s.is_empty() { content_s = "(no text messages in prompt response)" }
+                    push_wire(mut wire_log, .ServerToClient, "prompts/get", "Loaded prompt $name", content_s)
+                    return (.Some(mcp_inspector.model.PromptPreview {
+                        name: name.clone()
+                        description: (result.description ?? "").clone()
+                        role: role_s
+                        content_text: move content_s
+                    }), "")
+                }
+                .Failed { error, .. } => {
+                    let msg = error.message.clone()
+                    push_wire(mut wire_log, .ServerToClient, "prompts/get error", msg, "{\"error\":\"$msg\"}")
+                    return (.Some(mcp_inspector.model.PromptPreview {
+                        name: name.clone()
+                        description: "Server returned error"
+                        role: "error"
+                        content_text: msg.clone()
+                    }), msg)
+                }
+                .InvalidMessage { error } => {
+                    let msg = error.message.clone()
+                    push_wire(mut wire_log, .ServerToClient, "prompts/get invalid", msg, "{\"error\":\"$msg\"}")
+                    return (.None, msg)
+                }
+                _ => {}
+            }
+            .Timeout => {
+                push_wire(mut wire_log, .ServerToClient, "prompts/get timeout", "Timed out waiting for $name", "{\"error\":\"timeout\"}")
+                return (.None, "Timed out waiting for prompts/get response")
+            }
+            .Closed { .. } => {
+                return (.None, "External stdio server closed connection")
+            }
         }
     }
-    .None
+    (.None, "No response received for prompts/get")
 }
 
 /// Formats a concise CLI report for `--connect-stdio <CMD...> --selftest` / `--docker-mcp --selftest`.

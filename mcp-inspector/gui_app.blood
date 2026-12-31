@@ -1305,12 +1305,16 @@ pub fn run_gui(connect_cmd: str = "") -> u8 needs {
             if move cur_conn is .Some(c) {
                 if state.selected_resource < state.resources.len() {
                     let uri = state.resources[state.selected_resource].uri.clone()
-                    if mcp_inspector.engine.read_external_resource(mut c, uri.clone(), mut state.wire_log) is .Some(rr) {
+                    let (rr_opt, err_msg) = mcp_inspector.engine.read_external_resource(mut c, uri.clone(), mut state.wire_log)
+                    if move rr_opt is .Some(rr) {
                         state.resource_read = .Some(move rr)
                         state.toast_ok = true
                         state.toast_text = "External resources/read $uri"
-                        if state.wire_log.len() > 0u64 { state.selected_wire = state.wire_log.len() - 1u64 }
+                    } else {
+                        state.toast_ok = false
+                        state.toast_text = "resources/read failed: $err_msg"
                     }
+                    if state.wire_log.len() > 0u64 { state.selected_wire = state.wire_log.len() - 1u64 }
                 }
                 let old_none = std.mem.replace(mut ext_conn, .Some(move c))
                 if move old_none is .Some(d) { mcp_inspector.engine.disconnect_external_stdio(move d) }
@@ -1323,12 +1327,18 @@ pub fn run_gui(connect_cmd: str = "") -> u8 needs {
             if move cur_conn is .Some(c) {
                 if state.selected_prompt < state.prompts.len() {
                     let pname = state.prompts[state.selected_prompt].name.clone()
-                    if mcp_inspector.engine.get_external_prompt(mut c, pname.clone(), mut state.wire_log) is .Some(pp) {
+                    let (pp_opt, err_msg) = mcp_inspector.engine.get_external_prompt(mut c, pname.clone(), mut state.wire_log)
+                    if move pp_opt is .Some(pp) {
                         state.prompt_preview = .Some(move pp)
+                    }
+                    if err_msg.is_empty() {
                         state.toast_ok = true
                         state.toast_text = "External prompts/get $pname"
-                        if state.wire_log.len() > 0u64 { state.selected_wire = state.wire_log.len() - 1u64 }
+                    } else {
+                        state.toast_ok = false
+                        state.toast_text = "prompts/get failed: $err_msg"
                     }
+                    if state.wire_log.len() > 0u64 { state.selected_wire = state.wire_log.len() - 1u64 }
                 }
                 let old_none = std.mem.replace(mut ext_conn, .Some(move c))
                 if move old_none is .Some(d) { mcp_inspector.engine.disconnect_external_stdio(move d) }
