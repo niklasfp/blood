@@ -295,8 +295,10 @@ pub enum Msg {
     DragSplitTo { pct: u64 }
     NudgeSplit { delta: i64 }
     ScrollPreview { delta: i64 }
+    WheelPreview { dy_milli: i64, precise: bool }
     ScrollPreviewTo { idx: u64 }
     ScrollSource { delta: i64 }
+    WheelSource { dy_milli: i64, precise: bool }
     ScrollSourceTo { line: u64 }
     EditorOp { op: EditorEditOp }
     EditorFocusChanged { focused: bool }
@@ -336,6 +338,8 @@ pub struct AppState {
     pub toc_sel: u64 = 0
     pub preview_scroll: u64 = 0
     pub source_scroll: u64 = 0
+    pub preview_wheel_milli: i64 = 0
+    pub source_wheel_milli: i64 = 0
     pub theme_mode: ThemeMode = .Light
     pub accent: AccentPreset = .Terracotta
     pub modal: Modal = .None
@@ -366,6 +370,8 @@ pub fn AppState.duplicate(s: AppState) -> AppState {
         toc_sel: s.toc_sel
         preview_scroll: s.preview_scroll
         source_scroll: s.source_scroll
+        preview_wheel_milli: s.preview_wheel_milli
+        source_wheel_milli: s.source_wheel_milli
         theme_mode: s.theme_mode
         accent: s.accent
         modal: s.modal

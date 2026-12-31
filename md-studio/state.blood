@@ -28,6 +28,42 @@ pub fn clamp_index(idx: u64, len: u64) -> u64
     }
 }
 
+/// Accumulates high-frequency trackpad / mouse-wheel deltas (in millipoints) and emits
+/// smooth, bounded integer scroll steps once `step_milli` threshold is crossed.
+pub fn consume_wheel_step(
+    mut accum: i64,
+    dy_milli: i64,
+    precise: bool,
+    step_milli: i64,
+    max_step: i64,
+) -> i64 {
+    if dy_milli == 0i64 || step_milli <= 0i64 { return 0i64 }
+    // Scale notched mouse-wheel events gently (one detent ≈ 1 step) while keeping
+    // trackpad `precise` events strictly 1:1 in points.
+    let eff = if precise {
+        dy_milli
+    } else if dy_milli > step_milli {
+        step_milli
+    } else if dy_milli < -step_milli {
+        -step_milli
+    } else {
+        dy_milli
+    }
+    if (accum > 0i64 && eff < 0i64) || (accum < 0i64 && eff > 0i64) {
+        accum = 0i64
+    }
+    accum += eff
+    let steps = accum / step_milli
+    accum -= steps * step_milli
+    if steps > max_step {
+        max_step
+    } else if steps < -max_step {
+        -max_step
+    } else {
+        steps
+    }
+}
+
 /// Computes the byte offset of the start of a 1-based line number in `text`.
 pub fn offset_of_line(text: view str, target_line_1based: u64) -> u64 {
     if target_line_1based <= 1u64 { return 0u64 }
@@ -550,6 +586,8 @@ pub fn reduce(mut s: md_studio.model.AppState, move msg: md_studio.model.Msg) ->
         .SelectToc { idx } => {
             let cl = clamp_index(idx, s.parsed.toc.len())
             s.toc_sel = cl
+            s.source_wheel_milli = 0i64
+            s.preview_wheel_milli = 0i64
             if cl < s.parsed.toc.len() {
                 s.preview_scroll = clamp_index(s.parsed.toc[cl].block_idx, s.parsed.blocks.len())
                 let ln = s.parsed.toc[cl].source_line
@@ -610,7 +648,17 @@ pub fn reduce(mut s: md_studio.model.AppState, move msg: md_studio.model.Msg) ->
             s.preview_scroll = clamp_index(next, s.parsed.blocks.len())
             sync_toc_and_source_from_preview(mut s)
         }
+        .WheelPreview { dy_milli, precise } => {
+            let step = consume_wheel_step(mut s.preview_wheel_milli, dy_milli, precise, 72_000i64, 1i64)
+            if step != 0i64 {
+                let raw = s.preview_scroll.to_i64() + step
+                let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+                s.preview_scroll = clamp_index(next, s.parsed.blocks.len())
+                sync_toc_and_source_from_preview(mut s)
+            }
+        }
         .ScrollPreviewTo { idx } => {
+            s.preview_wheel_milli = 0i64
             s.preview_scroll = clamp_index(idx, s.parsed.blocks.len())
             sync_toc_and_source_from_preview(mut s)
         }
@@ -620,7 +668,17 @@ pub fn reduce(mut s: md_studio.model.AppState, move msg: md_studio.model.Msg) ->
             s.source_scroll = clamp_index(next, s.parsed.line_count)
             sync_toc_and_preview_from_source(mut s, s.source_scroll)
         }
+        .WheelSource { dy_milli, precise } => {
+            let step = consume_wheel_step(mut s.source_wheel_milli, dy_milli, precise, 28_000i64, 2i64)
+            if step != 0i64 {
+                let raw = s.source_scroll.to_i64() + step
+                let next = if raw < 0 { 0u64 } else { raw.to_u64() }
+                s.source_scroll = clamp_index(next, s.parsed.line_count)
+                sync_toc_and_preview_from_source(mut s, s.source_scroll)
+            }
+        }
         .ScrollSourceTo { line } => {
+            s.source_wheel_milli = 0i64
             s.source_scroll = clamp_index(line, s.parsed.line_count)
             sync_toc_and_preview_from_source(mut s, s.source_scroll)
         }

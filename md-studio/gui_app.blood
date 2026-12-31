@@ -1150,9 +1150,9 @@ priv fn draw_source_pane(
                     }
                     .Focus => .Send(.EditorFocusChanged { focused: true })
                     .Blur => .Send(.EditorFocusChanged { focused: false })
-                    .Wheel { dy, .. } => {
-                        let step: i64 = if dy > 0.0 { 3 } else if dy < 0.0 { -3 } else { 0 }
-                        if step != 0 { .Send(.ScrollSource { delta: step }) } else { .Pass }
+                    .Wheel { dy, precise, .. } => {
+                        let dy_milli = (dy * 1000.0).to_i64()
+                        if dy_milli != 0i64 { .Send(.WheelSource { dy_milli, precise }) } else { .Pass }
                     }
                     .Text { text } => .Send(.EditorOp { op: .InsertText { text: move text } })
                     .Key { key, .. } => {
@@ -1251,14 +1251,9 @@ priv fn draw_preview_pane(
             }
             v.on_input { move ev =>
                 match ev.kind {
-                    .Wheel { dy, .. } => {
-                        if dy > 2.0 {
-                            .Send(.ScrollPreview { delta: 1 })
-                        } else if dy < -2.0 {
-                            .Send(.ScrollPreview { delta: -1 })
-                        } else {
-                            .Pass
-                        }
+                    .Wheel { dy, precise, .. } => {
+                        let dy_milli = (dy * 1000.0).to_i64()
+                        if dy_milli != 0i64 { .Send(.WheelPreview { dy_milli, precise }) } else { .Pass }
                     }
                     _ => .Pass
                 }

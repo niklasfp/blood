@@ -628,4 +628,15 @@ test "Source editor click-to-focus, click-to-place-caret, and live typing work e
         assert ls.state.source_scroll > 0u64
         assert ls.state.preview_scroll > 0u64
     }
+
+    // Trackpad wheel accumulator prevents tiny high-frequency deltas from hyperscrolling.
+    let _ = md_studio.state.reduce(mut ls.state, .ScrollSourceTo { line: 0u64 })
+    for _ in 0u64..5u64 {
+        let _ = md_studio.state.reduce(mut ls.state, .WheelSource { dy_milli: 4_000i64, precise: true })
+    }
+    // 20pt < 28pt threshold -> still at line 0 (previously jumped 15 lines!).
+    assert ls.state.source_scroll == 0u64
+    let _ = md_studio.state.reduce(mut ls.state, .WheelSource { dy_milli: 12_000i64, precise: true })
+    // 32pt crosses 28pt -> advances exactly 1 line with 4pt remainder.
+    assert ls.state.source_scroll == 1u64
 }
