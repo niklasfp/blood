@@ -59,8 +59,8 @@ Blood enforces **compile-time least-privilege authority** per dependency in [`pa
     3. **Cascading 5xx Outage** (`cascading-5xx`)
     4. **Thundering Herd + Recovery** (`thundering-herd`)
 - **Real Live HTTP/1.1 API Gateway Server ([`server.blood`](server.blood))**:
-  - Run `blood run -- --serve 8080` to bind a real `pkg/http` TCP server (`http.listen` + `http.serve_handler`) with live `curl`-testable endpoints:
-    - `GET /health` — JSON fleet health, active chaos mode, cache size, and per-backend circuit breaker states.
+  - Run `blood run -- --serve 8080` (plaintext via `tls.Disabled`) or `blood run -- --serve 8443 --tls cert.pem key.pem` (cross-platform TLS 1.3 via Blood `0.0.28` `tls.awslc.Live` + `http.BoundServer.run_tls`) to bind a real `pkg/http` server with live `curl`-testable endpoints:
+    - `GET /health` & `GET /status` — JSON fleet health, active chaos mode, `otel.USER_AGENT` (`OTel-OTLP-Exporter-blood/0.0.28`), OTLP standard resource (`otel.Resource.standard().merge(...)`), cumulative latency histogram summary (`otel.HistogramDataPoint.from_cumulative`), and per-backend circuit breaker states.
     - `GET /metrics` — Live OpenMetrics / Prometheus exposition from `pkg/metrics` (`chaos_gateway_http_requests_total`, `chaos_gateway_http_cache_hits_total`, `chaos_gateway_http_rate_limited_429_total`, `chaos_gateway_http_latency_ms` histogram).
     - `GET /v1/*` — Full data-plane pipeline: `pkg/ratelimit` token-bucket (`429` + `Retry-After`) → `pkg/cache` TinyLFU (`X-Cache: MISS` → `HIT`) → weighted routing over live `CircuitBreaker` nodes → W3C `traceparent` response header.
     - `POST /chaos/{healthy,storm,latency,herd,reset}` — Mutate live chaos fault injection, flush TinyLFU cache, tighten rate-limit buckets, trip circuit breakers with real `503`s, and reset back to healthy on the fly.
@@ -78,32 +78,15 @@ Blood enforces **compile-time least-privilege authority** per dependency in [`pa
 
 ## Build Times, Memory Usage & Executable Size Report
 
-Measured on Apple Silicon (`macos-arm64`, `blood 0.0.23`, release builds optimized by default):
+Measured on Apple Silicon (`macos-arm64`, `blood 0.0.28`, release build with statically linked `tls.awslc`):
 
-### Toolchain & Test Loop Times
-
-| Command | Time | Result |
-|---|---|---|
-| `blood check` | **0.30 s** | `ok: check` (full type, ownership, contract, and effect check) |
-| `blood lint` | **0.90 s** | `ok: 0 lint findings` across all 8 `.blood` modules |
-| `blood test` (all 10 tests) | **4.9 s** | `10/10 passed` (BFS model check, Tarjan `Open ~> Closed` liveness, real breaker conformance, mutation gate, 244 PBT trials, zero-alloc budget, live HTTP/1.1 `LiveGateway` handler pipeline, CLI parser, headless GUI & TUI tests) |
-
-### Build Times & Executable Sizes
-
-| Target Entrypoint | Profile | Build Time | Executable Size | Contents |
-|---|---|---|---|---|
-| `chaos_gateway.main` | Release (`blood build`) | **6.28 s** | **2.70 MiB** (`2,833,742 B`) | Unified Metal GPU GUI + 24-bit TUI + CLI Chaos Simulator |
-| `chaos_gateway.main` | Dev (`blood build --dev`) | **1.14 s** | **6.04 MiB** (`6,331,390 B`) | Unoptimized `-O0` debug build |
-
-### Runtime Latency & Memory Usage (`/usr/bin/time -l`, Release Binary)
-
-| Workload | Wall Time | Max RSS | Peak Memory Footprint |
-|---|---|---|---|
-| CLI `--help` startup | **160 ms** | **4.73 MiB** (`4,964,352 B`) | **1.73 MiB** (`1,818,984 B`) |
-| `--sim cascading-5xx --seed 42 --ticks 48` (full 48-tick sim + TinyLFU + Prometheus + OTLP JSON) | **< 10 ms** | **6.05 MiB** (`6,340,608 B`) | **2.28 MiB** (`2,392,424 B`) |
-| `--screenshot` (4× Retina 2x `2760×1720` Metal GPU PNG renders) | **540 ms** | **91.80 MiB** (`96,256,000 B`) | **87.06 MiB** (`91,292,392 B`) |
-
-> **Note on GPU memory:** The Retina 2x headless Metal surface renders at `2760×1720` BGRA (~19 MiB per framebuffer + PNG encode buffer + Metal driver textures), whereas the full CPU gateway simulation (`--sim`) runs in **2.28 MiB** peak memory footprint and **< 10 ms**.
+| Metric | Measured Result |
+|---|---|
+| `blood check` / `blood lint` | `ok: check` · **0 lint findings** |
+| `blood test` | **12/12 passed** (BFS model check, Tarjan `Open ~> Closed` liveness, conformance, mutation gate, 244 PBT trials, zero-alloc budget, live HTTP/1.1 handler, native macOS arm64 `tls.awslc.Live` + `tls.Disabled`, `otel.Resource.standard()` + `HistogramDataPoint.from_cumulative` + `USER_AGENT`, headless GUI & TUI tests) |
+| `blood build --release` | **7.21 s** · **5.82 MiB** (`6,105,010 B`) unified GUI + TUI + HTTP/1.1 + AWS-LC TLS 1.3 binary |
+| `--sim` CLI run (`/usr/bin/time -l`) | **6.36 MiB** peak RSS |
+| `--screenshot` (4× Retina 2x Metal GPU PNG renders, `/usr/bin/time -l`) | **80.50 MiB** peak RSS |
 
 ## Running
 

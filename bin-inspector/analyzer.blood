@@ -789,6 +789,42 @@ priv fn parse_elf_symbols(
     move out
 }
 
+/// Probes an ELF64 image's `DT_GNU_HASH` dynamic symbol export table via
+/// `binfmt.exports_dynamic_symbols` for standard entry/runtime symbols and optional extra names.
+pub fn probe_elf64_dynamic_exports(
+    bytes: [u8],
+    file: binfmt.Elf64File,
+    extra_candidates: [str],
+) -> str {
+    let valid = binfmt.exports_dynamic_symbols(bytes, file, [])
+    if !(valid is .Some(true)) {
+        return "no DT_GNU_HASH"
+    }
+    let std_probes: [str; 3] = ["main", "_start", "__libc_start_main"]
+    let found: Vec<str> = []
+    for nm in std_probes {
+        if binfmt.exports_dynamic_symbols(bytes, file, [nm.clone()]) is .Some(true) {
+            found.push(nm.clone())
+        }
+    }
+    for cand in extra_candidates {
+        if found.len() >= 6u64 {
+            break
+        }
+        if cand != "" && !found.contains(cand) {
+            if binfmt.exports_dynamic_symbols(bytes, file, [cand.clone()]) is .Some(true) {
+                found.push(cand.clone())
+            }
+        }
+    }
+    if found.len() > 0u64 {
+        let joined = std.text.join(found, ", ")
+        "DT_GNU_HASH ok · exports: $joined"
+    } else {
+        "DT_GNU_HASH ok · 0 std exports (main/_start/__libc_start_main)"
+    }
+}
+
 /// Analyzes a parsed ELF 64 image.
 priv fn analyze_elf64(
     path: str,
@@ -891,6 +927,16 @@ priv fn analyze_elf64(
     }
 
     let interp_info = binfmt.interp(bytes, file) ?? "static / no PT_INTERP"
+    let extra_probes: Vec<str> = []
+    for sym in symbols {
+        if extra_probes.len() >= 4u64 {
+            break
+        }
+        if sym.is_defined && (sym.binding == "global" || sym.binding == "weak") && sym.name != "" {
+            extra_probes.push(sym.name.clone())
+        }
+    }
+    let elf_dyn_exports_info = probe_elf64_dynamic_exports(bytes, file, extra_probes)
     let (gn, ge, g_acyc) = compute_topology_metrics(segments, sections, dylibs)
 
     let raw_copy: Vec<u8> = Vec.with_capacity(bytes.len())
@@ -909,7 +955,8 @@ priv fn analyze_elf64(
         uuid: ""
         build_platform: "Linux ELF · $interp_info"
         code_signed: false
-        code_sign_info: "ELF (no Mach-O CS)"
+        code_sign_info: "ELF · $elf_dyn_exports_info"
+        elf_dyn_exports_info: move elf_dyn_exports_info
         load_cmd_count: file.phdrs.len()
         total_mapped_size: total_mapped
         graph_nodes: gn
@@ -1378,6 +1425,9 @@ pub fn format_cli_report(r: bin_inspector.model.BinaryReport) -> str {
     }
     b.push_str("  Platform:    ${r.build_platform}\n")
     b.push_str("  Code Sign:   ${r.code_sign_info}\n")
+    if r.elf_dyn_exports_info != "" {
+        b.push_str("  ELF Exports: ${r.elf_dyn_exports_info}\n")
+    }
     b.push_str("  Graph:       ${r.graph_nodes} nodes, ${r.graph_edges} edges (acyclic=${r.graph_acyclic})\n")
     b.push_str("  Counts:      ${r.segments.len()} segments, ${r.sections.len()} sections, ${r.symbols.len()} symbols, ${r.dylibs.len()} dylibs, ${r.dwarf_lines.len()} DWARF lines\n\n")
 

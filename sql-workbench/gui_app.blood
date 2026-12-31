@@ -691,9 +691,14 @@ priv fn draw_query_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s
                             }
                         }
                         let btn_st = ide_pill_style(mut v, p.canvas, p.divider_strong)
+                        v.row("pq_quick_btn", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: btn_st }) { mut v =>
+                            v.on_click(.ExportParquet)
+                            sf_icon(mut v, "pqi", "shippingbox.fill", 10.0, p.cyan)
+                            v.text("pqt", "Parquet", muted_st)
+                        }
                         v.row("exp_btn", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                             v.on_click(.SelectTab { tab: .Export })
-                            v.text("et", "Export CSV →", muted_st)
+                            v.text("et", "Export →", muted_st)
                         }
                     }
                 }
@@ -827,22 +832,29 @@ priv fn draw_schema_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
             }
 
             // Parquet Inspector Card.
-            v.col("pq_card", ui.Box { w: .Fill, h: .Fixed { pt: 186.0 }, gap: 8.0, style: right_card }) { mut v =>
+            v.col("pq_card", ui.Box { w: .Fill, h: .Fixed { pt: 204.0 }, gap: 7.0, style: right_card }) { mut v =>
                 v.row("pqh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                     v.row("pql", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                         sf_icon(mut v, "pqic", "shippingbox.fill", 13.5, p.cyan)
                         v.text("pqt", "Parquet Inspector", hdr_st)
                     }
-                    ui.kit.button(mut v, "pq_open", "Inspect…", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenParquetModal)
+                    v.row("pqr", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                        ui.kit.button(mut v, "pq_exp", "Export", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .ExportParquet)
+                        ui.kit.button(mut v, "pq_open", "Inspect…", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenParquetModal)
+                    }
                 }
                 ui.kit.divider_h(mut v, "pqdiv", p.kit_theme)
                 if s.snapshot.parquet.loaded {
                     v.text("pq_p", truncate_str(s.snapshot.parquet.path, 34), mono_st)
-                    v.text("pq_m", "${s.snapshot.parquet.num_rows} rows · ${s.snapshot.parquet.row_groups} row groups · ${s.snapshot.parquet.columns.len()} cols", muted_st)
+                    v.text("pq_m", "${s.snapshot.parquet.num_rows} rows · ${s.snapshot.parquet.row_groups} RG · ${s.snapshot.parquet.columns.len()} cols", muted_st)
                     v.text("pq_c", "Writer: ${truncate_str(s.snapshot.parquet.created_by, 30)}", muted_st)
+                    if s.snapshot.parquet.columns.len() > 0 {
+                        let c0 = s.snapshot.parquet.columns[0]
+                        v.text("pq_s", "Col 1: ${truncate_str(c0.name, 14)} (${c0.phys_type}) ${c0.min_label}..${c0.max_label}", v.style(ui.Style { font: font_mono(10.0), color: .Some(p.cyan) }))
+                    }
                 } else {
-                    v.text("pq_none", "Pure-Blood pkg/parquet engine ready.", muted_st)
-                    v.text("pq_hint", "Pass a .parquet file on CLI or click Inspect… to decode footer metadata & column stats.", muted_st)
+                    v.text("pq_none", "Pure-Blood pkg/parquet reader & writer ready.", muted_st)
+                    v.text("pq_hint", "Click Export to write active query as Parquet or Inspect… to decode any .parquet file.", muted_st)
                 }
             }
         }
@@ -1219,86 +1231,181 @@ priv fn draw_charts_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
     }
 }
 
-/// Tab 4: RFC 4180 CSV / TSV Export & Import Studio.
+/// Tab 4: RFC 4180 CSV / TSV, Apache Parquet (`pkg/parquet`), and SQLite Snapshot Export Studio.
 priv fn draw_export_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s: sql_workbench.model.AppState) {
     let left_card = ide_card_style(mut v, p, true)
     let right_card = ide_card_style(mut v, p, false)
     let hdr_st = v.style(ui.Style { font: font_semibold(12.5), color: .Some(p.text) })
-    let sub_st = v.style(ui.Style { font: font_sans(11.5), color: .Some(p.muted) })
-    let mono_st = v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) })
-    let header_csv_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.accent) })
+    let sub_st = v.style(ui.Style { font: font_sans(11.0), color: .Some(p.muted) })
+    let mono_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.text) })
+    let cyan_mono_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.cyan) })
+    let amber_mono_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.amber) })
+    let header_csv_st = v.style(ui.Style { font: font_semibold(11.0), color: .Some(p.accent) })
     let field_st = v.style(ui.Style {
         bg: .Some(p.editor_bg)
         border_w: 1.0
         border: .Some(p.divider_strong)
         radius: 5.0
         color: .Some(p.text)
-        font: font_mono(12.0)
-        pad: ui.Insets.xy(10.0, 6.0)
+        font: font_mono(11.5)
+        pad: ui.Insets.xy(10.0, 5.5)
     })
 
     let delim_idx: u64 = match s.csv_delimiter {
         .Comma => 0
         .Tab => 1
     }
+    let codec_idx = s.parquet_codec.index()
 
     v.row("export_tab", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(10.0) }) { mut v =>
-        v.col("exp_left", ui.Box { w: .Fixed { pt: 360.0 }, h: .Fill, gap: 12.0, style: left_card }) { mut v =>
-            v.row("ehdr", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                sf_icon(mut v, "eic", "square.and.arrow.up.fill", 14.0, p.accent)
-                v.text("et", "CSV / TSV Export & Import", hdr_st)
-            }
-            ui.kit.divider_h(mut v, "ediv", p.kit_theme)
-            v.text("el1", "Output Format (pkg/csv RFC 4180):", sub_st)
-            let d_labels: [str; 2] = ["CSV (,)", "TSV (Tab)"]
-            ui.kit.segments(mut v, "delim_seg", d_labels, delim_idx, 240.0, p.kit_theme, { idx =>
-                if (idx == 0 && s.csv_delimiter is .Tab) || (idx == 1 && s.csv_delimiter is .Comma) {
-                    .ToggleCsvDelimiter
-                } else {
-                    .DismissToast
+        v.col("exp_left", ui.Box { w: .Fixed { pt: 392.0 }, h: .Fill, style: left_card }) { mut v =>
+            v.scroll("exp_left_scroll", ui.Box { w: .Fill, h: .Fill, gap: 9.0 }) { mut v =>
+                // Section 1: CSV / TSV Export & Import.
+                v.row("ehdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("ehdr_l", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "eic", "square.and.arrow.up.fill", 13.5, p.accent)
+                        v.text("et", "CSV / TSV Export (pkg/csv)", hdr_st)
+                    }
+                    ui.kit.badge(mut v, "erows", "${s.result.total_rows} rows", .Accent, p.kit_theme)
                 }
-            })
-            v.text("el2", "Destination File Path:", sub_st)
-            v.field("exp_path_field", "export_query.csv", s.csv_export_path, ui.FieldSpec { style: field_st }, { move path => .SetExportPath { path: move path } })
-            v.row("exp_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-                ide_primary_button(mut v, p, "write_csv_btn", "arrow.down.doc.fill", "Write Export", .ExportCsvNow)
-                ui.kit.button(mut v, "imp_csv_btn", "Import CSV…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .OpenImportModal)
-            }
-            ui.kit.divider_h(mut v, "ediv2", p.kit_theme)
-            v.text("es1", "Active Result Summary", hdr_st)
-            v.text("es2", "Rows ready: ${s.result.total_rows}", mono_st)
-            v.text("es3", "Columns: ${s.result.columns.len()}", mono_st)
-            v.text("es4", "Encoded size: ${s.csv_preview.len()} bytes", mono_st)
-            if s.result.decimal_sum_label != "" {
-                v.text("es5", "Exact Decimal (${s.result.decimal_col_name}): ${s.result.decimal_sum_label}", v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.emerald) }))
+                let d_labels: [str; 2] = ["CSV (,)", "TSV (Tab)"]
+                ui.kit.segments(mut v, "delim_seg", d_labels, delim_idx, 240.0, p.kit_theme, { idx =>
+                    if (idx == 0 && s.csv_delimiter is .Tab) || (idx == 1 && s.csv_delimiter is .Comma) {
+                        .ToggleCsvDelimiter
+                    } else {
+                        .DismissToast
+                    }
+                })
+                v.field("exp_path_field", "export_query.csv", s.csv_export_path, ui.FieldSpec { style: field_st }, { move path => .SetExportPath { path: move path } })
+                v.row("exp_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    ide_primary_button(mut v, p, "write_csv_btn", "arrow.down.doc.fill", "Write CSV", .ExportCsvNow)
+                    ui.kit.button(mut v, "imp_csv_btn", "Import CSV…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .OpenImportModal)
+                }
+
+                ui.kit.divider_h(mut v, "ediv_pq", p.kit_theme)
+
+                // Section 2: Apache Parquet Writer (`pkg/parquet`).
+                v.row("pq_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("pq_l", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "pq_ic", "shippingbox.fill", 13.5, p.cyan)
+                        v.text("pq_t", "Parquet Export (pkg/parquet)", hdr_st)
+                    }
+                    ui.kit.badge(mut v, "pq_cod", s.parquet_codec.label(), .Ok, p.kit_theme)
+                }
+                v.text("pq_l1", "Compression Codec (key: c):", sub_st)
+                let c_labels: [str; 4] = ["Snappy", "Gzip", "Zstd", "None"]
+                ui.kit.segments(mut v, "codec_seg", c_labels, codec_idx, 356.0, p.kit_theme, { idx =>
+                    .SetParquetCodec { codec: sql_workbench.model.ParquetCodec.from_index(idx) }
+                })
+                v.field("pq_path_field", "export_query.parquet", s.parquet_export_path, ui.FieldSpec { style: field_st }, { move path => .SetParquetExportPath { path: move path } })
+                v.row("pq_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    ide_primary_button(mut v, p, "write_pq_btn", "shippingbox.fill", "Export Parquet (x)", .ExportParquet)
+                    ui.kit.button(mut v, "insp_pq_btn", "Inspect…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .OpenParquetModal)
+                }
+                if s.last_parquet_bytes > 0 {
+                    v.text("pq_sz", "Last Parquet write: ${s.last_parquet_bytes} bytes · auto-inspected →", cyan_mono_st)
+                }
+
+                ui.kit.divider_h(mut v, "ediv_sq", p.kit_theme)
+
+                // Section 3: In-Memory SQLite Snapshot (`bsqlite.Database.export_bytes`).
+                v.row("sq_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("sq_l", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "sq_ic", "cylinder.fill", 13.5, p.emerald)
+                        v.text("sq_t", "SQLite Snapshot (export_bytes)", hdr_st)
+                    }
+                    if s.last_sqlite_snapshot_bytes > 0 {
+                        ui.kit.badge(mut v, "sq_sz", "${s.last_sqlite_snapshot_bytes} B", .Ok, p.kit_theme)
+                    }
+                }
+                v.field("sq_path_field", "snapshot.sqlite", s.sqlite_export_path, ui.FieldSpec { style: field_st }, { move path => .SetSqliteExportPath { path: move path } })
+                v.row("sq_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    ide_primary_button(mut v, p, "write_sq_btn", "externaldrive.fill", "Snapshot SQLite (s)", .ExportSqliteSnapshot)
+                }
+
+                ui.kit.divider_h(mut v, "ediv2", p.kit_theme)
+                v.text("es1", "Active Result: ${s.result.total_rows} rows · ${s.result.columns.len()} cols · CSV ${s.csv_preview.len()} B", sub_st)
+                if s.result.decimal_sum_label != "" {
+                    v.text("es5", "Exact Decimal (${s.result.decimal_col_name}): ${s.result.decimal_sum_label}", v.style(ui.Style { font: font_semibold(11.0), color: .Some(p.emerald) }))
+                }
             }
         }
 
-        v.col("exp_right", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: right_card }) { mut v =>
-            v.row("pr_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-                v.row("pr_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    sf_icon(mut v, "pric", "doc.plaintext.fill", 14.0, p.emerald)
-                    v.text("prt", "Live RFC 4180 Preview (${s.csv_delimiter.label()})", hdr_st)
-                }
-                ui.kit.badge(mut v, "prb", "${s.csv_preview.len()} B", .Ok, p.kit_theme)
-            }
-            ui.kit.divider_h(mut v, "pdiv", p.kit_theme)
-            let code_tray = v.style(ui.Style {
-                bg: .Some(p.editor_bg)
-                border_w: 1.0
-                border: .Some(p.divider)
-                radius: 4.0
-                pad: ui.Insets.xy(10.0, 8.0)
-                clip_children: true
-            })
-            v.scroll("csv_preview_scroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: code_tray }) { mut v =>
-                let lines = s.csv_preview.lines()
-                let lim = if lines.len() > 60 { 60 } else { lines.len() }
-                for i in 0..lim {
-                    v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
-                        v.text_box("ln", pad_line_no(i + 1), .Fixed { pt: 30.0 }, .Hug, sub_st)
-                        v.text("tx", truncate_str(lines[i], 112), if i == 0 { header_csv_st } else { mono_st })
+        v.col("exp_right", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            // Top right: Live RFC 4180 CSV/TSV preview.
+            v.col("csv_prev_card", ui.Box { w: .Fill, h: .Fill, gap: 7.0, style: right_card }) { mut v =>
+                v.row("pr_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("pr_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "pric", "doc.plaintext.fill", 14.0, p.emerald)
+                        v.text("prt", "Live RFC 4180 Preview (${s.csv_delimiter.label()})", hdr_st)
                     }
+                    ui.kit.badge(mut v, "prb", "${s.csv_preview.len()} B", .Ok, p.kit_theme)
+                }
+                ui.kit.divider_h(mut v, "pdiv", p.kit_theme)
+                let code_tray = v.style(ui.Style {
+                    bg: .Some(p.editor_bg)
+                    border_w: 1.0
+                    border: .Some(p.divider)
+                    radius: 4.0
+                    pad: ui.Insets.xy(10.0, 8.0)
+                    clip_children: true
+                })
+                v.scroll("csv_preview_scroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: code_tray }) { mut v =>
+                    let lines = s.csv_preview.lines()
+                    let lim = if lines.len() > 60 { 60 } else { lines.len() }
+                    for i in 0..lim {
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                            v.text_box("ln", pad_line_no(i + 1), .Fixed { pt: 30.0 }, .Hug, sub_st)
+                            v.text("tx", truncate_str(lines[i], 108), if i == 0 { header_csv_st } else { mono_st })
+                        }
+                    }
+                }
+            }
+
+            // Bottom right: Round-Tripped Parquet Metadata & Column Statistics card.
+            v.col("pq_meta_card", ui.Box { w: .Fill, h: .Fixed { pt: 274.0 }, gap: 7.0, style: right_card }) { mut v =>
+                v.row("pqm_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("pqm_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        sf_icon(mut v, "pqm_ic", "tablecells.badge.ellipsis", 14.0, p.cyan)
+                        v.text("pqm_t", "Parquet Metadata & Column Statistics (Round-Trip)", hdr_st)
+                    }
+                    if s.snapshot.parquet.loaded {
+                        v.row("pqm_r", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            ui.kit.badge(mut v, "pqm_rows", "${s.snapshot.parquet.num_rows} rows", .Ok, p.kit_theme)
+                            ui.kit.badge(mut v, "pqm_rg", "${s.snapshot.parquet.row_groups} RG", .Accent, p.kit_theme)
+                        }
+                    }
+                }
+                ui.kit.divider_h(mut v, "pqm_div", p.kit_theme)
+                if s.snapshot.parquet.loaded {
+                    v.text("pqm_info", "${truncate_str(s.snapshot.parquet.path, 52)} · Writer: ${truncate_str(s.snapshot.parquet.created_by, 34)}", cyan_mono_st)
+                    let th_st = v.style(ui.Style { bg: .Some(p.header_bg), radius: 4.0, pad: ui.Insets.xy(8.0, 4.5) })
+                    let th_lbl = v.style(ui.Style { font: font_semibold(10.5), color: .Some(p.muted) })
+                    v.row("pq_th", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: th_st }) { mut v =>
+                        v.text_box("c0", "Column", .Fixed { pt: 150.0 }, .Hug, th_lbl)
+                        v.text_box("c1", "Type", .Fixed { pt: 95.0 }, .Hug, th_lbl)
+                        v.text_box("c2", "Count / Nulls", .Fixed { pt: 95.0 }, .Hug, th_lbl)
+                        v.text_box("c3", "Min", .Fixed { pt: 150.0 }, .Hug, th_lbl)
+                        v.text_box("c4", "Max", .Fill, .Hug, th_lbl)
+                    }
+                    v.scroll("pq_cols_scroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                        for ci in 0..s.snapshot.parquet.columns.len() {
+                            let col = s.snapshot.parquet.columns[ci]
+                            let r_st = v.style(ui.Style {
+                                bg: .Some(if ci % 2 == 1 { p.zebra_bg } else { ui.Color.clear() })
+                                pad: ui.Insets.xy(8.0, 3.5)
+                            })
+                            v.row_ix(ci, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: r_st }) { mut v =>
+                                v.text_box("cn", truncate_str(col.name, 20), .Fixed { pt: 150.0 }, .Hug, mono_st)
+                                v.text_box("ct", col.phys_type, .Fixed { pt: 95.0 }, .Hug, amber_mono_st)
+                                v.text_box("cc", "${col.count} / ${col.nulls}", .Fixed { pt: 95.0 }, .Hug, sub_st)
+                                v.text_box("cmin", truncate_str(col.min_label, 20), .Fixed { pt: 150.0 }, .Hug, cyan_mono_st)
+                                v.text_box("cmax", truncate_str(col.max_label, 24), .Fill, .Hug, cyan_mono_st)
+                            }
+                        }
+                    }
+                } else {
+                    v.text("pqm_empty", "Click Export Parquet (x) to encode the active query result using pkg/parquet and immediately verify schema, row groups, and min/max column statistics.", sub_st)
                 }
             }
         }
@@ -1479,6 +1586,7 @@ priv fn draw_modal_overlay(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalett
                     v.text("h2", "j / k / ↑ / ↓ Move row or table selection (g/G/PgUp/PgDn)", mono_st)
                     v.text("h3", "r / ⌘Enter    Execute active SQL query", mono_st)
                     v.text("h4", "v / e         Toggle CSV↔TSV delimiter / Write CSV export", mono_st)
+                    v.text("h4b", "c / x / s     Parquet codec / Export Parquet / SQLite snapshot", mono_st)
                     v.text("h5", "t / T / p     Cycle accent / Dark↔Light / Theme Studio", mono_st)
                     v.text("h6", "⌘P or /       Fuzzy jump across tables, columns & presets", mono_st)
                     v.text("h7", "< / > / { / } Resize sidebar / editor split (or drag handles)", mono_st)
@@ -1657,6 +1765,9 @@ pub fn draw(s: sql_workbench.model.AppState, mut v: ui.View<sql_workbench.model.
         v.key(ui.KeyIn.Char { ch: 'r' }, no_mod, .RunActiveQuery)
         v.key(ui.KeyIn.Char { ch: 'v' }, no_mod, .ToggleCsvDelimiter)
         v.key(ui.KeyIn.Char { ch: 'e' }, no_mod, .ExportCsvNow)
+        v.key(ui.KeyIn.Char { ch: 'c' }, no_mod, .CycleParquetCodec)
+        v.key(ui.KeyIn.Char { ch: 'x' }, no_mod, .ExportParquet)
+        v.key(ui.KeyIn.Char { ch: 's' }, no_mod, .ExportSqliteSnapshot)
         v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .CycleAccent)
         v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleThemeMode)
         v.key(ui.KeyIn.Char { ch: 'p' }, no_mod, .OpenThemeModal)
@@ -1809,7 +1920,28 @@ pub fn render_screenshots(start_path: str, out_dir: str) -> u8 needs { ui.Window
     let _ = sql_workbench.state.reduce(mut state, .OpenThemeModal)
     let ok4 = capture_view_png(mut sh, state, std.path.join(out_dir, "gui-theme-studio.png"))
 
-    if ok1 && ok2 && ok3 && ok4 { 0u8 } else { 3u8 }
+    // 5. Export Studio (CSV + Real Parquet Writer round-trip metadata + SQLite snapshot).
+    let _ = sql_workbench.state.reduce(mut state, .CloseModal)
+    let _ = sql_workbench.state.reduce(mut state, .SetAccent { accent: .Cyan })
+    let _ = sql_workbench.state.reduce(mut state, .SelectTab { tab: .Export })
+    let _ = sql_workbench.state.reduce(mut state, .SetParquetExportPath { path: std.path.join(out_dir, "audit_export.parquet") })
+    let pq_effs = sql_workbench.state.reduce(mut state, .ExportParquet)
+    for eff in move pq_effs {
+        if sql_workbench.engine.execute_effect(eff) is .Some(reply) {
+            let _ = sql_workbench.state.reduce(mut state, move reply)
+        }
+    }
+    let _ = sql_workbench.state.reduce(mut state, .SetSqliteExportPath { path: std.path.join(out_dir, "audit_snapshot.sqlite") })
+    let sq_effs = sql_workbench.state.reduce(mut state, .ExportSqliteSnapshot)
+    for eff in move sq_effs {
+        if sql_workbench.engine.execute_effect(eff) is .Some(reply) {
+            let _ = sql_workbench.state.reduce(mut state, move reply)
+        }
+    }
+    let _ = sql_workbench.state.reduce(mut state, .DismissToast)
+    let ok5 = capture_view_png(mut sh, state, std.path.join(out_dir, "gui-export-parquet.png"))
+
+    if ok1 && ok2 && ok3 && ok4 && ok5 { 0u8 } else { 3u8 }
 }
 
 /// Standalone GUI entrypoint (`blood run sql_workbench.gui.main`).

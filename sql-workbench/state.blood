@@ -477,6 +477,55 @@ pub fn reduce(mut s: sql_workbench.model.AppState, move msg: sql_workbench.model
                 rows: s.result.total_rows
             })
         }
+        .CycleParquetCodec => {
+            s.parquet_codec = s.parquet_codec.next()
+            s.toast_level = .Info
+            s.toast_text = "Parquet codec: ${s.parquet_codec.label()}"
+        }
+        .SetParquetCodec { codec } => {
+            s.parquet_codec = codec
+            s.toast_level = .Info
+            s.toast_text = "Parquet codec: ${s.parquet_codec.label()}"
+        }
+        .SetParquetExportPath { path } => {
+            s.parquet_export_path = move path
+        }
+        .ExportParquet => {
+            if s.result.columns.len() == 0 {
+                s.toast_level = .Error
+                s.toast_text = "Run a query before exporting to Parquet."
+            } else {
+                let out_p = if s.parquet_export_path.trim() != "" {
+                    s.parquet_export_path.trim()
+                } else {
+                    "export_query.parquet"
+                }
+                effs.push(.WriteParquet {
+                    path: move out_p
+                    result: s.result.clone()
+                    codec: s.parquet_codec
+                })
+            }
+        }
+        .SetSqliteExportPath { path } => {
+            s.sqlite_export_path = move path
+        }
+        .ExportSqliteSnapshot => {
+            if s.snapshot.db_path == "" {
+                s.toast_level = .Error
+                s.toast_text = "No active SQLite database to snapshot."
+            } else {
+                let out_p = if s.sqlite_export_path.trim() != "" {
+                    s.sqlite_export_path.trim()
+                } else {
+                    "snapshot.sqlite"
+                }
+                effs.push(.ExportSqliteSnapshotFile {
+                    db_path: s.snapshot.db_path.clone()
+                    out_path: move out_p
+                })
+            }
+        }
         .OpenImportModal => {
             s.modal = .ImportCsv
         }
@@ -667,6 +716,25 @@ pub fn reduce(mut s: sql_workbench.model.AppState, move msg: sql_workbench.model
             s.toast_text = "Exported $rows rows ($bytes B) → $path"
         }
         .CsvExportFailed { error } => {
+            s.toast_level = .Error
+            s.toast_text = move error
+        }
+        .ParquetExported { path, rows, bytes, codec, summary } => {
+            s.snapshot.parquet = move summary
+            s.last_parquet_bytes = bytes
+            s.toast_level = .Success
+            s.toast_text = "Parquet ($rows rows, $bytes B, ${codec.label()}) → $path"
+        }
+        .ParquetExportFailed { error } => {
+            s.toast_level = .Error
+            s.toast_text = move error
+        }
+        .SqliteSnapshotExported { path, bytes } => {
+            s.last_sqlite_snapshot_bytes = bytes
+            s.toast_level = .Success
+            s.toast_text = "SQLite snapshot ($bytes B) → $path"
+        }
+        .SqliteSnapshotFailed { error } => {
             s.toast_level = .Error
             s.toast_text = move error
         }

@@ -209,6 +209,104 @@ pub fn encode_rgba_png(move rgba: Vec<u8>, w: u32, h: u32) -> Vec<u8> fails { im
     image.png_encode(img)?
 }
 
+/// Crops `rect` out of `src` into a tightly packed RGBA8 `image.Image` via `image.crop`.
+pub fn crop_viewport(src: view image.Image, rect: image.Rect) -> image.Image fails { image.Error } {
+    image.crop(src, rect)?
+}
+
+/// Resamples `rect` directly from `src` to `out_w x out_h` with `filter` (`image.Filter.Lanczos`,
+/// `image.Filter.Bilinear`, etc.) without bleeding pixels outside `rect`.
+pub fn resample_viewport_region(
+    src: view image.Image,
+    rect: image.Rect,
+    out_w: u32,
+    out_h: u32,
+    filter: image.Filter,
+) -> image.Image fails { image.Error } {
+    image.resample_region(src, rect, out_w, out_h, filter)?
+}
+
+/// Crops (and optionally resamples) `rect` from an RGBA8 framebuffer and encodes the result as PNG.
+/// Uses `image.crop` for 1:1 region extraction and `image.resample_region` when scaling to `out_w x out_h`.
+pub fn encode_cropped_region_png(
+    move rgba: Vec<u8>,
+    src_w: u32,
+    src_h: u32,
+    rect: image.Rect,
+    out_w: u32,
+    out_h: u32,
+    filter: image.Filter,
+) -> Vec<u8> fails { image.Error } {
+    let img = image.Image { w: src_w, h: src_h, pixels: move rgba }
+    let out_img = if out_w == rect.w && out_h == rect.h {
+        crop_viewport(img, rect)?
+    } else {
+        resample_viewport_region(img, rect, out_w, out_h, filter)?
+    }
+    image.png_encode(out_img)?
+}
+
+/// Computes the reference white XYZ tristimulus (`Y = 1`) for `p` by summing columns of `p.to_xyz()`.
+@budget(max_heap_allocs: 0)
+pub fn primaries_white_xyz(p: color.Primaries) -> [f64; 3] {
+    let m = p.to_xyz()
+    let wx = m.x[0] + m.x[1] + m.x[2]
+    let wy = m.y[0] + m.y[1] + m.y[2]
+    let wz = m.z[0] + m.z[1] + m.z[2]
+    if wy > 0.0 {
+        [wx / wy, 1.0, wz / wy]
+    } else {
+        [wx, wy, wz]
+    }
+}
+
+/// Builds a Bradford-adapted linear-source -> linear D65 sRGB gamut conversion matrix via
+/// `color.ColorMatrix.to_linear_srgb` for Display-P3, Rec.2020, ACEScg/ACES2065-1, or Rec.709/sRGB.
+@budget(max_heap_allocs: 0)
+pub fn gamut_to_linear_srgb_matrix(space: color.ColorSpace) -> Option<color.ColorMatrix> {
+    let p = space.primaries()
+    let to_xyz = p.to_xyz()
+    let white = primaries_white_xyz(p)
+    bradford_to_linear_srgb(to_xyz, white)
+}
+
+/// Builds a Bradford-adapted matrix converting an arbitrary linear RGB space `(to_xyz, white_xyz)`
+/// into linear D65 sRGB via `color.ColorMatrix.to_linear_srgb`.
+@budget(max_heap_allocs: 0)
+pub fn bradford_to_linear_srgb(
+    to_xyz: color.ColorMatrix,
+    white_xyz: [f64; 3],
+) -> Option<color.ColorMatrix> {
+    color.ColorMatrix.to_linear_srgb(to_xyz, white_xyz)
+}
+
+/// Applies a precomputed gamut-to-linear-sRGB `ColorMatrix` with zero heap allocations.
+@budget(max_heap_allocs: 0)
+pub fn convert_gamut_to_linear_srgb(rgb: color.Rgb, mat: color.ColorMatrix) -> color.Rgb {
+    mat.apply(rgb)
+}
+
+/// Converts an RGBA8 buffer from `source_space` (e.g., Display-P3, Rec.2020, ACEScg) into
+/// D65 sRGB in-place using a Bradford-adapted `color.ColorMatrix.to_linear_srgb` transform.
+pub fn convert_rgba_gamut_to_srgb(mut rgba: Vec<u8>, source_space: color.ColorSpace) -> bool {
+    if source_space == .LinearSrgb || source_space == .LinearRec709 {
+        return true
+    }
+    let .Some(mat) = gamut_to_linear_srgb_matrix(source_space) else { return false }
+    let px_count = rgba.len() / 4
+    for i in 0..px_count {
+        let base = i * 4
+        let lin = color.Rgb.from_srgb_u8(rgba[base], rgba[base + 1], rgba[base + 2])
+        let mapped = convert_gamut_to_linear_srgb(lin, mat)
+        let clamped = color.Rgb.new(clamp01(mapped.r), clamp01(mapped.g), clamp01(mapped.b))
+        let out = clamped.to_srgb_u8()
+        rgba[base] = out[0]
+        rgba[base + 1] = out[1]
+        rgba[base + 2] = out[2]
+    }
+    true
+}
+
 /// Encodes `rgba` (`w x h`) and writes the resulting PNG to `path`, returning byte length.
 pub fn export_png_file(move rgba: Vec<u8>, w: u32, h: u32, path: str) -> u64 needs { std.sys.Fs } fails { image.Error, std.sys.IoError } {
     let bytes = encode_rgba_png(move rgba, w, h)?

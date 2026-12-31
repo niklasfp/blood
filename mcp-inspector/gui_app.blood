@@ -1,0 +1,1515 @@
+namespace mcp_inspector.gui
+
+priv struct Palette {
+    kit_theme: ui.tokens.Theme
+    is_light: bool
+    canvas: ui.Color
+    header_bg: ui.Color
+    panel_bg: ui.Color
+    panel_alt: ui.Color
+    well_bg: ui.Color
+    row_hover: ui.Color
+    row_sel: ui.Color
+    hairline: ui.Color
+    hairline_strong: ui.Color
+    accent: ui.Color
+    emerald: ui.Color
+    emerald_bg: ui.Color
+    amber: ui.Color
+    amber_bg: ui.Color
+    rose: ui.Color
+    rose_bg: ui.Color
+    cyan: ui.Color
+    cyan_bg: ui.Color
+    violet: ui.Color
+    violet_bg: ui.Color
+    text: ui.Color
+    muted: ui.Color
+    on_accent: ui.Color
+    backdrop: ui.Color
+}
+
+priv fn palette_for(mode: mcp_inspector.model.ThemeMode) -> Palette {
+    match mode {
+        .Dark => Palette {
+            kit_theme: .Dark
+            is_light: false
+            canvas: ui.Color.srgb(11, 14, 20, 1.0)
+            header_bg: ui.Color.srgb(16, 20, 29, 1.0)
+            panel_bg: ui.Color.srgb(19, 24, 35, 1.0)
+            panel_alt: ui.Color.srgb(25, 31, 44, 1.0)
+            well_bg: ui.Color.srgb(12, 16, 23, 1.0)
+            row_hover: ui.Color.srgb(30, 38, 54, 1.0)
+            row_sel: ui.Color.srgb(32, 48, 78, 1.0)
+            hairline: ui.Color.srgb(41, 49, 68, 1.0)
+            hairline_strong: ui.Color.srgb(64, 76, 102, 1.0)
+            accent: ui.Color.srgb(96, 165, 250, 1.0)
+            emerald: ui.Color.srgb(52, 211, 153, 1.0)
+            emerald_bg: ui.Color.srgb(14, 48, 36, 1.0)
+            amber: ui.Color.srgb(251, 191, 36, 1.0)
+            amber_bg: ui.Color.srgb(58, 40, 12, 1.0)
+            rose: ui.Color.srgb(251, 113, 133, 1.0)
+            rose_bg: ui.Color.srgb(62, 18, 28, 1.0)
+            cyan: ui.Color.srgb(56, 189, 248, 1.0)
+            cyan_bg: ui.Color.srgb(14, 44, 62, 1.0)
+            violet: ui.Color.srgb(192, 132, 252, 1.0)
+            violet_bg: ui.Color.srgb(46, 24, 68, 1.0)
+            text: ui.Color.srgb(234, 239, 248, 1.0)
+            muted: ui.Color.srgb(140, 153, 178, 1.0)
+            on_accent: ui.Color.srgb(11, 14, 20, 1.0)
+            backdrop: ui.Color.srgb(4, 6, 12, 0.72)
+        }
+        .Light => Palette {
+            kit_theme: .Light
+            is_light: true
+            canvas: ui.Color.srgb(238, 241, 246, 1.0)
+            header_bg: ui.Color.srgb(249, 250, 252, 1.0)
+            panel_bg: ui.Color.srgb(255, 255, 255, 1.0)
+            panel_alt: ui.Color.srgb(243, 246, 251, 1.0)
+            well_bg: ui.Color.srgb(246, 248, 252, 1.0)
+            row_hover: ui.Color.srgb(232, 238, 248, 1.0)
+            row_sel: ui.Color.srgb(219, 234, 254, 1.0)
+            hairline: ui.Color.srgb(208, 216, 230, 1.0)
+            hairline_strong: ui.Color.srgb(166, 178, 200, 1.0)
+            accent: ui.Color.srgb(37, 99, 235, 1.0)
+            emerald: ui.Color.srgb(15, 128, 78, 1.0)
+            emerald_bg: ui.Color.srgb(220, 252, 231, 1.0)
+            amber: ui.Color.srgb(176, 94, 8, 1.0)
+            amber_bg: ui.Color.srgb(254, 243, 199, 1.0)
+            rose: ui.Color.srgb(190, 24, 60, 1.0)
+            rose_bg: ui.Color.srgb(255, 228, 230, 1.0)
+            cyan: ui.Color.srgb(8, 118, 176, 1.0)
+            cyan_bg: ui.Color.srgb(224, 242, 254, 1.0)
+            violet: ui.Color.srgb(124, 58, 237, 1.0)
+            violet_bg: ui.Color.srgb(237, 233, 254, 1.0)
+            text: ui.Color.srgb(20, 27, 43, 1.0)
+            muted: ui.Color.srgb(88, 100, 124, 1.0)
+            on_accent: ui.Color.srgb(255, 255, 255, 1.0)
+            backdrop: ui.Color.srgb(15, 20, 32, 0.42)
+        }
+    }
+}
+
+priv fn font_mono(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MONO) }
+priv fn font_sans(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_REGULAR) }
+priv fn font_med(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MEDIUM) }
+priv fn font_semi(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_SEMIBOLD) }
+priv fn font_bold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_BOLD) }
+
+priv fn sf_icon(mut v: ui.View<mcp_inspector.model.Msg>, key: str, symbol: str, size: f32, color: ui.Color) {
+    v.icon(
+        key,
+        symbol,
+        ui.Size { w: size, h: size },
+        ui.IconSpec {
+            kind: .Symbol
+            weight: 1u8
+            pt_size: size
+            tint: .Color { color }
+        },
+    )
+}
+
+priv fn pill(
+    mut v: ui.View<mcp_inspector.model.Msg>,
+    key: str,
+    label: str,
+    fg: ui.Color,
+    bg: ui.Color,
+    border: ui.Color,
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        border: .Some(border)
+        border_w: 1.0
+        radius: 5.0
+        pad: ui.Insets { top: 2.0, right: 7.0, bottom: 2.0, left: 7.0 }
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: st }) { mut v =>
+        v.text("tx", label, v.style(ui.Style { font: font_bold(10.0), color: .Some(fg) }))
+    }
+}
+
+priv fn action_btn(
+    mut v: ui.View<mcp_inspector.model.Msg>,
+    key: str,
+    label: str,
+    icon: str,
+    fg: ui.Color,
+    bg: ui.Color,
+    border: ui.Color,
+    msg: mcp_inspector.model.Msg,
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        border: .Some(border)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets { top: 5.0, right: 10.0, bottom: 5.0, left: 10.0 }
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st }) { mut v =>
+        v.on_click(msg.clone())
+        sf_icon(mut v, "ic", icon, 11.0, fg)
+        v.text("lb", label, v.style(ui.Style { font: font_semi(11.0), color: .Some(fg) }))
+    }
+}
+
+priv fn section_title(
+    mut v: ui.View<mcp_inspector.model.Msg>,
+    p: Palette,
+    key: str,
+    title: str,
+    badge: str,
+    badge_fg: ui.Color,
+    badge_bg: ui.Color,
+) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+        v.text("tt", title, v.style(ui.Style { font: font_bold(12.0), color: .Some(p.text) }))
+        if !badge.is_empty() {
+            pill(mut v, "bg", badge, badge_fg, badge_bg, badge_fg.with_alpha(0.40))
+        }
+    }
+}
+
+priv fn kv_row(
+    mut v: ui.View<mcp_inspector.model.Msg>,
+    p: Palette,
+    key: str,
+    k: str,
+    val: str,
+    val_col: ui.Color,
+) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        v.col("kc", ui.Box { w: .Fixed { pt: 145.0 }, h: .Hug }) { mut v =>
+            v.text("kt", k, v.style(ui.Style { font: font_med(11.0), color: .Some(p.muted) }))
+        }
+        v.col("vc", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.text("vt", val, v.style(ui.Style { font: font_mono(11.0), color: .Some(val_col) }))
+        }
+    }
+}
+
+priv fn tone_color(p: Palette, tone: syntax.Tone) -> ui.Color {
+    match tone {
+        .Property => p.cyan
+        .StringLit => p.emerald
+        .Number => p.amber
+        .Keyword => p.violet
+        .Constant => p.violet
+        .Punctuation => p.muted
+        .Operator => p.muted
+        .Comment => p.muted
+        _ => p.text
+    }
+}
+
+priv fn truncate_line(line: str, max_bytes: u64) -> str {
+    if line.len() <= max_bytes { return line.clone() }
+    let cut = line.floor_char_boundary(max_bytes)
+    let b = std.bytes.Bytes.new()
+    b.push_str(line[0u64..cut])
+    b.push_str("…")
+    b.to_str() ?? line.clone()
+}
+
+/// Syntax-highlighted JSON well using `syntax.start("json")` + `syntax.lex_line`.
+/// Uses `w: .Hug` inline rows with per-well column budget so spans never wrap with dangling punctuation.
+priv fn draw_json_well(
+    mut v: ui.View<mcp_inspector.model.Msg>,
+    p: Palette,
+    key: str,
+    json_text: str,
+    max_lines: u64,
+    max_cols: u64,
+    fill_h: bool,
+) {
+    let well_st = v.style(ui.Style {
+        bg: .Some(p.well_bg)
+        border: .Some(p.hairline)
+        border_w: 1.0
+        radius: 7.0
+        pad: ui.Insets { top: 8.0, right: 10.0, bottom: 8.0, left: 10.0 }
+        clip_children: true
+    })
+    let box_h: ui.Sizing = if fill_h { .Fill } else { .Hug }
+    v.scroll(key, ui.Box { w: .Fill, h: box_h, gap: 2.0, style: well_st }) { mut v =>
+        let lexer = syntax.start("json")
+        let lines = json_text.lines()
+        let limit = if lines.len() > max_lines { max_lines } else { lines.len() }
+        for li in 0u64..limit {
+            let line = truncate_line(lines[li], max_cols)
+            let spans: Vec<syntax.Span> = []
+            syntax.lex_line(mut lexer, line, mut spans)
+            v.row("l_$li", ui.Box { w: .Hug, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
+                if spans.is_empty() {
+                    v.text("e", if line.is_empty() { " " } else { line.clone() }, v.style(ui.Style { font: font_mono(11.0), color: .Some(p.text) }))
+                } else {
+                    let si = 0u64
+                    for sp in spans {
+                        if sp.end > sp.start && sp.end <= line.len() {
+                            let seg = line[sp.start..sp.end].clone()
+                            let col = tone_color(p, sp.tone)
+                            v.text("s_$si", seg, v.style(ui.Style { font: font_mono(11.0), color: .Some(col) }))
+                            si += 1u64
+                        }
+                    }
+                }
+            }
+        }
+        if lines.len() > max_lines {
+            v.text("more", "… (${lines.len() - max_lines} more lines)", v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) }))
+        }
+    }
+}
+
+priv fn card_style(mut v: ui.View<mcp_inspector.model.Msg>, p: Palette, pad_pt: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(p.panel_bg)
+        border: .Some(p.hairline)
+        border_w: 1.0
+        radius: 10.0
+        pad: ui.Insets.all(pad_pt)
+        clip_children: true
+    })
+}
+
+priv fn draw_toolbar_tab(
+    mut v: ui.View<mcp_inspector.model.Msg>,
+    p: Palette,
+    key: str,
+    num: str,
+    label: str,
+    active: bool,
+    tab: mcp_inspector.model.InspectorTab,
+) {
+    let bg = if active { p.accent } else { p.panel_alt }
+    let fg = if active { p.on_accent } else { p.text }
+    let num_fg = if active { p.on_accent.with_alpha(0.75) } else { p.muted }
+    let brd = if active { p.accent } else { p.hairline }
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        border: .Some(brd)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets { top: 5.0, right: 10.0, bottom: 5.0, left: 9.0 }
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.SelectTab { tab })
+        v.text("n", num, v.style(ui.Style { font: font_mono(10.0), color: .Some(num_fg) }))
+        v.text("l", label, v.style(ui.Style { font: font_semi(11.5), color: .Some(fg) }))
+    }
+}
+
+priv fn draw_wire_dir_badge(mut v: ui.View<mcp_inspector.model.Msg>, p: Palette, key: str, dir: mcp_inspector.model.WireDir) {
+    let (fg, bg) = match dir {
+        .ClientToServer => (p.cyan, p.cyan_bg)
+        .ServerToClient => (p.emerald, p.emerald_bg)
+        .HttpExchange => (p.violet, p.violet_bg)
+        .CryptoAwsLc => (p.amber, p.amber_bg)
+        .TlsAwsLc => (p.emerald, p.emerald_bg)
+    }
+    pill(mut v, key, dir.badge(), fg, bg, fg.with_alpha(0.45))
+}
+
+// =========================================================================
+// TAB 1 — Session & Tools (`mcp`, `mcp.client`, `mcp.testing`)
+// =========================================================================
+
+priv fn draw_tab_session_tools(mut v: ui.View<mcp_inspector.model.Msg>, p: Palette, s: mcp_inspector.model.AppState) {
+    v.col("tab1", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        // Top Handshake Summary Bar
+        let bar_st = card_style(mut v, p, 12.0)
+        v.row("handshake_bar", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: bar_st }) { mut v =>
+            v.row("hs_left", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                pill(
+                    mut v,
+                    "ready_p",
+                    if s.is_external { "LIVE STDIO · PID ${s.external_pid}" } else if s.session_ready { "SESSION READY" } else { "OFFLINE" },
+                    if s.is_external { p.cyan } else if s.session_ready { p.emerald } else { p.rose },
+                    if s.is_external { p.cyan_bg } else if s.session_ready { p.emerald_bg } else { p.rose_bg },
+                    if s.is_external { p.cyan.with_alpha(0.45) } else if s.session_ready { p.emerald.with_alpha(0.45) } else { p.rose.with_alpha(0.45) },
+                )
+                v.text("srv", "${s.server_name} v${s.server_version}", v.style(ui.Style { font: font_bold(12.5), color: .Some(p.text) }))
+                v.text("ver", "Protocol ${s.protocol_version} (${s.protocol_era} Era)", v.style(ui.Style { font: font_mono(11.5), color: .Some(p.cyan) }))
+            }
+            v.row("hs_right", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                pill(mut v, "cap_t", "${s.tools.len()} Tools", p.accent, p.row_sel, p.accent.with_alpha(0.45))
+                pill(mut v, "cap_r", "${s.resources.len()} Resources", p.emerald, p.emerald_bg, p.emerald.with_alpha(0.45))
+                pill(mut v, "cap_w", "${s.wire_log.len()} Wire Frames", p.violet, p.violet_bg, p.violet.with_alpha(0.45))
+                if s.is_external {
+                    action_btn(mut v, "disc_btn", "Disconnect", "xmark.circle.fill", p.rose, p.rose_bg, p.rose.with_alpha(0.45), .RequestDisconnectExternal)
+                } else {
+                    action_btn(mut v, "conn_docker_btn", "Connect Docker MCP", "bolt.fill", p.emerald, p.emerald_bg, p.emerald.with_alpha(0.45), .RequestConnectExternal)
+                }
+            }
+        }
+
+        // Main 2-column split: Left Tool Catalog | Right Live Execution + Wire Inspector
+        v.row("main_split", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+            // Left column: Tool Catalog + Input Schema
+            let left_st = card_style(mut v, p, 14.0)
+            v.col("left_tools", ui.Box { w: .Fixed { pt: 420.0 }, h: .Fill, gap: 10.0, style: left_st }) { mut v =>
+                v.row("tl_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("t", "TOOL CATALOG (tools/list)", v.style(ui.Style { font: font_bold(11.5), color: .Some(p.muted) }))
+                    action_btn(
+                        mut v,
+                        "run_tool_btn",
+                        "Execute Tool",
+                        "play.fill",
+                        p.on_accent,
+                        p.accent,
+                        p.accent,
+                        .ExecuteSelectedTool,
+                    )
+                }
+
+                let tl_scroll_st = v.style(ui.Style { clip_children: true })
+                v.scroll("tool_list", ui.Box { w: .Fill, h: .Fixed { pt: 245.0 }, gap: 6.0, style: tl_scroll_st }) { mut v =>
+                    for i in 0u64..s.tools.len() {
+                        let t = s.tools[i]
+                        let sel = i == s.selected_tool
+                        let row_st = v.style(ui.Style {
+                            bg: .Some(if sel { p.row_sel } else { p.panel_alt })
+                            border: .Some(if sel { p.accent } else { p.hairline })
+                            border_w: 1.0
+                            radius: 8.0
+                            pad: ui.Insets { top: 8.0, right: 10.0, bottom: 8.0, left: 10.0 }
+                        })
+                        v.col("t_$i", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: row_st }) { mut v =>
+                            v.on_click(.SelectTool { idx: i })
+                            v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                v.text("nm", truncate_line(t.name, 30u64), v.style(ui.Style { font: font_mono(12.0), color: .Some(if sel { p.accent } else { p.text }) }))
+                                v.row("tags", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                                    if t.read_only {
+                                        pill(mut v, "ro", "RO", p.emerald, p.emerald_bg, p.emerald.with_alpha(0.35))
+                                    }
+                                    if t.idempotent {
+                                        pill(mut v, "id", "IDEM", p.cyan, p.cyan_bg, p.cyan.with_alpha(0.35))
+                                    }
+                                }
+                            }
+                            v.text("ds", truncate_line(t.description, 88u64), v.style(ui.Style { font: font_sans(11.0), color: .Some(p.muted) }))
+                        }
+                    }
+                }
+
+                if s.selected_tool < s.tools.len() {
+                    let cur = s.tools[s.selected_tool]
+                    v.text("arg_lbl", "PAYLOAD ARGUMENTS (${cur.name})", v.style(ui.Style { font: font_bold(10.5), color: .Some(p.muted) }))
+                    let arg_fld_st = v.style(ui.Style {
+                        bg: .Some(p.well_bg)
+                        border: .Some(p.hairline_strong)
+                        border_w: 1.0
+                        radius: 7.0
+                        pad: ui.Insets { top: 6.0, right: 10.0, bottom: 6.0, left: 10.0 }
+                        font: font_mono(11.0)
+                        color: .Some(p.text)
+                    })
+                    v.field("arg_field", "{}", s.tool_args_draft, ui.FieldSpec { style: arg_fld_st }, { move txt => .SetToolArgs { json: move txt } })
+                    v.text("sch_lbl", "INPUT SCHEMA", v.style(ui.Style { font: font_bold(10.5), color: .Some(p.muted) }))
+                    draw_json_well(mut v, p, "sch_well", cur.input_schema_json, 14u64, 52u64, true)
+                }
+            }
+
+            // Right column: Top Execution Result | Bottom JSON-RPC Wire Trace
+            v.col("right_pane", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                // Live Execution Card
+                let exec_st = card_style(mut v, p, 14.0)
+                v.col("exec_card", ui.Box { w: .Fill, h: .Fixed { pt: 290.0 }, gap: 8.0, style: exec_st }) { mut v =>
+                    section_title(
+                        mut v,
+                        p,
+                        "ex_hdr",
+                        if s.is_external { "LIVE TOOL EXECUTION (External Stdio · ${s.server_name})" } else { "LIVE TOOL EXECUTION (mcp.testing.Pair -> mcp.Session)" },
+                        "Calls: ${s.tool_exec_count}",
+                        p.emerald,
+                        p.emerald_bg,
+                    )
+                    if s.last_tool_exec is .Some(ex) {
+                        v.row("ex_meta", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            pill(
+                                mut v,
+                                "st",
+                                if ex.is_error { "ERROR" } else { "OK" },
+                                if ex.is_error { p.rose } else { p.emerald },
+                                if ex.is_error { p.rose_bg } else { p.emerald_bg },
+                                if ex.is_error { p.rose.with_alpha(0.45) } else { p.emerald.with_alpha(0.45) },
+                            )
+                            v.text("tn", "tools/call ${ex.tool_name} (#${ex.call_seq})", v.style(ui.Style { font: font_mono(12.0), color: .Some(p.text) }))
+                            v.text("pv", "MCP ${ex.protocol_version}", v.style(ui.Style { font: font_mono(11.0), color: .Some(p.muted) }))
+                        }
+                        let res_box_st = v.style(ui.Style {
+                            bg: .Some(p.panel_alt)
+                            border: .Some(p.hairline)
+                            border_w: 1.0
+                            radius: 6.0
+                            pad: ui.Insets { top: 6.0, right: 10.0, bottom: 6.0, left: 10.0 }
+                        })
+                        v.col("res_tx_box", ui.Box { w: .Fill, h: .Hug, style: res_box_st }) { mut v =>
+                            v.text("rt", ex.result_text, v.style(ui.Style { font: font_mono(11.5), color: .Some(p.emerald) }))
+                        }
+                        v.text("st_lbl", "STRUCTURED CONTENT (JSON)", v.style(ui.Style { font: font_bold(10.5), color: .Some(p.muted) }))
+                        draw_json_well(mut v, p, "struct_well", ex.structured_json, 12u64, 96u64, true)
+                    } else {
+                        v.text("no_ex", "Select a tool and press Execute Tool (Enter).", v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) }))
+                    }
+                }
+
+                // Live Wire Trace Card
+                let wire_st = card_style(mut v, p, 14.0)
+                v.col("wire_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: wire_st }) { mut v =>
+                    section_title(
+                        mut v,
+                        p,
+                        "wr_hdr",
+                        "JSON-RPC 2.0 & PROTOCOL WIRE TRACE",
+                        "${s.wire_log.len()} frames",
+                        p.cyan,
+                        p.cyan_bg,
+                    )
+                    v.row("wr_split", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+                        let list_st = v.style(ui.Style {
+                            bg: .Some(p.well_bg)
+                            border: .Some(p.hairline)
+                            border_w: 1.0
+                            radius: 7.0
+                            pad: ui.Insets.all(6.0)
+                            clip_children: true
+                        })
+                        v.scroll("wr_list", ui.Box { w: .Fixed { pt: 290.0 }, h: .Fill, gap: 4.0, style: list_st }) { mut v =>
+                            let total = s.wire_log.len()
+                            let show_n = if total > 14u64 { 14u64 } else { total }
+                            for offset in 0u64..show_n {
+                                let i = total - 1u64 - offset
+                                let w = s.wire_log[i]
+                                let sel = i == s.selected_wire
+                                let r_st = v.style(ui.Style {
+                                    bg: .Some(if sel { p.row_sel } else { p.panel_bg })
+                                    border: .Some(if sel { p.accent } else { p.hairline.with_alpha(0.5) })
+                                    border_w: 1.0
+                                    radius: 5.0
+                                    pad: ui.Insets { top: 4.0, right: 6.0, bottom: 4.0, left: 6.0 }
+                                })
+                                v.row("wf_$i", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: r_st }) { mut v =>
+                                    v.on_click(.SelectWire { idx: i })
+                                    v.text("sq", "#${w.seq}", v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) }))
+                                    draw_wire_dir_badge(mut v, p, "bd", w.dir)
+                                    v.text("mt", truncate_line(w.method, 18u64), v.style(ui.Style { font: font_mono(10.5), color: .Some(p.text) }))
+                                }
+                            }
+                        }
+
+                        v.col("wr_detail", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                            if s.selected_wire < s.wire_log.len() {
+                                let cur = s.wire_log[s.selected_wire]
+                                v.row("wd_top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    v.text("sm", truncate_line(cur.summary, 58u64), v.style(ui.Style { font: font_semi(11.0), color: .Some(p.text) }))
+                                    v.text("by", "${cur.byte_len} bytes", v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) }))
+                                }
+                                draw_json_well(mut v, p, "wd_json", cur.raw_json, 36u64, 68u64, true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// TAB 2 — Resources, Prompts & 2026-07-28 Subscriptions
+// =========================================================================
+
+priv fn draw_tab_resources_prompts(mut v: ui.View<mcp_inspector.model.Msg>, p: Palette, s: mcp_inspector.model.AppState) {
+    v.row("tab2", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        // Left Column: Resources + Prompts Catalogs + Subscriptions/Listen Card
+        v.col("t2_left", ui.Box { w: .Fixed { pt: 460.0 }, h: .Fill, gap: 12.0 }) { mut v =>
+            // Resources Catalog
+            let rc_st = card_style(mut v, p, 14.0)
+            v.col("res_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: rc_st }) { mut v =>
+                v.row("rh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("t", "RESOURCES (resources/list)", v.style(ui.Style { font: font_bold(11.5), color: .Some(p.muted) }))
+                    action_btn(mut v, "read_btn", "Read Resource", "doc.text.magnifyingglass", p.on_accent, p.accent, p.accent, .ReadSelectedResource)
+                }
+                for i in 0u64..s.resources.len() {
+                    let r = s.resources[i]
+                    let sel = i == s.selected_resource
+                    let rst = v.style(ui.Style {
+                        bg: .Some(if sel { p.row_sel } else { p.panel_alt })
+                        border: .Some(if sel { p.accent } else { p.hairline })
+                        border_w: 1.0
+                        radius: 7.0
+                        pad: ui.Insets { top: 7.0, right: 10.0, bottom: 7.0, left: 10.0 }
+                    })
+                    v.col("r_$i", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: rst }) { mut v =>
+                        v.on_click(.SelectResource { idx: i })
+                        v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("u", r.uri, v.style(ui.Style { font: font_mono(11.5), color: .Some(if sel { p.accent } else { p.text }) }))
+                            pill(mut v, "m", r.mime_type, p.cyan, p.cyan_bg, p.cyan.with_alpha(0.35))
+                        }
+                        v.text("d", r.description, v.style(ui.Style { font: font_sans(11.0), color: .Some(p.muted) }))
+                    }
+                }
+            }
+
+            // Prompts Catalog
+            let pc_st = card_style(mut v, p, 14.0)
+            v.col("prm_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: pc_st }) { mut v =>
+                v.row("ph", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("t", "PROMPTS (prompts/list)", v.style(ui.Style { font: font_bold(11.5), color: .Some(p.muted) }))
+                    action_btn(mut v, "get_prm_btn", "Get Prompt", "text.bubble.fill", p.text, p.panel_alt, p.hairline_strong, .GetSelectedPrompt)
+                }
+                for i in 0u64..s.prompts.len() {
+                    let pr = s.prompts[i]
+                    let sel = i == s.selected_prompt
+                    let pst = v.style(ui.Style {
+                        bg: .Some(if sel { p.row_sel } else { p.panel_alt })
+                        border: .Some(if sel { p.accent } else { p.hairline })
+                        border_w: 1.0
+                        radius: 7.0
+                        pad: ui.Insets { top: 7.0, right: 10.0, bottom: 7.0, left: 10.0 }
+                    })
+                    v.col("p_$i", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: pst }) { mut v =>
+                        v.on_click(.SelectPrompt { idx: i })
+                        v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("n", pr.name, v.style(ui.Style { font: font_mono(11.5), color: .Some(if sel { p.accent } else { p.text }) }))
+                            v.text("a", "args: ${pr.args_summary}", v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) }))
+                        }
+                        v.text("d", pr.description, v.style(ui.Style { font: font_sans(11.0), color: .Some(p.muted) }))
+                    }
+                }
+            }
+
+            // 2026-07-28 subscriptions/listen Capability Card
+            let sub_st = card_style(mut v, p, 14.0)
+            v.col("sub_card", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: sub_st }) { mut v =>
+                section_title(
+                    mut v,
+                    p,
+                    "sh",
+                    "2026-07-28 SUBSCRIPTIONS/LISTEN",
+                    if s.subscription.acknowledged { "ACKNOWLEDGED" } else { "PENDING" },
+                    if s.subscription.acknowledged { p.emerald } else { p.amber },
+                    if s.subscription.acknowledged { p.emerald_bg } else { p.amber_bg },
+                )
+                kv_row(mut v, p, "sk1", "Method", s.subscription.method, p.cyan)
+                kv_row(mut v, p, "sk2", "Subscription ID", s.subscription.subscription_id, p.text)
+                kv_row(mut v, p, "sk3", "List Changed", "tools=${s.subscription.tools_list_changed} · resources=${s.subscription.resources_list_changed}", p.emerald)
+                kv_row(mut v, p, "sk4", "Watched URI", s.subscription.watched_uri, p.text)
+                kv_row(mut v, p, "sk5", "Last Push Event", s.subscription.last_notification, p.violet)
+            }
+        }
+
+        // Right Column: Resource Read (CachePolicy & _meta) + Prompt Preview
+        v.col("t2_right", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+            let rr_st = card_style(mut v, p, 14.0)
+            v.col("rr_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: rr_st }) { mut v =>
+                if s.resource_read is .Some(rr) {
+                    v.row("rrh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("t", "RESOURCE READ — ${rr.uri}", v.style(ui.Style { font: font_bold(12.0), color: .Some(p.text) }))
+                        v.row("chips", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                            pill(mut v, "ttl", "CachePolicy TTL: ${rr.cache_ttl_ms}ms", p.emerald, p.emerald_bg, p.emerald.with_alpha(0.45))
+                            pill(mut v, "scp", "Scope: ${rr.cache_scope}", p.amber, p.amber_bg, p.amber.with_alpha(0.45))
+                        }
+                    }
+                    v.text("cl", "CONTENT (${rr.mime_type})", v.style(ui.Style { font: font_bold(10.5), color: .Some(p.muted) }))
+                    draw_json_well(mut v, p, "rr_body", rr.text, 20u64, 92u64, true)
+                    v.text("ml", "RESOURCE _meta", v.style(ui.Style { font: font_bold(10.5), color: .Some(p.muted) }))
+                    draw_json_well(mut v, p, "rr_meta", rr.meta_json, 8u64, 92u64, false)
+                } else {
+                    v.text("no_rr", "Select a resource to inspect its contents, CachePolicy, and _meta.", v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) }))
+                }
+            }
+
+            let pp_st = card_style(mut v, p, 14.0)
+            v.col("pp_card", ui.Box { w: .Fill, h: .Fixed { pt: 220.0 }, gap: 8.0, style: pp_st }) { mut v =>
+                if s.prompt_preview is .Some(pp) {
+                    section_title(mut v, p, "pph", "PROMPT RESULT — ${pp.name}", "role: ${pp.role}", p.violet, p.violet_bg)
+                    v.text("desc", pp.description, v.style(ui.Style { font: font_med(11.5), color: .Some(p.cyan) }))
+                    let txt_st = v.style(ui.Style {
+                        bg: .Some(p.well_bg)
+                        border: .Some(p.hairline)
+                        border_w: 1.0
+                        radius: 7.0
+                        pad: ui.Insets.all(10.0)
+                        clip_children: true
+                    })
+                    v.scroll("pp_body", ui.Box { w: .Fill, h: .Fill, style: txt_st }) { mut v =>
+                        v.text("pt", pp.content_text, v.style(ui.Style { font: font_sans(12.0), color: .Some(p.text) }))
+                    }
+                } else {
+                    v.text("no_pp", "Select a prompt to preview rendered messages.", v.style(ui.Style { font: font_sans(12.0), color: .Some(p.muted) }))
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// TAB 3 — OAuth 2.1 Discovery (`mcp.oauth`)
+// =========================================================================
+
+priv fn draw_tab_oauth(mut v: ui.View<mcp_inspector.model.Msg>, p: Palette, s: mcp_inspector.model.AppState) {
+    let o = s.oauth
+    v.col("tab3", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        // Preset Selector Strip
+        let sel_st = card_style(mut v, p, 12.0)
+        v.row("oa_bar", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: sel_st }) { mut v =>
+            v.row("oa_presets", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("lbl", "RESOURCE URL PRESET:", v.style(ui.Style { font: font_bold(11.0), color: .Some(p.muted) }))
+                let labels: [str; 3] = ["1. Path-Scoped (CIMD)", "2. Enterprise 403 (DCR)", "3. Origin Loopback (Pre-Reg)"]
+                for i in 0u64..3u64 {
+                    let active = o.preset_idx == i
+                    let bst = v.style(ui.Style {
+                        bg: .Some(if active { p.accent } else { p.panel_alt })
+                        border: .Some(if active { p.accent } else { p.hairline })
+                        border_w: 1.0
+                        radius: 6.0
+                        pad: ui.Insets { top: 5.0, right: 10.0, bottom: 5.0, left: 10.0 }
+                    })
+                    v.row("op_$i", ui.Box { w: .Hug, h: .Hug, style: bst }) { mut v =>
+                        v.on_click(.SelectOAuthPreset { idx: i })
+                        v.text("tx", labels[i], v.style(ui.Style { font: font_semi(11.0), color: .Some(if active { p.on_accent } else { p.text }) }))
+                    }
+                }
+            }
+            action_btn(mut v, "cyc_oa", "Cycle Preset", "arrow.triangle.2.circlepath", p.text, p.panel_alt, p.hairline_strong, .CycleOAuthPreset)
+        }
+
+        // Main 2-column OAuth Discovery Analysis
+        v.row("oa_split", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+            // Left: RFC 9728 Candidates + WWW-Authenticate Challenge
+            v.col("oa_left", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                let c1 = card_style(mut v, p, 14.0)
+                v.col("prm_cands", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: c1 }) { mut v =>
+                    section_title(mut v, p, "h1", "RFC 9728 PROTECTED RESOURCE METADATA CANDIDATES", "${o.candidates.len()} priority URLs", p.cyan, p.cyan_bg)
+                    kv_row(mut v, p, "ru", "Input Resource URL", o.resource_url, p.text)
+                    kv_row(mut v, p, "cu", "Canonical Resource URI", o.canonical_uri, p.emerald)
+                    for i in 0u64..o.candidates.len() {
+                        let cand = o.candidates[i]
+                        let cst = v.style(ui.Style {
+                            bg: .Some(p.well_bg)
+                            border: .Some(p.hairline)
+                            border_w: 1.0
+                            radius: 7.0
+                            pad: ui.Insets { top: 8.0, right: 10.0, bottom: 8.0, left: 10.0 }
+                        })
+                        v.col("cand_$i", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: cst }) { mut v =>
+                            v.row("ct", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                pill(mut v, "pr", "Priority #${i + 1u64}", p.accent, p.row_sel, p.accent.with_alpha(0.45))
+                                v.text("url", cand.url, v.style(ui.Style { font: font_mono(11.0), color: .Some(p.cyan) }))
+                            }
+                            v.text("ex", "Expected RFC 9728 §3.3 resource: ${cand.expected_resource}", v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) }))
+                        }
+                    }
+                }
+
+                let c2 = card_style(mut v, p, 14.0)
+                v.col("www_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: c2 }) { mut v =>
+                    section_title(mut v, p, "h2", "HTTP WWW-AUTHENTICATE CHALLENGE PARSER", o.challenge_kind, p.amber, p.amber_bg)
+                    let hdr_st = v.style(ui.Style {
+                        bg: .Some(p.well_bg)
+                        border: .Some(p.hairline)
+                        border_w: 1.0
+                        radius: 6.0
+                        pad: ui.Insets.all(8.0)
+                    })
+                    v.col("raw_www", ui.Box { w: .Fill, h: .Hug, style: hdr_st }) { mut v =>
+                        v.text("rw", o.www_auth_header, v.style(ui.Style { font: font_mono(10.5), color: .Some(p.amber) }))
+                    }
+                    kv_row(mut v, p, "w1", "Classified Kind", o.challenge_kind, p.amber)
+                    kv_row(mut v, p, "w2", "Bearer Realm", o.challenge_realm, p.text)
+                    kv_row(mut v, p, "w3", "Challenged Scope", o.challenge_scope, p.emerald)
+                    kv_row(mut v, p, "w4", "resource_metadata", o.challenge_resource_metadata, p.cyan)
+                    kv_row(mut v, p, "w5", "Selected Scope", o.selected_scope, p.emerald)
+                }
+            }
+
+            // Right: PRM / AS Validation + PKCE S256 + Authorization URL
+            v.col("oa_right", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                let c3 = card_style(mut v, p, 14.0)
+                v.col("meta_card", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: c3 }) { mut v =>
+                    section_title(
+                        mut v,
+                        p,
+                        "h3",
+                        "METADATA VALIDATION (PRM + AUTH SERVER)",
+                        if o.prm_ok && o.as_ok { "VALIDATED" } else { "ERROR" },
+                        if o.prm_ok && o.as_ok { p.emerald } else { p.rose },
+                        if o.prm_ok && o.as_ok { p.emerald_bg } else { p.rose_bg },
+                    )
+                    kv_row(mut v, p, "m1", "PRM Resource", o.prm_resource, p.emerald)
+                    kv_row(mut v, p, "m2", "Authorization Server", o.prm_auth_server, p.text)
+                    kv_row(mut v, p, "m3", "Scopes Supported", o.prm_scopes, p.cyan)
+                    kv_row(mut v, p, "m4", "AS Issuer (RFC 8414)", o.as_issuer, p.text)
+                    kv_row(mut v, p, "m5", "Authorize Endpoint", o.as_auth_endpoint, p.cyan)
+                    kv_row(mut v, p, "m6", "Token Endpoint", o.as_token_endpoint, p.cyan)
+                    kv_row(mut v, p, "m7", "PKCE Methods", o.as_pkce_methods, p.emerald)
+                    kv_row(mut v, p, "m8", "Client Registration", o.selected_registration, p.violet)
+                }
+
+                let c4 = card_style(mut v, p, 14.0)
+                v.col("pkce_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: c4 }) { mut v =>
+                    section_title(mut v, p, "h4", "PKCE S256 & AUTHORIZATION REQUEST URL", "Method: ${o.pkce_method}", p.emerald, p.emerald_bg)
+                    kv_row(mut v, p, "pk1", "Code Verifier", o.pkce_verifier, p.amber)
+                    kv_row(mut v, p, "pk2", "S256 Challenge", o.pkce_challenge, p.emerald)
+                    kv_row(mut v, p, "pk3", "Redirect URI", "http://127.0.0.1:49152/callback", p.text)
+                    kv_row(mut v, p, "pk4", "RFC 8707 Resource", o.prm_resource, p.cyan)
+                    v.text("au_lbl", "GENERATED AUTHORIZATION URL (RFC 8707 resource parameter included)", v.style(ui.Style { font: font_bold(10.5), color: .Some(p.muted) }))
+                    let au_st = v.style(ui.Style {
+                        bg: .Some(p.well_bg)
+                        border: .Some(p.hairline)
+                        border_w: 1.0
+                        radius: 7.0
+                        pad: ui.Insets.all(10.0)
+                        clip_children: true
+                    })
+                    v.col("au_well", ui.Box { w: .Fill, h: .Fill, style: au_st }) { mut v =>
+                        v.text("au", o.auth_url, v.style(ui.Style { font: font_mono(11.0), color: .Some(p.cyan) }))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// TAB 4 — Tasks, Events, Skills & AWS-LC Crypto
+// =========================================================================
+
+priv fn draw_tab_tasks_events_skills(mut v: ui.View<mcp_inspector.model.Msg>, p: Palette, s: mcp_inspector.model.AppState) {
+    v.row("tab4", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        // Left: mcp.tasks.DetailedTask + encode_detailed_task
+        let left_st = card_style(mut v, p, 14.0)
+        v.col("t4_left", ui.Box { w: .Fixed { pt: 460.0 }, h: .Fill, gap: 10.0, style: left_st }) { mut v =>
+            v.row("tk_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("t", "MCP TASKS (mcp.tasks.Store)", v.style(ui.Style { font: font_bold(11.5), color: .Some(p.muted) }))
+                action_btn(mut v, "adv_task", "Advance State", "forward.fill", p.on_accent, p.accent, p.accent, .AdvanceSelectedTask)
+            }
+            for i in 0u64..s.tasks.len() {
+                let tk = s.tasks[i]
+                let sel = i == s.selected_task
+                let (sfg, sbg) = if tk.status_str == "completed" {
+                    (p.emerald, p.emerald_bg)
+                } else if tk.status_str == "input_required" {
+                    (p.amber, p.amber_bg)
+                } else {
+                    (p.cyan, p.cyan_bg)
+                }
+                let tst = v.style(ui.Style {
+                    bg: .Some(if sel { p.row_sel } else { p.panel_alt })
+                    border: .Some(if sel { p.accent } else { p.hairline })
+                    border_w: 1.0
+                    radius: 8.0
+                    pad: ui.Insets { top: 8.0, right: 10.0, bottom: 8.0, left: 10.0 }
+                })
+                v.col("tk_$i", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: tst }) { mut v =>
+                    v.on_click(.SelectTask { idx: i })
+                    v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("id", "${tk.task_id} · ${tk.title}", v.style(ui.Style { font: font_semi(11.5), color: .Some(p.text) }))
+                        pill(mut v, "st", tk.status_str, sfg, sbg, sfg.with_alpha(0.45))
+                    }
+                    v.text("msg", tk.status_message, v.style(ui.Style { font: font_sans(10.5), color: .Some(p.muted) }))
+                }
+            }
+
+            if s.selected_task < s.tasks.len() {
+                let cur = s.tasks[s.selected_task]
+                kv_row(mut v, p, "vt", "Valid Next States", cur.valid_transitions, p.cyan)
+                v.text("el", "ENCODE_DETAILED_TASK WIRE PAYLOAD", v.style(ui.Style { font: font_bold(10.5), color: .Some(p.muted) }))
+                draw_json_well(mut v, p, "tk_json", cur.encoded_json, 18u64, 54u64, true)
+            }
+        }
+
+        // Right: AWS-LC Webhook HMAC Card + Events Catalog + Skills Catalog
+        v.col("t4_right", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+            // AWS-LC Crypto Webhook Sign & Verify Card
+            let wh = s.webhook_audit
+            let wh_st = card_style(mut v, p, 14.0)
+            v.col("wh_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: wh_st }) { mut v =>
+                v.row("whh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("whl", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("t", "AWS-LC WEBHOOK SIGN & VERIFY (crypto.awslc.Live)", v.style(ui.Style { font: font_bold(12.0), color: .Some(p.text) }))
+                        pill(
+                            mut v,
+                            "vb",
+                            if wh.verified_ok && wh.tamper_rejected { "HMAC VERIFIED" } else { "FAILED" },
+                            if wh.verified_ok && wh.tamper_rejected { p.emerald } else { p.rose },
+                            if wh.verified_ok && wh.tamper_rejected { p.emerald_bg } else { p.rose_bg },
+                            p.emerald.with_alpha(0.45),
+                        )
+                    }
+                    action_btn(mut v, "resign_btn", "Re-Sign Payload", "lock.shield.fill", p.on_accent, p.emerald, p.emerald, .ResignWebhook)
+                }
+
+                kv_row(mut v, p, "wh1", "Crypto Provider", wh.crypto_backend, p.emerald)
+                kv_row(mut v, p, "wh2", "Webhook ID / TS", "${wh.webhook_id}  @  ${wh.timestamp_secs}s", p.text)
+                kv_row(mut v, p, "wh3", "HMAC Signature", wh.signature, p.amber)
+                kv_row(mut v, p, "wh4", "Security Checks", "valid=${wh.verified_ok} · key_rotation=${wh.rotation_verified_ok} · tamper_blocked=${wh.tamper_rejected} · expired_blocked=${wh.expired_rejected}", p.emerald)
+                kv_row(mut v, p, "wh5", "EventDeduper", "${wh.deduper_unique} unique accepted · ${wh.deduper_dups_blocked} duplicate IDs blocked", p.cyan)
+                kv_row(mut v, p, "wh6", "HeartbeatTracker", "granted=${wh.heartbeat_granted} · interval=${wh.heartbeat_interval_ms}ms · dead=${wh.heartbeat_dead}", p.violet)
+            }
+
+            // Bottom split: Events Catalog + Skills Registry
+            v.row("t4_bot", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                let ev_st = card_style(mut v, p, 14.0)
+                v.col("ev_cat", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: ev_st }) { mut v =>
+                    section_title(mut v, p, "eh", "EVENTS CATALOG (mcp.events)", "${s.events_catalog.len()} types", p.cyan, p.cyan_bg)
+                    for i in 0u64..s.events_catalog.len() {
+                        let ev = s.events_catalog[i]
+                        let est = v.style(ui.Style {
+                            bg: .Some(p.panel_alt)
+                            border: .Some(p.hairline)
+                            border_w: 1.0
+                            radius: 7.0
+                            pad: ui.Insets { top: 7.0, right: 9.0, bottom: 7.0, left: 9.0 }
+                        })
+                        v.col("ev_$i", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: est }) { mut v =>
+                            v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                v.text("nm", ev.name, v.style(ui.Style { font: font_mono(11.5), color: .Some(p.cyan) }))
+                                pill(mut v, "dm", ev.delivery_modes, p.violet, p.violet_bg, p.violet.with_alpha(0.4))
+                            }
+                            v.text("ds", ev.description, v.style(ui.Style { font: font_sans(10.5), color: .Some(p.muted) }))
+                        }
+                    }
+                }
+
+                let sk_st = card_style(mut v, p, 14.0)
+                v.col("sk_cat", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: sk_st }) { mut v =>
+                    section_title(mut v, p, "skh", "SKILLS MANIFESTS (mcp.skills)", "${s.skills.len()} SHA-256 verified", p.emerald, p.emerald_bg)
+                    for i in 0u64..s.skills.len() {
+                        let sk = s.skills[i]
+                        let sst = v.style(ui.Style {
+                            bg: .Some(p.panel_alt)
+                            border: .Some(p.hairline)
+                            border_w: 1.0
+                            radius: 7.0
+                            pad: ui.Insets { top: 7.0, right: 9.0, bottom: 7.0, left: 9.0 }
+                        })
+                        v.col("sk_$i", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: sst }) { mut v =>
+                            v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                v.text("nm", sk.name, v.style(ui.Style { font: font_mono(11.5), color: .Some(p.text) }))
+                                pill(
+                                    mut v,
+                                    "ok",
+                                    if sk.verified_ok && sk.tamper_rejected { "SHA-256 OK" } else { "MISMATCH" },
+                                    p.emerald,
+                                    p.emerald_bg,
+                                    p.emerald.with_alpha(0.4),
+                                )
+                            }
+                            v.text("ur", sk.uri, v.style(ui.Style { font: font_mono(10.0), color: .Some(p.cyan) }))
+                            v.text("dg", truncate_line(sk.digest_sha256, 46u64), v.style(ui.Style { font: font_mono(9.5), color: .Some(p.muted) }))
+                            v.text("ds", sk.description, v.style(ui.Style { font: font_sans(10.5), color: .Some(p.muted) }))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// TAB 5 — Streamable HTTP, AWS-LC TLS 1.3 & Stdio (`mcp.http`, `tls.awslc`, `mcp.process`)
+// =========================================================================
+
+priv fn draw_tab_http_stdio(mut v: ui.View<mcp_inspector.model.Msg>, p: Palette, s: mcp_inspector.model.AppState) {
+    v.row("tab5", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        // Left: Sans-I/O mcp.http.Server Exchanges + Stdio Process Config
+        v.col("t5_left", ui.Box { w: .Fixed { pt: 480.0 }, h: .Fill, gap: 12.0 }) { mut v =>
+            let hc_st = card_style(mut v, p, 14.0)
+            v.col("http_list", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: hc_st }) { mut v =>
+                v.row("hh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("t", "STREAMABLE HTTP (mcp.http.Server)", v.style(ui.Style { font: font_bold(11.5), color: .Some(p.muted) }))
+                    action_btn(mut v, "reprobe_btn", "Re-Run Probes", "bolt.horizontal.fill", p.on_accent, p.accent, p.accent, .RunHttpProbe)
+                }
+                v.row("pol", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                    pill(mut v, "p1", "EraPolicy.Dual", p.cyan, p.cyan_bg, p.cyan.with_alpha(0.4))
+                    pill(mut v, "p2", "OriginPolicy.LoopbackOnly", p.amber, p.amber_bg, p.amber.with_alpha(0.4))
+                    pill(mut v, "p3", "HeaderPolicy.Strict", p.violet, p.violet_bg, p.violet.with_alpha(0.4))
+                }
+                for i in 0u64..s.http_exchanges.len() {
+                    let ex = s.http_exchanges[i]
+                    let sel = i == s.selected_http
+                    let (sfg, sbg) = if ex.status == 200u16 { (p.emerald, p.emerald_bg) } else { (p.rose, p.rose_bg) }
+                    let est = v.style(ui.Style {
+                        bg: .Some(if sel { p.row_sel } else { p.panel_alt })
+                        border: .Some(if sel { p.accent } else { p.hairline })
+                        border_w: 1.0
+                        radius: 8.0
+                        pad: ui.Insets { top: 8.0, right: 10.0, bottom: 8.0, left: 10.0 }
+                    })
+                    v.col("hx_$i", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: est }) { mut v =>
+                        v.on_click(.SelectHttpExchange { idx: i })
+                        v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("lb", ex.label, v.style(ui.Style { font: font_semi(11.5), color: .Some(p.text) }))
+                            pill(mut v, "sc", "HTTP ${ex.status}", sfg, sbg, sfg.with_alpha(0.45))
+                        }
+                        v.text("mt", "Session: ${ex.session_id}  ·  RPC ID: ${ex.rpc_id}", v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) }))
+                    }
+                }
+            }
+
+            // Stdio Child Process Configuration Card (`mcp.process`)
+            let sc_st = card_style(mut v, p, 14.0)
+            v.col("stdio_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: sc_st }) { mut v =>
+                section_title(
+                    mut v,
+                    p,
+                    "sdh",
+                    "STDIO TRANSPORT (mcp.process.connect)",
+                    if s.is_external { "CONNECTED · PID ${s.external_pid}" } else if s.stdio_cfg.validated_ok { "VALIDATED" } else { "INVALID" },
+                    if s.is_external { p.cyan } else { p.emerald },
+                    if s.is_external { p.cyan_bg } else { p.emerald_bg },
+                )
+                let cmd_fld_st = v.style(ui.Style {
+                    bg: .Some(p.well_bg)
+                    border: .Some(p.hairline_strong)
+                    border_w: 1.0
+                    radius: 6.0
+                    pad: ui.Insets { top: 5.0, right: 8.0, bottom: 5.0, left: 8.0 }
+                    font: font_mono(11.0)
+                    color: .Some(p.text)
+                })
+                v.row("ext_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.col("ext_inp", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                        v.field("ext_cmd_fld", "docker mcp gateway run --profile default", s.external_cmd, ui.FieldSpec { style: cmd_fld_st }, { move cmd => .SetExternalCmd { cmd: move cmd } })
+                    }
+                    if s.is_external {
+                        action_btn(mut v, "ext_disc", "Disconnect", "xmark.circle.fill", p.rose, p.rose_bg, p.rose.with_alpha(0.45), .RequestDisconnectExternal)
+                    } else {
+                        action_btn(mut v, "ext_conn", "Connect", "bolt.fill", p.emerald, p.emerald_bg, p.emerald.with_alpha(0.45), .RequestConnectExternal)
+                    }
+                }
+                kv_row(mut v, p, "sd1", "Timeouts (ms)", "startup=${s.stdio_cfg.startup_timeout_ms} · probe=${s.stdio_cfg.probe_timeout_ms} · read=${s.stdio_cfg.read_timeout_ms}", p.text)
+                kv_row(mut v, p, "sd2", "Close / Stderr", "grace=${s.stdio_cfg.close_grace_ms}ms · max_stderr=${s.stdio_cfg.max_stderr_bytes}B", p.cyan)
+            }
+        }
+
+        // Right: Selected HTTP Exchange Inspector + AWS-LC TLS 1.3 Readiness Probe
+        v.col("t5_right", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+            // Selected HTTP Exchange Details
+            let hd_st = card_style(mut v, p, 14.0)
+            v.col("http_detail", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: hd_st }) { mut v =>
+                if s.selected_http < s.http_exchanges.len() {
+                    let cur = s.http_exchanges[s.selected_http]
+                    section_title(
+                        mut v,
+                        p,
+                        "hdh",
+                        "EXCHANGE INSPECTOR — ${cur.label}",
+                        "HTTP ${cur.status}",
+                        if cur.status == 200u16 { p.emerald } else { p.rose },
+                        if cur.status == 200u16 { p.emerald_bg } else { p.rose_bg },
+                    )
+                    kv_row(mut v, p, "h1", "Request Headers", truncate_line(cur.req_headers, 74u64), p.cyan)
+                    kv_row(mut v, p, "h2", "Response Headers", truncate_line(cur.resp_headers, 74u64), p.emerald)
+                    kv_row(mut v, p, "h3", "Session / RPC ID", "${cur.session_id}  (${cur.rpc_id})", p.text)
+                    v.text("bl", "RESPONSE BODY", v.style(ui.Style { font: font_bold(10.5), color: .Some(p.muted) }))
+                    draw_json_well(mut v, p, "http_body", cur.resp_body, 32u64, 92u64, true)
+                }
+            }
+
+            // AWS-LC TLS 1.3 Readiness Probe (`tls.awslc.Live` + `tls.ServerConfig.validate`)
+            let tl = s.tls_probe
+            let tls_st = card_style(mut v, p, 14.0)
+            v.col("tls_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: tls_st }) { mut v =>
+                section_title(
+                    mut v,
+                    p,
+                    "tlh",
+                    "AWS-LC TLS 1.3 READINESS (tls.awslc.Live)",
+                    if tl.client_hello_ok && tl.server_config_rejected_empty { "TLS 1.3 READY" } else { "CHECK" },
+                    p.emerald,
+                    p.emerald_bg,
+                )
+                kv_row(mut v, p, "t1", "Backend & Version", "${tl.backend_name} — ${tl.tls_version}", p.emerald)
+                kv_row(mut v, p, "t2", "SNI / ALPN", "${tl.sni_host}  [${tl.alpn_offered}]", p.cyan)
+                kv_row(mut v, p, "t3", "ClientHello Emitted", "${tl.client_hello_bytes} bytes  (record header: ${tl.record_header_hex})", p.amber)
+                kv_row(mut v, p, "t4", "Cipher Suites", tl.suites_summary, p.text)
+                kv_row(mut v, p, "t5", "Key Groups / Roots", "${tl.groups_summary}  ·  ${tl.system_roots_count} OS Trust Roots", p.text)
+                kv_row(mut v, p, "t6", "ServerConfig.validate", tl.server_config_err, p.violet)
+            }
+        }
+    }
+}
+
+priv fn draw_help_modal(mut v: ui.View<mcp_inspector.model.Msg>, p: Palette, s: mcp_inspector.model.AppState) {
+    if !(s.modal is .Help) { return }
+    v.col("modal_bg", ui.Box {
+        w: .Fill
+        h: .Fill
+        align: .Center
+        justify: .Center
+        style: v.style(ui.Style { bg: .Some(p.backdrop), overlay: true, blocks_input: true })
+    }) { mut v =>
+        let box_st = v.style(ui.Style {
+            bg: .Some(p.panel_bg)
+            border: .Some(p.accent)
+            border_w: 1.5
+            radius: 12.0
+            pad: ui.Insets.all(20.0)
+        })
+        v.col("help_box", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: 8.0, style: box_st }) { mut v =>
+            section_title(mut v, p, "hh", "MCP Inspector — Keyboard Shortcuts", "Blood 0.0.28", p.accent, p.row_sel)
+            kv_row(mut v, p, "k1", "1 – 5 / Tab", "Switch Inspector Tabs", p.text)
+            kv_row(mut v, p, "k2", "j / k / ↑ / ↓", "Move selection in active tab", p.text)
+            kv_row(mut v, p, "k3", "Enter / Space", "Execute tool / Read resource / Re-sign AWS-LC / Probe HTTP", p.emerald)
+            kv_row(mut v, p, "k4", "T", "Toggle Dark / Light theme", p.cyan)
+            kv_row(mut v, p, "k5", "R", "Reset MCP Session & Wire Trace (native macOS ui.Alert)", p.amber)
+            kv_row(mut v, p, "k6", "? / Esc / q", "Toggle Help / Dismiss / Quit", p.muted)
+            v.row("hfoot", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                action_btn(mut v, "close_h", "Close", "xmark", p.on_accent, p.accent, p.accent, .CloseModal)
+            }
+        }
+    }
+}
+
+/// Top-level native Metal GPU view with full-bleed macOS unified toolbar (`84pt` left safe inset).
+pub fn draw(s: mcp_inspector.model.AppState, mut v: ui.View<mcp_inspector.model.Msg>) {
+    let p = palette_for(s.theme)
+    let root_st = v.style(ui.Style { bg: .Some(p.canvas) })
+    let hdr_st = v.style(ui.Style {
+        bg: .Some(p.header_bg)
+        pad: ui.Insets { top: 8.0, right: 16.0, bottom: 8.0, left: 84.0 }
+    })
+    let body_st = v.style(ui.Style {
+        pad: ui.Insets.all(14.0)
+    })
+
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // Full-bleed macOS unified titlebar with 84pt left inset for AppKit traffic lights.
+            v.row("titlebar", ui.Box {
+                w: .Fill
+                h: .Fixed { pt: 46.0 }
+                justify: .SpaceBetween
+                align: .Center
+                style: hdr_st
+            }) { mut v =>
+                // Brand + Protocol Era Badge
+                v.row("brand", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    sf_icon(mut v, "b_ic", "waveform.path.ecg.rectangle.fill", 16.0, p.accent)
+                    v.text("b_tx", "MCP Inspector", v.style(ui.Style { font: font_bold(13.5), color: .Some(p.text) }))
+                    pill(mut v, "b_ver", s.protocol_version, p.emerald, p.emerald_bg, p.emerald.with_alpha(0.45))
+                }
+
+                // Centered 5 Inspector Tabs
+                v.row("tabs", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    draw_toolbar_tab(mut v, p, "t1", "01", "Tools", s.active_tab is .SessionTools, .SessionTools)
+                    draw_toolbar_tab(mut v, p, "t2", "02", "Resources", s.active_tab is .ResourcesPrompts, .ResourcesPrompts)
+                    draw_toolbar_tab(mut v, p, "t3", "03", "OAuth 2.1", s.active_tab is .OAuthDiscovery, .OAuthDiscovery)
+                    draw_toolbar_tab(mut v, p, "t4", "04", "Events", s.active_tab is .TasksEventsSkills, .TasksEventsSkills)
+                    draw_toolbar_tab(mut v, p, "t5", "05", "HTTP/TLS", s.active_tab is .HttpStdio, .HttpStdio)
+                }
+
+                // Right Utility Controls (Native Alert Reset + Dark/Light Theme + Help)
+                v.row("utils", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    action_btn(
+                        mut v,
+                        "reset_btn",
+                        "Reset",
+                        "arrow.counterclockwise",
+                        p.amber,
+                        p.amber_bg,
+                        p.amber.with_alpha(0.45),
+                        .RequestResetAlert,
+                    )
+                    action_btn(
+                        mut v,
+                        "theme_btn",
+                        if p.is_light { "Light" } else { "Dark" },
+                        if p.is_light { "sun.max.fill" } else { "moon.stars.fill" },
+                        p.text,
+                        p.panel_alt,
+                        p.hairline_strong,
+                        .ToggleTheme,
+                    )
+                    let h_st = v.style(ui.Style {
+                        bg: .Some(p.panel_alt)
+                        border: .Some(p.hairline_strong)
+                        border_w: 1.0
+                        radius: 6.0
+                        pad: ui.Insets { top: 5.0, right: 9.0, bottom: 5.0, left: 9.0 }
+                    })
+                    v.row("help_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, style: h_st }) { mut v =>
+                        v.on_click(.ToggleHelp)
+                        v.text("ht", "?", v.style(ui.Style { font: font_bold(11.0), color: .Some(p.muted) }))
+                    }
+                }
+            }
+
+            // Hairline divider under titlebar
+            v.rect("hdr_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline_strong) }) })
+
+            // Active Tab Canvas
+            v.col("body", ui.Box { w: .Fill, h: .Fill, style: body_st }) { mut v =>
+                match s.active_tab {
+                    .SessionTools => draw_tab_session_tools(mut v, p, s)
+                    .ResourcesPrompts => draw_tab_resources_prompts(mut v, p, s)
+                    .OAuthDiscovery => draw_tab_oauth(mut v, p, s)
+                    .TasksEventsSkills => draw_tab_tasks_events_skills(mut v, p, s)
+                    .HttpStdio => draw_tab_http_stdio(mut v, p, s)
+                }
+            }
+        }
+
+        // Toast Banner
+        if !s.toast_text.is_empty() {
+            v.col("toast_wrap", ui.Box {
+                w: .Fill
+                h: .Fill
+                align: .End
+                justify: .End
+                style: v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.all(16.0) })
+            }) { mut v =>
+                ui.kit.toast(
+                    mut v,
+                    "toast_b",
+                    if s.toast_ok { .Ok } else { .Danger },
+                    s.toast_text,
+                    "Dismiss",
+                    p.kit_theme,
+                    .Some(.DismissToast),
+                )
+            }
+        }
+
+        draw_help_modal(mut v, p, s)
+    }
+
+    // Shared Keyboard Bindings
+    let no_mod = ui.Mods {}
+    v.key(ui.KeyIn.Escape, no_mod, if !(s.modal is .None) { .CloseModal } else { .DismissToast })
+    if s.modal is .None {
+        v.key(ui.KeyIn.Char { ch: '1' }, no_mod, .SelectTab { tab: .SessionTools })
+        v.key(ui.KeyIn.Char { ch: '2' }, no_mod, .SelectTab { tab: .ResourcesPrompts })
+        v.key(ui.KeyIn.Char { ch: '3' }, no_mod, .SelectTab { tab: .OAuthDiscovery })
+        v.key(ui.KeyIn.Char { ch: '4' }, no_mod, .SelectTab { tab: .TasksEventsSkills })
+        v.key(ui.KeyIn.Char { ch: '5' }, no_mod, .SelectTab { tab: .HttpStdio })
+        v.key(ui.KeyIn.Tab, no_mod, .NextTab)
+        v.key(ui.KeyIn.Char { ch: 'j' }, no_mod, .MoveDown)
+        v.key(ui.KeyIn.Char { ch: 'k' }, no_mod, .MoveUp)
+        v.key(ui.KeyIn.Down, no_mod, .MoveDown)
+        v.key(ui.KeyIn.Up, no_mod, .MoveUp)
+        v.key(ui.KeyIn.Enter, no_mod, .TriggerPrimaryAction)
+        v.key(ui.KeyIn.Space, no_mod, .TriggerPrimaryAction)
+        v.key(ui.KeyIn.Char { ch: 'T' }, no_mod, .ToggleTheme)
+        v.key(ui.KeyIn.Char { ch: 't' }, no_mod, .ToggleTheme)
+        v.key(ui.KeyIn.Char { ch: 'R' }, no_mod, .RequestResetAlert)
+        v.key(ui.KeyIn.Char { ch: 'r' }, no_mod, .RequestResetAlert)
+        v.key(ui.KeyIn.Char { ch: '?' }, no_mod, .ToggleHelp)
+        v.key(ui.KeyIn.Char { ch: 'q' }, no_mod, .Quit)
+    }
+}
+
+priv fn apply_gui_msg(
+    mut s: mcp_inspector.model.AppState,
+    move msg: mcp_inspector.model.Msg,
+    move cmds: ui.Cmds<mcp_inspector.model.Msg>,
+) -> ui.Cmds<mcp_inspector.model.Msg> needs { crypto.awslc.Sys, tls.awslc.Sys, std.sys.TlsRoots } {
+    mcp_inspector.state.reduce(mut s, move msg)
+    if s.should_quit {
+        cmds.quit()
+    }
+    move cmds
+}
+
+/// Runs the native macOS Metal GPU window with `unified_toolbar: true`, native `ui.Alert`,
+/// and live external stdio MCP server connectivity (e.g. Docker MCP Toolkit).
+pub fn run_gui(connect_cmd: str = "") -> u8 needs {
+    ui.WindowHost,
+    crypto.awslc.Sys,
+    tls.awslc.Sys,
+    std.sys.TlsRoots,
+    std.sys.Process,
+    std.sys.Clock,
+} {
+    let state = mcp_inspector.state.initial_state()
+    let ext_conn: Option<mcp_inspector.engine.LiveStdioConn> = if !connect_cmd.is_empty() {
+        state.external_cmd = connect_cmd.clone()
+        mcp_inspector.engine.connect_external_stdio(connect_cmd, mut state)
+    } else {
+        .None
+    }
+
+    let mode = ui.SurfaceMode.Standard {
+        unified_toolbar: true
+        min_w_pt: 1020.0
+        min_h_pt: 660.0
+    }
+    let sh = ui.Window.open(1380.0, 860.0, "MCP Inspector — 2026-07-28 Protocol Lab", ui.tokens.Theme.Dark, mode)
+    if !sh.is_open() {
+        if move ext_conn is .Some(c) { mcp_inspector.engine.disconnect_external_stdio(move c) }
+        return 2u8
+    }
+    defer sh.close()
+
+    let scene = ui.Scene.new<mcp_inspector.model.Msg>(1380.0, 860.0)
+    let pending_alert_id: Option<ui.AlertId> = .None
+    let ev_buf = Vec.filled<ui.engine.HostEvent>(64u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+
+    loop {
+        // Handle pending external stdio connect / disconnect / live calls
+        if state.pending_disconnect_external {
+            state.pending_disconnect_external = false
+            let prev = std.mem.replace(mut ext_conn, .None)
+            if move prev is .Some(c) {
+                mcp_inspector.engine.disconnect_external_stdio(move c)
+            }
+            let keep_theme = state.theme
+            let keep_tab = state.active_tab
+            let keep_cmd = state.external_cmd.clone()
+            state = mcp_inspector.state.initial_state()
+            state.theme = keep_theme
+            state.active_tab = keep_tab
+            state.external_cmd = move keep_cmd
+            state.toast_ok = true
+            state.toast_text = "Disconnected external stdio server — back on built-in 2026-07-28 lab"
+            scene.invalidate()
+        }
+        if state.pending_connect_external {
+            state.pending_connect_external = false
+            let prev = std.mem.replace(mut ext_conn, .None)
+            if move prev is .Some(c) {
+                mcp_inspector.engine.disconnect_external_stdio(move c)
+            }
+            let target = state.external_cmd.clone()
+            let next_conn = mcp_inspector.engine.connect_external_stdio(target, mut state)
+            let old_none = std.mem.replace(mut ext_conn, move next_conn)
+            if move old_none is .Some(c) { mcp_inspector.engine.disconnect_external_stdio(move c) }
+            scene.invalidate()
+        }
+        if state.pending_external_tool_exec {
+            state.pending_external_tool_exec = false
+            let cur_conn = std.mem.replace(mut ext_conn, .None)
+            if move cur_conn is .Some(c) {
+                if state.selected_tool < state.tools.len() {
+                    let tname = state.tools[state.selected_tool].name.clone()
+                    let args_j = state.tool_args_draft.clone()
+                    state.tool_exec_count += 1u64
+                    let rec = mcp_inspector.engine.execute_external_tool(mut c, tname.clone(), args_j, state.tool_exec_count, mut state.wire_log)
+                    state.toast_ok = !rec.is_error
+                    state.toast_text = "External tools/call $tname (${if rec.is_error { "error" } else { "ok" }})"
+                    state.last_tool_exec = .Some(move rec)
+                    if state.wire_log.len() > 0u64 { state.selected_wire = state.wire_log.len() - 1u64 }
+                }
+                let old_none = std.mem.replace(mut ext_conn, .Some(move c))
+                if move old_none is .Some(d) { mcp_inspector.engine.disconnect_external_stdio(move d) }
+                scene.invalidate()
+            }
+        }
+        if state.pending_external_resource_read {
+            state.pending_external_resource_read = false
+            let cur_conn = std.mem.replace(mut ext_conn, .None)
+            if move cur_conn is .Some(c) {
+                if state.selected_resource < state.resources.len() {
+                    let uri = state.resources[state.selected_resource].uri.clone()
+                    let (rr_opt, err_msg) = mcp_inspector.engine.read_external_resource(mut c, uri.clone(), mut state.wire_log)
+                    if move rr_opt is .Some(rr) {
+                        state.resource_read = .Some(move rr)
+                        state.toast_ok = true
+                        state.toast_text = "External resources/read $uri"
+                    } else {
+                        state.toast_ok = false
+                        state.toast_text = "resources/read failed: $err_msg"
+                    }
+                    if state.wire_log.len() > 0u64 { state.selected_wire = state.wire_log.len() - 1u64 }
+                }
+                let old_none = std.mem.replace(mut ext_conn, .Some(move c))
+                if move old_none is .Some(d) { mcp_inspector.engine.disconnect_external_stdio(move d) }
+                scene.invalidate()
+            }
+        }
+        if state.pending_external_prompt_get {
+            state.pending_external_prompt_get = false
+            let cur_conn = std.mem.replace(mut ext_conn, .None)
+            if move cur_conn is .Some(c) {
+                if state.selected_prompt < state.prompts.len() {
+                    let pname = state.prompts[state.selected_prompt].name.clone()
+                    let (pp_opt, err_msg) = mcp_inspector.engine.get_external_prompt(mut c, pname.clone(), mut state.wire_log)
+                    if move pp_opt is .Some(pp) {
+                        state.prompt_preview = .Some(move pp)
+                    }
+                    if err_msg.is_empty() {
+                        state.toast_ok = true
+                        state.toast_text = "External prompts/get $pname"
+                    } else {
+                        state.toast_ok = false
+                        state.toast_text = "prompts/get failed: $err_msg"
+                    }
+                    if state.wire_log.len() > 0u64 { state.selected_wire = state.wire_log.len() - 1u64 }
+                }
+                let old_none = std.mem.replace(mut ext_conn, .Some(move c))
+                if move old_none is .Some(d) { mcp_inspector.engine.disconnect_external_stdio(move d) }
+                scene.invalidate()
+            }
+        }
+
+        // Present native macOS ui.Alert sheet if requested by the Reset button / key.
+        if state.pending_reset_alert && pending_alert_id.is_none() {
+            let alert = ui.Alert {
+                title: "Reset MCP Session & Wire Trace?"
+                message: "This will disconnect any external stdio session, re-run the built-in 2026-07-28 handshake, and clear tool execution history."
+                confirm: "Reset Session"
+                cancel: .Some("Cancel")
+                style: .Warning
+                action: .Destructive
+            }
+            if sh.show_alert(alert) is .Some(aid) {
+                pending_alert_id = .Some(aid)
+            } else {
+                // Fallback if host cannot display alert sheet
+                let prev = std.mem.replace(mut ext_conn, .None)
+                if move prev is .Some(c) { mcp_inspector.engine.disconnect_external_stdio(move c) }
+                mcp_inspector.state.reduce(mut state, .ConfirmResetSession)
+                scene.invalidate()
+            }
+        }
+
+        let k = scene.step_host_with(state, mut sh, draw)
+        let _ = sh.present(mut scene, k, true)
+        if !sh.is_open() || state.should_quit || scene.quit { break }
+
+        let n = sh.poll(16u64, mut ev_buf.items.slice_mut(0u64, 64u64))
+        let keep_running = for i in 0u64..n {
+            let ev = ev_buf[i]
+            if ev.kind == ui.EV_ALERT {
+                if pending_alert_id is .Some(aid) {
+                    if ev.a == aid.raw() {
+                        pending_alert_id = .None
+                        if ev.b == ui.ALERT_CONFIRM {
+                            let prev = std.mem.replace(mut ext_conn, .None)
+                            if move prev is .Some(c) { mcp_inspector.engine.disconnect_external_stdio(move c) }
+                            mcp_inspector.state.reduce(mut state, .ConfirmResetSession)
+                        } else {
+                            mcp_inspector.state.reduce(mut state, .CancelResetSession)
+                        }
+                        scene.invalidate()
+                    }
+                }
+                continue
+            }
+            if !ui.engine.route_event_step_with(mut sh, ev, mut scene, mut state, draw, apply_gui_msg) {
+                break false
+            }
+        } else {
+            true
+        }
+        if !keep_running || state.should_quit || scene.quit { break }
+    }
+    if move ext_conn is .Some(c) { mcp_inspector.engine.disconnect_external_stdio(move c) }
+    0u8
+}
+
+/// Supported named headless GPU scenes (`--list-scenes` / `--snap`).
+pub fn list_scenes_text() -> str {
+    "session-dark\nresources-dark\noauth-dark\nevents-awslc-dark\nhttp-tls-light\nnarrow-dark\n"
+}
+
+priv fn build_scene_state(scene_name: str, theme_override: Option<mcp_inspector.model.ThemeMode>) -> mcp_inspector.model.AppState needs {
+    crypto.awslc.Sys,
+    tls.awslc.Sys,
+    std.sys.TlsRoots,
+} {
+    let s = mcp_inspector.state.initial_state()
+    if scene_name == "session-dark" || scene_name == "narrow-dark" {
+        mcp_inspector.state.reduce(mut s, .SelectTab { tab: .SessionTools })
+        mcp_inspector.state.reduce(mut s, .SelectTool { idx: 2u64 })
+        mcp_inspector.state.reduce(mut s, .ExecuteSelectedTool)
+        mcp_inspector.state.reduce(mut s, .DismissToast)
+    } else if scene_name == "resources-dark" {
+        mcp_inspector.state.reduce(mut s, .SelectTab { tab: .ResourcesPrompts })
+        mcp_inspector.state.reduce(mut s, .DismissToast)
+    } else if scene_name == "oauth-dark" {
+        mcp_inspector.state.reduce(mut s, .SelectTab { tab: .OAuthDiscovery })
+        mcp_inspector.state.reduce(mut s, .DismissToast)
+    } else if scene_name == "events-awslc-dark" {
+        mcp_inspector.state.reduce(mut s, .SelectTab { tab: .TasksEventsSkills })
+        mcp_inspector.state.reduce(mut s, .DismissToast)
+    } else if scene_name == "http-tls-light" {
+        mcp_inspector.state.reduce(mut s, .SelectTab { tab: .HttpStdio })
+        mcp_inspector.state.reduce(mut s, .SelectHttpExchange { idx: 1u64 })
+        mcp_inspector.state.reduce(mut s, .SetTheme { theme: .Light })
+        mcp_inspector.state.reduce(mut s, .DismissToast)
+    }
+    if theme_override is .Some(tm) {
+        mcp_inspector.state.reduce(mut s, .SetTheme { theme: tm })
+    }
+    s
+}
+
+priv fn capture_png(
+    w: f32,
+    h: f32,
+    state: mcp_inspector.model.AppState,
+    out_path: str,
+    wheel_scroll: bool,
+) -> bool needs { ui.WindowHost, crypto.awslc.Sys, tls.awslc.Sys, std.sys.TlsRoots } {
+    let win_theme = if state.theme is .Light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
+    let sh = ui.Window.open(w, h, "mcp-inspector-audit", win_theme, ui.SurfaceMode.Headless { scale: .Retina2x })
+    if !sh.is_open() { return false }
+    defer sh.close()
+
+    let scene = ui.Scene.new<mcp_inspector.model.Msg>(w, h)
+    let st_work = state.clone()
+    scene.invalidate()
+    let k1 = scene.step_host_with(st_work, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k1, true)
+
+    if wheel_scroll {
+        scene.input_with(
+            mut st_work,
+            .Wheel { x: w * 0.72, y: h * 0.78, dy: 96.0, dx: 0.0, phase: .Changed, momentum_phase: .None, precise: true },
+            draw,
+            apply_gui_msg,
+        )
+    }
+
+    scene.input_with(mut st_work, .Tick { now_ns: scene.now_ns + 650_000_000u64 }, draw, apply_gui_msg)
+    scene.invalidate()
+    let k2 = scene.step_host_with(st_work, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, k2, true)
+    sh.screenshot(out_path)
+}
+
+/// Captures a single named scene to `out_png` (`--snap <PNG> --scene <NAME> [--theme dark|light] [--size WxH]`).
+pub fn render_snap(
+    out_png: str,
+    scene_name: str,
+    theme_override: Option<mcp_inspector.model.ThemeMode>,
+    w: f32,
+    h: f32,
+) -> u8 needs { ui.WindowHost, crypto.awslc.Sys, tls.awslc.Sys, std.sys.TlsRoots } {
+    let st = build_scene_state(scene_name, theme_override)
+    let ok = capture_png(w, h, st, out_png, false)
+    if ok { 0u8 } else { 3u8 }
+}
+
+/// Captures 5 Retina 2x headless Metal GPU audit PNGs into `out_dir` (`--audit <OUT_DIR>`).
+pub fn render_audit_suite(out_dir: str) -> u8 needs {
+    ui.WindowHost,
+    crypto.awslc.Sys,
+    tls.awslc.Sys,
+    std.sys.TlsRoots,
+    std.sys.Fs,
+} fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(out_dir)?
+
+    let s1 = build_scene_state("session-dark", .Some(.Dark))
+    let ok1 = capture_png(1380.0, 860.0, s1, std.path.join(out_dir, "01-session-tools-dark.png"), true)
+
+    let s2 = build_scene_state("oauth-dark", .Some(.Dark))
+    let ok2 = capture_png(1380.0, 860.0, s2, std.path.join(out_dir, "02-oauth-discovery-dark.png"), false)
+
+    let s3 = build_scene_state("events-awslc-dark", .Some(.Dark))
+    let ok3 = capture_png(1380.0, 860.0, s3, std.path.join(out_dir, "03-tasks-events-awslc-dark.png"), false)
+
+    let s4 = build_scene_state("http-tls-light", .Some(.Light))
+    let ok4 = capture_png(1380.0, 860.0, s4, std.path.join(out_dir, "04-http-tls-light.png"), false)
+
+    let s5 = build_scene_state("resources-dark", .Some(.Dark))
+    let ok5 = capture_png(1380.0, 860.0, s5, std.path.join(out_dir, "05-resources-prompts-dark.png"), false)
+
+    if ok1 && ok2 && ok3 && ok4 && ok5 { 0u8 } else { 3u8 }
+}

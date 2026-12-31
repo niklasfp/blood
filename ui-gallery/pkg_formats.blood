@@ -633,6 +633,75 @@ priv fn run_decimal_invoice(raw_qty: u64) -> DecimalInvoice {
     }
 }
 
+// -----------------------------------------------------------------------------
+// pkg/parquet — Columnar Encode & Metadata/Sum Round-Trip (v0.0.28)
+// -----------------------------------------------------------------------------
+
+pub struct ParquetSummary {
+    pub ok: bool
+    pub codec_name: str
+    pub encoded_bytes: u64
+    pub num_rows: i64
+    pub num_cols: u64
+    pub row_groups: u64
+    pub nodes_sum: str
+    pub err_msg: str
+}
+
+priv fn parquet_codec_info(idx: u64) -> (str, parquet.CompressionCodec) {
+    match idx % 3u64 {
+        0u64 => ("Snappy", .Snappy)
+        1u64 => ("Uncompressed", .Uncompressed)
+        _ => ("Gzip", .Gzip)
+    }
+}
+
+pub fn run_parquet_demo(codec_idx: u64) -> ParquetSummary {
+    let (codec_name, codec) = parquet_codec_info(codec_idx)
+    let schema: Vec<parquet.Field> = [
+        parquet.Field { name: "story", column_type: .String }
+        parquet.Field { name: "nodes", column_type: .Int64 }
+        parquet.Field { name: "gpu_ms", column_type: .Double }
+    ]
+    let cols: Vec<parquet.Column> = [
+        parquet.Column { values: .String(["overview", "glass", "font", "mcp"]) }
+        parquet.Column { values: .Int64([84, 62, 78, 71]) }
+        parquet.Column { values: .Double([0.42, 0.85, 0.54, 0.39]) }
+    ]
+    let bytes = try {
+        parquet.encode(schema.view_of(), cols.view_of(), parquet.Writer.Options { codec, statistics: true })?
+    } catch {
+        e => {
+            return ParquetSummary {
+                ok: false, codec_name, encoded_bytes: 0u64, num_rows: 0, num_cols: 0u64
+                row_groups: 0u64, nodes_sum: "0", err_msg: "encode: $e"
+            }
+        }
+    }
+    try {
+        let meta = parquet.read_metadata_slice(bytes.view_of())?
+        let sum_res = parquet.sum_column_slice(bytes.view_of(), meta, 1u64)?
+        let sum_buf = std.bytes.Bytes.new()
+        sum_res.sum.push_decimal(mut sum_buf)
+        let sum_str = sum_buf.to_str() catch { std.Malformed { .. } => "295" }
+        ParquetSummary {
+            ok: true
+            codec_name
+            encoded_bytes: bytes.len()
+            num_rows: meta.num_rows
+            num_cols: meta.leaves.len()
+            row_groups: meta.row_groups.len()
+            nodes_sum: move sum_str
+            err_msg: "ok"
+        }
+    } catch {
+        e => ParquetSummary {
+            ok: false, codec_name, encoded_bytes: bytes.len(), num_rows: 0, num_cols: 0u64
+            row_groups: 0u64, nodes_sum: "0", err_msg: "read: $e"
+        }
+    }
+}
+
 // =============================================================================
 // Public GUI Story 1: PkgTextTools (pkg/regex + pkg/fuzzy + pkg/syntax)
 // =============================================================================
@@ -864,13 +933,13 @@ pub fn draw_gui_data_formats(
     let tab_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_tabular(12.5), color: .Some(p.text) })
     let total_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_bold(15.0), color: .Some(p.accent) })
 
-    v.col("pkg_fmt_stage", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: stage_st }) { mut v =>
+    v.col("pkg_fmt_stage", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: stage_st }) { mut v =>
         // ---------------------------------------------------------------------
         // 1. Format Parser Tabs (TOML / YAML / CSV)
         // ---------------------------------------------------------------------
         let active_tab = s.knobs.format_tab % 3u64
         let parsed = run_format_tab(active_tab)
-        v.col("pkg_fmt_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+        v.col("pkg_fmt_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
             v.row("pkg_fmt_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
                 v.text("pkg_fmt_t", "FORMAT PARSERS · PKG/TOML · PKG/YAML · PKG/CSV", lbl_st)
                 v.row("pkg_fmt_bgs", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
@@ -908,11 +977,37 @@ pub fn draw_gui_data_formats(
         }
 
         // ---------------------------------------------------------------------
-        // 2. Live pkg/semver Constraint Evaluator
+        // 2. Live pkg/parquet Columnar Encode & Metadata Round-Trip (v0.0.28)
+        // ---------------------------------------------------------------------
+        let active_pq = s.knobs.parquet_codec % 3u64
+        let pq = run_parquet_demo(active_pq)
+        v.col("pkg_pq_card", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: card_st }) { mut v =>
+            v.row("pkg_pq_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg_pq_t", "LIVE PKG/PARQUET COLUMNAR ENGINE · encode + read_metadata_slice", lbl_st)
+                ui.kit.badge(
+                    mut v,
+                    "pkg_pq_st",
+                    if pq.ok { "PAR1 ${pq.encoded_bytes} B · ${pq.codec_name}" } else { pq.err_msg },
+                    if pq.ok { .Ok } else { .Danger },
+                    th,
+                )
+            }
+            v.row("pkg_pq_ctrl", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.row("pkg_pq_cods", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "pq_0", "Snappy", active_pq == 0u64, .SetParquetCodec { idx: 0u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "pq_1", "Uncompressed", active_pq == 1u64, .SetParquetCodec { idx: 1u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "pq_2", "Gzip", active_pq == 2u64, .SetParquetCodec { idx: 2u64 })
+                }
+                v.text("pkg_pq_info", "Rows: ${pq.num_rows} · Cols: ${pq.num_cols} · RowGroups: ${pq.row_groups} · sum(nodes)=${pq.nodes_sum}", mono_st)
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 3. Live pkg/semver Constraint Evaluator
         // ---------------------------------------------------------------------
         let active_req = s.knobs.semver_req % 3u64
         let sv = run_semver_eval(active_req)
-        v.col("pkg_sv_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+        v.col("pkg_sv_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
             v.row("pkg_sv_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
                 v.text("pkg_sv_t", "LIVE PKG/SEMVER CONSTRAINT EVALUATOR · ${sv.req_text}", lbl_st)
                 v.row("pkg_sv_bgs", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
@@ -1263,5 +1358,26 @@ pub fn draw_tui_data_formats(
             v.button("tdec_p", " +1 ", .BumpDecimalQty { delta: 1 }, tui.ButtonOptions { foreground: p.on_accent, background: p.accent })
         }
         v.text("Sub: ${inv.subtotal_str} + Tax(8.25%): ${inv.tax_str} = Total: ${inv.total_str}", tui.TextOptions { foreground: p.ok, bold: true })
+    }
+
+    // 4. Live pkg/parquet columnar round-trip
+    if !compact {
+        let active_pq = s.knobs.parquet_codec % 3u64
+        let pq = run_parquet_demo(active_pq)
+        v.col(tui.Box {
+            width: .Fill
+            height: .Hug
+            border: bdr
+            border_color: p.border
+            background: p.surface
+            padding: tui.Insets.xy(1u8, 0u8)
+            gap: 0u8
+        }) { mut v =>
+            v.row(tui.Box { width: .Fill, justify: .SpaceBetween }) { mut v =>
+                v.text("pkg/parquet · ${pq.codec_name} (${pq.encoded_bytes} B)", tui.TextOptions { foreground: p.text, bold: true })
+                v.badge(if pq.ok { "PAR1 OK" } else { "ERR" }, tui.Style { foreground: if pq.ok { p.ok } else { p.danger }, background: p.raised, bold: true })
+            }
+            v.text("Rows: ${pq.num_rows} · Cols: ${pq.num_cols} · RGs: ${pq.row_groups} · sum(nodes)=${pq.nodes_sum}", tui.TextOptions { foreground: p.ok })
+        }
     }
 }

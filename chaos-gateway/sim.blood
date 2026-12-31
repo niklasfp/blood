@@ -259,6 +259,74 @@ priv fn is_cacheable_route(route_idx: u64) -> bool {
     route_idx != 4u64 && route_idx != 6u64
 }
 
+/// Builds the gateway's standard OTLP `Resource` preserving `telemetry.sdk.*` attributes
+/// (`telemetry.sdk.name`, `telemetry.sdk.language`, `telemetry.sdk.version`) alongside `service.name`.
+pub fn build_otel_resource() -> otel.Resource {
+    otel.Resource.standard().merge(otel.Resource.with_service_name("chaos-gateway"))
+}
+
+/// Extracts `telemetry.sdk.version` from an `otel.Resource` (empty if absent).
+pub fn resource_sdk_version(res: otel.Resource) -> str {
+    for attr in res.attributes {
+        if attr.key == "telemetry.sdk.version" {
+            if attr.value is .Str(v) {
+                return v.clone()
+            }
+        }
+    }
+    ""
+}
+
+/// Builds a validated OTLP cumulative `HistogramDataPoint` from a `pkg/metrics` `HistogramSnapshot`.
+pub fn build_latency_histogram_point(
+    hsnap: metrics.HistogramSnapshot,
+    time_unix_nano: u64,
+) -> otel.HistogramDataPoint fails { otel.Error } {
+    otel.HistogramDataPoint.from_cumulative(
+        hsnap.bounds,
+        hsnap.cumulative_counts,
+        hsnap.count,
+        time_unix_nano,
+        .Some(hsnap.sum),
+    )?
+}
+
+/// Encodes a `metrics.HistogramSnapshot` into an OTLP `ExportMetricsServiceRequest` protobuf payload.
+pub fn encode_latency_metrics_otlp(
+    res: otel.Resource,
+    hsnap: metrics.HistogramSnapshot,
+    time_unix_nano: u64,
+) -> Vec<u8> fails { otel.Error } {
+    let dp = build_latency_histogram_point(hsnap, time_unix_nano)?
+    let hist = otel.Histogram {
+        data_points: [move dp]
+        aggregation_temporality: .Cumulative
+    }
+    let metric = otel.Metric {
+        name: "chaos_gateway.request.latency"
+        description: "End-to-end gateway request latency distribution"
+        unit: "ms"
+        data: .Histogram(move hist)
+        metadata: []
+    }
+    let req = otel.ExportMetricsRequest {
+        resource_metrics: [
+            otel.ResourceMetrics {
+                resource: res.clone()
+                scope_metrics: [
+                    otel.ScopeMetrics {
+                        r#scope: otel.Scope.new("chaos-gateway", "0.1.0")
+                        metrics: [move metric]
+                        schema_url: ""
+                    }
+                ]
+                schema_url: ""
+            }
+        ]
+    }
+    otel.encode_export_metrics_request(req)?
+}
+
 priv fn empty_snapshot(scenario: chaos_gateway.model.ScenarioId, seed: u64) -> chaos_gateway.model.SimSnapshot {
     chaos_gateway.model.SimSnapshot {
         scenario
@@ -869,9 +937,16 @@ priv fn run_simulation_checked(
     let avg_ms = if total_raw > 0u64 { total_latency_sum / total_raw } else { 0u64 }
     let cstats = resp_cache.stats()
 
-    // Encode OTel spans to OTLP JSON and Prometheus exposition text.
-    let res = otel.Resource.with_service_name("chaos-gateway")
+    // Encode OTel spans to OTLP JSON, latency histogram to OTLP protobuf, and Prometheus text.
+    let res = build_otel_resource()
+    let otel_sdk_version = resource_sdk_version(res)
+    let otel_resource_attr_count = res.attributes.len()
     let otlp_json = otel.encode_spans_json(res, mem_exp.spans())
+    let metrics_ts_ns = base_epoch_ns + eff_ticks * 1_000_000_000u64
+    let otlp_metrics_bytes: u64 = match try encode_latency_metrics_otlp(res, hsnap, metrics_ts_ns) {
+        .Ok(pb) => pb.len()
+        .Err(_) => 0u64
+    }
     let prom_text = reg.export_prometheus()
 
     chaos_gateway.model.SimSnapshot {
@@ -901,6 +976,10 @@ priv fn run_simulation_checked(
         events: move events
         prometheus_text: move prom_text
         otlp_json_bytes: otlp_json.len()
+        otlp_metrics_bytes
+        otel_user_agent: otel.USER_AGENT
+        otel_resource_attr_count
+        otel_sdk_version: move otel_sdk_version
     }
 }
 
@@ -924,7 +1003,8 @@ pub fn format_cli_report(snap: chaos_gateway.model.SimSnapshot) -> str {
     b.push_str("Retries       : ${snap.retries_attempted}  (pkg/schedule jittered exponential backoff)\n")
     b.push_str("TinyLFU Cache : ${snap.cache_hits} hits / ${snap.cache_misses} misses ($cache_pct hit ratio, ${snap.cache_entries} live, ${snap.cache_evictions} evicted)\n")
     b.push_str("Latency (ms)  : avg=${snap.avg_ms}  p50=${snap.p50_ms}  p95=${snap.p95_ms}  p99=${snap.p99_ms}\n")
-    b.push_str("OTel Export   : ${snap.spans.len()} sampled traces, ${snap.otlp_json_bytes} B OTLP JSON\n\n")
+    b.push_str("OTel Agent    : ${snap.otel_user_agent} (SDK ${snap.otel_sdk_version}, ${snap.otel_resource_attr_count} resource attrs)\n")
+    b.push_str("OTel Export   : ${snap.spans.len()} sampled traces, ${snap.otlp_json_bytes} B OTLP traces JSON, ${snap.otlp_metrics_bytes} B OTLP histogram proto\n\n")
 
     b.push_str("--- Backend Fleet & Circuit Breakers ---\n")
     for bk in snap.backends {

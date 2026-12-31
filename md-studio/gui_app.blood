@@ -939,13 +939,116 @@ priv fn draw_outline_rail(
     }
 }
 
-/// Renders the live multiline `v.editor_in_styled` source pane backed by `ui.SharedDocument` + scrollbar.
+priv fn pad_src_line_no(n: u64) -> str {
+    if n < 10u64 { return "  $n" }
+    if n < 100u64 { return " $n" }
+    "$n"
+}
+
+/// Classifies a Markdown source line into an editorial syntax ink color.
+priv fn md_line_color(p: EditorialPalette, line: view str, in_fence: bool) -> (ui.Color, bool) {
+    if in_fence { return (p.accent_alt, false) }
+    let trimmed = line.trim()
+    if trimmed.starts_with("```") { return (p.muted, false) }
+    if trimmed.starts_with("#") { return (p.accent, true) }
+    if trimmed.starts_with(">") { return (p.muted, false) }
+    if trimmed.starts_with("$$") { return (p.accent_alt, false) }
+    if trimmed.starts_with("---") || trimmed.starts_with("***") { return (p.muted, false) }
+    (p.ink, false)
+}
+
+/// Splits `text` into `(line_start_byte, line_end_byte)` ranges for every logical line.
+priv fn split_line_spans(text: view str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let n = text.len()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if text.byte(i) == '\n' {
+            out.push((start, i))
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    out.push((start, n))
+    out
+}
+
+/// Renders one monospace Markdown source line with line-number gutter, active-line tint,
+/// click-to-place-caret, selection tint, and a crisp 2pt vertical cursor bar.
+priv fn draw_source_line(
+    mut v: ui.View<md_studio.model.Msg>,
+    p: EditorialPalette,
+    row_ix: u64,
+    line_no_1based: u64,
+    line_start: u64,
+    line_end: u64,
+    line_text: str,
+    is_caret_line: bool,
+    caret_col_bytes: u64,
+    editor_focused: bool,
+    sel_lo: u64,
+    sel_hi: u64,
+    in_fence: bool,
+) {
+    let has_sel = sel_hi > sel_lo && line_end > sel_lo && line_start < sel_hi
+    let row_bg = if has_sel {
+        p.accent.with_alpha(0.18)
+    } else if is_caret_line {
+        p.accent.with_alpha(if editor_focused { 0.12 } else { 0.06 })
+    } else {
+        ui.Color.clear()
+    }
+    let num_st = v.style(ui.Style {
+        font: font_mono(11.0)
+        color: .Some(if is_caret_line { p.accent } else { p.muted.with_alpha(0.70) })
+    })
+    let (line_col, is_bold_hdr) = md_line_color(p, line_text, in_fence)
+    let txt_font = if is_bold_hdr {
+        ui.Font { size_pt: 12.5, face: ui.FACE_BOLD, line_height: 19.0 }
+    } else {
+        ui.Font { size_pt: 12.5, face: ui.FACE_MONO, line_height: 19.0 }
+    }
+    let txt_st = v.style(ui.Style { font: txt_font, color: .Some(line_col) })
+    let caret_col = if editor_focused { p.accent } else { p.accent.with_alpha(0.45) }
+    let caret_st = v.style(ui.Style { bg: .Some(caret_col), radius: 1.0 })
+    let row_st = v.style(ui.Style {
+        bg: .Some(row_bg)
+        radius: 3.0
+        pad: ui.Insets.xy(6.0, 1.5)
+        clip_children: true
+    })
+
+    let line_len = line_text.len()
+    v.row_ix(row_ix, ui.Box { w: .Fill, h: .Fixed { pt: 21.0 }, gap: 10.0, align: .Center, style: row_st }) { mut v =>
+        v.text_box("ln", pad_src_line_no(line_no_1based), .Fixed { pt: 28.0 }, .Hug, num_st)
+        v.row("code", ui.Box { w: .Fixed { pt: 1600.0 }, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
+            if is_caret_line {
+                let cpos = if caret_col_bytes > line_len { line_len } else { line_text.floor_char_boundary(caret_col_bytes) }
+                if cpos > 0u64 {
+                    let left: view str = line_text[0u64..cpos]
+                    v.text("cl", left.to_owned(), txt_st)
+                }
+                v.rect("caret", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 16.0 }, style: caret_st })
+                if cpos < line_len {
+                    let right: view str = line_text[cpos..line_len]
+                    v.text("cr", right.to_owned(), txt_st)
+                }
+            } else {
+                v.text("ct", if line_len == 0u64 { " " } else { line_text }, txt_st)
+            }
+        }
+    }
+}
+
+/// Renders the live interactive Markdown source code editor with line-number gutter,
+/// active-line highlight, visible accent cursor bar, click-to-place-caret, and synced scrollbar.
 priv fn draw_source_pane(
     mut v: ui.View<md_studio.model.Msg>,
     p: EditorialPalette,
     s: md_studio.model.AppState,
-    shared_doc: ui.SharedDocument,
-    pane_owner: ui.authority.Owner,
+    _shared_doc: ui.SharedDocument,
+    _pane_owner: ui.authority.Owner,
     pane_w: ui.Sizing,
 ) {
     let border_col = if s.editor_focused { p.accent.with_alpha(0.75) } else { p.hairline }
@@ -954,80 +1057,141 @@ priv fn draw_source_pane(
         border_w: 1.0
         border: .Some(border_col)
         radius: 8.0
-        pad: ui.Insets { left: 14.0, top: 10.0, right: 8.0, bottom: 10.0 }
+        pad: ui.Insets { left: 10.0, top: 10.0, right: 8.0, bottom: 10.0 }
         clip_children: true
     })
     let hdr_st = v.style(ui.Style { font: font_semibold(10.5), color: .Some(p.muted) })
     let meta_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
-    let (cur_line, cur_col) = md_studio.state.line_and_col(s.doc.text(), s.caret)
-    let ed_st = v.style(ui.Style {
-        bg: .Some(p.editor_bg)
-        color: .Some(p.ink)
-        font: ui.Font { size_pt: 12.5, face: ui.FACE_MONO, line_height: 19.0 }
-        pad: ui.Insets.xy(4.0, 6.0)
-    })
+    let doc_text = s.doc.to_str()
+    let (cur_line, cur_col) = md_studio.state.line_and_col(doc_text, s.caret)
     let track_h = if v.vp().h > 200.0 { v.vp().h - 140.0 } else { 620.0 }
+    let vis_rows: u64 = if track_h > 84.0 { (track_h / 21.0).to_u64() } else { 28u64 }
+    let sel_lo = if s.anchor < s.caret { s.anchor } else { s.caret }
+    let sel_hi = if s.anchor > s.caret { s.anchor } else { s.caret }
+
+    let spans = split_line_spans(doc_text)
+    let total_lines = spans.len()
+    let start_line = md_studio.state.clamp_index(s.source_scroll, total_lines)
+    let end_line = if start_line + vis_rows < total_lines { start_line + vis_rows } else { total_lines }
+
+    // Pre-scan code fence parity up to `start_line` so fenced blocks stay color-coded when scrolled.
+    let in_fence = false
+    for fi in 0u64..start_line {
+        let (fs, fe) = spans[fi]
+        let fl: view str = doc_text[fs..fe]
+        if fl.trim().starts_with("```") {
+            in_fence = !in_fence
+        }
+    }
 
     v.col("source_pane", ui.Box { w: pane_w, h: .Fill, gap: 8.0, style: card_st }) { mut v =>
         v.row("src_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             let dirty_mark = if s.dirty { " · edited" } else { "" }
-            let foc_mark = if s.editor_focused { " · EDITING" } else { "" }
+            let foc_mark = if s.editor_focused { " · EDITING" } else { " · click to edit" }
             v.text("sl", ui.tokens.fit("SOURCE${dirty_mark}${foc_mark}", 34, .Right), hdr_st)
             v.text("sc", "Ln $cur_line, Col $cur_col · ⌘Z ${s.doc.undo_len()}", meta_st)
         }
         v.rect("src_sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
 
         v.row("src_body", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
-            v.scroll("src_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.editor_in_styled("source_editor", "Markdown Source", .Fill, .Hug, ed_st, shared_doc, pane_owner)
-                v.on_input { move ev =>
-                    match ev.kind {
-                        .Down { .. } => .Send(.EditorFocusChanged { focused: true })
-                        .Focus => .Send(.EditorFocusChanged { focused: true })
-                        .Blur => .Send(.EditorFocusChanged { focused: false })
-                        .Wheel { dy, .. } => {
-                            let step: i64 = if dy > 0.0 { 3 } else if dy < 0.0 { -3 } else { 0 }
-                            if step != 0 { .Send(.ScrollSource { delta: step }) } else { .Pass }
-                        }
-                        .Text { text } => .Send(.EditorOp { op: .InsertText { text: move text } })
-                        .Key { key, .. } => {
-                            if ev.mods.cmd {
-                                match key {
-                                    .Char { ch: 'z' } => {
-                                        if ev.mods.shift {
-                                            .Send(.EditorOp { op: .Redo })
-                                        } else {
-                                            .Send(.EditorOp { op: .Undo })
-                                        }
-                                    }
-                                    .Char { ch: 'a' } => .Send(.EditorOp { op: .SelectAll })
-                                    .Char { ch: 's' } => .Send(.SaveFile)
-                                    .Char { ch: 'e' } => .Send(.ExportPdf)
-                                    _ => .Pass
-                                }
-                            } else {
-                                match key {
-                                    .Escape => .Send(.EditorFocusChanged { focused: false })
-                                    .Enter => .Send(.EditorOp { op: .Newline })
-                                    .Space => .Send(.EditorOp { op: .InsertText { text: " " } })
-                                    .Tab => .Send(.EditorOp { op: .Tab })
-                                    .Backspace => .Send(.EditorOp { op: .Backspace })
-                                    .Delete => .Send(.EditorOp { op: .Delete })
-                                    .Left => .Send(.EditorOp { op: .MoveCaret { delta: -1 } })
-                                    .Right => .Send(.EditorOp { op: .MoveCaret { delta: 1 } })
-                                    .Up => .Send(.EditorOp { op: .MoveLine { delta: -1 } })
-                                    .Down => .Send(.EditorOp { op: .MoveLine { delta: 1 } })
-                                    .Home => .Send(.EditorOp { op: .LineHome })
-                                    .End => .Send(.EditorOp { op: .LineEnd })
-                                    _ => .Pass
-                                }
-                            }
-                        }
-                        _ => .Pass
+            let click_text = doc_text.clone()
+            let click_spans = spans.clone()
+            v.col("src_scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                for li in start_line..end_line {
+                    let (ls, le) = spans[li]
+                    let line_slice: view str = doc_text[ls..le]
+                    let is_fence_toggle = line_slice.trim().starts_with("```")
+                    let is_cur = (li + 1u64) == cur_line
+                    let col_bytes = if is_cur && s.caret >= ls { s.caret - ls } else { 0u64 }
+                    draw_source_line(
+                        mut v,
+                        p,
+                        li - start_line,
+                        li + 1u64,
+                        ls,
+                        le,
+                        line_slice.to_owned(),
+                        is_cur,
+                        col_bytes,
+                        s.editor_focused,
+                        sel_lo,
+                        sel_hi,
+                        in_fence && !is_fence_toggle,
+                    )
+                    if is_fence_toggle {
+                        in_fence = !in_fence
                     }
                 }
             }
-            draw_v_scrollbar(mut v, p, "src_sb", s.parsed.line_count, 32, s.source_scroll, track_h, false)
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Down { .. } => {
+                        // `ev.x` / `ev.y` are already local to `src_scroll`'s rect.
+                        let row_off: u64 = if ev.y <= 0.0 { 0u64 } else { (ev.y / 21.0).to_u64() }
+                        let target_idx = if start_line + row_off < click_spans.len() {
+                            start_line + row_off
+                        } else if click_spans.len() > 0u64 {
+                            click_spans.len() - 1u64
+                        } else {
+                            0u64
+                        }
+                        if target_idx < click_spans.len() {
+                            let (ls, le) = click_spans[target_idx]
+                            let line_len = le - ls
+                            let text_x = ev.x - 44.0
+                            let approx_col: u64 = if text_x <= 0.0 { 0u64 } else { (text_x / 7.5).to_u64() }
+                            let raw_off = if approx_col >= line_len { line_len } else { approx_col }
+                            let line_slice: view str = click_text[ls..le]
+                            let safe_off = line_slice.floor_char_boundary(raw_off)
+                            .Send(.EditorOp { op: .SetCaret { pos: ls + safe_off } })
+                        } else {
+                            .Send(.EditorFocusChanged { focused: true })
+                        }
+                    }
+                    .Focus => .Send(.EditorFocusChanged { focused: true })
+                    .Blur => .Send(.EditorFocusChanged { focused: false })
+                    .Wheel { dy, precise, .. } => {
+                        let dy_milli = (dy * 1000.0).to_i64()
+                        if dy_milli != 0i64 { .Send(.WheelSource { dy_milli, precise }) } else { .Pass }
+                    }
+                    .Text { text } => .Send(.EditorOp { op: .InsertText { text: move text } })
+                    .Key { key, .. } => {
+                        if ev.mods.cmd {
+                            match key {
+                                .Char { ch: 'z' } => {
+                                    if ev.mods.shift {
+                                        .Send(.EditorOp { op: .Redo })
+                                    } else {
+                                        .Send(.EditorOp { op: .Undo })
+                                    }
+                                }
+                                .Char { ch: 'a' } => .Send(.EditorOp { op: .SelectAll })
+                                .Char { ch: 's' } => .Send(.SaveFile)
+                                .Char { ch: 'e' } => .Send(.ExportPdf)
+                                _ => .Pass
+                            }
+                        } else {
+                            match key {
+                                .Escape => .Send(.EditorFocusChanged { focused: false })
+                                .Enter => .Send(.EditorOp { op: .Newline })
+                                .Space => .Send(.EditorOp { op: .InsertText { text: " " } })
+                                .Tab => .Send(.EditorOp { op: .Tab })
+                                .Backspace => .Send(.EditorOp { op: .Backspace })
+                                .Delete => .Send(.EditorOp { op: .Delete })
+                                .Left => .Send(.EditorOp { op: .MoveCaret { delta: -1 } })
+                                .Right => .Send(.EditorOp { op: .MoveCaret { delta: 1 } })
+                                .Up => .Send(.EditorOp { op: .MoveLine { delta: -1 } })
+                                .Down => .Send(.EditorOp { op: .MoveLine { delta: 1 } })
+                                .Home => .Send(.EditorOp { op: .LineHome })
+                                .End => .Send(.EditorOp { op: .LineEnd })
+                                _ => .Pass
+                            }
+                        }
+                    }
+                    _ => .Pass
+                }
+            }
+            draw_v_scrollbar(mut v, p, "src_sb", total_lines, vis_rows, start_line, track_h, false)
         }
     }
 }
@@ -1087,14 +1251,9 @@ priv fn draw_preview_pane(
             }
             v.on_input { move ev =>
                 match ev.kind {
-                    .Wheel { dy, .. } => {
-                        if dy > 2.0 {
-                            .Send(.ScrollPreview { delta: 1 })
-                        } else if dy < -2.0 {
-                            .Send(.ScrollPreview { delta: -1 })
-                        } else {
-                            .Pass
-                        }
+                    .Wheel { dy, precise, .. } => {
+                        let dy_milli = (dy * 1000.0).to_i64()
+                        if dy_milli != 0i64 { .Send(.WheelPreview { dy_milli, precise }) } else { .Pass }
                     }
                     _ => .Pass
                 }
@@ -1482,6 +1641,66 @@ pub fn make_shared_editor(text: str, window_id: u64) -> Option<(ui.SharedDocumen
     .Some((move sdoc, owner))
 }
 
+/// Exact `ui.Id` of the source editor's `v.scroll("src_scroll", ...)` container.
+priv fn src_scroll_node_id() -> ui.Id {
+    ui.key("window_stack")
+        .child("root")
+        .child("workspace")
+        .child("source_pane")
+        .child("src_body")
+        .child("src_scroll")
+}
+
+/// Estimates the wrapped visual Y offset (in points) of `target_line_0based` inside `source_editor`.
+pub fn visual_scroll_y_for_line(text: view str, target_line_0based: u64, pane_w: f32) -> f32 {
+    if target_line_0based == 0u64 { return 0.0 }
+    // Monospace 12.5pt (~7.55pt advance) inside pane padding + scrollbar gutter.
+    let inner_w = if pane_w > 120.0 { pane_w - 48.0 } else { 220.0 }
+    let cols_f = inner_w / 7.55
+    let cols = if cols_f > 20.0 { cols_f.to_u64() } else { 20u64 }
+
+    let visual_rows: u64 = 0u64
+    let cur_line: u64 = 0u64
+    let cur_chars: u64 = 0u64
+    let i: u64 = 0u64
+    let n = text.len()
+    while i < n && cur_line < target_line_0based {
+        let b = text.byte(i)
+        if b == '\n' {
+            let wraps = if cur_chars == 0u64 { 1u64 } else { (cur_chars + cols - 1u64) / cols }
+            visual_rows += wraps
+            cur_line += 1u64
+            cur_chars = 0u64
+        } else if (b & 0xC0u8) != 0x80u8 {
+            cur_chars += 1u64
+        }
+        i += 1u64
+    }
+    visual_rows.to_f64().to_f32() * 19.0
+}
+
+/// Programmatically moves the GPU `src_scroll` viewport to match `ls.state.source_scroll`.
+priv fn sync_source_viewport_scroll(mut scene: ui.Scene<md_studio.model.Msg>, ls: LiveStudio) {
+    if ls.state.view_mode is .Preview { return }
+    let vp_w = if scene.draft.vp().w > 640.0 { scene.draft.vp().w } else { 1380.0 }
+    let rail_w: f32 = if ls.state.show_outline { 226.0 } else { 0.0 }
+    let usable_w = vp_w - 24.0 - rail_w
+    let split_source_w = usable_w * (ls.state.split_pct.to_f64() / 100.0).to_f32()
+    let clamped_src_w = if split_source_w < 260.0 { 260.0 } else if split_source_w > usable_w - 300.0 { usable_w - 300.0 } else { split_source_w }
+    let pane_w = match ls.state.view_mode {
+        .Split => clamped_src_w
+        _ => usable_w
+    }
+
+    let id = src_scroll_node_id()
+    let target_y = visual_scroll_y_for_line(ls.state.doc.text(), ls.state.source_scroll, pane_w)
+    let clamped_y = match scene.scroll_range_of(id) {
+        .Some(sr) => if target_y > sr.most { sr.most } else if target_y < 0.0 { 0.0 } else { target_y }
+        .None => target_y
+    }
+    let _ = scene.eph.set_list_scroll(id, clamped_y, scene.now_ns)
+}
+
 /// Syncs `LiveStudio.shared_doc` to match `LiveStudio.state.doc` and positions the live caret/selection.
 pub fn sync_shared_editor(mut ls: LiveStudio, window_id: u64) {
     let text = ls.state.doc.to_str()
@@ -1682,8 +1901,17 @@ pub fn run_gui(file_path: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.
                     }
                 } else {
                     let prev_mode = ls.state.theme_mode
+                    let prev_src_scroll = ls.state.source_scroll
+                    let prev_view = ls.state.view_mode
+                    let prev_doc = ls.state.doc_idx
                     let effs = md_studio.state.reduce(mut ls.state, move msg)
                     apply_live_effects(mut ls, move effs, mut sink)
+                    if ls.state.source_scroll != prev_src_scroll
+                        || !(ls.state.view_mode == prev_view)
+                        || ls.state.doc_idx != prev_doc
+                    {
+                        sync_source_viewport_scroll(mut scene, ls)
+                    }
                     if !(ls.state.theme_mode == prev_mode) {
                         let _ = sh.set_theme(if ls.state.theme_mode is .Light { .Light } else { .Dark })
                     }
@@ -1713,6 +1941,10 @@ priv fn capture_studio_png(
     let scene = ui.Scene.new<md_studio.model.Msg>(1380.0, 860.0)
     let k1 = scene.step_host_with(ls, mut sh, draw_live)
     let _ = sh.present_offscreen(mut scene, k1, true)
+    sync_source_viewport_scroll(mut scene, ls)
+    scene.invalidate()
+    let k2 = scene.step_host_with(ls, mut sh, draw_live)
+    let _ = sh.present_offscreen(mut scene, k2, true)
     let .Some((sdoc2, owner2)) = make_shared_editor(ls.state.doc.to_str(), 1u64) else { return false }
     let ls_copy = LiveStudio { state: ls.state.duplicate(), shared_doc: move sdoc2, pane_owner: owner2 }
     scene.input_with(mut ls_copy, .Tick { now_ns: 650_000_000u64 }, draw_live, pure_on_noop)

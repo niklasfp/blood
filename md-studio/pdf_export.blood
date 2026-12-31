@@ -8,6 +8,254 @@ pub struct PdfExportReport {
     pub stream_count: u64
 }
 
+/// Real TrueType/OpenType font-metrics engine backed by `pkg/text/font` (`text.font.Store`).
+pub struct PdfFontMetrics {
+    store: text.font.Store
+    face_id: text.font.FaceId
+}
+
+@overflow(wrap)
+priv fn sfnt_checksum(bytes: [u8]) -> u32 {
+    let sum: u32 = 0
+    let p: u64 = 0
+    let n = bytes.len()
+    while p + 4 <= n {
+        sum = sum + std.bytes.load_u32_be(bytes, p)
+        p += 4
+    }
+    let rem = n - p
+    if rem >= 1 { sum = sum + (bytes[p].to_u32() << 24) }
+    if rem >= 2 { sum = sum + (bytes[p + 1].to_u32() << 16) }
+    if rem >= 3 { sum = sum + (bytes[p + 2].to_u32() << 8) }
+    sum
+}
+
+/// Proportional Times-Roman advance widths (1000 UPEM) for ASCII 32..=126.
+priv fn editorial_ascii_advance(cp: u32) -> u16 {
+    if cp == 32 { return 250u16 }
+    if cp == 33 || cp == 44 || cp == 46 || cp == 58 || cp == 59 || cp == 105 || cp == 106 || cp == 108 || cp == 124 { return 278u16 }
+    if cp == 39 || cp == 96 { return 180u16 }
+    if cp == 40 || cp == 41 || cp == 47 || cp == 73 || cp == 91 || cp == 92 || cp == 93 || cp == 102 || cp == 114 || cp == 116 { return 333u16 }
+    if cp == 34 || cp == 45 { return 389u16 }
+    if cp == 74 || cp == 115 || cp == 122 { return 410u16 }
+    if cp == 97 || cp == 99 || cp == 101 || cp == 118 || cp == 120 || cp == 121 { return 460u16 }
+    if cp >= 48 && cp <= 57 { return 500u16 }
+    if cp == 98 || cp == 100 || cp == 103 || cp == 104 || cp == 107 || cp == 110 || cp == 111 || cp == 112 || cp == 113 || cp == 117 { return 500u16 }
+    if cp == 69 || cp == 70 || cp == 76 || cp == 80 || cp == 83 || cp == 90 { return 611u16 }
+    if cp == 66 || cp == 67 || cp == 82 || cp == 84 { return 667u16 }
+    if cp == 65 || cp == 68 || cp == 71 || cp == 72 || cp == 75 || cp == 78 || cp == 79 || cp == 81 || cp == 85 || cp == 86 || cp == 88 || cp == 89 { return 722u16 }
+    if cp == 109 || cp == 119 { return 750u16 }
+    if cp == 77 || cp == 87 { return 910u16 }
+    520u16
+}
+
+/// Builds a compact, checksum-valid TrueType SFNT font encoding Times-Roman proportional ASCII
+/// metrics (`head`, `hhea`, `maxp`, `hmtx`, `loca`, `glyf`, `cmap` format 6) for `pkg/text/font`.
+pub fn build_editorial_sfnt_bytes() -> Vec<u8> {
+    let glyph_count: u16 = 96 // gid 0 (.notdef) + 95 printable ASCII (32..=126)
+
+    // 1. `cmap`: platform 3, encoding 1, format 6 mapping 32..=126 -> gid 1..=95.
+    let cmap = Vec.new<u8>()
+    cmap.push_u16_be(0) // version
+    cmap.push_u16_be(1) // numTables
+    cmap.push_u16_be(3) // platformID: Windows
+    cmap.push_u16_be(1) // encodingID: Unicode BMP
+    cmap.push_u32_be(12) // offset to subtable
+    cmap.push_u16_be(6) // format 6
+    cmap.push_u16_be(200) // length: 10 + 95 * 2
+    cmap.push_u16_be(0) // language
+    cmap.push_u16_be(32) // firstCode
+    cmap.push_u16_be(95) // entryCount
+    for ci in 0..95u16 {
+        cmap.push_u16_be(ci + 1u16)
+    }
+
+    // 2. `glyf`: minimal 4-byte zero table (all glyphs empty outlines).
+    let glyf = Vec.zeroed_u8(4)
+
+    // 3. `head`: 54 bytes, 1000 unitsPerEm, short `loca` format.
+    let head = Vec.zeroed_u8(54)
+    head.put_u32_be(0, 0x0001_0000)
+    head.put_u32_be(12, 0x5F0F_3CF5) // magicNumber
+    head.put_u16_be(18, 1000) // unitsPerEm
+    head.put_u16_be(36, 0) // xMin
+    head.put_u16_be(38, (-220i16).to_u16()) // yMin
+    head.put_u16_be(40, 950) // xMax
+    head.put_u16_be(42, 780) // yMax
+    head.put_u16_be(50, 0) // indexToLocFormat = 0 (short)
+
+    // 4. `hhea`: 36 bytes, ascent=720, descent=-210, lineGap=70, numOfLongHorMetrics=96.
+    let hhea = Vec.zeroed_u8(36)
+    hhea.put_u32_be(0, 0x0001_0000)
+    hhea.put_u16_be(4, 720i16.to_u16())
+    hhea.put_u16_be(6, (-210i16).to_u16())
+    hhea.put_u16_be(8, 70i16.to_u16())
+    hhea.put_u16_be(34, glyph_count)
+
+    // 5. `hmtx`: 96 longHorMetric records (advanceWidth, lsb).
+    let hmtx = Vec.with_capacity(glyph_count.to_u64() * 4)
+    hmtx.push_u16_be(500) // .notdef advance
+    hmtx.push_u16_be(0)
+    for cp in 32..=126u32 {
+        hmtx.push_u16_be(editorial_ascii_advance(cp))
+        hmtx.push_u16_be(20i16.to_u16())
+    }
+
+    // 6. `loca`: short format (glyph_count + 1) * 2 zero bytes.
+    let loca = Vec.zeroed_u8((glyph_count.to_u64() + 1) * 2)
+
+    // 7. `maxp`: v1.0 (32 bytes).
+    let maxp = Vec.zeroed_u8(32)
+    maxp.put_u32_be(0, 0x0001_0000)
+    maxp.put_u16_be(4, glyph_count)
+
+    // Table directory in strictly ascending tag order: cmap, glyf, head, hhea, hmtx, loca, maxp.
+    let tags: [u32; 7] = [
+        0x636D_6170 // 'cmap'
+        0x676C_7966 // 'glyf'
+        0x6865_6164 // 'head'
+        0x6868_6561 // 'hhea'
+        0x686D_7478 // 'hmtx'
+        0x6C6F_6361 // 'loca'
+        0x6D61_7870 // 'maxp'
+    ]
+    let bodies: Vec<Vec<u8>> = []
+    bodies.push(move cmap)
+    bodies.push(move glyf)
+    bodies.push(move head)
+    bodies.push(move hhea)
+    bodies.push(move hmtx)
+    bodies.push(move loca)
+    bodies.push(move maxp)
+
+    let n_tables: u64 = 7
+    let out = Vec.with_capacity(1200)
+    out.push_u32_be(0x0001_0000)
+    out.push_u16_be(n_tables.to_u16())
+    out.push_u16_be(64) // searchRange = 4 * 16
+    out.push_u16_be(2) // entrySelector = log2(4)
+    out.push_u16_be(48) // rangeShift = (7 - 4) * 16
+
+    let cur: u64 = 12 + n_tables * 16
+    let head_off: u64 = 0
+    for i in 0..n_tables {
+        let blen = bodies[i].len()
+        let crc = sfnt_checksum(bodies[i].view_of())
+        if tags[i] == 0x6865_6164 {
+            head_off = cur
+        }
+        out.push_u32_be(tags[i])
+        out.push_u32_be(crc)
+        out.push_u32_be(cur.to_u32())
+        out.push_u32_be(blen.to_u32())
+        cur += (blen + 3) & 0xFFFF_FFFF_FFFF_FFFC
+    }
+    for i in 0..n_tables {
+        let blen = bodies[i].len()
+        out.push_bytes(bodies[i].view_of())
+        let padded = (blen + 3) & 0xFFFF_FFFF_FFFF_FFFC
+        let pad = padded - blen
+        for _ in 0..pad {
+            out.push_byte(0)
+        }
+    }
+    let total = sfnt_checksum(out.view_of())
+    out.put_u32_be(head_off + 8, (0xB1B0_AFBAu32).wrapping_sub(total))
+    move out
+}
+
+/// Parses an external TrueType/OpenType font buffer into a `PdfFontMetrics` store.
+pub fn PdfFontMetrics.from_font_bytes(move bytes: Vec<u8>, index: u32 = 0) -> PdfFontMetrics fails { text.font.Error } {
+    let store = text.font.Store.new()
+    let face_id = store.insert(move bytes, index)?
+    PdfFontMetrics { store: move store, face_id }
+}
+
+/// Builds the default embedded editorial serif font metrics store using `pkg/text/font`.
+pub fn PdfFontMetrics.editorial_serif() -> PdfFontMetrics fails { text.font.Error } {
+    PdfFontMetrics.from_font_bytes(build_editorial_sfnt_bytes(), 0)?
+}
+
+/// Returns scaled vertical line metrics (`ascent`, `descent`, `line_gap`, `line_height`) in PDF points.
+pub fn PdfFontMetrics.line_metrics_pt(fm: PdfFontMetrics, size_pt: f32) -> text.font.Face.LineMetrics fails { text.font.Error } {
+    let .Some(face) = fm.store.face(fm.face_id) else {
+        fail text.font.Error { kind: .InvalidIndex, at: 0 }
+    }
+    face.line_metrics(size_pt)?
+}
+
+/// Measures the exact horizontal advance width (in PDF points) of `s` at `size_pt`
+/// using `text.font.Face.glyph_id`, `Face.advance_width`, and `Face.kern_advance`.
+pub fn PdfFontMetrics.measure_text_pt(fm: PdfFontMetrics, s: str, size_pt: f32) -> f32 {
+    let .Some(face) = fm.store.face(fm.face_id) else { return 0.0 }
+    let upem = face.metrics().units_per_em.to_f64()
+    if upem <= 0.0 { return 0.0 }
+    let scale = size_pt.to_f64() / upem
+    let total_units: f64 = 0.0
+    let prev: Option<text.font.GlyphId> = .None
+    for cp in s.chars() {
+        let gid = face.glyph_id(cp) ?? text.font.GlyphId.NOTDEF
+        if prev is .Some(pg) {
+            total_units += face.kern_advance(pg, gid).to_f64()
+        }
+        total_units += face.advance_width(gid).to_f64()
+        prev = .Some(gid)
+    }
+    (total_units * scale).to_f32()
+}
+
+/// Word-wraps `text` into lines whose exact glyph advance width (computed via `pkg/text/font`)
+/// stays within `max_width_pt` points at `size_pt`.
+pub fn wrap_lines_measured(fm: PdfFontMetrics, text: str, size_pt: f32, max_width_pt: f32) -> Vec<str> {
+    let lim = if max_width_pt < 72.0 { 72.0 } else { max_width_pt }
+    let space_w = fm.measure_text_pt(" ", size_pt)
+    let out: Vec<str> = []
+    let current = ""
+    let current_w: f32 = 0.0
+    let n = text.len()
+    let pos: u64 = 0
+    while pos < n {
+        while pos < n && (text.byte(pos) == ' ' || text.byte(pos) == '\t') {
+            pos += 1
+        }
+        if pos >= n { break }
+        let start = pos
+        while pos < n && text.byte(pos) != ' ' && text.byte(pos) != '\t' && text.byte(pos) != '\n' {
+            pos += 1
+        }
+        let word_v: view str = text[start..pos]
+        let word = word_v.to_owned()
+        let word_w = fm.measure_text_pt(word, size_pt)
+        if current.is_empty() {
+            current = move word
+            current_w = word_w
+        } else if current_w + space_w + word_w <= lim {
+            current.push(" ")
+            current.push(word)
+            current_w += space_w + word_w
+        } else {
+            out.push(move current)
+            current = move word
+            current_w = word_w
+        }
+        if pos < n && text.byte(pos) == '\n' {
+            pos += 1
+            if !current.is_empty() {
+                out.push(move current)
+                current = ""
+                current_w = 0.0
+            }
+        }
+    }
+    if !current.is_empty() {
+        out.push(move current)
+    }
+    if out.len() == 0 {
+        out.push("")
+    }
+    move out
+}
+
 priv const PAGE_W: f32 = 612.0
 priv const PAGE_H: f32 = 792.0
 priv const MARGIN_X: f32 = 62.0
@@ -510,18 +758,37 @@ priv fn draw_mermaid_pdf(mut pb: PageBuilder, data: md_studio.model.MermaidData)
 /// Builds a multi-page vector PDF 1.7 document from a parsed Markdown + LaTeX + Mermaid document
 /// and validates every object, page, and stream with `pkg/pdf` (`pdf.parse_doc` + `pdf.check_doc`).
 pub fn build_vector_pdf(doc: md_studio.model.ParsedDocument) -> PdfExportReport fails { pdf.Error } {
+    let fm_opt: Option<PdfFontMetrics> = try {
+        .Some(PdfFontMetrics.editorial_serif()?)
+    } catch {
+        text.font.Error { .. } => .None
+    }
     let pb = PageBuilder.new(doc.title)
 
     for blk in doc.blocks {
         match blk {
             .Heading { level, title, .. } => {
-                let (fsz, lead, gap_before) = match level {
+                let (fsz, base_lead, gap_before) = match level {
                     1 => (22.0f32, 28.0f32, 8.0f32)
                     2 => (15.5f32, 21.0f32, 12.0f32)
                     3 => (13.0f32, 18.0f32, 8.0f32)
                     _ => (11.5f32, 16.0f32, 6.0f32)
                 }
-                let lines = wrap_lines(title, if level == 1 { 42 } else { 62 })
+                let lead = if fm_opt is .Some(fm) {
+                    let lm: Option<text.font.Face.LineMetrics> = try {
+                        .Some(fm.line_metrics_pt(fsz)?)
+                    } catch {
+                        text.font.Error { .. } => .None
+                    }
+                    if lm is .Some(m) && m.line_height > 0.0 { m.line_height * 1.24 } else { base_lead }
+                } else {
+                    base_lead
+                }
+                let lines = if fm_opt is .Some(fm) {
+                    wrap_lines_measured(fm, title, fsz, CONTENT_W)
+                } else {
+                    wrap_lines(title, if level == 1 { 42 } else { 62 })
+                }
                 pb.ensure_space(gap_before + lead * lines.len().to_f64().to_f32() + 18.0)
                 pb.cursor_y -= gap_before
                 push_rgb_fill(mut pb.cur, 0.11, 0.10, 0.09)
@@ -539,8 +806,22 @@ pub fn build_vector_pdf(doc: md_studio.model.ParsedDocument) -> PdfExportReport 
             }
             .Paragraph { text, quote_depth, .. } => {
                 let indent = if quote_depth > 0 { 16.0f32 } else { 0.0f32 }
-                let lines = wrap_lines(text, if quote_depth > 0 { 74 } else { 82 })
-                let line_h: f32 = 15.5
+                let body_sz: f32 = 10.8
+                let lines = if fm_opt is .Some(fm) {
+                    wrap_lines_measured(fm, text, body_sz, CONTENT_W - indent)
+                } else {
+                    wrap_lines(text, if quote_depth > 0 { 74 } else { 82 })
+                }
+                let line_h: f32 = if fm_opt is .Some(fm) {
+                    let lm: Option<text.font.Face.LineMetrics> = try {
+                        .Some(fm.line_metrics_pt(body_sz)?)
+                    } catch {
+                        text.font.Error { .. } => .None
+                    }
+                    if lm is .Some(m) && m.line_height > 0.0 { m.line_height * 1.42 } else { 15.5 }
+                } else {
+                    15.5
+                }
                 let need = lines.len().to_f64().to_f32() * line_h + 10.0
                 pb.ensure_space(need)
                 let start_y = pb.cursor_y
@@ -552,7 +833,7 @@ pub fn build_vector_pdf(doc: md_studio.model.ParsedDocument) -> PdfExportReport 
                 }
                 for ln in lines {
                     pb.cursor_y -= line_h
-                    push_text_at(mut pb.cur, font, 10.8, MARGIN_X + indent, pb.cursor_y, ln)
+                    push_text_at(mut pb.cur, font, body_sz, MARGIN_X + indent, pb.cursor_y, ln)
                 }
                 if quote_depth > 0 {
                     push_rgb_stroke(mut pb.cur, 0.72, 0.29, 0.18)
@@ -567,7 +848,12 @@ pub fn build_vector_pdf(doc: md_studio.model.ParsedDocument) -> PdfExportReport 
                     .Unchecked => "[ ] "
                     .None => if ordered { "$ordinal. " } else { "* " }
                 }
-                let lines = wrap_lines("${marker}${text}", 76)
+                let item_txt = "${marker}${text}"
+                let lines = if fm_opt is .Some(fm) {
+                    wrap_lines_measured(fm, item_txt, 10.5, CONTENT_W - indent)
+                } else {
+                    wrap_lines(item_txt, 76)
+                }
                 pb.ensure_space(lines.len().to_f64().to_f32() * 14.5 + 4.0)
                 push_rgb_fill(mut pb.cur, 0.15, 0.14, 0.13)
                 for ln in lines {

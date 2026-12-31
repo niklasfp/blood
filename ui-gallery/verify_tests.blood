@@ -86,11 +86,11 @@ impl verify.Model<GalleryAbs, GalleryAct> for GalleryModel {
     fn step(m: GalleryModel, s: GalleryAbs, a: GalleryAct) -> Option<GalleryAbs> {
         match a {
             .NextStory => {
-                let next = if m.plant_story_oob_bug { s.story_ix + 1u8 } else { (s.story_ix + 1u8) % 29u8 }
+                let next = if m.plant_story_oob_bug { s.story_ix + 1u8 } else { (s.story_ix + 1u8) % 31u8 }
                 .Some(GalleryAbs { story_ix: next, ..s })
             }
             .PrevStory => {
-                let prev = if s.story_ix == 0u8 { 28u8 } else { s.story_ix - 1u8 }
+                let prev = if s.story_ix == 0u8 { 30u8 } else { s.story_ix - 1u8 }
                 .Some(GalleryAbs { story_ix: prev, ..s })
             }
             .CycleStageTab => .Some(GalleryAbs { tab_ix: (s.tab_ix + 1u8) % 5u8, ..s })
@@ -107,7 +107,7 @@ impl verify.Model<GalleryAbs, GalleryAct> for GalleryModel {
     }
 
     fn check(_m: GalleryModel, s: GalleryAbs, mut broken: Vec<verify.FailureId>) {
-        if s.story_ix >= 29u8 {
+        if s.story_ix >= 31u8 {
             broken.push(verify.FailureId.invariant("gallery", .Custom("story_ix_oob")))
         }
         if s.tab_ix >= 5u8 {
@@ -279,7 +279,7 @@ test "property: story indexing, knob clamping, and bounded toast queue hold unde
 @budget(max_heap_allocs: 0)
 priv fn zero_alloc_hot_path_check() -> bool {
     let all_ok = true
-    for i in 0u64..29u64 {
+    for i in 0u64..31u64 {
         let id = ui_gallery.state.story_by_index(i)
         if ui_gallery.state.story_index(id) != i {
             all_ok = false
@@ -316,6 +316,8 @@ test "CLI parse_args and fuzzy palette filtering" {
     assert !hits.is_empty()
     assert ui_gallery.state.find_story_by_slug("buttons") is .Some(.Buttons)
     assert ui_gallery.state.find_story_by_slug("pdf-zip") is .Some(.PkgPdfArchives)
+    assert ui_gallery.state.find_story_by_slug("font") is .Some(.PkgFont)
+    assert ui_gallery.state.find_story_by_slug("mcp") is .Some(.PkgMcp)
 }
 
 test "GUI headless ui.Tape drives navigation, Live Twin capture, and theme toggle" {
@@ -400,7 +402,7 @@ test "ui.desktop.Host.Memory verifies native desktop notifications and dock badg
     }
 }
 
-test "all 11 pkg/* showcases render in GUI, TUI, and procedural RGBA rasterizers" {
+test "all 13 pkg/* showcases render in GUI, TUI, and procedural RGBA rasterizers" {
     // 1. Procedural Mermaid+SVG, Noise+Color, and WGSL Shader RGBA generators
     let (mmd_rgba, mw, mh) = ui_gallery.pkg_media.render_mermaid_rgba(0u64)
     assert mw > 0u64 && mh > 0u64 && mmd_rgba.len() == mw * mh * 4u64
@@ -409,26 +411,27 @@ test "all 11 pkg/* showcases render in GUI, TUI, and procedural RGBA rasterizers
     let (sh_rgba, sw, sh_h) = ui_gallery.pkg_audio_shader.render_shader_rgba(0u64, 1.5)
     assert sw > 0u64 && sh_h > 0u64 && sh_rgba.len() == sw * sh_h * 4u64
 
-    // 2. Headless GUI step across all 11 Packages stories
+    // 2. Headless GUI step across all 13 Packages stories
     let gs = ui_gallery.gui_app.GuiState.new()
     let scene = ui.Scene.new<ui_gallery.model.Msg>(1320.0, 840.0)
     let sh = ui.FakeShell {}
     let text = ui.OutlineText {}
-    let pkg_ids: [ui_gallery.model.StoryId; 11] = [
+    let pkg_ids: [ui_gallery.model.StoryId; 13] = [
         .PkgMarkdown, .PkgProcedural, .PkgTextTools, .PkgDataFormats, .PkgAlgorithms, .PkgLuaSqlite,
         .PkgTerminalPane, .PkgWebHtml, .PkgAudioShader, .PkgSecurityData, .PkgPdfArchives,
+        .PkgFont, .PkgMcp,
     ]
-    for i in 0u64..11u64 {
+    for i in 0u64..13u64 {
         gs.app.story = pkg_ids[i]
         scene.invalidate()
         let _ = scene.step_outline_with(gs, mut sh, text) { st, mut v => ui_gallery.gui_app.draw(st, mut v) }
         assert scene.node_count() > 30u64
     }
 
-    // 3. Headless TUI draw across all 11 Packages stories
+    // 3. Headless TUI draw across all 13 Packages stories
     let ts = ui_gallery.tui_app.TuiState.new()
     let app = tui.TestApp.new<ui_gallery.model.Msg>(120u16, 36u16)
-    for i in 0u64..11u64 {
+    for i in 0u64..13u64 {
         ts.app.story = pkg_ids[i]
         let _ = app.draw { mut v => ui_gallery.tui_app.draw(mut ts, mut v) }
         assert app.contains("BLOOD GALLERY")
@@ -486,4 +489,74 @@ test "Blood 0.0.26 features: HostCap.QuadFrost, Brotli, Image16/TGA/TIFF, on_rig
     let app = tui.TestApp.new<ui_gallery.model.Msg>(120u16, 36u16)
     let _ = app.draw { mut v => ui_gallery.tui_app.draw(mut ts, mut v) }
     assert app.contains("github.com/anomalyco/blood")
+}
+
+test "Blood 0.0.28 PkgFont: embedded TrueType SFNT verifies checksums, metrics, and OutlineSink" {
+    for gi in 0u64..6u64 {
+        let res = ui_gallery.pkg_font_mcp.run_font_demo(gi, 32.0)
+        assert res.ok
+        assert res.checksum_ok
+        assert res.units_per_em == 1000u16
+        assert res.ascent == 800
+        assert res.descent == -200
+        assert res.glyph_count == 6u16
+        assert res.outline.cmds.len() >= 4u64
+        if gi == 0u64 || gi == 2u64 {
+            assert res.outline.quad_count >= 4u64
+        }
+    }
+}
+
+test "Blood 0.0.28 PkgMcp: sans-I/O Pair handshake, tools/list, tools/call, and OAuth PRM discovery" {
+    for mode in 0u64..3u64 {
+        let res = ui_gallery.pkg_font_mcp.run_mcp_demo(mode, mode, mode)
+        assert res.ok
+        assert res.listed_tools.len() == 3u64
+        assert !res.call_output.is_empty()
+        assert !res.oauth_candidates.is_empty()
+        assert !res.oauth_as_urls.is_empty()
+        assert res.pkce_method == "S256"
+    }
+}
+
+test "Blood 0.0.28 APIs: WheelEase, Parquet, image.crop/resample_region, ColorMatrix Bradford & EV_ALERT" {
+    // 1. motion.WheelEase + WheelCurve + WheelDeltaKind
+    let curves: [motion.WheelCurve; 4] = [
+        .Chromium
+        .FastStart
+        .CubicBezier { x1: 0.16, y1: 1.0, x2: 0.30, y2: 1.0 }
+        .Spring(motion.WheelCurve.fast_start_spring())
+    ]
+    for c in curves {
+        let e = motion.WheelEase.new(0.0, 120.0, 1.0, c)
+        assert e.target() == 120.0
+        for _ in 0u64..80u64 {
+            e.advance(0.016, false)
+        }
+        assert e.value() > 110.0
+    }
+    let dk = motion.WheelDeltaKind.new()
+    assert dk.step(0.016, true)
+
+    // 2. parquet.encode + read_metadata_slice + sum_column_slice across all 3 codecs
+    for ci in 0u64..3u64 {
+        let pq = ui_gallery.pkg_formats.run_parquet_demo(ci)
+        assert pq.ok
+        assert pq.encoded_bytes > 40u64
+        assert pq.num_rows == 4
+        assert pq.nodes_sum == "295"
+    }
+
+    // 3. image.crop + image.resample_region + color.ColorMatrix.to_linear_srgb
+    let img = ui_gallery.pkg_media.run_image16_codec_demo(42u64)
+    assert img.tga_ok && img.tiff16_ok && img.crop_ok && img.resample_ok
+    let col = ui_gallery.pkg_media.eval_oklch_hue(215.0)
+    assert col.bradford_ok
+
+    // 4. ui.EV_ALERT confirmation & cancellation handling
+    let gs = ui_gallery.gui_app.GuiState.new()
+    ui_gallery.gui_app.handle_alert_event(mut gs, 7i32, ui.ALERT_CONFIRM)
+    assert gs.app.knobs.desktop_result.contains("confirmed")
+    ui_gallery.gui_app.handle_alert_event(mut gs, 8i32, ui.ALERT_CANCEL)
+    assert gs.app.knobs.desktop_result.contains("cancelled")
 }

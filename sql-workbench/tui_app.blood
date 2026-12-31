@@ -235,6 +235,10 @@ priv fn draw_footer(mut v: tui.View<sql_workbench.model.Msg>, p: TuiPalette, s: 
                 v.span(" Theme  ", tui.Style { foreground: p.muted, background: p.raised })
                 v.span("v/e", tui.Style { foreground: p.accent, background: p.raised, bold: true })
                 v.span(" CSV  ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("x/c", tui.Style { foreground: p.cyan, background: p.raised, bold: true })
+                v.span(" Parquet  ", tui.Style { foreground: p.muted, background: p.raised })
+                v.span("s", tui.Style { foreground: p.green, background: p.raised, bold: true })
+                v.span(" Snap  ", tui.Style { foreground: p.muted, background: p.raised })
                 v.span("q", tui.Style { foreground: p.accent, background: p.raised, bold: true })
                 v.span(" Quit", tui.Style { foreground: p.muted, background: p.raised })
             }
@@ -539,22 +543,65 @@ priv fn draw_charts_tab_tui(mut v: tui.View<sql_workbench.model.Msg>, p: TuiPale
 }
 
 priv fn draw_export_tab_tui(mut v: tui.View<sql_workbench.model.Msg>, p: TuiPalette, s: sql_workbench.model.AppState) {
-    v.col(tui.Box {
-        width: .Fill
-        height: .Fill
-        border: .Rounded
-        border_color: p.green
-        background: p.surface
-        clip: true
-        padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
-    }) { mut v =>
-        panel_header(mut v, p, "RFC 4180 Export (${s.csv_delimiter.label()}) → ${s.csv_export_path} [v: toggle, e: write]", p.green, p.surface)
-        let lines = s.csv_preview.lines()
-        let lim = if lines.len() > 28 { 28 } else { lines.len() }
-        for i in 0..lim {
+    v.col(tui.Box { width: .Fill, height: .Fill, gap: 0 }) { mut v =>
+        v.col(tui.Box {
+            width: .Fill
+            height: .Fill
+            border: .Rounded
+            border_color: p.green
+            background: p.surface
+            clip: true
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            panel_header(mut v, p, "RFC 4180 Export (${s.csv_delimiter.label()}) → ${s.csv_export_path} [v: toggle, e: write]", p.green, p.surface)
+            let lines = s.csv_preview.lines()
+            let lim = if lines.len() > 16 { 16 } else { lines.len() }
+            for i in 0..lim {
+                v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                    v.span("${pad_num2(i + 1)} │ ", tui.Style { foreground: p.muted, background: p.surface })
+                    v.span(clean_text(lines[i]), tui.Style { foreground: if i == 0 { p.accent } else { p.text }, background: p.surface, bold: i == 0 })
+                }
+            }
+        }
+
+        v.col(tui.Box {
+            width: .Fill
+            height: .Fixed { cells: 12 }
+            border: .Rounded
+            border_color: p.cyan
+            background: p.surface
+            clip: true
+            padding: tui.Insets { top: 0, right: 1, bottom: 0, left: 1 }
+        }) { mut v =>
+            panel_header(mut v, p, "Parquet Export (${s.parquet_codec.label()}) & SQLite Snapshot [c: codec, x: write Parquet, s: SQLite snapshot]", p.cyan, p.surface)
             v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
-                v.span("${pad_num2(i + 1)} │ ", tui.Style { foreground: p.muted, background: p.surface })
-                v.span(clean_text(lines[i]), tui.Style { foreground: if i == 0 { p.accent } else { p.text }, background: p.surface, bold: i == 0 })
+                v.span("Parquet → ", tui.Style { foreground: p.muted, background: p.surface })
+                v.span(clean_text(s.parquet_export_path), tui.Style { foreground: p.cyan, background: p.surface, bold: true })
+                v.span("  │ Codec: ", tui.Style { foreground: p.muted, background: p.surface })
+                v.span(s.parquet_codec.label(), tui.Style { foreground: p.amber, background: p.surface, bold: true })
+                v.span("  │ SQLite → ", tui.Style { foreground: p.muted, background: p.surface })
+                v.span(clean_text(s.sqlite_export_path), tui.Style { foreground: p.green, background: p.surface, bold: true })
+                if s.last_sqlite_snapshot_bytes > 0 {
+                    v.span(" (${s.last_sqlite_snapshot_bytes} B)", tui.Style { foreground: p.green, background: p.surface })
+                }
+            }
+            if s.snapshot.parquet.loaded {
+                v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                    v.span("Loaded: ", tui.Style { foreground: p.green, background: p.surface, bold: true })
+                    v.span("${s.snapshot.parquet.num_rows} rows · ${s.snapshot.parquet.row_groups} RG · ${s.snapshot.parquet.columns.len()} cols · Writer: ${clean_text(s.snapshot.parquet.created_by)}", tui.Style { foreground: p.text, background: p.surface })
+                }
+                let clim = if s.snapshot.parquet.columns.len() > 6 { 6 } else { s.snapshot.parquet.columns.len() }
+                for ci in 0..clim {
+                    let col = s.snapshot.parquet.columns[ci]
+                    v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                        v.span("  ${fit_cell(col.name, 16)} ", tui.Style { foreground: p.accent, background: p.surface, bold: true })
+                        v.span(fit_cell(col.phys_type, 12), tui.Style { foreground: p.amber, background: p.surface })
+                        v.span(" cnt=${col.count} null=${col.nulls} ", tui.Style { foreground: p.muted, background: p.surface })
+                        v.span("[${clean_text(col.min_label)} .. ${clean_text(col.max_label)}]", tui.Style { foreground: p.cyan, background: p.surface })
+                    }
+                }
+            } else {
+                v.text("Press x to export query result to Parquet (auto-reloads metadata & column stats) or s for SQLite snapshot.", tui.TextOptions { foreground: p.muted, background: p.surface })
             }
         }
     }
@@ -610,6 +657,7 @@ priv fn draw_modal_tui(mut v: tui.View<sql_workbench.model.Msg>, p: TuiPalette, 
             .Help => {
                 v.text("1-4: Switch Tabs   j/k/↑/↓: Move   g/G: Top/Bottom   r: Run Query", tui.TextOptions { foreground: p.text, background: p.raised })
                 v.text("/: Fuzzy Jump      </>: Resize Sidebar   v: CSV/TSV  e: Export CSV", tui.TextOptions { foreground: p.text, background: p.raised })
+                v.text("c: Parquet Codec   x: Export Parquet     s: SQLite Snapshot", tui.TextOptions { foreground: p.text, background: p.raised })
                 v.text("t/T/p: Accent / Dark-Light / Theme Studio   Esc: Close   q: Quit", tui.TextOptions { foreground: p.text, background: p.raised })
             }
             .ImportCsv | .ParquetInspect | .None => {}
@@ -682,6 +730,9 @@ priv fn handle_event(mut ts: TuiState, ev: terminal.Event) -> Option<sql_workben
     if code == 'r' || code == terminal.KEY_ENTER { return .Some(.RunActiveQuery) }
     if code == 'v' { return .Some(.ToggleCsvDelimiter) }
     if code == 'e' { return .Some(.ExportCsvNow) }
+    if code == 'c' { return .Some(.CycleParquetCodec) }
+    if code == 'x' { return .Some(.ExportParquet) }
+    if code == 's' { return .Some(.ExportSqliteSnapshot) }
     if code == 't' { return .Some(.CycleAccent) }
     if code == 'T' { return .Some(.ToggleThemeMode) }
     if code == 'p' { return .Some(.OpenThemeModal) }

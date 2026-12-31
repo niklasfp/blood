@@ -1,0 +1,203 @@
+namespace mcp_inspector
+
+@derive(Copy, Eq, Show)
+pub enum CliMode {
+    Gui
+    Tui
+    TuiSnap
+    SelfTest
+    StdioServer
+    StdioProbe
+    ListScenes
+    Snap
+    Audit
+    Help
+}
+
+@derive(Eq, Show)
+pub struct CliConfig {
+    pub mode: CliMode = .Gui
+    pub out_path: str = "/tmp/mcp-inspector-audit"
+    pub scene_name: str = "session-dark"
+    pub theme_override: Option<mcp_inspector.model.ThemeMode> = .None
+    pub width: f32 = 1380.0
+    pub height: f32 = 860.0
+    pub probe_exe: str = ""
+    pub connect_stdio: str = ""
+}
+
+priv fn parse_size(raw: str) -> Option<(f32, f32)> {
+    let parts = raw.split("x")
+    if parts.len() != 2u64 { return .None }
+    let w = (try std.num.parse_u64(parts[0])).ok()?
+    let h = (try std.num.parse_u64(parts[1])).ok()?
+    if w < 320u64 || h < 240u64 { return .None }
+    .Some((w.to_f32(), h.to_f32()))
+}
+
+/// Parses CLI arguments for GUI, TUI, headless audit, self-test, and stdio probe modes.
+pub fn parse_args(args: [str]) -> CliConfig {
+    let cfg = CliConfig {}
+    let expect_out = false
+    let expect_scene = false
+    let expect_theme = false
+    let expect_size = false
+    let expect_probe_exe = false
+    let expect_connect_stdio = false
+    let connect_parts: Vec<str> = []
+
+    for a in args {
+        if expect_connect_stdio {
+            if a == "--gui" || a == "--tui" || a == "--selftest" {
+                expect_connect_stdio = false
+            } else {
+                connect_parts.push(a.clone())
+                continue
+            }
+        }
+        if expect_out {
+            cfg.out_path = a.clone()
+            expect_out = false
+            continue
+        }
+        if expect_scene {
+            cfg.scene_name = a.clone()
+            expect_scene = false
+            continue
+        }
+        if expect_theme {
+            expect_theme = false
+            if a == "light" { cfg.theme_override = .Some(.Light) }
+            else if a == "dark" { cfg.theme_override = .Some(.Dark) }
+            continue
+        }
+        if expect_size {
+            expect_size = false
+            if parse_size(a) is .Some(wh) {
+                let (w, h) = wh
+                cfg.width = w
+                cfg.height = h
+            }
+            continue
+        }
+        if expect_probe_exe {
+            expect_probe_exe = false
+            if !a.starts_with("-") {
+                cfg.probe_exe = a.clone()
+                continue
+            }
+        }
+
+        if a == "-h" || a == "--help" {
+            cfg.mode = .Help
+            return cfg
+        } else if a == "--gui" {
+            cfg.mode = .Gui
+        } else if a == "--tui" {
+            cfg.mode = .Tui
+        } else if a == "--tui-snap" {
+            cfg.mode = .TuiSnap
+            expect_out = true
+        } else if a == "--selftest" {
+            cfg.mode = .SelfTest
+        } else if a == "--stdio-server" {
+            cfg.mode = .StdioServer
+        } else if a == "--stdio-probe" {
+            cfg.mode = .StdioProbe
+            expect_probe_exe = true
+        } else if a == "--docker-mcp" {
+            cfg.connect_stdio = "docker mcp gateway run --profile default"
+        } else if a == "--connect-stdio" {
+            expect_connect_stdio = true
+        } else if a == "--list-scenes" {
+            cfg.mode = .ListScenes
+        } else if a == "--snap" {
+            cfg.mode = .Snap
+            expect_out = true
+        } else if a == "--scene" {
+            expect_scene = true
+        } else if a == "--theme" {
+            expect_theme = true
+        } else if a == "--size" {
+            expect_size = true
+        } else if a == "--audit" {
+            cfg.mode = .Audit
+            expect_out = true
+        }
+    }
+    if connect_parts.len() > 0u64 {
+        cfg.connect_stdio = std.text.join(connect_parts, " ")
+    }
+    cfg
+}
+
+priv fn usage_text() -> str {
+    """
+    mcp-inspector — Blood 0.0.28 Native GUI + TUI MCP 2026-07-28 Protocol Debugger & Conformance Lab
+
+    Usage:
+      mcp-inspector [--gui]                                Launch native macOS Metal GPU GUI (default)
+      mcp-inspector --docker-mcp                           Launch GUI connected live to Docker MCP Toolkit
+      mcp-inspector --connect-stdio <CMD...> [--selftest]  Connect live to any external stdio MCP server
+      mcp-inspector --tui                                  Launch interactive 24-bit Terminal UI
+      mcp-inspector --tui-snap <DIR>                       Render 4 24-bit ANSI TUI snapshots to <DIR>
+      mcp-inspector --selftest                             Run full MCP 2026-07-28 + AWS-LC conformance report
+      mcp-inspector --stdio-probe [EXE]                    Spawn real child (--stdio-server) over mcp.process stdio pipes
+      mcp-inspector --stdio-server                         Serve MCP 2026-07-28 over stdin/stdout (mcp.stdio.Runner)
+      mcp-inspector --list-scenes                          List headless GPU audit scene names
+      mcp-inspector --snap <PNG> --scene <NAME> [--theme dark|light] [--size WxH]
+      mcp-inspector --audit <OUT_DIR>                      Capture 5 Retina 2x headless GPU PNGs into <OUT_DIR>
+      mcp-inspector --help                                 Show this help message
+    """
+}
+
+/// Entrypoint providing Blood host services, `crypto.awslc.Sys`, `tls.awslc.Sys`, and GUI/TUI hosts.
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        terminal.TermWakeSys,
+        ui.WindowHost,
+        crypto.awslc.Sys,
+        tls.awslc.Sys,
+    } {
+        let cfg = parse_args(std.os.args())
+        match cfg.mode {
+            .Help => {
+                std.sys.Stdio.write_out(usage_text())?
+                0u8
+            }
+            .ListScenes => {
+                std.sys.Stdio.write_out(mcp_inspector.gui.list_scenes_text())?
+                0u8
+            }
+            .SelfTest => {
+                let st = mcp_inspector.state.initial_state()
+                if !cfg.connect_stdio.is_empty() {
+                    if mcp_inspector.engine.connect_external_stdio(cfg.connect_stdio, mut st) is .Some(conn) {
+                        mcp_inspector.engine.disconnect_external_stdio(move conn)
+                    }
+                    std.sys.Stdio.write_out(mcp_inspector.engine.format_external_report(st))?
+                    return if st.is_external && st.session_ready { 0u8 } else { 1u8 }
+                }
+                std.sys.Stdio.write_out(mcp_inspector.engine.format_selftest_report(st))?
+                if st.session_ready && st.webhook_audit.verified_ok && st.tls_probe.client_hello_ok { 0u8 } else { 1u8 }
+            }
+            .StdioServer => mcp_inspector.engine.run_stdio_server()
+            .StdioProbe => {
+                let exe = if cfg.probe_exe.is_empty() { "/tmp/mcp-inspector-release" } else { cfg.probe_exe }
+                let report = mcp_inspector.engine.run_stdio_probe(exe)
+                std.sys.Stdio.write_out(report)?
+                if report.starts_with("STDIO PROBE OK") { 0u8 } else { 1u8 }
+            }
+            .Tui => mcp_inspector.tui.run_tui()
+            .TuiSnap => mcp_inspector.tui.render_tui_snapshots(cfg.out_path)?
+            .Snap => mcp_inspector.gui.render_snap(cfg.out_path, cfg.scene_name, cfg.theme_override, cfg.width, cfg.height)
+            .Audit => mcp_inspector.gui.render_audit_suite(cfg.out_path)?
+            .Gui => mcp_inspector.gui.run_gui(cfg.connect_stdio)
+        }
+    }
+}

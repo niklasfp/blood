@@ -433,11 +433,16 @@ priv fn check_zero_alloc_hot_helpers() -> bool {
     }
     let tm: sql_workbench.model.ThemeMode = .Dark
     let dl: sql_workbench.model.CsvDelimiter = .Comma
+    let codec: sql_workbench.model.ParquetCodec = .Snappy
+    for _ in 0..4u64 {
+        codec = codec.next()
+    }
     ok
         && sql_workbench.state.clamp_index(77, 0) == 0
         && acc == .Indigo
         && tm.toggle().toggle() == .Dark
         && dl.toggle().toggle() == .Comma
+        && codec == .Snappy
 }
 
 test "zero-allocation budget contract holds on Tab, Theme, Delimiter, and splitter hot helpers" {
@@ -592,5 +597,164 @@ test "live multiline SQL editor edits, cursor navigation, and executes custom SQ
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, sql_workbench.gui.draw)
         let _ = sql_workbench.state.reduce(mut s, .BlurSqlEditor)
         assert !s.sql_editor_focused
+    }
+}
+
+test "real pkg/parquet Writer export round-trips typed columns, nulls, created_by, and all codecs" {
+    let res = sql_workbench.model.QueryResult {
+        columns: ["id", "price", "active", "note"]
+        col_types: ["INT", "DEC", "TEXT", "TEXT"]
+        rows: [
+            [
+                sql_workbench.model.GridCell { kind: .Int, text: "10", is_numeric: true }
+                sql_workbench.model.GridCell { kind: .Decimal, text: "19.95", is_numeric: true }
+                sql_workbench.model.GridCell { kind: .Text, text: "true" }
+                sql_workbench.model.GridCell { kind: .Text, text: "alpha" }
+            ]
+            [
+                sql_workbench.model.GridCell { kind: .Null, text: "NULL" }
+                sql_workbench.model.GridCell { kind: .Decimal, text: "249.50", is_numeric: true }
+                sql_workbench.model.GridCell { kind: .Text, text: "false" }
+                sql_workbench.model.GridCell { kind: .Null, text: "NULL" }
+            ]
+            [
+                sql_workbench.model.GridCell { kind: .Int, text: "42", is_numeric: true }
+                sql_workbench.model.GridCell { kind: .Null, text: "NULL" }
+                sql_workbench.model.GridCell { kind: .Null, text: "NULL" }
+                sql_workbench.model.GridCell { kind: .Text, text: "zeta" }
+            ]
+        ]
+        total_rows: 3
+    }
+
+    let codecs: [sql_workbench.model.ParquetCodec; 4] = [.Snappy, .Gzip, .Zstd, .Uncompressed]
+    for codec in codecs {
+        let bytes = sql_workbench.engine.export_query_to_parquet(res, codec)?
+        assert bytes.len() >= 12
+        // Check leading & trailing PAR1 magic bytes.
+        assert bytes[0] == 'P' && bytes[1] == 'A' && bytes[2] == 'R' && bytes[3] == '1'
+        let n = bytes.len()
+        assert bytes[n - 4] == 'P' && bytes[n - 3] == 'A' && bytes[n - 2] == 'R' && bytes[n - 1] == '1'
+
+        let summary = sql_workbench.engine.inspect_parquet_bytes("mem_${codec.label()}.parquet", bytes)
+        assert summary.loaded
+        assert summary.error == ""
+        assert summary.num_rows == 3
+        assert summary.row_groups == 1
+        assert summary.created_by == "sql-workbench (Blood 0.0.28)"
+        assert summary.columns.len() == 4
+
+        // Column 0: INT64 with 1 null, min 10, max 42.
+        assert summary.columns[0].name == "id"
+        assert summary.columns[0].phys_type == "INT64"
+        assert summary.columns[0].count == 2
+        assert summary.columns[0].nulls == 1
+        assert summary.columns[0].min_label == "10"
+        assert summary.columns[0].max_label == "42"
+
+        // Column 1: DOUBLE with 1 null, min 19.95, max 249.5.
+        assert summary.columns[1].name == "price"
+        assert summary.columns[1].phys_type == "DOUBLE"
+        assert summary.columns[1].count == 2
+        assert summary.columns[1].nulls == 1
+        assert summary.columns[1].min_label == "19.95"
+        assert summary.columns[1].max_label == "249.5"
+
+        // Column 2: BOOLEAN with 1 null, min false, max true.
+        assert summary.columns[2].name == "active"
+        assert summary.columns[2].phys_type == "BOOLEAN"
+        assert summary.columns[2].count == 2
+        assert summary.columns[2].nulls == 1
+        assert summary.columns[2].min_label == "false"
+        assert summary.columns[2].max_label == "true"
+
+        // Column 3: BYTE_ARRAY (String) with 1 null, min alpha, max zeta.
+        assert summary.columns[3].name == "note"
+        assert summary.columns[3].phys_type == "BYTE_ARRAY"
+        assert summary.columns[3].count == 2
+        assert summary.columns[3].nulls == 1
+        assert summary.columns[3].min_label == "alpha"
+        assert summary.columns[3].max_label == "zeta"
+    }
+}
+
+test "E2E reducer Parquet export auto-reloads metadata and bsqlite export_bytes produces valid SQLite 3 snapshot" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("blood_sql_wb_p1_")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("p1.db")?
+        let pq_path = tmp.join("orders_export.parquet")?
+        let snap_path = tmp.join("p1_snapshot.sqlite")?
+
+        {
+            let db = bsqlite.Database.open_rw(db_path)?
+            defer bsqlite.Database.close(move db)
+            sql_workbench.engine.seed_demo_database(mut db)?
+        }
+
+        let s = sql_workbench.state.initial_state(db_path)
+        let loaded = sql_workbench.engine.load_database(db_path)
+        let _ = sql_workbench.state.reduce(mut s, move loaded)
+
+        // 1. Cycle codec to Zstd, set path, trigger ExportParquet via reducer -> engine -> reducer.
+        let _ = sql_workbench.state.reduce(mut s, .SetParquetCodec { codec: .Zstd })
+        assert s.parquet_codec is .Zstd
+        let _ = sql_workbench.state.reduce(mut s, .SetParquetExportPath { path: pq_path.clone() })
+        let pq_effs = sql_workbench.state.reduce(mut s, .ExportParquet)
+        assert pq_effs.len() == 1
+        let pq_reply = sql_workbench.engine.execute_effect(pq_effs[0].clone())
+        assert pq_reply is .Some(_)
+        if pq_reply is .Some(msg) {
+            let _ = sql_workbench.state.reduce(mut s, move msg)
+        }
+        assert s.snapshot.parquet.loaded
+        assert s.snapshot.parquet.num_rows == s.result.total_rows.to_i64()
+        assert s.snapshot.parquet.columns.len() == s.result.columns.len()
+        assert s.snapshot.parquet.created_by == "sql-workbench (Blood 0.0.28)"
+        assert s.last_parquet_bytes > 0
+        assert std.sys.Fs.exists(pq_path)?
+
+        // 2. Verify bsqlite.Database.export_bytes produces a valid SQLite 3 image header ("SQLite format 3\0").
+        let raw_bytes = sql_workbench.engine.snapshot_database_bytes(db_path)?
+        assert raw_bytes.len() >= 100
+        let magic = "SQLite format 3"
+        for i in 0..15u64 {
+            assert raw_bytes[i] == magic.byte(i)
+        }
+        assert raw_bytes[15] == 0u8
+
+        // Reopen the exported bytes in memory and verify seeded rows are intact!
+        {
+            let mem_db = bsqlite.Database.open_memory(raw_bytes, .Exclusive)?
+            defer bsqlite.Database.close(move mem_db)
+            let rs = mem_db.query("SELECT COUNT(*) FROM orders;")?
+            assert rs.rows.len() == 1
+            assert rs.rows[0].vals[0] is .Int(220)
+        }
+
+        // 3. Trigger ExportSqliteSnapshot via reducer -> engine -> reducer and verify file on disk.
+        let _ = sql_workbench.state.reduce(mut s, .SetSqliteExportPath { path: snap_path.clone() })
+        let sq_effs = sql_workbench.state.reduce(mut s, .ExportSqliteSnapshot)
+        assert sq_effs.len() == 1
+        let sq_reply = sql_workbench.engine.execute_effect(sq_effs[0].clone())
+        assert sq_reply is .Some(_)
+        if sq_reply is .Some(msg) {
+            let _ = sql_workbench.state.reduce(mut s, move msg)
+        }
+        assert s.last_sqlite_snapshot_bytes == raw_bytes.len()
+        assert std.sys.Fs.exists(snap_path)?
+
+        // 4. Render updated Export tab in both GUI and TUI with loaded Parquet metadata & SQLite snapshot size.
+        let _ = sql_workbench.state.reduce(mut s, .SelectTab { tab: .Export })
+        let w = ui.Scene.open<sql_workbench.model.Msg>(2048, 1380.0, 860.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, sql_workbench.gui.draw)
+
+        let ts = sql_workbench.tui.TuiState.new("")
+        ts.app = move s
+        let tapp = tui.TestApp.new<sql_workbench.model.Msg>(128, 36)
+        let _ = tapp.draw { mut v => sql_workbench.tui.draw(mut ts, mut v) }
+        assert tapp.contains("Parquet Export (Zstd)")
+        assert tapp.contains("sql-workbench (Blood 0.0.28)")
     }
 }

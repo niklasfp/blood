@@ -9,8 +9,8 @@ pub enum Category {
     Packages
 }
 
-/// Every story page in the Blood GUI + TUI Gallery (29 pages covering all controls,
-/// layouts, tokens, typography, motion, GPU renderer, terminal caps, and 36+ pkg/* showcases).
+/// Every story page in the Blood GUI + TUI Gallery (31 pages covering all controls,
+/// layouts, tokens, typography, motion, GPU renderer, terminal caps, and 58+ pkg/* showcases).
 @derive(Copy, Eq, Hash, Show)
 pub enum StoryId {
     OverviewWall
@@ -42,6 +42,8 @@ pub enum StoryId {
     PkgAudioShader
     PkgSecurityData
     PkgPdfArchives
+    PkgFont
+    PkgMcp
 }
 
 /// Stage sub-view in the Atlas/Duet main pane.
@@ -218,7 +220,7 @@ pub struct StoryKnobs {
     pub slider_val: f32 = 0.64
     pub slider_step: f32 = 0.05
     pub slider_disabled: bool = false
-    pub field_text: str = "blood-ui-0.0.26"
+    pub field_text: str = "blood-ui-0.0.28"
     pub editor_lines: u64 = 6u64
     pub dock_badge_on: bool = false
     pub desktop_result: str = "Click a native desktop action below"
@@ -284,6 +286,8 @@ pub struct StoryKnobs {
     // Motion
     pub motion_token: u64 = 2u64      // 0..11
     pub motion_toggled: bool = false
+    pub wheel_curve: u64 = 0u64       // 0=Chromium, 1=FastStart, 2=CubicBezier, 3=Spring
+    pub wheel_notched: bool = true
 
     // Canvas & Transform
     pub canvas_phase: u64 = 0u64
@@ -328,6 +332,12 @@ pub struct StoryKnobs {
     pub pdf_preset: u64 = 0u64
     pub zip_level: u64 = 1u64
     pub rat_num: u64 = 3u64
+    pub parquet_codec: u64 = 0u64     // 0=Snappy, 1=Uncompressed, 2=Gzip
+    pub font_glyph_idx: u64 = 0u64    // 0='B', 1='A', 2='O', 3='D', 4='*', 5='.notdef'
+    pub font_ppem: f32 = 32.0
+    pub mcp_mode: u64 = 0u64          // 0=Auto, 1=Modern, 2=Legacy
+    pub mcp_tool_idx: u64 = 0u64      // 0..3
+    pub mcp_oauth_idx: u64 = 0u64     // 0..3
 }
 
 /// Live telemetry filled by whichever shell (GUI or TUI) is rendering.
@@ -366,7 +376,7 @@ pub struct AppState {
     pub inspector_open: bool = true
     pub toasts: Vec<GalleryToast> = []
     pub next_toast_id: u64 = 1u64
-    pub status_line: str = "Ready · 29 interactive stories · ⌘K palette"
+    pub status_line: str = "Ready · 31 interactive stories · ⌘K palette"
     pub telemetry: Telemetry = Telemetry {}
     pub anim_tick: u64 = 0u64
     pub should_quit: bool = false
@@ -479,6 +489,8 @@ pub enum Msg {
     SetTypoOverflow { overflow: u64 }
     SetMotionToken { idx: u64 }
     TriggerMotion
+    SetWheelCurve { idx: u64 }
+    ToggleWheelNotched
     StepAnimTick
     SetWaveAmp { amp: f32 }
     SetCardScale { scale: f32 }
@@ -488,6 +500,7 @@ pub enum Msg {
     DesktopSaveFile
     DesktopToggleDockBadge
     DesktopNotify
+    DesktopShowAlert
     CheckBloodUpdate
     SetDesktopResult { text: str }
     SetMdPreset { idx: u64 }
@@ -524,6 +537,12 @@ pub enum Msg {
     SetPdfPreset { idx: u64 }
     ToggleZipCompress
     BumpRatNum
+    SetParquetCodec { idx: u64 }
+    SetFontGlyph { idx: u64 }
+    SetFontPpem { ppem: f32 }
+    SetMcpMode { mode: u64 }
+    SetMcpTool { idx: u64 }
+    SetMcpOauth { idx: u64 }
     ResetDefaults
     Quit
 }

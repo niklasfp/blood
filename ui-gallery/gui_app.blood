@@ -16,6 +16,8 @@ pub struct GuiState {
     pub twin_snap: ui_gallery.gui_twin.TwinSnapshot
     pub twin_dirty: bool = true
     pub pending_desktop: Option<ui_gallery.model.Msg> = .None
+    pub pending_alert: bool = false
+    pub active_alert_id: Option<ui.AlertId> = .None
 }
 
 /// Builds a procedural 64x64 RGBA gradient checkerboard texture for GPU `v.image` / `avatar_image` demos.
@@ -41,7 +43,7 @@ priv fn make_demo_rgba() -> Vec<u8> {
 
 pub fn GuiState.new() -> GuiState {
     let app = ui_gallery.state.initial_state()
-    let doc_text = "// Blood 0.0.26 live SharedDocument editor\nui.kit.switch(mut v, \"sw\", \"Liquid Glass\", true, Msg.ToggleSwitch, .Dark)\nui.kit.rolling_number(mut v, \"odo\", odo, nt)"
+    let doc_text = "// Blood 0.0.28 live SharedDocument editor\nui.kit.switch(mut v, \"sw\", \"Liquid Glass\", true, Msg.ToggleSwitch, .Dark)\nui.kit.rolling_number(mut v, \"odo\", odo, nt)"
     let ed_key = ui.key("ed_hero")
     let raw_doc = ui.SharedDocument.new(ed_key, doc_text, ui.doc.HistoryLimit {}, 4096u64)
     let (doc, owner): (Option<ui.SharedDocument>, Option<ui.authority.Owner>) = match move raw_doc {
@@ -135,7 +137,7 @@ priv fn draw_toolbar(mut v: ui.View<ui_gallery.model.Msg>, p: ui_gallery.gui_the
             }
             v.row("tb_search", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, style: srch_st }) { mut v =>
                 v.on_click(.OpenModal { modal: .CommandPalette })
-                v.text("tb_sh", "Search 29 stories, controls, tokens, pkg/*...", v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(11.5), color: .Some(p.muted) }))
+                v.text("tb_sh", "Search 31 stories, controls, tokens, pkg/*...", v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(11.5), color: .Some(p.muted) }))
                 ui.kit.kbd(mut v, "tb_sk", "⌘K", p.ui_theme)
             }
             v.row("tb_themes", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
@@ -435,6 +437,16 @@ priv fn draw_story_knobs(mut v: ui.View<ui_gallery.model.Msg>, p: ui_gallery.gui
             draw_labeled_slider(mut v, p, "kb_wa", "Wave Amplitude", "${(s.knobs.canvas_wave_amp * 100.0).to_i64()}%", s.knobs.canvas_wave_amp, ui.kit.SliderSpec { min: 0.15, max: 1.0, step: 0.05, width: 204.0 }) { amp => ui_gallery.model.Msg.SetWaveAmp { amp } }
             ui.kit.button(mut v, "kb_wp", "Step Phase", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true }, th, .StepAnimTick)
         }
+        .Motion => {
+            v.row("kb_wc", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kwc0", "Chr", (s.knobs.wheel_curve % 4u64) == 0u64, .SetWheelCurve { idx: 0u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kwc1", "Fast", (s.knobs.wheel_curve % 4u64) == 1u64, .SetWheelCurve { idx: 1u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kwc2", "Bez", (s.knobs.wheel_curve % 4u64) == 2u64, .SetWheelCurve { idx: 2u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kwc3", "Spr", (s.knobs.wheel_curve % 4u64) == 3u64, .SetWheelCurve { idx: 3u64 })
+            }
+            ui.kit.switch_compact(mut v, "kb_wn", "Notched Wheel Input", s.knobs.wheel_notched, .ToggleWheelNotched, th)
+            ui.kit.button(mut v, "kb_mt", "Trigger Spring", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, fill: true }, th, .TriggerMotion)
+        }
         .PkgMarkdown => {
             v.row("kb_md", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
                 ui_gallery.gui_theme.draw_pill(mut v, p, "md0", "Guide", s.knobs.md_preset == 0u64, .SetMdPreset { idx: 0u64 })
@@ -496,6 +508,36 @@ priv fn draw_story_knobs(mut v: ui.View<ui_gallery.model.Msg>, p: ui_gallery.gui
             }
             ui.kit.button(mut v, "kb_zp", if s.knobs.zip_level == 0u64 { "ZIP: Stored" } else { "ZIP: Deflate" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true }, th, .ToggleZipCompress)
             ui.kit.button(mut v, "kb_rt", "Next Fraction (${s.knobs.rat_num}/12)", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, th, .BumpRatNum)
+        }
+        .PkgDataFormats => {
+            v.row("kb_pq", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kpq0", "Snappy", (s.knobs.parquet_codec % 3u64) == 0u64, .SetParquetCodec { idx: 0u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kpq1", "Raw", (s.knobs.parquet_codec % 3u64) == 1u64, .SetParquetCodec { idx: 1u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kpq2", "Gzip", (s.knobs.parquet_codec % 3u64) == 2u64, .SetParquetCodec { idx: 2u64 })
+            }
+            ui.kit.button(mut v, "kb_dq", "Invoice Qty +1 (${s.knobs.decimal_qty})", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true }, th, .BumpDecimalQty { delta: 1 })
+        }
+        .PkgFont => {
+            v.row("kb_fg", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kfg0", "B", (s.knobs.font_glyph_idx % 6u64) == 0u64, .SetFontGlyph { idx: 0u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kfg1", "A", (s.knobs.font_glyph_idx % 6u64) == 1u64, .SetFontGlyph { idx: 1u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kfg2", "O", (s.knobs.font_glyph_idx % 6u64) == 2u64, .SetFontGlyph { idx: 2u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kfg3", "D", (s.knobs.font_glyph_idx % 6u64) == 3u64, .SetFontGlyph { idx: 3u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kfg4", "*", (s.knobs.font_glyph_idx % 6u64) == 4u64, .SetFontGlyph { idx: 4u64 })
+            }
+            draw_labeled_slider(mut v, p, "kb_fpp", "Line Metrics PPEM", "${s.knobs.font_ppem.to_i64()}px", s.knobs.font_ppem, ui.kit.SliderSpec { min: 12.0, max: 64.0, step: 4.0, width: 204.0 }) { ppem => ui_gallery.model.Msg.SetFontPpem { ppem } }
+        }
+        .PkgMcp => {
+            v.row("kb_mm", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kmm0", "Auto", (s.knobs.mcp_mode % 3u64) == 0u64, .SetMcpMode { mode: 0u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kmm1", "Mod", (s.knobs.mcp_mode % 3u64) == 1u64, .SetMcpMode { mode: 1u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kmm2", "Leg", (s.knobs.mcp_mode % 3u64) == 2u64, .SetMcpMode { mode: 2u64 })
+            }
+            v.row("kb_mt", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kmt0", "Search", (s.knobs.mcp_tool_idx % 3u64) == 0u64, .SetMcpTool { idx: 0u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kmt1", "Font", (s.knobs.mcp_tool_idx % 3u64) == 1u64, .SetMcpTool { idx: 1u64 })
+                ui_gallery.gui_theme.draw_pill(mut v, p, "kmt2", "Parq", (s.knobs.mcp_tool_idx % 3u64) == 2u64, .SetMcpTool { idx: 2u64 })
+            }
         }
         _ => {
             draw_labeled_slider(mut v, p, "kb_gp", "Progress", "${(s.knobs.progress_val * 100.0).to_i64()}%", s.knobs.progress_val, ui.kit.SliderSpec { min: 0.0, max: 1.0, step: 0.05, width: 204.0 }) { val => ui_gallery.model.Msg.SetProgress { val } }
@@ -663,6 +705,9 @@ pub fn on_msg(mut gs: GuiState, move msg: ui_gallery.model.Msg, mut cmds: ui.Cmd
         .DesktopOpenFile | .DesktopSaveFile | .DesktopToggleDockBadge | .DesktopNotify | .CheckBloodUpdate => {
             gs.pending_desktop = .Some(msg.clone())
         }
+        .DesktopShowAlert => {
+            gs.pending_alert = true
+        }
         _ => {}
     }
     let changed = ui_gallery.state.reduce(mut gs.app, move msg)
@@ -693,7 +738,7 @@ pub fn check_blood_updates_text() -> str needs { std.sys.Process } {
     let out = try {
         let res = std.sys.Process.run(cmd)?
         let trimmed = res.stdout.trim()
-        if trimmed.is_empty() { "Blood toolchain is up to date (v0.0.26)." } else { trimmed }
+        if trimmed.is_empty() { "Blood toolchain is up to date (v0.0.28)." } else { trimmed }
     } catch {
         std.sys.IoError { .. } => "Could not invoke `blood update --check` (ensure ~/.blood/bin is on PATH)"
         std.sys.Nonzero { .. } => "Blood update check returned non-zero (offline or up to date)"
@@ -735,7 +780,7 @@ pub fn drain_desktop_action(mut gs: GuiState) -> bool needs { ui.desktop.Host, s
             }
         }
         .DesktopToggleDockBadge => {
-            let lbl: Option<str> = if gs.app.knobs.dock_badge_on { .Some("18") } else { .None }
+            let lbl: Option<str> = if gs.app.knobs.dock_badge_on { .Some("31") } else { .None }
             ui.desktop.set_dock_badge(lbl) catch { e => {
                 gs.app.knobs.desktop_result = "dock_badge error: $e"
                 return true
@@ -744,7 +789,7 @@ pub fn drain_desktop_action(mut gs: GuiState) -> bool needs { ui.desktop.Host, s
         .DesktopNotify => {
             ui.desktop.notify(ui.desktop.Notification {
                 title: "Blood UI + TUI Gallery"
-                body: "Native OS notification dispatched from Blood 0.0.26!"
+                body: "Native OS notification dispatched from Blood 0.0.28!"
                 subtitle: .Some("pkg/ui/desktop")
                 identifier: .Some("ui_gallery.demo")
             }) catch { e => {
@@ -773,6 +818,14 @@ pub fn drain_desktop_action(mut gs: GuiState) -> bool needs { ui.desktop.Host, s
     true
 }
 
+/// Handles native `ui.EV_ALERT` sheet completion events (`ui.ALERT_CONFIRM` vs `ui.ALERT_CANCEL`).
+pub fn handle_alert_event(mut gs: GuiState, raw_id: i32, outcome: i32) {
+    gs.active_alert_id = .None
+    let verb = if outcome == ui.ALERT_CONFIRM { "confirmed" } else { "cancelled" }
+    gs.app.knobs.desktop_result = "Native alert #$raw_id $verb (ui.EV_ALERT)"
+    gs.app.status_line = gs.app.knobs.desktop_result.clone()
+}
+
 /// Opens the live native macOS / Linux / Windows desktop GPU gallery window.
 pub fn run_gui(start_slug: str) -> u8 needs { ui.WindowHost, ui.desktop.Host, std.sys.Process } {
     let gs = GuiState.new()
@@ -787,7 +840,7 @@ pub fn run_gui(start_slug: str) -> u8 needs { ui.WindowHost, ui.desktop.Host, st
     let sh = ui.Window.open(
         1320.0,
         840.0,
-        "Blood UI + TUI Gallery (v0.0.26)",
+        "Blood UI + TUI Gallery (v0.0.28)",
         ui_gallery.gui_theme.to_ui_theme(gs.app.env.theme),
         ui.SurfaceMode.Standard { unified_toolbar: true, tabbed: false, min_w_pt: 960.0, min_h_pt: 620.0 },
     )
@@ -803,20 +856,53 @@ pub fn run_gui(start_slug: str) -> u8 needs { ui.WindowHost, ui.desktop.Host, st
     let outline = ui.OutlineText {}
 
     while sh.is_open() && !gs.app.should_quit {
-        let alive = sh.poll_inputs_with(
-            16u64,
-            mut ev,
-            mut scene,
-            mut gs,
-            outline,
-            { st, mut v => draw(st, mut v) },
-            { mut st, move m, move cmds =>
-                let c = cmds
-                on_msg(mut st, move m, mut c)
-                c
-            },
-        )
+        let n = sh.poll_window(16u64, mut ev, mut scene, outline)
+        let alive = for i in 0u64..n {
+            let e = ev[i]
+            if e.kind == ui.EV_ALERT {
+                handle_alert_event(mut gs, e.a, e.b)
+                scene.invalidate()
+                continue
+            }
+            if !sh.route_event_with(
+                e,
+                mut scene,
+                mut gs,
+                { st, mut v => draw(st, mut v) },
+                { mut st, move m, move cmds =>
+                    let c = cmds
+                    on_msg(mut st, move m, mut c)
+                    c
+                },
+            ) {
+                break false
+            }
+        } else {
+            true
+        }
         if !alive { break }
+        if gs.pending_alert {
+            gs.pending_alert = false
+            let alert = ui.Alert {
+                title: "Blood 0.0.28 Native Alert"
+                message: "Window-attached confirmation sheet presented via ui.Window.show_alert and completed via ui.EV_ALERT."
+                confirm: "Confirm"
+                cancel: .Some("Cancel")
+                style: .Informational
+                action: .Default
+                replace: true
+            }
+            match sh.show_alert(alert) {
+                .Some(aid) => {
+                    gs.active_alert_id = .Some(aid)
+                    gs.app.knobs.desktop_result = "Presented native alert #${aid.raw()} (awaiting EV_ALERT)"
+                }
+                .None => {
+                    gs.app.knobs.desktop_result = "show_alert unavailable on this host/window state"
+                }
+            }
+            scene.invalidate()
+        }
         if drain_desktop_action(mut gs) {
             scene.invalidate()
         }
@@ -850,6 +936,9 @@ pub fn list_scenes() -> Vec<str> {
         "pkg_audio_shader"
         "pkg_merkle_diff"
         "pkg_pdf_zip"
+        "motion_wheel"
+        "pkg_font"
+        "pkg_mcp"
     ]
 }
 
@@ -951,6 +1040,21 @@ pub fn render_single_scene(scene_name: str, out_png: str, w: f32, h: f32) -> u8 
             gs.app.story = .PkgPdfArchives
             gs.app.env.accent = .Amber
         }
+        "motion_wheel" => {
+            gs.app.story = .Motion
+            gs.app.knobs.wheel_curve = 0u64
+            gs.app.env.accent = .Emerald
+        }
+        "pkg_font" => {
+            gs.app.story = .PkgFont
+            gs.app.knobs.font_glyph_idx = 0u64
+            gs.app.env.accent = .Blood
+        }
+        "pkg_mcp" => {
+            gs.app.story = .PkgMcp
+            gs.app.knobs.mcp_mode = 0u64
+            gs.app.env.accent = .Cobalt
+        }
         _ => {
             if ui_gallery.state.find_story_by_slug(scene_name) is .Some(id) {
                 gs.app.story = id
@@ -1024,6 +1128,9 @@ pub fn run_audit(out_dir: str) -> u8 needs { ui.WindowHost, std.sys.Fs } fails {
         ("pkg_audio_shader", "18_pkg_audio_wgsl_shader.png", 1320.0, 840.0)
         ("pkg_merkle_diff", "19_pkg_merkle_trie_diff.png", 1320.0, 840.0)
         ("pkg_pdf_zip", "20_pkg_pdf_zip_bignum.png", 1320.0, 840.0)
+        ("motion_wheel", "21_motion_wheel_ease.png", 1320.0, 840.0)
+        ("pkg_font", "22_pkg_font_truetype.png", 1320.0, 840.0)
+        ("pkg_mcp", "23_pkg_mcp_oauth.png", 1320.0, 840.0)
     ]
     for sh in shots {
         let out_path = std.path.join(out_dir, sh.1)

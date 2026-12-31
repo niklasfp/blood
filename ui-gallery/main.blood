@@ -69,7 +69,7 @@ pub fn parse_args(args: [str]) -> LaunchConfig {
 
 priv fn usage_text() -> str {
     """
-    ui-gallery — Blood 0.0.26 Hybrid GUI (Atlas + Bench + Duet Live Twin) & TUI Gallery
+    ui-gallery — Blood 0.0.28 Hybrid GUI (Atlas + Bench + Duet Live Twin) & TUI Gallery
 
     Usage:
       blood run -- [--gui | --tui] [--story SLUG]
@@ -81,12 +81,12 @@ priv fn usage_text() -> str {
     Options:
       --gui, -g          Launch native macOS Metal / Linux Vulkan / Win D3D12 GUI (default)
       --tui, -t          Launch full-screen terminal UI gallery (pkg/tui + pkg/terminal)
-      --story SLUG       Open directly on a story (e.g. controls/buttons, pkg/pdf-zip)
+      --story SLUG       Open directly on a story (e.g. controls/buttons, pkg/font, pkg/mcp)
       --list-scenes      Print all supported headless audit scene names
       --coverage         Print machine-readable ui.kit / tui.kit / pkg/* coverage inventory
       --check-updates    Check `blood update --check` (read-only; never auto-updates)
       --snap OUT.png     Capture one Retina 2x headless GPU screenshot
-      --audit OUT_DIR    Run the full 20-shot Retina 2x headless GPU visual audit
+      --audit OUT_DIR    Run the full 23-shot Retina 2x headless GPU visual audit
       --tui-snap DIR     Capture headless TUI frames across ColorDepth & Glyph modes
       --help, -h         Show this help message
     """

@@ -9,6 +9,9 @@ A standalone dual-frontend **Local SQLite + Parquet + CSV Workbench** built in [
 #### Query & Grid — Dark TablePlus IDE + Electric Indigo
 ![Edge-to-edge TablePlus-style SQL Data-IDE with full-bleed macOS titlebar, live interactive multiline syntax-highlighted SQL editor, razor-sharp 1pt splitters, spreadsheet grid with vertical column rules and proportional scrollbar, and sticky exact pkg/decimal status bar](assets/gui-query-dark.png)
 
+#### Export Studio — Real Apache Parquet Writer Round-Trip & SQLite Snapshot (`Blood 0.0.28`)
+![Export Studio showing CSV/TSV preview, pkg/parquet Writer with Snappy/Gzip/Zstd/None codec selection, bsqlite.Database.export_bytes snapshot export, and live round-trip Parquet Metadata and Column Statistics table](assets/gui-export-parquet.png)
+
 #### Analytics Charts — Dark IDE + Solar Amber
 ![Analytics Charts tab in Solar Amber accent with 4 KPI cards, smooth GPU vector cubic Bézier 12-month revenue area chart, spring-animated category bars, and radial telemetry donut](assets/gui-charts-amber.png)
 
@@ -32,7 +35,8 @@ A standalone dual-frontend **Local SQLite + Parquet + CSV Workbench** built in [
   - **Real SQLite 3 engine (`pkg/bsqlite`)**: Opens any local `.db`/`.sqlite` file — or launches with zero arguments into an auto-seeded **380-row e-commerce & telemetry database** (`customers` 40 rows, `products` 24 SKUs, `orders` 220 rows across 12 months, `telemetry_metrics` 96 samples, plus view `v_monthly_revenue`) with 8 built-in analytical SQL presets and real `bsqlite.Plan` + microsecond execution timing.
   - **Exact financial arithmetic (`pkg/decimal`)**: Financial columns (`unit_price_dec`, `tax_dec`, `total_dec`, `lifetime_spend_dec`, `total_revenue`, etc.) are parsed and aggregated via `decimal.Decimal` (`HalfEven` rounding, zero IEEE-754 floating-point penny drift).
   - **RFC 4180 CSV & TSV (`pkg/csv`)**: Live preview, delimiter toggle (`v`), disk export (`e`), and transactional CSV/TSV import directly into SQLite tables.
-  - **Parquet metadata & column stats (`pkg/parquet`)**: Inspects `.parquet` footer schema (`PhysicalType`, `RepetitionType`, row groups, total rows) and exact per-column min/max/null counts (`parquet.read_metadata_slice` + `parquet.stats_column_slice`).
+  - **Parquet writer + metadata & column stats round-trip (`pkg/parquet`)**: Exports any SQL query result to a real `.parquet` file (`parquet.Writer` with `Snappy`/`Gzip`/`Zstd`/`Uncompressed` codecs, typed `Int64`/`Double`/`Boolean`/`String` inference, and SQL `NULL` validity bitmaps) and auto-reloads footer schema & per-column min/max/null counts (`parquet.read_metadata_slice` + `parquet.stats_column_slice`).
+  - **In-memory SQLite snapshot export (`bsqlite.Database.export_bytes`)**: One-click GUI/TUI (`s`) and CLI (`--export-sqlite <PATH>`) `.sqlite` database snapshot export.
   - **SQL syntax highlighting & Fuzzy Jump (`pkg/syntax`, `pkg/fuzzy`)**: Full SQL/DDL tokenization across both frontends plus instant fuzzy jump (`/` or `⌘P`) across all tables, `table.column` entries, and SQL presets.
 - **Synchronized Dark/Light Theming & Live Accent Studio**:
   - Instant Dark Obsidian / Light Porcelain switching (`T`) and **6 live accent presets** (`t` to cycle, `p` or the toolbar swatch pill to open **Theme & Accent Studio**): **Electric Indigo**, **Mint Emerald**, **Blood Crimson**, **Solar Amber**, **Arctic Cyan**, and **Neon Rose**.
@@ -44,34 +48,15 @@ A standalone dual-frontend **Local SQLite + Parquet + CSV Workbench** built in [
 
 ## Build Times, Memory Usage & Executable Size Report
 
-Measured on Apple Silicon (`macos-arm64`, Apple Clang 21, `blood 0.0.23`, release builds optimized by default):
+Measured on Apple Silicon (`macos-arm64`, `blood 0.0.28`, release build):
 
-### Toolchain & Test Loop Times
-
-| Command | Time | Result |
-|---|---|---|
-| `blood check` (warm) | **118.8 ms** | `ok: check` (full type, ownership & effect verification) |
-| `blood lint` | **106.2 ms** | `ok: 0 lint findings` across all modules |
-| `blood test` (all 10 tests) | **7.5 s** | `passed=10 failed=0 skipped=0 refused=0` (BFS model check, Tarjan liveness, real reducer conformance, mutation gate, 420 PBT trials, zero-alloc budget, real SQLite E2E, live multiline SQL editor editing/execution, headless GUI & TUI tests) |
-
-### Build Times & Executable Sizes
-
-| Target Entrypoint | Profile | Build Time | Executable Size | Contents |
-|---|---|---|---|---|
-| `sql_workbench.tui.main` | Release (`blood build`) | **22.75 s** | **6.56 MiB** (`6,875,403 B`) | TUI + `bsqlite` + `sql` + `parquet` + `csv` + `decimal` + `syntax` + `fuzzy` |
-| `sql_workbench.gui.main` | Release (`blood build`) | **17.27 s** | **7.21 MiB** (`7,556,075 B`) | Metal GPU GUI + `bsqlite` + `sql` + `parquet` + `csv` + `decimal` + `syntax` + `fuzzy` |
-| `sql_workbench.main` | Release (`blood build`) | **20.30 s** | **7.84 MiB** (`8,219,671 B`) | **Unified Dual GUI + TUI** in one native binary |
-| `sql_workbench.main` | Dev (`blood build --dev`) | **1.77 s** | **16.63 MiB** (`17,442,499 B`) | Unoptimized `-O0` debug build |
-
-### Runtime Latency & Memory Usage (`/usr/bin/time -l`, Release Binary)
-
-| Workload | Wall Time | Max RSS | Peak Memory Footprint |
-|---|---|---|---|
-| CLI `--help` startup | **191.7 ms** | **4.88 MiB** (`5,111,808 B`) | **1.72 MiB** (`1,802,600 B`) |
-| 2× 24-bit ANSI TUI frames (`--tui-dump`, 380-row SQLite DB load + JOIN query + schema) | **39.8 ms** | **11.02 MiB** (`11,550,720 B`) | **3.11 MiB** (`3,260,800 B`) |
-| 4× Retina 2x (2760×1720) Metal GPU PNG renders (`--screenshot`, full DB + charts + frosted modal) | **523.8 ms** | **101.83 MiB** (`106,774,528 B`) | **93.34 MiB** (`97,878,760 B`) |
-
-> **Note on GPU memory:** The headless Retina 2x Metal surface renders at `2760×1720` BGRA (~19 MiB per framebuffer + PNG encode buffer + Metal driver textures), whereas the full SQLite + TUI workload stays at **3.11 MiB peak memory footprint**.
+| Metric | Measured Result |
+|---|---|
+| `blood check` / `blood lint` | `ok: check` · **0 lint findings** |
+| `blood test` | **12/12 passed** (BFS model check, Tarjan liveness, conformance, mutation gate, 420 PBT trials, zero-alloc budget, SQLite E2E, `pkg/parquet` writer round-trip across all 4 codecs, `bsqlite.Database.export_bytes` snapshot, headless GUI & TUI tests) |
+| `blood build --release` | **12.24 s** · **7.79 MiB** (`8,173,138 B`) unified GUI + TUI binary |
+| CLI `--export-parquet --codec zstd` (`/usr/bin/time -l`) | **10.31 MiB** peak RSS |
+| 5× Retina 2x Metal GPU Audit (`--screenshot`, `/usr/bin/time -l`) | **102.39 MiB** peak RSS |
 
 ## Running
 

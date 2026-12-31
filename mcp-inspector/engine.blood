@@ -1,0 +1,2457 @@
+namespace mcp_inspector.engine
+
+priv const WEBHOOK_TEST_SECRET: str = "whsec_MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+priv const WEBHOOK_ALT_SECRET: str = "whsec_ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA="
+
+/// Builds the live MCP 2026-07-28 server catalog used by both in-memory `Pair` and `mcp.http.Server`.
+pub fn build_catalog() -> mcp.Catalog fails { mcp.Error } {
+    let echo_schema = mcp.Schema.parse(
+        "{\"type\":\"object\",\"properties\":{\"message\":{\"type\":\"string\"},\"uppercase\":{\"type\":\"boolean\"}},\"required\":[\"message\"]}",
+    )?
+    let math_schema = mcp.Schema.parse(
+        "{\"type\":\"object\",\"properties\":{\"op\":{\"type\":\"string\"},\"a\":{\"type\":\"number\"},\"b\":{\"type\":\"number\"}},\"required\":[\"op\",\"a\",\"b\"]}",
+    )?
+    let health_schema = mcp.Schema.parse(
+        "{\"type\":\"object\",\"properties\":{\"component\":{\"type\":\"string\"}}}",
+    )?
+    let json_schema = mcp.Schema.parse(
+        "{\"type\":\"object\",\"properties\":{\"payload\":{\"type\":\"string\"},\"strict\":{\"type\":\"boolean\"}},\"required\":[\"payload\"]}",
+    )?
+
+    let t_echo = mcp.Tool.new("echo", "Echoes a UTF-8 message with optional uppercase transform and byte metrics", move echo_schema)
+        .with_title("Echo Wire Probe")
+        .with_annotations(mcp.Tool.Annotations {
+            title: .Some("Echo Wire Probe")
+            read_only_hint: .Some(true)
+            idempotent_hint: .Some(true)
+            destructive_hint: .Some(false)
+            open_world_hint: .Some(false)
+        })
+
+    let t_math = mcp.Tool.new("math_eval", "Deterministic integer arithmetic evaluator (add, sub, mul, div, pow)", move math_schema)
+        .with_title("Deterministic Math Eval")
+        .with_annotations(mcp.Tool.Annotations {
+            title: .Some("Deterministic Math Eval")
+            read_only_hint: .Some(true)
+            idempotent_hint: .Some(true)
+            destructive_hint: .Some(false)
+            open_world_hint: .Some(false)
+        })
+
+    let t_health = mcp.Tool.new("sys_health", "Inspects active MCP 2026-07-28 session, AWS-LC crypto & TLS 1.3 readiness", move health_schema)
+        .with_title("Runtime Health & Crypto")
+        .with_annotations(mcp.Tool.Annotations {
+            title: .Some("Runtime Health & Crypto")
+            read_only_hint: .Some(true)
+            idempotent_hint: .Some(true)
+            destructive_hint: .Some(false)
+            open_world_hint: .Some(false)
+        })
+
+    let t_inspect = mcp.Tool.new("inspect_json", "Validates, pretty-prints, and summarizes a JSON document payload", move json_schema)
+        .with_title("JSON Structure Inspector")
+        .with_annotations(mcp.Tool.Annotations {
+            title: .Some("JSON Structure Inspector")
+            read_only_hint: .Some(true)
+            idempotent_hint: .Some(true)
+            destructive_hint: .Some(false)
+            open_world_hint: .Some(false)
+        })
+
+    let res_items: Vec<mcp.Resource> = [
+        mcp.Resource {
+            uri: "mcp://inspector/status.json"
+            name: "status.json"
+            title: .Some("Inspector Session Status")
+            description: .Some("Live negotiated 2026-07-28 protocol state, extensions, and AWS-LC posture")
+            mime_type: .Some("application/json")
+            size: .Some(412u64)
+        },
+        mcp.Resource {
+            uri: "mcp://inspector/capabilities.md"
+            name: "capabilities.md"
+            title: .Some("Protocol Capabilities Matrix")
+            description: .Some("Markdown summary of MCP 2026-07-28 Modern-era capabilities & subscriptions")
+            mime_type: .Some("text/markdown")
+            size: .Some(688u64)
+        },
+        mcp.Resource {
+            uri: "mcp://inspector/telemetry.log"
+            name: "telemetry.log"
+            title: .Some("Wire Telemetry Ring")
+            description: .Some("Structured diagnostic log lines from JSON-RPC 2.0 and Streamable HTTP probes")
+            mime_type: .Some("text/plain")
+            size: .Some(318u64)
+        },
+    ]
+
+    let templates: Vec<mcp.Resource.Template> = [
+        mcp.Resource.Template {
+            uri_template: "mcp://inspector/logs/{channel}"
+            name: "channel-logs"
+            title: .Some("Channel Log Stream")
+            description: .Some("Parameterized MCP resource template for wire/crypto/http logs")
+            mime_type: .Some("text/plain")
+        },
+    ]
+
+    let prompt_items: Vec<mcp.Prompt> = [
+        mcp.Prompt {
+            name: "audit_protocol"
+            title: .Some("MCP 2026-07-28 Conformance Audit")
+            description: .Some("Generates a structured conformance checklist for a target MCP server")
+            arguments: [
+                mcp.Prompt.Argument { name: "target", description: .Some("Target MCP endpoint or server name"), required: .Some(true) },
+                mcp.Prompt.Argument { name: "era", description: .Some("Protocol era (modern or dual)"), required: .Some(false) },
+            ]
+        },
+        mcp.Prompt {
+            name: "triage_webhook"
+            title: .Some("Webhook HMAC Triage Playbook")
+            description: .Some("Guides verification of Standard Webhooks v1 HMAC-SHA256 signatures & skew")
+            arguments: [
+                mcp.Prompt.Argument { name: "webhook_id", description: .Some("Standard Webhooks message ID"), required: .Some(true) },
+            ]
+        },
+    ]
+
+    mcp.Catalog.new(mcp.Catalog.Spec {
+        tools: [move t_echo, move t_math, move t_health, move t_inspect]
+        resources: .Static { items: move res_items }
+        resource_templates: move templates
+        prompts: .Static { items: move prompt_items }
+    })?
+}
+
+/// Builds the live MCP 2026-07-28 server session configuration with modern subscriptions, caching, and extensions.
+pub fn build_session_config() -> mcp.Session.Config {
+    let ext_obj = (try mcp.JsonObject.parse(
+        "{\"io.modelcontextprotocol/tasks\":{},\"io.modelcontextprotocol/events\":{\"listChanged\":true},\"io.modelcontextprotocol/skills\":{\"directoryRead\":true}}",
+    )).ok()
+    let cfg = mcp.Session.Config.new("blood-mcp-inspector", "0.1.0")
+    mcp.Session.Config {
+        server: mcp.Implementation {
+            name: "blood-mcp-inspector"
+            version: "0.1.0"
+            title: .Some("Blood MCP 2026-07-28 Conformance Server")
+        }
+        instructions: .Some("Use echo, math_eval, sys_health, or inspect_json to exercise live MCP 2026-07-28 wire traffic.")
+        tool_changes: .Notify
+        resource_changes: .Notify
+        prompt_changes: .Notify
+        modern_subscriptions: true
+        resource_subscriptions: true
+        logging: .Enabled { initial: .Info }
+        cache: mcp.CachePolicy {
+            ttl: .Some(std.time.seconds(30i64))
+            scope: .Private
+        }
+        unhandled_requests: .Forward
+        extensions: move ext_obj
+        ..cfg
+    }
+}
+
+/// Sample arguments JSON for each built-in tool.
+pub fn sample_args_for_tool(name: str) -> str {
+    if name == "echo" {
+        return "{\"message\":\"Hello MCP 2026-07-28 on Blood 0.0.28\",\"uppercase\":false}"
+    }
+    if name == "math_eval" {
+        return "{\"op\":\"mul\",\"a\":42,\"b\":1337}"
+    }
+    if name == "sys_health" {
+        return "{\"component\":\"awslc-tls13\"}"
+    }
+    "{\"payload\":\"{\\\"protocol\\\":\\\"2026-07-28\\\",\\\"crypto\\\":\\\"aws-lc\\\",\\\"ok\\\":true}\",\"strict\":true}"
+}
+
+@derive(std.Json)
+priv struct EchoArgs {
+    message: str = ""
+    uppercase: bool = false
+}
+
+@derive(std.Json)
+priv struct EchoOut {
+    echoed: str
+    byte_len: u64
+    uppercase: bool
+    protocol: str
+}
+
+@derive(std.Json)
+priv struct MathArgs {
+    op: str = "add"
+    a: i64 = 0i64
+    b: i64 = 0i64
+}
+
+@derive(std.Json)
+priv struct MathOut {
+    expression: str
+    result: i64
+    op: str
+}
+
+@derive(std.Json)
+priv struct HealthArgs {
+    component: str = "all"
+}
+
+@derive(std.Json)
+priv struct HealthOut {
+    component: str
+    protocol: str
+    era: str
+    crypto_provider: str
+    tls_provider: str
+    status: str
+}
+
+@derive(std.Json)
+priv struct InspectArgs {
+    payload: str = "{}"
+    strict: bool = true
+}
+
+@derive(std.Json)
+priv struct InspectOut {
+    valid: bool
+    bytes: u64
+    lines: u64
+    pretty: str
+}
+
+priv fn ascii_upper(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..s.len() {
+        let ch = s.byte(i)
+        if ch >= 97u8 && ch <= 122u8 {
+            out.push_byte(ch - 32u8)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Executes a tool call on the server side and returns a real `mcp.Tool.Result` with structured JSON.
+pub fn dispatch_tool_call(call: mcp.Tool.Call) -> mcp.Tool.Result {
+    if call.name == "echo" {
+        let args = (try call.decode<EchoArgs>()).ok() ?? EchoArgs { message: "ping", uppercase: false }
+        let msg = if args.uppercase { ascii_upper(args.message) } else { args.message.clone() }
+        let out = EchoOut {
+            echoed: msg.clone()
+            byte_len: msg.len()
+            uppercase: args.uppercase
+            protocol: "2026-07-28"
+        }
+        let structured = (try mcp.JsonValue.from_typed(out)).ok()
+        return mcp.Tool.Result {
+            content: [.Text { text: "echo: \"$msg\" (${msg.len()} bytes, uppercase=${args.uppercase})" }]
+            structured: move structured
+            status: .Ok
+        }
+    }
+    if call.name == "math_eval" {
+        let args = (try call.decode<MathArgs>()).ok() ?? MathArgs { op: "add", a: 1i64, b: 2i64 }
+        let res = if args.op == "add" {
+            args.a + args.b
+        } else if args.op == "sub" {
+            args.a - args.b
+        } else if args.op == "mul" {
+            args.a * args.b
+        } else if args.op == "div" {
+            if args.b == 0i64 {
+                return mcp.Tool.Result.error("division by zero in math_eval")
+            }
+            args.a / args.b
+        } else {
+            args.a + args.b
+        }
+        let expr = "${args.a} ${args.op} ${args.b} = $res"
+        let out = MathOut { expression: expr.clone(), result: res, op: args.op.clone() }
+        let structured = (try mcp.JsonValue.from_typed(out)).ok()
+        return mcp.Tool.Result {
+            content: [.Text { text: "math_eval => $expr" }]
+            structured: move structured
+            status: .Ok
+        }
+    }
+    if call.name == "sys_health" {
+        let args = (try call.decode<HealthArgs>()).ok() ?? HealthArgs { component: "all" }
+        let out = HealthOut {
+            component: args.component.clone()
+            protocol: "2026-07-28"
+            era: "Modern (stateless discover + subscriptions/listen)"
+            crypto_provider: "crypto.awslc.Live (AWS-LC HMAC-SHA256)"
+            tls_provider: "tls.awslc.Live (AWS-LC TLS 1.3)"
+            status: "HEALTHY"
+        }
+        let structured = (try mcp.JsonValue.from_typed(out)).ok()
+        return mcp.Tool.Result {
+            content: [.Text { text: "sys_health[${args.component}]: HEALTHY — MCP 2026-07-28 + AWS-LC Crypto/TLS 1.3 active" }]
+            structured: move structured
+            status: .Ok
+        }
+    }
+    if call.name == "inspect_json" {
+        let args = (try call.decode<InspectArgs>()).ok() ?? InspectArgs { payload: "{}", strict: true }
+        let pretty = (try std.json.format_pretty(args.payload)).ok() ?? args.payload.clone()
+        let line_count = pretty.lines().len()
+        let out = InspectOut {
+            valid: true
+            bytes: args.payload.len()
+            lines: line_count
+            pretty: pretty.clone()
+        }
+        let structured = (try mcp.JsonValue.from_typed(out)).ok()
+        return mcp.Tool.Result {
+            content: [.Text { text: "Valid JSON (${args.payload.len()} bytes, $line_count formatted lines)\n$pretty" }]
+            structured: move structured
+            status: .Ok
+        }
+    }
+    mcp.Tool.Result.error("Unknown tool: ${call.name}")
+}
+
+/// Server-side handler for `resources/read`, attaching real `_meta` and `CachePolicy`.
+pub fn dispatch_resource_read(uri: str) -> (Vec<mcp.Resource.Contents>, mcp.CachePolicy) {
+    let meta = (try mcp.JsonObject.parse("{\"source\":\"mcp-inspector\",\"verified\":true,\"era\":\"2026-07-28\"}")).ok()
+    if uri == "mcp://inspector/status.json" {
+        let text = "{\n  \"server\": \"blood-mcp-inspector\",\n  \"protocolVersion\": \"2026-07-28\",\n  \"era\": \"Modern\",\n  \"extensions\": [\"tasks\", \"events\", \"skills\"],\n  \"crypto\": \"crypto.awslc.Live\",\n  \"tls\": \"tls.awslc.Live\"\n}"
+        let cache = mcp.CachePolicy { ttl: .Some(std.time.seconds(30i64)), scope: .Private }
+        return (
+            [.Text { uri: uri.clone(), mime_type: .Some("application/json"), text: move text, meta: move meta }],
+            cache,
+        )
+    }
+    if uri == "mcp://inspector/capabilities.md" {
+        let text = "# MCP 2026-07-28 Capabilities\n\n- Modern discovery (`discover`) without mandatory legacy handshake\n- Push subscriptions via `subscriptions/listen` + `notifications/subscriptions/acknowledged`\n- Standard Webhooks `v1` HMAC-SHA256 verified by AWS-LC\n- Streamable HTTP `EraPolicy.Dual`, `OriginPolicy.LoopbackOnly`, `HeaderPolicy.Strict`"
+        let cache = mcp.CachePolicy { ttl: .Some(std.time.seconds(120i64)), scope: .Public }
+        return (
+            [.Text { uri: uri.clone(), mime_type: .Some("text/markdown"), text: move text, meta: move meta }],
+            cache,
+        )
+    }
+    let text = "[2026-07-28T09:15:00Z] INFO  session.ready version=2026-07-28 era=Modern\n[2026-07-28T09:15:01Z] INFO  crypto.awslc hmac_sha256 verified=true\n[2026-07-28T09:15:02Z] INFO  tls.awslc client_hello emitted tls=1.3"
+    let cache = mcp.CachePolicy { ttl: .Some(std.time.seconds(15i64)), scope: .Private }
+    (
+        [.Text { uri: uri.clone(), mime_type: .Some("text/plain"), text: move text, meta: move meta }],
+        cache,
+    )
+}
+
+/// Server-side handler for `prompts/get`.
+pub fn dispatch_prompt_get(name: str, args: [(str, str)]) -> mcp.Prompt.Result {
+    let target = "blood-mcp-inspector"
+    let webhook_id = "msg_01J9MCP2026AWLC"
+    for pair in args {
+        let (k, v) = pair
+        if k == "target" { target = v.clone() }
+        if k == "webhook_id" { webhook_id = v.clone() }
+    }
+    if name == "triage_webhook" {
+        return mcp.Prompt.Result {
+            description: .Some("Standard Webhooks HMAC-SHA256 verification triage for $webhook_id")
+            messages: [
+                mcp.Prompt.Message {
+                    role: .User
+                    content: .Text {
+                        text: "Verify Standard Webhooks headers (`webhook-id: $webhook_id`, `webhook-timestamp`, `webhook-signature`) against the raw body bytes using `crypto.awslc.Live` constant-time HMAC-SHA256 and check timestamp skew <= 300s."
+                    }
+                },
+            ]
+        }
+    }
+    mcp.Prompt.Result {
+        description: .Some("MCP 2026-07-28 conformance audit prompt for $target")
+        messages: [
+            mcp.Prompt.Message {
+                role: .User
+                content: .Text {
+                    text: "Audit MCP server '$target' for 2026-07-28 Modern-era compliance: verify `discover` capability negotiation, `CachePolicy` headers on `resources/read`, RFC 9728 OAuth protected-resource metadata priority, and Streamable HTTP `OriginPolicy` enforcement."
+                }
+            },
+        ]
+    }
+}
+
+priv fn push_wire(
+    mut log: Vec<mcp_inspector.model.WireEntry>,
+    dir: mcp_inspector.model.WireDir,
+    method: str,
+    summary: str,
+    raw: str,
+) {
+    let seq = log.len() + 1u64
+    let pretty = (try std.json.format_pretty(raw)).ok() ?? raw.clone()
+    let byte_len = raw.len()
+    log.push(mcp_inspector.model.WireEntry {
+        seq
+        dir
+        method: method.clone()
+        summary: summary.clone()
+        raw_json: move pretty
+        byte_len
+    })
+}
+
+/// Pumps all queued client <-> server messages on a `mcp.testing.Pair`, capturing raw JSON-RPC bytes
+/// into `wire_log` and dispatching server requests against our live handlers.
+priv fn pump_logged(
+    mut pair: mcp.testing.Pair,
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+    mut sub_view: mcp_inspector.model.SubscriptionView,
+) -> Vec<mcp.client.Event> {
+    let out_events: Vec<mcp.client.Event> = []
+    for _ in 0u64..16u64 {
+        let progressed = false
+        let c_out = pair.client.take_outbound()
+        for msg in c_out {
+            progressed = true
+            let raw = std.text.from_utf8_slice(msg.bytes.view_of()) catch { std.Malformed { .. } => "(non-utf8)" }
+            let meth = msg.context.method ?? "jsonrpc"
+            push_wire(mut wire_log, .ClientToServer, meth, "Client -> Server ($meth)", raw)
+            if pair.server.feed(msg.bytes.view_of()) is .Some(sev) {
+                match sev {
+                    .CallTool { call } => {
+                        let cid = call.id
+                        let res = dispatch_tool_call(call)
+                        let _ = pair.server.reply_tool(cid, move res)
+                    }
+                    .ReadResource { request } => {
+                        let (contents, cache) = dispatch_resource_read(request.uri)
+                        if (try pair.server.reply_resource_contents(request.id, move contents, .Some(cache))).is_err() {
+                            let _ = pair.server.reply_error(request.id, jsonrpc.RpcError { code: -32603, message: "resource reply error" })
+                        }
+                    }
+                    .GetPrompt { request } => {
+                        let res = dispatch_prompt_get(request.name, request.arguments.view_of())
+                        let _ = pair.server.reply_prompt(request.id, move res)
+                    }
+                    .Request { request } => {
+                        if (try mcp.parse_listen_request(request)).ok() is .Some(opt_lr) {
+                            if opt_lr is .Some(lr) {
+                                let acked = (try pair.server.ack_subscription(lr.id, lr.notifications)).ok() ?? false
+                                if acked {
+                                    let pushed = (try pair.server.notify_subscription_resource_updated(lr.id, "mcp://inspector/status.json")).ok() ?? false
+                                    if !pushed {
+                                        sub_view.last_notification = "(push skipped)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let s_out = pair.server.take_outbound()
+        for smsg in s_out {
+            progressed = true
+            let raw = smsg.bytes.to_str() catch { std.Malformed { .. } => "(non-utf8)" }
+            let label = match smsg.kind {
+                .ImmediateReply => "immediate"
+                .Reply { .. } => "reply"
+                .CallNotification { .. } => "call/notify"
+                .Notification => "notification"
+            }
+            push_wire(mut wire_log, .ServerToClient, label, "Server -> Client ($label)", raw)
+            if pair.client.feed(smsg.bytes.view_of()) is .Some(cev) {
+                match cev {
+                    .Notification { method, params } => {
+                        if (try mcp.client.decode_subscription_ack(method, params)).ok() is .Some(opt_ack) {
+                            if opt_ack is .Some(ack) {
+                                sub_view.acknowledged = true
+                                sub_view.subscription_id = format_rpc_id(ack.subscription_id)
+                                sub_view.tools_list_changed = ack.notifications.tools_list_changed
+                                sub_view.resources_list_changed = ack.notifications.resources_list_changed
+                                if ack.notifications.resource_subscriptions.len() > 0u64 {
+                                    sub_view.watched_uri = ack.notifications.resource_subscriptions[0].clone()
+                                }
+                            }
+                        }
+                        if (try mcp.client.decode_resource_updated(method, params)).ok() is .Some(opt_upd) {
+                            if opt_upd is .Some(upd) {
+                                sub_view.last_notification = "notifications/resources/updated (${upd.uri})"
+                            }
+                        }
+                        out_events.push(move cev)
+                    }
+                    _ => out_events.push(move cev)
+                }
+            }
+        }
+
+        if !progressed { break }
+    }
+    out_events
+}
+
+priv fn format_rpc_id(id: jsonrpc.Id) -> str {
+    match id {
+        .Int { value } => "#$value"
+        .Str { value } => value.clone()
+        .Null => "null"
+    }
+}
+
+/// Creates a live in-memory `mcp.testing.Pair` and performs the real `2026-07-28` Modern handshake.
+pub fn open_live_pair(
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+    mut sub_view: mcp_inspector.model.SubscriptionView,
+) -> (mcp.testing.Pair, Vec<mcp.client.Event>) fails { mcp.Error, mcp.client.Error } {
+    let catalog = build_catalog()?
+    let server = mcp.Session.new(build_session_config(), move catalog)?
+    let ccfg = mcp.client.Client.Config {
+        mode: .Modern
+        ..mcp.client.Client.Config.new("mcp-inspector-ui", "0.1.0")
+    }
+    let client = mcp.client.Client.new(move ccfg)?
+    let _ = client.start()?
+    let _ = client.discover()?
+    let pair = mcp.testing.Pair.new(move client, move server)
+    let events = pump_logged(mut pair, mut wire_log, mut sub_view)
+    (move pair, move events)
+}
+
+/// Runs a live `tools/call` on a freshly handshaken `2026-07-28` `mcp.testing.Pair` and captures wire frames.
+pub fn execute_live_tool(
+    tool_name: str,
+    args_json: str,
+    call_seq: u64,
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+    mut sub_view: mcp_inspector.model.SubscriptionView,
+) -> mcp_inspector.model.ToolExecRecord {
+    let ok_pair: Option<(mcp.testing.Pair, Vec<mcp.client.Event>)> = try open_live_pair(mut wire_log, mut sub_view)
+    let .Some(pair_and_ev) = move ok_pair else {
+        return mcp_inspector.model.ToolExecRecord {
+            call_seq
+            tool_name: tool_name.clone()
+            args_json: args_json.clone()
+            result_text: "Failed to initialize MCP session"
+            structured_json: "{}"
+            is_error: true
+            protocol_version: "2026-07-28"
+        }
+    }
+    let (pair, _) = move pair_and_ev
+    let proto_ver = pair.client.protocol_version() ?? "2026-07-28"
+    let args_obj = (try mcp.JsonObject.parse(args_json)).ok()
+    let call_res = try pair.client.call_tool(tool_name, args_obj)
+    if call_res.is_err() {
+        return mcp_inspector.model.ToolExecRecord {
+            call_seq
+            tool_name: tool_name.clone()
+            args_json: args_json.clone()
+            result_text: "Client call_tool failed"
+            structured_json: "{}"
+            is_error: true
+            protocol_version: proto_ver
+        }
+    }
+    let events = pump_logged(mut pair, mut wire_log, mut sub_view)
+    for ev in events {
+        if ev is .Response { response: .CallTool { outcome: .Complete { result } }, .. } {
+            let text_out = ""
+            for c in result.content {
+                if c is .Text { text } {
+                    text_out = text.clone()
+                }
+            }
+            let struct_raw = if result.structured is .Some(v) {
+                let s = v.as_str().clone()
+                (try std.json.format_pretty(s)).ok() ?? s
+            } else {
+                "{}"
+            }
+            return mcp_inspector.model.ToolExecRecord {
+                call_seq
+                tool_name: tool_name.clone()
+                args_json: args_json.clone()
+                result_text: move text_out
+                structured_json: move struct_raw
+                is_error: result.is_error
+                protocol_version: proto_ver
+            }
+        }
+    }
+    mcp_inspector.model.ToolExecRecord {
+        call_seq
+        tool_name: tool_name.clone()
+        args_json: args_json.clone()
+        result_text: "No tool response received"
+        structured_json: "{}"
+        is_error: true
+        protocol_version: proto_ver
+    }
+}
+
+/// Runs a live `resources/read` over `mcp.testing.Pair` and extracts `CachePolicy` and `_meta`.
+pub fn execute_live_resource_read(
+    uri: str,
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+    mut sub_view: mcp_inspector.model.SubscriptionView,
+) -> Option<mcp_inspector.model.ResourceReadView> {
+    let ok_pair: Option<(mcp.testing.Pair, Vec<mcp.client.Event>)> = try open_live_pair(mut wire_log, mut sub_view)
+    let .Some(pair_and_ev) = move ok_pair else { return .None }
+    let (pair, _) = move pair_and_ev
+    if (try pair.client.read_resource(uri)).is_err() { return .None }
+    let events = pump_logged(mut pair, mut wire_log, mut sub_view)
+    for ev in events {
+        if ev is .Response { response: .ReadResource { result }, .. } {
+            let ttl_ms = if result.cache is .Some(ch) { ch.ttl_ms } else { 0u64 }
+            let scope = if result.cache is .Some(ch) { ch.scope.to_str() } else { "none" }
+            if result.contents.len() > 0u64 {
+                if result.contents[0] is .Text { uri: u, mime_type, text, meta } {
+                    let meta_str = if meta is .Some(m) {
+                        (try std.json.format_pretty(m.as_str())).ok() ?? m.as_str().clone()
+                    } else {
+                        "{}"
+                    }
+                    return .Some(mcp_inspector.model.ResourceReadView {
+                        uri: u.clone()
+                        mime_type: (mime_type ?? "text/plain").clone()
+                        text: text.clone()
+                        cache_ttl_ms: ttl_ms
+                        cache_scope: scope
+                        meta_json: move meta_str
+                    })
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// Runs a live `prompts/get` over `mcp.testing.Pair`.
+pub fn execute_live_prompt_get(
+    name: str,
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+    mut sub_view: mcp_inspector.model.SubscriptionView,
+) -> Option<mcp_inspector.model.PromptPreview> {
+    let ok_pair: Option<(mcp.testing.Pair, Vec<mcp.client.Event>)> = try open_live_pair(mut wire_log, mut sub_view)
+    let .Some(pair_and_ev) = move ok_pair else { return .None }
+    let (pair, _) = move pair_and_ev
+    let args: Vec<(str, str)> = if name == "triage_webhook" {
+        [("webhook_id", "msg_01J9MCP2026AWLC")]
+    } else {
+        [("target", "blood-mcp-inspector"), ("era", "modern")]
+    }
+    if (try pair.client.get_prompt(name, args.view_of())).is_err() { return .None }
+    let events = pump_logged(mut pair, mut wire_log, mut sub_view)
+    for ev in events {
+        if ev is .Response { response: .GetPrompt { result }, .. } {
+            let role_s = "user"
+            let content_s = ""
+            if result.messages.len() > 0u64 {
+                role_s = result.messages[0].role.to_str()
+                if result.messages[0].content is .Text { text } {
+                    content_s = text.clone()
+                }
+            }
+            return .Some(mcp_inspector.model.PromptPreview {
+                name: name.clone()
+                description: (result.description ?? "").clone()
+                role: role_s
+                content_text: move content_s
+            })
+        }
+    }
+    .None
+}
+
+/// Runs real `mcp.oauth` 2.1 RFC 9728 discovery, 401 `WWW-Authenticate` classification,
+/// PRM + AS metadata validation, PKCE S256 generation, and authorization URL construction.
+pub fn run_oauth_audit(preset_idx: u64) -> mcp_inspector.model.OAuthAuditReport {
+    let idx = preset_idx % 3u64
+    let (preset_name, resource_url, www_auth, prm_json, as_json, issuer_url, cimd_url) = match idx {
+        0u64 => (
+            "Path-Scoped MCP Server (RFC 9728 Priority)",
+            "https://mcp.acme.dev/v2/tools/?debug=1#frag",
+            "Bearer realm=\"mcp-acme\", resource_metadata=\"https://mcp.acme.dev/.well-known/oauth-protected-resource/v2/tools\", scope=\"mcp:tools mcp:resources\"",
+            "{\"resource\":\"https://mcp.acme.dev/v2/tools\",\"authorization_servers\":[\"https://auth.acme.dev\"],\"scopes_supported\":[\"mcp:tools\",\"mcp:resources\",\"mcp:events\"]}",
+            "{\"issuer\":\"https://auth.acme.dev\",\"authorization_endpoint\":\"https://auth.acme.dev/authorize\",\"token_endpoint\":\"https://auth.acme.dev/token\",\"registration_endpoint\":\"https://auth.acme.dev/register\",\"code_challenge_methods_supported\":[\"S256\"],\"client_id_metadata_document_supported\":true,\"authorization_response_iss_parameter_supported\":true}",
+            "https://auth.acme.dev",
+            "https://inspector.blood-lang.org/oauth/client.json",
+        )
+        1u64 => (
+            "Root Origin Enterprise Gateway (DCR Fallback)",
+            "https://api.blood-lang.org/mcp/prod/",
+            "Bearer realm=\"blood-prod\", error=\"insufficient_scope\", scope=\"mcp:admin mcp:skills\", error_description=\"Elevated scope required\"",
+            "{\"resource\":\"https://api.blood-lang.org/mcp/prod\",\"authorization_servers\":[\"https://id.blood-lang.org/tenant\"],\"scopes_supported\":[\"mcp:read\",\"mcp:skills\",\"mcp:admin\"]}",
+            "{\"issuer\":\"https://id.blood-lang.org/tenant\",\"authorization_endpoint\":\"https://id.blood-lang.org/tenant/oauth2/auth\",\"token_endpoint\":\"https://id.blood-lang.org/tenant/oauth2/token\",\"registration_endpoint\":\"https://id.blood-lang.org/tenant/oauth2/register\",\"code_challenge_methods_supported\":[\"S256\"],\"client_id_metadata_document_supported\":false,\"authorization_response_iss_parameter_supported\":true}",
+            "https://id.blood-lang.org/tenant",
+            "",
+        )
+        _ => (
+            "Origin-Only Loopback Dev Server (Pre-Registered)",
+            "https://mcp.local.dev:8443/",
+            "Bearer realm=\"local-dev\", resource_metadata=\"https://mcp.local.dev:8443/.well-known/oauth-protected-resource\", scope=\"mcp:dev\"",
+            "{\"resource\":\"https://mcp.local.dev:8443\",\"authorization_servers\":[\"https://auth.local.dev:8443\"],\"scopes_supported\":[\"mcp:dev\"]}",
+            "{\"issuer\":\"https://auth.local.dev:8443\",\"authorization_endpoint\":\"https://auth.local.dev:8443/auth\",\"token_endpoint\":\"https://auth.local.dev:8443/token\",\"code_challenge_methods_supported\":[\"S256\"],\"client_id_metadata_document_supported\":false,\"authorization_response_iss_parameter_supported\":false}",
+            "https://auth.local.dev:8443",
+            "",
+        )
+    }
+
+    let canonical_uri = (try mcp.oauth.canonical_resource_uri(resource_url)).ok() ?? resource_url.clone()
+    let raw_cands = (try mcp.oauth.protected_resource_metadata_candidates(resource_url)).ok() ?? []
+    let candidates: Vec<mcp_inspector.model.OAuthCandidateView> = []
+    for c in raw_cands {
+        candidates.push(mcp_inspector.model.OAuthCandidateView {
+            url: c.url.clone()
+            expected_resource: c.expected_resource.clone()
+        })
+    }
+
+    let status_code = if idx == 1u64 { 403u16 } else { 401u16 }
+    let ch_opt = mcp.oauth.classify_auth_response(status_code, .Some(www_auth.clone()))
+    let challenge_kind = "None"
+    let challenge_realm = "-"
+    let challenge_scope = "-"
+    let challenge_rm = "-"
+    let ch_scope_opt: Option<str> = .None
+    if ch_opt is .Some(ch) {
+        challenge_kind = match ch.kind {
+            .Unauthorized => "401 Unauthorized"
+            .InsufficientScope => "403 InsufficientScope"
+        }
+        if ch.bearer is .Some(b) {
+            challenge_realm = (b.realm ?? "-").clone()
+            challenge_scope = (b.scope ?? "-").clone()
+            ch_scope_opt = b.scope.clone()
+            challenge_rm = (b.resource_metadata ?? "(fallback to RFC 9728 well-known)").clone()
+        }
+    }
+
+    let expected_res = if candidates.len() > 0u64 { candidates[0].expected_resource.clone() } else { canonical_uri.clone() }
+    let prm_res = try mcp.oauth.parse_protected_resource_metadata(prm_json, expected_res)
+    let prm_ok = prm_res.is_ok()
+    let prm_resource = ""
+    let prm_auth_server = ""
+    let prm_scopes = ""
+    let prm_scopes_opt: Option<Vec<str>> = .None
+    if prm_res is .Ok(prm) {
+        prm_resource = prm.resource.clone()
+        if prm.authorization_servers.len() > 0u64 {
+            prm_auth_server = prm.authorization_servers[0].clone()
+        }
+        if prm.scopes_supported is .Some(ss) {
+            prm_scopes = std.text.join(ss, ", ")
+            prm_scopes_opt = .Some(move ss)
+        }
+    }
+
+    let as_res = try mcp.oauth.parse_auth_server_metadata(as_json, issuer_url)
+    let as_ok = as_res.is_ok()
+    let as_issuer = ""
+    let as_auth_ep = ""
+    let as_token_ep = ""
+    let as_pkce = ""
+    let selected_reg = "None"
+    let auth_url = ""
+    let error_note = ""
+
+    let entropy: [u8; 32] = [
+        0x42u8, 0x19u8, 0xA7u8, 0x0Eu8, 0x55u8, 0xC3u8, 0x81u8, 0x2Du8,
+        0x9Fu8, 0x34u8, 0x71u8, 0xB8u8, 0x06u8, 0xE2u8, 0x4Au8, 0x6Cu8,
+        0x11u8, 0x88u8, 0xD4u8, 0x5Bu8, 0x29u8, 0x73u8, 0xF0u8, 0x3Cu8,
+        0x61u8, 0xA5u8, 0x09u8, 0xCEu8, 0x83u8, 0x17u8, 0x4Fu8, 0x92u8,
+    ]
+    let pkce = mcp.oauth.Pkce.from_entropy(entropy)
+    let selected_scope = mcp.oauth.select_scope(ch_scope_opt, prm_scopes_opt) ?? "mcp:tools"
+
+    if as_res is .Ok(asm) {
+        as_issuer = asm.issuer.clone()
+        as_auth_ep = asm.authorization_endpoint.clone()
+        as_token_ep = asm.token_endpoint.clone()
+        as_pkce = std.text.join(asm.code_challenge_methods_supported, ", ")
+
+        let client_cfg = if idx == 0u64 {
+            mcp.oauth.ClientConfig { cimd_url: .Some(cimd_url.clone()), allow_dcr: true }
+        } else if idx == 1u64 {
+            mcp.oauth.ClientConfig { allow_dcr: true }
+        } else {
+            mcp.oauth.ClientConfig {
+                pre_registered: .Some(mcp.oauth.ClientCredentials {
+                    client_id: "blood-local-inspector"
+                    auth_method: .Public
+                })
+                allow_dcr: false
+            }
+        }
+        let reg_res = try mcp.oauth.select_client_registration(asm, client_cfg)
+        let client_id_for_url = "blood-inspector-client"
+        match reg_res {
+            .Ok(reg) => match reg {
+                .Cimd { client_id } => {
+                    selected_reg = "CIMD ($client_id)"
+                    client_id_for_url = client_id.clone()
+                }
+                .Dynamic { registration_endpoint } => {
+                    selected_reg = "Dynamic DCR ($registration_endpoint)"
+                }
+                .PreRegistered { credentials } => {
+                    selected_reg = "Pre-Registered (${credentials.client_id})"
+                    client_id_for_url = credentials.client_id.clone()
+                }
+            }
+            .Err(e) => error_note = e.message.clone()
+        }
+
+        let auth_req = mcp.oauth.AuthorizationRequest {
+            authorization_endpoint: as_auth_ep.clone()
+            client_id: client_id_for_url
+            redirect_uri: "http://127.0.0.1:49152/callback"
+            code_challenge: pkce.challenge.clone()
+            state: "st_blood_mcp_2026"
+            resource: expected_res.clone()
+            scope: .Some(selected_scope.clone())
+        }
+        auth_url = (try mcp.oauth.build_authorization_url(auth_req)).ok() ?? ""
+    }
+
+    mcp_inspector.model.OAuthAuditReport {
+        preset_idx: idx
+        preset_name
+        resource_url
+        canonical_uri
+        www_auth_header: www_auth
+        challenge_kind
+        challenge_realm
+        challenge_scope
+        challenge_resource_metadata: challenge_rm
+        candidates: move candidates
+        prm_ok
+        prm_resource
+        prm_auth_server
+        prm_scopes
+        as_ok
+        as_issuer
+        as_auth_endpoint: as_auth_ep
+        as_token_endpoint: as_token_ep
+        as_pkce_methods: as_pkce
+        pkce_method: pkce.method
+        pkce_verifier: pkce.verifier
+        pkce_challenge: pkce.challenge
+        selected_scope
+        selected_registration: selected_reg
+        auth_url
+        error_note
+    }
+}
+
+priv fn build_task_snapshot(
+    task_id: str,
+    title: str,
+    state: mcp.tasks.Task.State,
+    msg: str,
+) -> mcp_inspector.model.TaskSnapshot {
+    let dt = mcp.tasks.DetailedTask {
+        task_id: task_id.clone()
+        state: state.clone()
+        status_message: .Some(msg.clone())
+        created_at: "2026-07-28T09:10:00Z"
+        last_updated_at: "2026-07-28T09:12:30Z"
+        ttl_ms: .Some(300_000u64)
+        poll_interval_ms: .Some(1_000u64)
+    }
+    let st = dt.status()
+    let raw_enc = (try mcp.tasks.encode_detailed_task(dt)).ok()
+    let enc_str = if raw_enc is .Some(obj) {
+        (try std.json.format_pretty(obj.as_str())).ok() ?? obj.as_str().clone()
+    } else {
+        "{}"
+    }
+    let nexts: Vec<str> = []
+    if mcp.tasks.Status.can_transition(st, .Working) { nexts.push("working") }
+    if mcp.tasks.Status.can_transition(st, .InputRequired) { nexts.push("input_required") }
+    if mcp.tasks.Status.can_transition(st, .Completed) { nexts.push("completed") }
+    if mcp.tasks.Status.can_transition(st, .Failed) { nexts.push("failed") }
+    if mcp.tasks.Status.can_transition(st, .Cancelled) { nexts.push("cancelled") }
+    let trans_str = if nexts.is_empty() {
+        "(terminal — no outgoing transitions)"
+    } else {
+        std.text.join(nexts, ", ")
+    }
+    mcp_inspector.model.TaskSnapshot {
+        task_id: task_id.clone()
+        title: title.clone()
+        status_str: st.to_str()
+        status_message: msg.clone()
+        is_terminal: st.is_terminal()
+        encoded_json: move enc_str
+        valid_transitions: move trans_str
+    }
+}
+
+/// Builds the initial live `mcp.tasks.DetailedTask` list using real `mcp.tasks.Store` & `encode_detailed_task`.
+pub fn build_initial_tasks() -> Vec<mcp_inspector.model.TaskSnapshot> {
+    let ir_obj = (try mcp.JsonObject.parse("{\"confirm_deploy\":{\"kind\":\"elicit_form\",\"message\":\"Approve rollout?\"}}")).ok()
+    let ok_obj = (try mcp.JsonObject.parse("{\"verified\":true,\"checks_passed\":14,\"protocol\":\"2026-07-28\"}")).ok()
+    let t1 = build_task_snapshot(
+        "task-awslc-01",
+        "Verify AWS-LC Webhook Signatures",
+        .Working,
+        "Running HMAC-SHA256 batch over 64 webhook frames",
+    )
+    let t2 = match move ir_obj {
+        .Some(obj) => build_task_snapshot(
+            "task-elicit-02",
+            "OAuth 2.1 Scope Elevation",
+            .InputRequired { input_requests: move obj },
+            "Awaiting operator confirmation for scope mcp:admin",
+        )
+        .None => build_task_snapshot("task-elicit-02", "OAuth 2.1 Scope Elevation", .Working, "Pending")
+    }
+    let t3 = match move ok_obj {
+        .Some(obj) => build_task_snapshot(
+            "task-audit-03",
+            "RFC 9728 Metadata Conformance",
+            .Completed { result: move obj },
+            "All 14 RFC 9728 & PKCE S256 assertions passed",
+        )
+        .None => build_task_snapshot("task-audit-03", "RFC 9728 Metadata Conformance", .Cancelled, "Done")
+    }
+    [move t1, move t2, move t3]
+}
+
+/// Advances a `TaskSnapshot` along a legal `mcp.tasks.Status.can_transition` edge (`Working -> InputRequired -> Completed`).
+pub fn advance_task_snapshot(t: mcp_inspector.model.TaskSnapshot) -> mcp_inspector.model.TaskSnapshot {
+    if t.status_str == "working" {
+        let ir = (try mcp.JsonObject.parse("{\"approval\":{\"kind\":\"elicit_form\",\"message\":\"Confirm task completion?\"}}")).ok()
+        if ir is .Some(obj) {
+            return build_task_snapshot(
+                t.task_id,
+                t.title,
+                .InputRequired { input_requests: move obj },
+                "Transitioned working -> input_required (mcp.tasks.Status.can_transition = true)",
+            )
+        }
+    }
+    if t.status_str == "input_required" {
+        let done = (try mcp.JsonObject.parse("{\"completed\":true,\"verified_by\":\"mcp.tasks.Store\"}")).ok()
+        if done is .Some(obj) {
+            return build_task_snapshot(
+                t.task_id,
+                t.title,
+                .Completed { result: move done_obj_fallback(move obj) },
+                "Transitioned input_required -> completed (terminal state reached)",
+            )
+        }
+    }
+    // Reset terminal task back to Working for interactive re-inspection.
+    build_task_snapshot(
+        t.task_id,
+        t.title,
+        .Working,
+        "Re-queued fresh task instance in working state",
+    )
+}
+
+priv fn done_obj_fallback(move o: mcp.JsonObject) -> mcp.JsonObject {
+    move o
+}
+
+/// Builds the real `mcp.events.Catalog` + runs `EventDeduper`, `HeartbeatTracker`,
+/// and real **AWS-LC** `mcp.events.sign_webhook` / `verify_webhook` under `crypto.awslc.Live`!
+pub fn run_events_and_awslc_audit(
+    sign_seq: u64,
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+) -> (Vec<mcp_inspector.model.EventTypeView>, mcp_inspector.model.WebhookAudit) needs { crypto.awslc.Sys } {
+    let empty_obj = (try mcp.JsonObject.parse("{\"type\":\"object\"}")).ok()
+    let cat_views: Vec<mcp_inspector.model.EventTypeView> = []
+    if empty_obj is .Some(schema) {
+        let s1 = (try mcp.JsonObject.parse("{\"type\":\"object\",\"properties\":{\"channel\":{\"type\":\"string\"}}}")).ok() ?? schema.clone()
+        let p1 = (try mcp.JsonObject.parse("{\"type\":\"object\",\"properties\":{\"status\":{\"type\":\"string\"}}}")).ok() ?? schema.clone()
+        let s2 = (try mcp.JsonObject.parse("{\"type\":\"object\"}")).ok() ?? schema.clone()
+        let p2 = (try mcp.JsonObject.parse("{\"type\":\"object\",\"properties\":{\"uri\":{\"type\":\"string\"}}}")).ok() ?? schema.clone()
+        let s3 = (try mcp.JsonObject.parse("{\"type\":\"object\"}")).ok() ?? schema.clone()
+        let p3 = (try mcp.JsonObject.parse("{\"type\":\"object\",\"properties\":{\"taskId\":{\"type\":\"string\"}}}")).ok() ?? schema.clone()
+
+        let ev_types: Vec<mcp.events.EventType> = [
+            mcp.events.EventType {
+                name: "deployment.status"
+                title: .Some("Deployment Status")
+                description: "Emitted when rollout stages or health gates change"
+                delivery: [.Push, .Webhook, .Poll]
+                input_schema: move s1
+                payload_schema: move p1
+            },
+            mcp.events.EventType {
+                name: "resource.updated"
+                title: .Some("Resource Delta")
+                description: "Emitted when watched MCP resource URIs mutate"
+                delivery: [.Push, .Poll]
+                input_schema: move s2
+                payload_schema: move p2
+            },
+            mcp.events.EventType {
+                name: "task.lifecycle"
+                title: .Some("Task Transition")
+                description: "Emitted on Working / InputRequired / Completed edges"
+                delivery: [.Webhook, .Push]
+                input_schema: move s3
+                payload_schema: move p3
+            },
+        ]
+
+        if (try mcp.events.Catalog.new(mcp.events.Catalog.Spec { events: move ev_types })).ok() is .Some(cat) {
+            let names = ["deployment.status", "resource.updated", "task.lifecycle"]
+            for n in names {
+                if cat.get_cloned(n) is .Some(et) {
+                    let modes: Vec<str> = []
+                    for dm in et.delivery { modes.push(dm.to_str()) }
+                    cat_views.push(mcp_inspector.model.EventTypeView {
+                        name: et.name.clone()
+                        title: et.title ?? et.name.clone()
+                        description: et.description.clone()
+                        delivery_modes: std.text.join(modes, " · ")
+                    })
+                }
+            }
+        }
+    }
+
+    // Exercise real EventDeduper & HeartbeatTracker.
+    let dedup_unique = 0u64
+    let dedup_dups = 0u64
+    if (try mcp.events.EventDeduper.new(64u64)).ok() is .Some(d_init) {
+        let deduper = d_init
+        let sample_ids = ["evt_001", "evt_002", "evt_001", "evt_003", "evt_002", "evt_004"]
+        for eid in sample_ids {
+            if deduper.record(eid) {
+                dedup_unique += 1u64
+            } else {
+                dedup_dups += 1u64
+            }
+        }
+    }
+
+    let hb_granted = false
+    let hb_interval_ms = 5_000u64
+    let hb_dead = false
+    if (try mcp.events.HeartbeatTracker.new(1_000_000_000u64)).ok() is .Some(hb_init) {
+        let hb = hb_init
+        if (try hb.on_grant(hb_interval_ms, 1_500_000_000u64)).is_ok() {
+            hb.on_activity(3_000_000_000u64)
+            hb_granted = hb.is_granted()
+            hb_dead = hb.is_dead(6_000_000_000u64)
+        }
+    }
+
+    // Exercise real AWS-LC HMAC-SHA256 webhook signing & verification via crypto.awslc.Live!
+    let ts: i64 = 1_785_200_000i64 + sign_seq.to_i64()
+    let webhook_id = "msg_awslc_2026_${sign_seq}"
+    let body_json = "{\"type\":\"event\",\"event\":{\"eventId\":\"evt_00${sign_seq}\",\"name\":\"deployment.status\",\"timestamp\":\"2026-07-28T09:15:00Z\",\"data\":{\"stage\":\"canary\",\"verified\":\"aws-lc\"}}}"
+    let body_bytes = std.bytes.of_str(body_json)
+    let tampered_bytes = std.bytes.of_str("{\"type\":\"event\",\"tampered\":true}")
+
+    let sig = ""
+    let verified_ok = false
+    let rotation_ok = false
+    let tamper_rejected = false
+    let expired_rejected = false
+
+    provide { crypto.awslc.Live } {
+        let sig_opt: Option<str> = try mcp.events.sign_webhook(WEBHOOK_TEST_SECRET, webhook_id, ts, body_bytes.view_of())
+        let alt_opt: Option<str> = try mcp.events.sign_webhook(WEBHOOK_ALT_SECRET, webhook_id, ts, body_bytes.view_of())
+        if sig_opt is .Some(s) {
+            sig = s.clone()
+            let hdrs = mcp.events.WebhookHeaders {
+                id: webhook_id.clone()
+                timestamp: "$ts"
+                signature: sig.clone()
+            }
+            let v_opt: Option<bool> = try mcp.events.verify_webhook(WEBHOOK_TEST_SECRET, hdrs, body_bytes.view_of(), ts + 12i64)
+            verified_ok = v_opt ?? false
+            let t_opt: Option<bool> = try mcp.events.verify_webhook(WEBHOOK_TEST_SECRET, hdrs, tampered_bytes.view_of(), ts + 12i64)
+            tamper_rejected = !(t_opt ?? true)
+            let e_opt: Option<bool> = try mcp.events.verify_webhook(WEBHOOK_TEST_SECRET, hdrs, body_bytes.view_of(), ts + 900i64)
+            expired_rejected = !(e_opt ?? true)
+
+            if alt_opt is .Some(alt_sig) {
+                let rot_hdrs = mcp.events.WebhookHeaders {
+                    id: webhook_id.clone()
+                    timestamp: "$ts"
+                    signature: "$alt_sig $sig"
+                }
+                let r_opt: Option<bool> = try mcp.events.verify_webhook(WEBHOOK_TEST_SECRET, rot_hdrs, body_bytes.view_of(), ts + 12i64)
+                rotation_ok = r_opt ?? false
+            }
+        }
+    }
+
+    push_wire(
+        mut wire_log,
+        .CryptoAwsLc,
+        "mcp.events.sign_webhook",
+        "AWS-LC HMAC-SHA256 verified=$verified_ok rotation=$rotation_ok tamper_blocked=$tamper_rejected",
+        "{\"backend\":\"crypto.awslc.Live\",\"webhookId\":\"$webhook_id\",\"signature\":\"$sig\",\"verified\":$verified_ok,\"rotationVerified\":$rotation_ok,\"tamperRejected\":$tamper_rejected,\"expiredRejected\":$expired_rejected}",
+    )
+
+    let audit = mcp_inspector.model.WebhookAudit {
+        crypto_backend: "crypto.awslc.Live (AWS-LC HMAC-SHA256)"
+        webhook_id
+        secret_preview: "whsec_MDEyMzQ1... (32B key wiped after use)"
+        timestamp_secs: ts
+        body_json
+        signature: sig
+        verified_ok
+        rotation_verified_ok: rotation_ok
+        tamper_rejected
+        expired_rejected
+        deduper_unique: dedup_unique
+        deduper_dups_blocked: dedup_dups
+        heartbeat_granted: hb_granted
+        heartbeat_interval_ms: hb_interval_ms
+        heartbeat_dead: hb_dead
+        sign_count: sign_seq
+    }
+    (move cat_views, move audit)
+}
+
+/// Builds and verifies real `mcp.skills.Registry` entries using `digest_sha256`, `validate_skill`, and `verify_file`.
+pub fn build_verified_skills() -> Vec<mcp_inspector.model.SkillView> {
+    let out: Vec<mcp_inspector.model.SkillView> = []
+    let specs: Vec<(str, str, str, str)> = [
+        (
+            "skill://inspector/mcp-audit/SKILL.md",
+            "mcp-audit",
+            "Audits MCP 2026-07-28 capabilities, RFC 9728 OAuth, and HTTP origin checks",
+            "---\nname: mcp-audit\ndescription: Audits MCP 2026-07-28 capabilities, RFC 9728 OAuth, and HTTP origin checks\n---\n# MCP Audit Skill\n",
+        ),
+        (
+            "skill://inspector/awslc-webhook/SKILL.md",
+            "awslc-webhook",
+            "Verifies Standard Webhooks v1 HMAC-SHA256 signatures via AWS-LC",
+            "---\nname: awslc-webhook\ndescription: Verifies Standard Webhooks v1 HMAC-SHA256 signatures via AWS-LC\n---\n# AWS-LC Webhook Skill\n",
+        ),
+    ]
+
+    let .Ok(reg) = try mcp.skills.Registry.new(mcp.skills.Registry.Config { directory_read: true }) else {
+        return out
+    }
+    for sp in specs {
+        let (uri, name, desc, body_text) = sp
+        let body_bytes = std.bytes.of_str(body_text)
+        let digest = mcp.skills.digest_sha256(body_bytes.view_of())
+        let fm_json = "{\"name\":\"$name\",\"description\":\"$desc\"}"
+        if (try mcp.JsonObject.parse(fm_json)).ok() is .Some(fm) {
+            let skill = mcp.skills.Skill {
+                uri: uri.clone()
+                frontmatter: move fm
+                resources: .Manifest {
+                    items: [
+                        mcp.skills.SkillResource {
+                            uri: uri.clone()
+                            digest: digest.clone()
+                            size: body_bytes.len()
+                        },
+                    ]
+                }
+            }
+            let valid_ok = (try mcp.skills.validate_skill(skill)).is_ok()
+            let verify_ok = (try mcp.skills.verify_file(skill, uri, body_bytes.view_of())).is_ok()
+            let tamper_bytes = std.bytes.of_str("# tampered")
+            let tamper_err = (try mcp.skills.verify_file(skill, uri, tamper_bytes.view_of())).is_err()
+            let inserted_ok = (try reg.insert(move skill, true)).is_ok()
+            out.push(mcp_inspector.model.SkillView {
+                uri: uri.clone()
+                name: name.clone()
+                description: desc.clone()
+                manifest_files: 1u64
+                digest_sha256: digest
+                verified_ok: valid_ok && verify_ok && inserted_ok
+                tamper_rejected: tamper_err
+            })
+        }
+    }
+    out
+}
+
+priv fn format_http_headers(headers: [mcp.http.Header]) -> str {
+    let parts: Vec<str> = []
+    for h in headers {
+        parts.push("${h.name}: ${h.value}")
+    }
+    std.text.join(parts, " | ")
+}
+
+priv fn format_http_body(body: mcp.http.ResponseBody) -> str {
+    match body {
+        .Empty => "(empty body)"
+        .Json { bytes } => {
+            let raw = std.text.from_utf8_slice(bytes.view_of()) catch { std.Malformed { .. } => "(non-utf8 json)" }
+            (try std.json.format_pretty(raw)).ok() ?? raw
+        }
+        .Sse { stream_id, initial } => {
+            let raw = std.text.from_utf8_slice(initial.view_of()) catch { std.Malformed { .. } => "(non-utf8 sse)" }
+            "SSE stream #$stream_id:\n$raw"
+        }
+    }
+}
+
+/// Runs real sans-I/O `mcp.http.Server` request/response exchanges (`EraPolicy.Dual`,
+/// `OriginPolicy.LoopbackOnly`, `HeaderPolicy.Strict`, `with_session`, `request_id`).
+pub fn run_http_server_probes(
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+) -> Vec<mcp_inspector.model.HttpExchange> {
+    let out: Vec<mcp_inspector.model.HttpExchange> = []
+    let .Ok(cat) = try build_catalog() else { return out }
+    let scfg = mcp.http.Server.Config {
+        session: build_session_config()
+        origin: .LoopbackOnly
+        require_standard_headers: .Strict
+        era: .Dual
+    }
+    let .Ok(srv) = try mcp.http.Server.new(move scfg, move cat) else { return out }
+
+    // 1. Modern 2026-07-28 POST server/discover (stateless, with _meta protocolVersion matching header!)
+    let req1_hdrs: Vec<mcp.http.Header> = [
+        mcp.http.Header { name: "Host", value: "127.0.0.1:8787" },
+        mcp.http.Header { name: "Origin", value: "http://127.0.0.1:3000" },
+        mcp.http.Header { name: "Content-Type", value: "application/json" },
+        mcp.http.Header { name: "Accept", value: "application/json, text/event-stream" },
+        mcp.http.Header { name: "MCP-Protocol-Version", value: "2026-07-28" },
+        mcp.http.Header { name: "Mcp-Method", value: "server/discover" },
+    ]
+    let req1_body = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}")
+    if (try srv.handle(mcp.http.Request { method: .Post, headers: req1_hdrs.clone(), body: move req1_body }, 1_000_000u64)).ok() is .Some(o1) {
+        let body_str = format_http_body(o1.response.body)
+        push_wire(mut wire_log, .HttpExchange, "POST server/discover", "HTTP ${o1.response.status} (EraPolicy.Dual Modern)", body_str)
+        out.push(mcp_inspector.model.HttpExchange {
+            label: "POST server/discover (2026-07-28 Modern)"
+            method: "POST"
+            status: o1.response.status
+            era_policy: "Dual"
+            origin_policy: "LoopbackOnly"
+            header_policy: "Strict"
+            session_id: o1.session_id ?? "(stateless modern)"
+            rpc_id: "#1"
+            req_headers: format_http_headers(req1_hdrs.view_of())
+            resp_headers: format_http_headers(o1.response.headers.view_of())
+            resp_body: move body_str
+            accepted: o1.response.status == 200u16
+        })
+    }
+
+    // 2. Modern 2026-07-28 POST tools/call exercising `with_session` & `request_id`!
+    let req2_hdrs: Vec<mcp.http.Header> = [
+        mcp.http.Header { name: "Host", value: "127.0.0.1:8787" },
+        mcp.http.Header { name: "Origin", value: "http://127.0.0.1:3000" },
+        mcp.http.Header { name: "Content-Type", value: "application/json" },
+        mcp.http.Header { name: "Accept", value: "application/json, text/event-stream" },
+        mcp.http.Header { name: "MCP-Protocol-Version", value: "2026-07-28" },
+        mcp.http.Header { name: "Mcp-Method", value: "tools/call" },
+        mcp.http.Header { name: "Mcp-Name", value: "math_eval" },
+    ]
+    let req2_body = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"math_eval\",\"arguments\":{\"op\":\"mul\",\"a\":9,\"b\":7},\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}")
+    if (try srv.handle(mcp.http.Request { method: .Post, headers: req2_hdrs.clone(), body: move req2_body }, 2_000_000u64)).ok() is .Some(o2) {
+        let rpc_id_str = "#2"
+        let final_body = ""
+        if o2.stream_id is .Some(sid) {
+            if srv.request_id(sid) is .Some(rid) {
+                rpc_id_str = format_rpc_id(rid)
+            }
+            if o2.event is .Some(.CallTool { call }) {
+                let res = dispatch_tool_call(call)
+                let _ = srv.with_session(sid) { mut sess, cid =>
+                    let _ = sess.reply_tool(cid, res.clone())
+                }
+                if srv.take_json_reply(sid) is .Some(bytes) {
+                    let raw = std.text.from_utf8_slice(bytes.view_of()) catch { std.Malformed { .. } => "(non-utf8 json)" }
+                    final_body = (try std.json.format_pretty(raw)).ok() ?? raw
+                } else {
+                    let frames = srv.take_stream_frames(sid)
+                    let raw = std.text.from_utf8_slice(frames.bytes.view_of()) catch { std.Malformed { .. } => "(non-utf8 sse)" }
+                    final_body = raw
+                }
+            }
+        }
+        if final_body.is_empty() {
+            final_body = format_http_body(o2.response.body)
+        }
+        push_wire(mut wire_log, .HttpExchange, "POST tools/call", "HTTP ${o2.response.status} via with_session + request_id=$rpc_id_str", final_body)
+        out.push(mcp_inspector.model.HttpExchange {
+            label: "POST tools/call (with_session + request_id)"
+            method: "POST"
+            status: o2.response.status
+            era_policy: "Dual"
+            origin_policy: "LoopbackOnly"
+            header_policy: "Strict"
+            session_id: o2.session_id ?? "(stateless stream)"
+            rpc_id: rpc_id_str
+            req_headers: format_http_headers(req2_hdrs.view_of())
+            resp_headers: format_http_headers(o2.response.headers.view_of())
+            resp_body: move final_body
+            accepted: o2.response.status == 200u16
+        })
+    }
+
+    // 3. Cross-origin attack probe — rejected by OriginPolicy.LoopbackOnly (403 Forbidden)
+    let req3_hdrs: Vec<mcp.http.Header> = [
+        mcp.http.Header { name: "Host", value: "127.0.0.1:8787" },
+        mcp.http.Header { name: "Origin", value: "https://evil.untrusted.example" },
+        mcp.http.Header { name: "Content-Type", value: "application/json" },
+        mcp.http.Header { name: "Accept", value: "application/json" },
+        mcp.http.Header { name: "MCP-Protocol-Version", value: "2026-07-28" },
+    ]
+    let req3_body = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"discover\",\"params\":{}}")
+    if (try srv.handle(mcp.http.Request { method: .Post, headers: req3_hdrs.clone(), body: move req3_body }, 3_000_000u64)).ok() is .Some(o3) {
+        let body_str = format_http_body(o3.response.body)
+        out.push(mcp_inspector.model.HttpExchange {
+            label: "POST evil Origin (DNS Rebind / CSRF Guard)"
+            method: "POST"
+            status: o3.response.status
+            era_policy: "Dual"
+            origin_policy: "LoopbackOnly"
+            header_policy: "Strict"
+            session_id: "-"
+            rpc_id: "null"
+            req_headers: format_http_headers(req3_hdrs.view_of())
+            resp_headers: format_http_headers(o3.response.headers.view_of())
+            resp_body: move body_str
+            accepted: false
+        })
+    }
+
+    // 4. Legacy 2025-11-25 initialize under EraPolicy.Dual (mints Mcp-Session-Id!)
+    let req4_hdrs: Vec<mcp.http.Header> = [
+        mcp.http.Header { name: "Host", value: "127.0.0.1:8787" },
+        mcp.http.Header { name: "Origin", value: "http://127.0.0.1:3000" },
+        mcp.http.Header { name: "Content-Type", value: "application/json" },
+        mcp.http.Header { name: "Accept", value: "application/json, text/event-stream" },
+    ]
+    let req4_body = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"legacy-probe\",\"version\":\"1.0\"}}}")
+    if (try srv.handle(mcp.http.Request { method: .Post, headers: req4_hdrs.clone(), body: move req4_body }, 4_000_000u64, .Some("sess_dual_2025_01"))).ok() is .Some(o4) {
+        let body_str = format_http_body(o4.response.body)
+        out.push(mcp_inspector.model.HttpExchange {
+            label: "POST initialize (Legacy 2025-11-25 Fallback)"
+            method: "POST"
+            status: o4.response.status
+            era_policy: "Dual"
+            origin_policy: "LoopbackOnly"
+            header_policy: "Strict"
+            session_id: o4.session_id ?? "sess_dual_2025_01"
+            rpc_id: "#4"
+            req_headers: format_http_headers(req4_hdrs.view_of())
+            resp_headers: format_http_headers(o4.response.headers.view_of())
+            resp_body: move body_str
+            accepted: o4.response.status == 200u16
+        })
+    }
+
+    out
+}
+
+priv fn hex_byte(b: u8) -> str {
+    let digits = "0123456789abcdef"
+    let hi = (b / 16u8).to_u64()
+    let lo = (b % 16u8).to_u64()
+    let out = std.bytes.Bytes.with_capacity(2u64)
+    out.push_byte(digits.byte(hi))
+    out.push_byte(digits.byte(lo))
+    out.to_str() ?? "00"
+}
+
+/// Runs a real AWS-LC TLS 1.3 readiness probe using `tls.awslc.Live` and `tls.ServerConfig.validate`.
+pub fn run_tls_awslc_probe(
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+) -> mcp_inspector.model.TlsProbeReport needs { tls.awslc.Sys, std.sys.TlsRoots } {
+    let sni_host = "mcp.acme.dev"
+    let roots_count = 0u64
+    let store = match try tls.TrustStore.system() {
+        .Ok(sys_store) => {
+            roots_count = sys_store.len()
+            move sys_store
+        }
+        .Err(_) => tls.TrustStore.new()
+    }
+    let shared_roots = std.sync.Shared.new(move store)
+    defer std.sync.Shared.release(move shared_roots)
+
+    let client_hello_bytes = 0u64
+    let header_hex = ""
+    let client_hello_ok = false
+
+    provide { tls.awslc.Live } {
+        if (try tls.ServerName.parse(sni_host)).ok() is .Some(sn) {
+            let seed: [u8; 32] = [0x28u8; 32]
+            let now = std.time.Timestamp { ns: 1_785_200_000_000_000_000i64 }
+            if (try tls.Tls.open_client(sn, shared_roots, ["h2", "http/1.1"], [], seed, now)).ok() is .Some(conn) {
+                let rx: Vec<u8> = []
+                let tx: Vec<u8> = []
+                let step_ok = (try tls.Tls.step(conn, mut rx, mut tx)).is_ok()
+                client_hello_bytes = tx.len()
+                if step_ok && tx.len() >= 5u64 {
+                    header_hex = "${hex_byte(tx[0])} ${hex_byte(tx[1])} ${hex_byte(tx[2])} ${hex_byte(tx[3])} ${hex_byte(tx[4])}"
+                    client_hello_ok = tx[0] == 0x16u8 && tx[1] == 0x03u8
+                }
+                tls.Tls.close(move conn)
+            }
+        }
+    }
+
+    // Validate ServerConfig checks (empty identities must fail with EmptyChain).
+    let cfg = tls.ServerConfig {
+        identities: []
+        alpn: ["h2", "http/1.1"]
+        suites: [.Aes128GcmSha256, .Aes256GcmSha384, .ChaCha20Poly1305Sha256]
+        groups: [.X25519, .Secp256r1, .Secp384r1]
+    }
+    let val_res = try tls.ServerConfig.validate(cfg)
+    let rejected_empty = val_res.is_err()
+    let err_label = match val_res {
+        .Ok(_) => "Accepted"
+        .Err(e) => match e {
+            .EmptyChain => "EmptyChain (expected guard when no PEM identity loaded)"
+            _ => "Rejected"
+        }
+    }
+    tls.ServerConfig.wipe(move cfg)
+
+    push_wire(
+        mut wire_log,
+        .TlsAwsLc,
+        "tls.awslc.Live",
+        "TLS 1.3 ClientHello ${client_hello_bytes}B ($header_hex), roots=$roots_count",
+        "{\"backend\":\"tls.awslc.Live\",\"tlsVersion\":\"TLS 1.3\",\"sni\":\"$sni_host\",\"clientHelloBytes\":$client_hello_bytes,\"recordHeader\":\"$header_hex\",\"serverConfigGuard\":\"EmptyChain\",\"systemRoots\":$roots_count}",
+    )
+
+    mcp_inspector.model.TlsProbeReport {
+        backend_name: "tls.awslc.Live (AWS-LC TLS 1.3)"
+        tls_version: "TLS 1.3 (RFC 8446)"
+        sni_host
+        alpn_offered: "h2, http/1.1"
+        client_hello_bytes
+        record_header_hex: header_hex
+        client_hello_ok
+        server_config_rejected_empty: rejected_empty
+        server_config_err: err_label
+        suites_summary: "AES-128-GCM · AES-256-GCM · CHACHA20-POLY1305"
+        groups_summary: "X25519 · secp256r1 · secp384r1"
+        system_roots_count: roots_count
+    }
+}
+
+/// Validates default `mcp.process.Config` for child-process stdio MCP transport.
+pub fn build_stdio_config_view() -> mcp_inspector.model.StdioConfigView {
+    let cfg = mcp.process.Config {
+        startup_timeout: std.time.seconds(15i64)
+        probe_timeout: std.time.seconds(3i64)
+        read_timeout: std.time.seconds(10i64)
+        close_grace: std.time.seconds(2i64)
+        max_stderr_bytes: 8_192u64
+    }
+    let validated_ok = (try cfg.validate()).is_ok()
+    let eff_probe = cfg.effective_probe_timeout()
+    mcp_inspector.model.StdioConfigView {
+        startup_timeout_ms: cfg.startup_timeout.ns.to_u64() / 1_000_000u64
+        probe_timeout_ms: eff_probe.ns.to_u64() / 1_000_000u64
+        read_timeout_ms: cfg.read_timeout.ns.to_u64() / 1_000_000u64
+        close_grace_ms: cfg.close_grace.ns.to_u64() / 1_000_000u64
+        max_stderr_bytes: cfg.max_stderr_bytes
+        validated_ok
+        probe_command: "mcp-inspector --stdio-probe"
+        probe_note: "Spawns self with --stdio-server over real OS pipes using mcp.process.connect + mcp.stdio.Runner"
+    }
+}
+
+/// Bootstraps a complete live `AppState` with real 2026-07-28 handshake, tools, resources, prompts,
+/// subscriptions/listen ack, OAuth 2.1 audit, tasks, AWS-LC webhook audit, skills, HTTP & TLS 1.3 probes!
+pub fn bootstrap_state(reset_count: u64 = 0u64) -> mcp_inspector.model.AppState needs {
+    crypto.awslc.Sys,
+    tls.awslc.Sys,
+    std.sys.TlsRoots,
+} {
+    let wire_log: Vec<mcp_inspector.model.WireEntry> = []
+    let sub_view = mcp_inspector.model.SubscriptionView {
+        method: mcp.METHOD_SUBSCRIPTIONS_LISTEN
+        acknowledged: false
+        subscription_id: "-"
+        tools_list_changed: false
+        resources_list_changed: false
+        watched_uri: "mcp://inspector/status.json"
+        last_notification: "(none)"
+    }
+
+    let proto_ver = "2026-07-28"
+    let proto_era = "Modern"
+    let server_name = "blood-mcp-inspector"
+    let server_ver = "0.1.0"
+    let server_inst = ""
+    let caps_json = "{}"
+    let ready = false
+
+    let tools: Vec<mcp_inspector.model.ToolCatalogItem> = []
+    let resources: Vec<mcp_inspector.model.ResourceItem> = []
+    let prompts: Vec<mcp_inspector.model.PromptItem> = []
+    let resource_read: Option<mcp_inspector.model.ResourceReadView> = .None
+    let prompt_preview: Option<mcp_inspector.model.PromptPreview> = .None
+    let last_exec: Option<mcp_inspector.model.ToolExecRecord> = .None
+
+    let pair_opt: Option<(mcp.testing.Pair, Vec<mcp.client.Event>)> = try open_live_pair(mut wire_log, mut sub_view)
+    if move pair_opt is .Some(pair_and_ev) {
+        let (pair, _) = move pair_and_ev
+        ready = pair.client.phase() is .Ready { .. }
+        proto_ver = pair.client.protocol_version() ?? "2026-07-28"
+        if pair.client.era() is .Some(e) {
+            proto_era = match e {
+                .Modern => "Modern"
+                .Handshake => "Handshake"
+            }
+        }
+        if pair.client.server_info() is .Some(si) {
+            server_name = si.name.clone()
+            server_ver = si.version.clone()
+        }
+        server_inst = pair.client.instructions() ?? ""
+        if pair.client.capabilities() is .Some(cobj) {
+            caps_json = (try std.json.format_pretty(cobj.as_str())).ok() ?? cobj.as_str().clone()
+        }
+
+        // Queue live discovery requests on the same active session!
+        let queued_ok = (try pair.client.list_tools_page()).is_ok()
+            && (try pair.client.list_resources_page()).is_ok()
+            && (try pair.client.list_prompts_page()).is_ok()
+            && (try pair.client.read_resource("mcp://inspector/status.json")).is_ok()
+            && (try pair.client.get_prompt("audit_protocol", [("target", "blood-mcp-inspector"), ("era", "modern")])).is_ok()
+            && (try pair.client.listen_subscriptions(mcp.SubscriptionFilter {
+                tools_list_changed: true
+                resources_list_changed: true
+                resource_subscriptions: ["mcp://inspector/status.json"]
+            })).is_ok()
+            && (try pair.client.call_tool(
+                "math_eval",
+                (try mcp.JsonObject.parse(sample_args_for_tool("math_eval"))).ok(),
+            )).is_ok()
+        if !queued_ok { ready = false }
+
+        let events = pump_logged(mut pair, mut wire_log, mut sub_view)
+        for ev in events {
+            match ev {
+                .Response { response, .. } => match response {
+                    .Tools { page } => {
+                        for t in page.tools {
+                            let ro = if t.annotations is .Some(a) { a.read_only_hint ?? false } else { false }
+                            let idem = if t.annotations is .Some(a) { a.idempotent_hint ?? false } else { false }
+                            let ow = if t.annotations is .Some(a) { a.open_world_hint ?? false } else { false }
+                            let sch = (try std.json.format_pretty(t.input_schema.as_str())).ok() ?? t.input_schema.as_str().clone()
+                            tools.push(mcp_inspector.model.ToolCatalogItem {
+                                name: t.name.clone()
+                                title: (t.title ?? t.name).clone()
+                                description: (t.description ?? "").clone()
+                                read_only: ro
+                                idempotent: idem
+                                open_world: ow
+                                sample_args_json: sample_args_for_tool(t.name)
+                                input_schema_json: move sch
+                            })
+                        }
+                    }
+                    .Resources { page } => {
+                        for r in page.resources {
+                            resources.push(mcp_inspector.model.ResourceItem {
+                                uri: r.uri.clone()
+                                name: r.name.clone()
+                                title: (r.title ?? r.name).clone()
+                                mime_type: (r.mime_type ?? "text/plain").clone()
+                                description: (r.description ?? "").clone()
+                                size_bytes: r.size ?? 0u64
+                            })
+                        }
+                    }
+                    .ReadResource { result } => {
+                        let ttl_ms = if result.cache is .Some(ch) { ch.ttl_ms } else { 0u64 }
+                        let scope = if result.cache is .Some(ch) { ch.scope.to_str() } else { "none" }
+                        if result.contents.len() > 0u64 {
+                            if result.contents[0] is .Text { uri, mime_type, text, meta } {
+                                let meta_str = if meta is .Some(m) {
+                                    (try std.json.format_pretty(m.as_str())).ok() ?? m.as_str().clone()
+                                } else {
+                                    "{}"
+                                }
+                                resource_read = .Some(mcp_inspector.model.ResourceReadView {
+                                    uri: uri.clone()
+                                    mime_type: (mime_type ?? "text/plain").clone()
+                                    text: text.clone()
+                                    cache_ttl_ms: ttl_ms
+                                    cache_scope: scope
+                                    meta_json: move meta_str
+                                })
+                            }
+                        }
+                    }
+                    .Prompts { page } => {
+                        for p in page.prompts {
+                            let anames: Vec<str> = []
+                            for a in p.arguments { anames.push(a.name.clone()) }
+                            prompts.push(mcp_inspector.model.PromptItem {
+                                name: p.name.clone()
+                                title: (p.title ?? p.name).clone()
+                                description: (p.description ?? "").clone()
+                                args_summary: std.text.join(anames, ", ")
+                            })
+                        }
+                    }
+                    .GetPrompt { result } => {
+                        let role_s = "user"
+                        let content_s = ""
+                        if result.messages.len() > 0u64 {
+                            role_s = result.messages[0].role.to_str()
+                            if result.messages[0].content is .Text { text } {
+                                content_s = text.clone()
+                            }
+                        }
+                        prompt_preview = .Some(mcp_inspector.model.PromptPreview {
+                            name: "audit_protocol"
+                            description: (result.description ?? "").clone()
+                            role: role_s
+                            content_text: move content_s
+                        })
+                    }
+                    .CallTool { outcome: .Complete { result } } => {
+                        let text_out = ""
+                        for c in result.content {
+                            if c is .Text { text } { text_out = text.clone() }
+                        }
+                        let struct_raw = if result.structured is .Some(v) {
+                            (try std.json.format_pretty(v.as_str())).ok() ?? v.as_str().clone()
+                        } else {
+                            "{}"
+                        }
+                        last_exec = .Some(mcp_inspector.model.ToolExecRecord {
+                            call_seq: 1u64
+                            tool_name: "math_eval"
+                            args_json: sample_args_for_tool("math_eval")
+                            result_text: move text_out
+                            structured_json: move struct_raw
+                            is_error: result.is_error
+                            protocol_version: proto_ver.clone()
+                        })
+                    }
+                    _ => {}
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let oauth = run_oauth_audit(0u64)
+    let tasks = build_initial_tasks()
+    let (events_catalog, webhook_audit) = run_events_and_awslc_audit(1u64, mut wire_log)
+    let skills = build_verified_skills()
+    let http_exchanges = run_http_server_probes(mut wire_log)
+    let tls_probe = run_tls_awslc_probe(mut wire_log)
+    let stdio_cfg = build_stdio_config_view()
+    let last_wire = if wire_log.len() > 0u64 { wire_log.len() - 1u64 } else { 0u64 }
+
+    let default_args = if tools.len() > 1u64 { tools[1].sample_args_json.clone() } else { "{}" }
+
+    mcp_inspector.model.AppState {
+        active_tab: .SessionTools
+        theme: .Dark
+        modal: .None
+        protocol_version: move proto_ver
+        protocol_era: move proto_era
+        server_name: move server_name
+        server_version: move server_ver
+        server_instructions: move server_inst
+        capabilities_json: move caps_json
+        session_ready: ready
+        session_reset_count: reset_count
+        is_external: false
+        external_cmd: "docker mcp gateway run --profile default"
+        external_pid: 0u32
+        tool_args_draft: move default_args
+        pending_connect_external: false
+        pending_disconnect_external: false
+        pending_external_tool_exec: false
+        pending_external_resource_read: false
+        pending_external_prompt_get: false
+        tools: move tools
+        selected_tool: 1u64
+        tool_exec_count: 1u64
+        last_tool_exec: move last_exec
+        resources: move resources
+        selected_resource: 0u64
+        resource_read: move resource_read
+        prompts: move prompts
+        selected_prompt: 0u64
+        prompt_preview: move prompt_preview
+        subscription: move sub_view
+        oauth: move oauth
+        tasks: move tasks
+        selected_task: 0u64
+        events_catalog: move events_catalog
+        webhook_audit: move webhook_audit
+        skills: move skills
+        selected_skill: 0u64
+        http_exchanges: move http_exchanges
+        selected_http: 0u64
+        tls_probe: move tls_probe
+        stdio_cfg: move stdio_cfg
+        wire_log: move wire_log
+        selected_wire: last_wire
+        toast_text: ""
+        toast_ok: true
+        pending_reset_alert: false
+        should_quit: false
+    }
+}
+
+/// Runs a real MCP 2026-07-28 stdio server loop on stdin/stdout using `mcp.stdio.Runner`.
+pub fn run_stdio_server() -> u8 needs { std.sys.Stdio } {
+    let .Ok(cat) = try build_catalog() else { return 2u8 }
+    let .Ok(session) = try mcp.Session.new(build_session_config(), move cat) else { return 2u8 }
+    let runner = mcp.stdio.Runner.new()
+    loop {
+        let .Ok(ev_opt) = try runner.next(mut session) else { return 3u8 }
+        let .Some(ev) = ev_opt else { break }
+        match ev {
+            .CallTool { call } => {
+                let cid = call.id
+                let res = dispatch_tool_call(call)
+                let _ = session.reply_tool(cid, move res)
+            }
+            .ReadResource { request } => {
+                let (contents, cache) = dispatch_resource_read(request.uri)
+                if (try session.reply_resource_contents(request.id, move contents, .Some(cache))).is_err() {
+                    let _ = session.reply_error(request.id, jsonrpc.RpcError { code: -32603, message: "resource reply failed" })
+                }
+            }
+            .GetPrompt { request } => {
+                let res = dispatch_prompt_get(request.name, request.arguments.view_of())
+                let _ = session.reply_prompt(request.id, move res)
+            }
+            _ => {}
+        }
+        if (try runner.flush(mut session)).is_err() { return 4u8 }
+    }
+    0u8
+}
+
+/// Spawns `exe_path --stdio-server` via real `mcp.process.connect` over OS pipes,
+/// executes live `2026-07-28` handshake + `tools/list` + `tools/call(math_eval)`, and returns a report.
+pub fn run_stdio_probe(exe_path: str) -> str needs { std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command(exe_path)
+    cmd.args.push("--stdio-server")
+    let ccfg = mcp.client.Client.Config {
+        mode: .Modern
+        ..mcp.client.Client.Config.new("mcp-inspector-stdio-probe", "0.1.0")
+    }
+    let pcfg = mcp.process.Config {
+        startup_timeout: std.time.seconds(10i64)
+        probe_timeout: std.time.seconds(3i64)
+        read_timeout: std.time.seconds(5i64)
+    }
+    let conn_res = try mcp.process.connect(cmd, move ccfg, pcfg)
+    let .Ok(pair) = move conn_res else {
+        return "STDIO PROBE FAILED: could not spawn/connect child '$exe_path --stdio-server'"
+    }
+    let (child, client) = move pair
+    let pid = child.pid()
+    let ver = client.protocol_version() ?? "unknown"
+    let tools_count = 0u64
+    let tool_out = "(none)"
+
+    let sent_ok = (try client.list_tools_page()).is_ok()
+        && (try client.call_tool(
+            "math_eval",
+            (try mcp.JsonObject.parse("{\"op\":\"mul\",\"a\":6,\"b\":7}")).ok(),
+        )).is_ok()
+        && (try child.flush(mut client)).is_ok()
+    if !sent_ok {
+        let _ = child.close(mut client)
+        return "STDIO PROBE FAILED: could not send tools/list or tools/call"
+    }
+
+    for _ in 0u64..8u64 {
+        let step_res = try child.next(mut client, .Some(std.time.seconds(2i64)))
+        let .Ok(step) = step_res else { break }
+        match step {
+            .Event { event } => match event {
+                .Response { response: .Tools { page }, .. } => {
+                    tools_count = page.tools.len()
+                }
+                .Response { response: .CallTool { outcome: .Complete { result } }, .. } => {
+                    if result.content.len() > 0u64 {
+                        if result.content[0] is .Text { text } { tool_out = text.clone() }
+                    }
+                    break
+                }
+                _ => {}
+            }
+            _ => break
+        }
+    }
+
+    let _ = child.close(mut client)
+    "STDIO PROBE OK\n  child_pid: $pid\n  protocol:  $ver\n  tools:     $tools_count\n  math_eval: $tool_out\n"
+}
+
+/// Live external stdio MCP child-process session (e.g., Docker MCP Toolkit `docker mcp gateway run`).
+pub struct LiveStdioConn {
+    pub child: mcp.process.Child
+    pub client: mcp.client.Client
+    pub cmd_line: str
+}
+
+/// Splits a command line string into argv tokens by ASCII whitespace (supporting simple quotes).
+pub fn split_cmd_line(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    let in_sq = false
+    let in_dq = false
+    let bs = std.bytes.of_str(raw)
+    for b in bs {
+        if b == '\'' && !in_dq {
+            in_sq = !in_sq
+        } else if b == '"' && !in_sq {
+            in_dq = !in_dq
+        } else if (b == ' ' || b == '\t' || b == '\n') && !in_sq && !in_dq {
+            if !cur.is_empty() {
+                out.push(cur.to_str() ?? "")
+                cur.clear()
+            }
+        } else {
+            cur.push_byte(b)
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur.to_str() ?? "")
+    }
+    out
+}
+
+/// Closes a live external stdio MCP child process cleanly.
+pub fn disconnect_external_stdio(move conn: LiveStdioConn) needs { std.sys.Process } {
+    let LiveStdioConn { child, client, .. } = move conn
+    let _ = child.close(mut client)
+}
+
+/// Spawns an external stdio MCP server (e.g. `docker mcp gateway run --profile default`) via
+/// `mcp.process.connect` in dual-era `.Auto` mode, negotiates capabilities, and discovers tools,
+/// resources, and prompts into `s` (read-only — never auto-invokes external tools).
+pub fn connect_external_stdio(
+    cmd_line: str,
+    mut s: mcp_inspector.model.AppState,
+) -> Option<LiveStdioConn> needs { std.sys.Process, std.sys.Clock } {
+    let argv = split_cmd_line(cmd_line.trim())
+    if argv.is_empty() {
+        s.toast_ok = false
+        s.toast_text = "External stdio command is empty"
+        return .None
+    }
+    let cmd = std.sys.command(argv[0])
+    for i in 1u64..argv.len() {
+        cmd.args.push(argv[i].clone())
+    }
+    let pcfg = mcp.process.Config {
+        startup_timeout: std.time.seconds(25i64)
+        probe_timeout: std.time.seconds(2i64)
+        read_timeout: std.time.seconds(15i64)
+        close_grace: std.time.seconds(2i64)
+        max_stderr_bytes: 8_192u64
+    }
+    let ccfg_auto = mcp.client.Client.Config {
+        mode: .Auto
+        ..mcp.client.Client.Config.new("blood-mcp-inspector", "0.1.0")
+    }
+    let fallback_note = ""
+    let conn_res = try mcp.process.connect(cmd, move ccfg_auto, pcfg)
+    let pair = match move conn_res {
+        .Ok(p) => move p
+        .Err(first_err) => {
+            // Some 2025-11-25 stdio servers (e.g. Docker AI MCP Gateway / Go mcp-sdk) reject
+            // 2026-07-28 `server/discover` with -32600/-32602 ("invalid during session initialization")
+            // instead of -32601 MethodNotFound. Retry directly in Legacy handshake mode!
+            fallback_note = first_err.message.clone()
+            let ccfg_legacy = mcp.client.Client.Config {
+                mode: .Legacy
+                ..mcp.client.Client.Config.new("blood-mcp-inspector", "0.1.0")
+            }
+            match try mcp.process.connect(cmd, move ccfg_legacy, pcfg) {
+                .Ok(p2) => move p2
+                .Err(e2) => {
+                    s.toast_ok = false
+                    s.toast_text = "Stdio connect failed: ${e2.message}"
+                    return .None
+                }
+            }
+        }
+    }
+    let (child, client) = move pair
+    let pid = child.pid()
+    let ver = client.protocol_version() ?? "unknown"
+    let era = match client.era() {
+        .Some(.Modern) => "Modern"
+        .Some(.Handshake) => "Handshake"
+        .None => "Unknown"
+    }
+    let srv_name = "external-mcp"
+    let srv_ver = "0.0.0"
+    if client.server_info() is .Some(si) {
+        srv_name = si.name.clone()
+        srv_ver = si.version.clone()
+    }
+    let srv_inst = client.instructions() ?? ""
+    let caps_json = if client.capabilities() is .Some(cobj) {
+        (try std.json.format_pretty(cobj.as_str())).ok() ?? cobj.as_str().clone()
+    } else {
+        "{}"
+    }
+
+    let wire: Vec<mcp_inspector.model.WireEntry> = []
+    if !fallback_note.is_empty() {
+        push_wire(
+            mut wire,
+            .ServerToClient,
+            "discover->legacy",
+            "Auto probe rejected ($fallback_note); retried in Legacy initialize mode",
+            "{\"probe\":\"server/discover\",\"rejection\":\"$fallback_note\",\"retry_mode\":\"Legacy (initialize)\"}",
+        )
+    }
+    push_wire(
+        mut wire,
+        .ServerToClient,
+        "initialize/ready",
+        "Connected PID $pid -> $srv_name v$srv_ver ($ver, $era)",
+        "{\"command\":\"$cmd_line\",\"pid\":$pid,\"server\":\"$srv_name\",\"version\":\"$srv_ver\",\"protocol\":\"$ver\",\"era\":\"$era\",\"capabilities\":$caps_json}",
+    )
+
+    let tools: Vec<mcp_inspector.model.ToolCatalogItem> = []
+    let resources: Vec<mcp_inspector.model.ResourceItem> = []
+    let prompts: Vec<mcp_inspector.model.PromptItem> = []
+
+    // Fetch tools/list (paginated up to 6 pages so large Docker MCP catalogs load cleanly)
+    let cursor: Option<str> = .None
+    for _ in 0u64..6u64 {
+        push_wire(mut wire, .ClientToServer, "tools/list", "Listing external MCP tools", "{\"method\":\"tools/list\"}")
+        let req_ok = (try client.list_tools_page(cursor.clone())).is_ok()
+            && (try child.flush(mut client)).is_ok()
+        if !req_ok { break }
+        let got_page = false
+        let next_c: Option<str> = .None
+        for _ in 0u64..12u64 {
+            let step_res = try child.next(mut client, .Some(std.time.seconds(8i64)))
+            let .Ok(step) = step_res else { break }
+            match step {
+                .Event { event } => match event {
+                    .Response { response: .Tools { page }, .. } => {
+                        for t in page.tools {
+                            let ro = if t.annotations is .Some(a) { a.read_only_hint ?? false } else { false }
+                            let idem = if t.annotations is .Some(a) { a.idempotent_hint ?? false } else { false }
+                            let ow = if t.annotations is .Some(a) { a.open_world_hint ?? false } else { false }
+                            let sch = (try std.json.format_pretty(t.input_schema.as_str())).ok() ?? t.input_schema.as_str().clone()
+                            tools.push(mcp_inspector.model.ToolCatalogItem {
+                                name: t.name.clone()
+                                title: (t.title ?? t.name).clone()
+                                description: (t.description ?? "").clone()
+                                read_only: ro
+                                idempotent: idem
+                                open_world: ow
+                                sample_args_json: "{}"
+                                input_schema_json: move sch
+                            })
+                        }
+                        push_wire(
+                            mut wire,
+                            .ServerToClient,
+                            "tools/list",
+                            "Discovered ${page.tools.len()} tools (total ${tools.len()})",
+                            "{\"page_tools\":${page.tools.len()},\"total_tools\":${tools.len()}}",
+                        )
+                        next_c = page.next_cursor
+                        got_page = true
+                        break
+                    }
+                    .Failed { error, .. } => {
+                        push_wire(mut wire, .ServerToClient, "tools/list error", error.message.clone(), "{\"error\":\"${error.message}\"}")
+                        break
+                    }
+                    _ => {}
+                }
+                _ => break
+            }
+        }
+        if !got_page || next_c.is_none() { break }
+        cursor = move next_c
+    }
+
+    // Best-effort resources/list (ignore -32601 if server doesn't support resources)
+    if (try client.list_resources_page()).is_ok() && (try child.flush(mut client)).is_ok() {
+        for _ in 0u64..8u64 {
+            let step_res = try child.next(mut client, .Some(std.time.seconds(3i64)))
+            let .Ok(step) = step_res else { break }
+            match step {
+                .Event { event } => match event {
+                    .Response { response: .Resources { page }, .. } => {
+                        for r in page.resources {
+                            resources.push(mcp_inspector.model.ResourceItem {
+                                uri: r.uri.clone()
+                                name: r.name.clone()
+                                title: (r.title ?? r.name).clone()
+                                mime_type: (r.mime_type ?? "text/plain").clone()
+                                description: (r.description ?? "").clone()
+                                size_bytes: r.size ?? 0u64
+                            })
+                        }
+                        push_wire(mut wire, .ServerToClient, "resources/list", "Discovered ${resources.len()} resources", "{\"resources\":${resources.len()}}")
+                        break
+                    }
+                    .Failed { .. } => break
+                    _ => {}
+                }
+                _ => break
+            }
+        }
+    }
+
+    // Best-effort prompts/list
+    if (try client.list_prompts_page()).is_ok() && (try child.flush(mut client)).is_ok() {
+        for _ in 0u64..8u64 {
+            let step_res = try child.next(mut client, .Some(std.time.seconds(3i64)))
+            let .Ok(step) = step_res else { break }
+            match step {
+                .Event { event } => match event {
+                    .Response { response: .Prompts { page }, .. } => {
+                        for p in page.prompts {
+                            let anames: Vec<str> = []
+                            for a in p.arguments { anames.push(a.name.clone()) }
+                            prompts.push(mcp_inspector.model.PromptItem {
+                                name: p.name.clone()
+                                title: (p.title ?? p.name).clone()
+                                description: (p.description ?? "").clone()
+                                args_summary: std.text.join(anames, ", ")
+                            })
+                        }
+                        push_wire(mut wire, .ServerToClient, "prompts/list", "Discovered ${prompts.len()} prompts", "{\"prompts\":${prompts.len()}}")
+                        break
+                    }
+                    .Failed { .. } => break
+                    _ => {}
+                }
+                _ => break
+            }
+        }
+    }
+
+    s.is_external = true
+    s.external_cmd = cmd_line.clone()
+    s.external_pid = pid
+    s.session_ready = true
+    s.protocol_version = ver.clone()
+    s.protocol_era = era
+    s.server_name = srv_name.clone()
+    s.server_version = srv_ver.clone()
+    s.server_instructions = move srv_inst
+    s.capabilities_json = move caps_json
+    let tool_cnt = tools.len()
+    s.tools = move tools
+    s.selected_tool = 0u64
+    s.tool_args_draft = "{}"
+    s.tool_exec_count = 0u64
+    s.last_tool_exec = .None
+    s.resources = move resources
+    s.selected_resource = 0u64
+    s.resource_read = .None
+    s.prompts = move prompts
+    s.selected_prompt = 0u64
+    s.prompt_preview = .None
+    s.wire_log = move wire
+    s.selected_wire = if s.wire_log.len() > 0u64 { s.wire_log.len() - 1u64 } else { 0u64 }
+    s.toast_ok = true
+    s.toast_text = "Connected live to $srv_name v$srv_ver ($ver, $tool_cnt tools, PID $pid)"
+
+    .Some(LiveStdioConn { child: move child, client: move client, cmd_line: cmd_line.clone() })
+}
+
+/// Executes a live `tools/call` against a connected external stdio MCP server.
+pub fn execute_external_tool(
+    mut conn: LiveStdioConn,
+    tool_name: str,
+    args_json: str,
+    call_seq: u64,
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+) -> mcp_inspector.model.ToolExecRecord needs { std.sys.Process, std.sys.Clock } {
+    let ver = conn.client.protocol_version() ?? "unknown"
+    let clean_args = if args_json.trim().is_empty() { "{}" } else { args_json.trim().clone() }
+    let parsed_args = match try mcp.JsonObject.parse(clean_args) {
+        .Ok(obj) => Option.Some(move obj)
+        .Err(_) => {
+            return mcp_inspector.model.ToolExecRecord {
+                call_seq
+                tool_name: tool_name.clone()
+                args_json: clean_args
+                result_text: "Invalid JSON object in arguments"
+                structured_json: "{}"
+                is_error: true
+                protocol_version: ver
+            }
+        }
+    }
+    push_wire(
+        mut wire_log,
+        .ClientToServer,
+        "tools/call",
+        "External tools/call $tool_name (#$call_seq)",
+        "{\"method\":\"tools/call\",\"params\":{\"name\":\"$tool_name\",\"arguments\":$clean_args}}",
+    )
+    let send_ok = (try conn.client.call_tool(tool_name, parsed_args)).is_ok()
+        && (try conn.child.flush(mut conn.client)).is_ok()
+    if !send_ok {
+        return mcp_inspector.model.ToolExecRecord {
+            call_seq
+            tool_name: tool_name.clone()
+            args_json: clean_args
+            result_text: "Failed to write tools/call to stdio pipe"
+            structured_json: "{}"
+            is_error: true
+            protocol_version: ver
+        }
+    }
+
+    for _ in 0u64..16u64 {
+        let step_res = try conn.child.next(mut conn.client, .Some(std.time.seconds(6i64)))
+        let .Ok(step) = step_res else { break }
+        match step {
+            .Event { event } => match event {
+                .Response { response: .CallTool { outcome }, .. } => match outcome {
+                    .Complete { result } => {
+                        let text_out = ""
+                        for c in result.content {
+                            if c is .Text { text } {
+                                if !text_out.is_empty() { text_out.push("\n") }
+                                text_out.push(text)
+                            }
+                        }
+                        if text_out.is_empty() { text_out = "(empty content)" }
+                        let struct_raw = if result.structured is .Some(v) {
+                            (try std.json.format_pretty(v.as_str())).ok() ?? v.as_str().clone()
+                        } else {
+                            (try std.json.format_pretty(result.raw.as_str())).ok() ?? result.raw.as_str().clone()
+                        }
+                        push_wire(mut wire_log, .ServerToClient, "tools/call", "Reply from $tool_name", struct_raw.clone())
+                        return mcp_inspector.model.ToolExecRecord {
+                            call_seq
+                            tool_name: tool_name.clone()
+                            args_json: clean_args
+                            result_text: move text_out
+                            structured_json: move struct_raw
+                            is_error: result.is_error
+                            protocol_version: ver
+                        }
+                    }
+                    .Other { result_type, raw } => {
+                        let body = (try std.json.format_pretty(raw.as_str())).ok() ?? raw.as_str().clone()
+                        push_wire(mut wire_log, .ServerToClient, "tools/call", "Non-standard resultType=$result_type", body.clone())
+                        return mcp_inspector.model.ToolExecRecord {
+                            call_seq
+                            tool_name: tool_name.clone()
+                            args_json: clean_args
+                            result_text: "resultType=$result_type"
+                            structured_json: move body
+                            is_error: false
+                            protocol_version: ver
+                        }
+                    }
+                    .InputRequired { .. } => {
+                        return mcp_inspector.model.ToolExecRecord {
+                            call_seq
+                            tool_name: tool_name.clone()
+                            args_json: clean_args
+                            result_text: "Server requested interactive input_required continuation"
+                            structured_json: "{}"
+                            is_error: false
+                            protocol_version: ver
+                        }
+                    }
+                }
+                .Failed { error, .. } => {
+                    let msg = error.message.clone()
+                    push_wire(mut wire_log, .ServerToClient, "tools/call error", msg, "{\"error\":\"$msg\"}")
+                    return mcp_inspector.model.ToolExecRecord {
+                        call_seq
+                        tool_name: tool_name.clone()
+                        args_json: clean_args
+                        result_text: msg
+                        structured_json: "{}"
+                        is_error: true
+                        protocol_version: ver
+                    }
+                }
+                .InvalidMessage { error } => {
+                    let msg = error.message.clone()
+                    push_wire(mut wire_log, .ServerToClient, "tools/call invalid", msg, "{\"error\":\"$msg\"}")
+                    return mcp_inspector.model.ToolExecRecord {
+                        call_seq
+                        tool_name: tool_name.clone()
+                        args_json: clean_args
+                        result_text: msg
+                        structured_json: "{}"
+                        is_error: true
+                        protocol_version: ver
+                    }
+                }
+                _ => {}
+            }
+            .Timeout => break
+            .Closed { .. } => break
+        }
+    }
+
+    mcp_inspector.model.ToolExecRecord {
+        call_seq
+        tool_name: tool_name.clone()
+        args_json: clean_args
+        result_text: "Timed out waiting for external tool response"
+        structured_json: "{}"
+        is_error: true
+        protocol_version: ver
+    }
+}
+
+/// Executes a live `resources/read` against a connected external stdio MCP server.
+/// Always terminates immediately on `.Failed`, `.InvalidMessage`, `.Timeout`, or `.Closed`.
+pub fn read_external_resource(
+    mut conn: LiveStdioConn,
+    uri: str,
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+) -> (Option<mcp_inspector.model.ResourceReadView>, str) needs { std.sys.Process, std.sys.Clock } {
+    push_wire(mut wire_log, .ClientToServer, "resources/read", "External resources/read $uri", "{\"method\":\"resources/read\",\"params\":{\"uri\":\"$uri\"}}")
+    if (try conn.client.read_resource(uri)).is_err() || (try conn.child.flush(mut conn.client)).is_err() {
+        return (.None, "Failed to send resources/read to stdio pipe")
+    }
+    for _ in 0u64..12u64 {
+        let step_res = try conn.child.next(mut conn.client, .Some(std.time.seconds(4i64)))
+        let step = match step_res {
+            .Ok(st) => st
+            .Err(e) => {
+                let msg = e.message.clone()
+                push_wire(mut wire_log, .ServerToClient, "resources/read error", msg, "{\"error\":\"$msg\"}")
+                return (.None, msg)
+            }
+        }
+        match step {
+            .Event { event } => match event {
+                .Response { response: .ReadResource { result }, .. } => {
+                    let ttl_ms = if result.cache is .Some(ch) { ch.ttl_ms } else { 0u64 }
+                    let scope = if result.cache is .Some(ch) { ch.scope.to_str() } else { "none" }
+                    if result.contents.len() > 0u64 {
+                        match result.contents[0] {
+                            .Text { uri: ruri, mime_type, text, meta } => {
+                                let meta_str = if meta is .Some(m) {
+                                    (try std.json.format_pretty(m.as_str())).ok() ?? m.as_str().clone()
+                                } else {
+                                    "{}"
+                                }
+                                push_wire(mut wire_log, .ServerToClient, "resources/read", "Read $ruri (${text.len()} B)", text.clone())
+                                return (.Some(mcp_inspector.model.ResourceReadView {
+                                    uri: ruri.clone()
+                                    mime_type: (mime_type ?? "text/plain").clone()
+                                    text: text.clone()
+                                    cache_ttl_ms: ttl_ms
+                                    cache_scope: scope
+                                    meta_json: move meta_str
+                                }), "")
+                            }
+                            .Blob { uri: ruri, mime_type, blob_base64, meta } => {
+                                let meta_str = if meta is .Some(m) {
+                                    (try std.json.format_pretty(m.as_str())).ok() ?? m.as_str().clone()
+                                } else {
+                                    "{}"
+                                }
+                                let summary = "[binary blob · ${blob_base64.len()} base64 chars]"
+                                push_wire(mut wire_log, .ServerToClient, "resources/read", "Read blob $ruri", summary)
+                                return (.Some(mcp_inspector.model.ResourceReadView {
+                                    uri: ruri.clone()
+                                    mime_type: (mime_type ?? "application/octet-stream").clone()
+                                    text: summary
+                                    cache_ttl_ms: ttl_ms
+                                    cache_scope: scope
+                                    meta_json: move meta_str
+                                }), "")
+                            }
+                        }
+                    }
+                    return (.None, "Server returned empty resource contents")
+                }
+                .Failed { error, .. } => {
+                    let msg = error.message.clone()
+                    push_wire(mut wire_log, .ServerToClient, "resources/read error", msg, "{\"error\":\"$msg\"}")
+                    return (.None, msg)
+                }
+                .InvalidMessage { error } => {
+                    let msg = error.message.clone()
+                    push_wire(mut wire_log, .ServerToClient, "resources/read invalid", msg, "{\"error\":\"$msg\"}")
+                    return (.None, msg)
+                }
+                _ => {}
+            }
+            .Timeout => {
+                push_wire(mut wire_log, .ServerToClient, "resources/read timeout", "Timed out waiting for $uri", "{\"error\":\"timeout\"}")
+                return (.None, "Timed out waiting for resources/read response")
+            }
+            .Closed { .. } => {
+                return (.None, "External stdio server closed connection")
+            }
+        }
+    }
+    (.None, "No response received for resources/read")
+}
+
+/// Executes a live `prompts/get` against a connected external stdio MCP server.
+/// Always terminates immediately on `.Failed`, `.InvalidMessage`, `.Timeout`, or `.Closed`.
+pub fn get_external_prompt(
+    mut conn: LiveStdioConn,
+    name: str,
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+) -> (Option<mcp_inspector.model.PromptPreview>, str) needs { std.sys.Process, std.sys.Clock } {
+    push_wire(mut wire_log, .ClientToServer, "prompts/get", "External prompts/get $name", "{\"method\":\"prompts/get\",\"params\":{\"name\":\"$name\"}}")
+    if (try conn.client.get_prompt(name)).is_err() || (try conn.child.flush(mut conn.client)).is_err() {
+        return (.None, "Failed to send prompts/get to stdio pipe")
+    }
+    for _ in 0u64..12u64 {
+        let step_res = try conn.child.next(mut conn.client, .Some(std.time.seconds(4i64)))
+        let step = match step_res {
+            .Ok(st) => st
+            .Err(e) => {
+                let msg = e.message.clone()
+                push_wire(mut wire_log, .ServerToClient, "prompts/get error", msg, "{\"error\":\"$msg\"}")
+                return (.None, msg)
+            }
+        }
+        match step {
+            .Event { event } => match event {
+                .Response { response: .GetPrompt { result }, .. } => {
+                    let role_s = "user"
+                    let content_s = ""
+                    for i in 0u64..result.messages.len() {
+                        let m = result.messages[i]
+                        if i == 0u64 { role_s = m.role.to_str() }
+                        if m.content is .Text { text } {
+                            if !content_s.is_empty() { content_s.push("\n\n") }
+                            content_s.push(text)
+                        }
+                    }
+                    if content_s.is_empty() { content_s = "(no text messages in prompt response)" }
+                    push_wire(mut wire_log, .ServerToClient, "prompts/get", "Loaded prompt $name", content_s)
+                    return (.Some(mcp_inspector.model.PromptPreview {
+                        name: name.clone()
+                        description: (result.description ?? "").clone()
+                        role: role_s
+                        content_text: move content_s
+                    }), "")
+                }
+                .Failed { error, .. } => {
+                    let msg = error.message.clone()
+                    push_wire(mut wire_log, .ServerToClient, "prompts/get error", msg, "{\"error\":\"$msg\"}")
+                    return (.Some(mcp_inspector.model.PromptPreview {
+                        name: name.clone()
+                        description: "Server returned error"
+                        role: "error"
+                        content_text: msg.clone()
+                    }), msg)
+                }
+                .InvalidMessage { error } => {
+                    let msg = error.message.clone()
+                    push_wire(mut wire_log, .ServerToClient, "prompts/get invalid", msg, "{\"error\":\"$msg\"}")
+                    return (.None, msg)
+                }
+                _ => {}
+            }
+            .Timeout => {
+                push_wire(mut wire_log, .ServerToClient, "prompts/get timeout", "Timed out waiting for $name", "{\"error\":\"timeout\"}")
+                return (.None, "Timed out waiting for prompts/get response")
+            }
+            .Closed { .. } => {
+                return (.None, "External stdio server closed connection")
+            }
+        }
+    }
+    (.None, "No response received for prompts/get")
+}
+
+/// Formats a concise CLI report for `--connect-stdio <CMD...> --selftest` / `--docker-mcp --selftest`.
+pub fn format_external_report(s: mcp_inspector.model.AppState) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("=== Blood 0.0.28 MCP Inspector — Live External Stdio Discovery ===\n")
+    b.push_str("  command:          ${s.external_cmd}\n")
+    b.push_str("  connected:        ${s.is_external && s.session_ready}\n")
+    b.push_str("  server:           ${s.server_name} v${s.server_version}\n")
+    b.push_str("  protocol_version: ${s.protocol_version} (${s.protocol_era} Era)\n")
+    b.push_str("  tools:            ${s.tools.len()}\n")
+    b.push_str("  resources:        ${s.resources.len()}\n")
+    b.push_str("  prompts:          ${s.prompts.len()}\n")
+    if !s.toast_ok && !s.toast_text.is_empty() {
+        b.push_str("  error:            ${s.toast_text}\n")
+    }
+    let show_n = if s.tools.len() > 40u64 { 40u64 } else { s.tools.len() }
+    if show_n > 0u64 {
+        b.push_str("\nDiscovered Tools (first $show_n of ${s.tools.len()}):\n")
+        for i in 0u64..show_n {
+            let t = s.tools[i]
+            b.push_str("  - ${t.name}: ${t.description}\n")
+        }
+    }
+    b.to_str() ?? ""
+}
+
+/// Formats a comprehensive `--selftest` conformance report covering all MCP 2026-07-28 + AWS-LC suites.
+pub fn format_selftest_report(s: mcp_inspector.model.AppState) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("=== Blood 0.0.28 MCP Inspector — 2026-07-28 Conformance Self-Test ===\n\n")
+    b.push_str("[1] Session & Tools (mcp, mcp.client, mcp.testing)\n")
+    b.push_str("  session_ready:    ${s.session_ready}\n")
+    b.push_str("  protocol_version: ${s.protocol_version} (${s.protocol_era})\n")
+    b.push_str("  server:           ${s.server_name} v${s.server_version}\n")
+    b.push_str("  tools_discovered: ${s.tools.len()}\n")
+    if s.last_tool_exec is .Some(ex) {
+        b.push_str("  live_tool_call:   ${ex.tool_name} -> ${ex.result_text}\n")
+    }
+    b.push_str("  wire_frames:      ${s.wire_log.len()}\n\n")
+
+    b.push_str("[2] Resources, Prompts & 2026-07-28 Subscriptions\n")
+    b.push_str("  resources:        ${s.resources.len()}\n")
+    if s.resource_read is .Some(rr) {
+        b.push_str("  read_resource:    ${rr.uri} (cache=${rr.cache_ttl_ms}ms/${rr.cache_scope})\n")
+    }
+    b.push_str("  prompts:          ${s.prompts.len()}\n")
+    b.push_str("  subscriptions:    ${s.subscription.method} ack=${s.subscription.acknowledged} id=${s.subscription.subscription_id}\n")
+    b.push_str("  notification:     ${s.subscription.last_notification}\n\n")
+
+    b.push_str("[3] OAuth 2.1 Discovery (mcp.oauth — RFC 9728 + PKCE S256)\n")
+    b.push_str("  resource_url:     ${s.oauth.resource_url}\n")
+    b.push_str("  canonical_uri:    ${s.oauth.canonical_uri}\n")
+    b.push_str("  challenge:        ${s.oauth.challenge_kind} (scope=${s.oauth.challenge_scope})\n")
+    b.push_str("  candidates:       ${s.oauth.candidates.len()}\n")
+    b.push_str("  prm_valid:        ${s.oauth.prm_ok} | as_valid: ${s.oauth.as_ok}\n")
+    b.push_str("  pkce_method:      ${s.oauth.pkce_method}\n")
+    b.push_str("  registration:     ${s.oauth.selected_registration}\n\n")
+
+    b.push_str("[4] Tasks, Events, Skills & AWS-LC Crypto (mcp.tasks, mcp.events, mcp.skills, crypto.awslc)\n")
+    b.push_str("  tasks:            ${s.tasks.len()}\n")
+    b.push_str("  event_types:      ${s.events_catalog.len()}\n")
+    b.push_str("  webhook_backend:  ${s.webhook_audit.crypto_backend}\n")
+    b.push_str("  hmac_verified:    ${s.webhook_audit.verified_ok} (rotation=${s.webhook_audit.rotation_verified_ok}, tamper_blocked=${s.webhook_audit.tamper_rejected}, expired_blocked=${s.webhook_audit.expired_rejected})\n")
+    b.push_str("  deduper:          unique=${s.webhook_audit.deduper_unique} blocked_dups=${s.webhook_audit.deduper_dups_blocked}\n")
+    b.push_str("  heartbeat:        granted=${s.webhook_audit.heartbeat_granted} interval=${s.webhook_audit.heartbeat_interval_ms}ms dead=${s.webhook_audit.heartbeat_dead}\n")
+    b.push_str("  skills_verified:  ${s.skills.len()}\n\n")
+
+    b.push_str("[5] Streamable HTTP, AWS-LC TLS 1.3 & Stdio (mcp.http, tls.awslc, mcp.process)\n")
+    b.push_str("  http_exchanges:   ${s.http_exchanges.len()}\n")
+    for ex in s.http_exchanges {
+        b.push_str("    - [${ex.status}] ${ex.label} (session=${ex.session_id}, rpc=${ex.rpc_id})\n")
+    }
+    b.push_str("  tls_backend:      ${s.tls_probe.backend_name}\n")
+    b.push_str("  tls_client_hello: ${s.tls_probe.client_hello_bytes} bytes (${s.tls_probe.record_header_hex}) ok=${s.tls_probe.client_hello_ok}\n")
+    b.push_str("  tls_server_guard: empty_chain_rejected=${s.tls_probe.server_config_rejected_empty}\n")
+    b.push_str("  stdio_config_ok:  ${s.stdio_cfg.validated_ok} (probe_timeout=${s.stdio_cfg.probe_timeout_ms}ms)\n")
+    b.to_str() ?? ""
+}

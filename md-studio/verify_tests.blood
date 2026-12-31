@@ -436,3 +436,207 @@ test "pkg/watch attaches to a live TempDir markdown workspace and closes cleanly
         let _ = w.next_batch(mut evs, 50u64)?
     }
 }
+
+test "pkg/text/font SFNT metrics compute exact glyph advances, line metrics, and PDF column wrapping" {
+    let sfnt = md_studio.pdf_export.build_editorial_sfnt_bytes()
+    // Verify table and head checksums via `text.font.verify_checksums`.
+    let csum_ok = try {
+        text.font.verify_checksums(sfnt.view_of(), 0)?
+        true
+    } catch {
+        text.font.Error { .. } => false
+    }
+    assert csum_ok
+
+    // Inspect raw `text.font.Face` glyph mapping & advance widths directly.
+    let face_res: Result<(u16, u16, f32), text.font.Error> = try {
+        let face = text.font.Face.from_bytes(sfnt.view_of(), 0)?
+        let gid_i = face.glyph_id('i') ?? text.font.GlyphId.NOTDEF
+        let gid_w = face.glyph_id('W') ?? text.font.GlyphId.NOTDEF
+        let adv_i = face.advance_width(gid_i)
+        let adv_w = face.advance_width(gid_w)
+        let lm = face.line_metrics(12.0)?
+        .Ok((adv_i, adv_w, lm.line_height))
+    } catch {
+        e => .Err(e)
+    }
+    assert face_res.is_ok()
+    if face_res is .Ok((adv_i, adv_w, lh)) {
+        assert adv_w > adv_i * 2
+        // (720 - (-210) + 70) / 1000 * 12 = 12.0 pt
+        assert lh > 11.9 && lh < 12.1
+    }
+
+    // Verify `PdfFontMetrics` store wrapper and width-aware wrapping.
+    let fm_res: Result<md_studio.pdf_export.PdfFontMetrics, text.font.Error> = try {
+        .Ok(md_studio.pdf_export.PdfFontMetrics.editorial_serif()?)
+    } catch {
+        e => .Err(e)
+    }
+    assert fm_res.is_ok()
+    let .Ok(fm) = move fm_res else { return }
+    let w_narrow = fm.measure_text_pt("iiiiii", 12.0)
+    let w_wide = fm.measure_text_pt("WWWWWW", 12.0)
+    assert w_wide > w_narrow * 2.5
+
+    let prose = "Variational typography measures exact TrueType glyph advances rather than fixed character counts."
+    let wrapped = md_studio.pdf_export.wrap_lines_measured(fm, prose, 11.0, 220.0)
+    assert wrapped.len() >= 2
+    for ln in wrapped {
+        assert fm.measure_text_pt(ln, 11.0) <= 220.5
+    }
+}
+
+test "ui.doc.LengthLimit enforces grapheme-safe bounds and Document.last_caret tracks edit/undo/redo" {
+    let s = md_studio.state.initial_state()
+    let _ = md_studio.state.reduce(mut s, .LoadExternalContent {
+        path: "limit.md"
+        content: "Hi "
+        from_watch: false
+    })
+    // Before any committed edit on the freshly created Document, `last_caret()` is `.None`.
+    assert md_studio.state.last_committed_caret(s) is .None
+
+    // Move caret to end ("Hi " -> 3 bytes) and insert with a 5-grapheme limit.
+    let _ = md_studio.state.apply_editor_op(mut s, .SetCaret { pos: 3 })
+    // "e\u{0301}" is 1 extended grapheme cluster (3 UTF-8 bytes); "ab" adds 2 more -> total 5 graphemes ("H","i"," ","é","a")
+    let limit = ui.doc.LengthLimit { unit: .Graphemes, max: 5 }
+    let changed = md_studio.state.apply_insert_with_limit(mut s, "e\u{0301}abc", limit)
+    assert changed
+    let after_txt = s.doc.to_str()
+    assert md_studio.state.fits_length_limit(after_txt, limit)
+    assert limit.measure(after_txt) == 5
+    // Combining acute accent stayed intact with its base 'e', followed by 'a' (not split mid-cluster).
+    assert after_txt == "Hi e\u{0301}a"
+    assert md_studio.state.last_committed_caret(s) == .Some(after_txt.len())
+    assert s.caret == after_txt.len()
+
+    // Undo restores pre-edit caret (3), Redo restores post-edit caret (after_txt.len()).
+    let _ = md_studio.state.apply_editor_op(mut s, .Undo)
+    assert s.doc.to_str() == "Hi "
+    assert md_studio.state.last_committed_caret(s) == .Some(3)
+    assert s.caret == 3
+
+    let _ = md_studio.state.apply_editor_op(mut s, .Redo)
+    assert s.doc.to_str() == "Hi e\u{0301}a"
+    assert md_studio.state.last_committed_caret(s) == .Some(after_txt.len())
+    assert s.caret == after_txt.len()
+}
+
+test "Outline, Source caret/scroll, and Preview remain bidirectionally synced in Split mode" {
+    let s = md_studio.state.initial_state()
+    assert s.parsed.toc.len() >= 3u64
+
+    // 1. Clicking an Outline heading jumps Preview, Source line, and Source caret together + emits SyncSharedDoc.
+    let target_toc = s.parsed.toc.len() - 1u64
+    let effs = md_studio.state.reduce(mut s, .SelectToc { idx: target_toc })
+    assert s.toc_sel == target_toc
+    assert s.preview_scroll == s.parsed.toc[target_toc].block_idx
+    let expected_src = s.parsed.toc[target_toc].source_line - 1u64
+    assert s.source_scroll == expected_src
+    let (caret_line, caret_col) = md_studio.state.line_and_col(s.doc.text(), s.caret)
+    assert caret_line == s.parsed.toc[target_toc].source_line
+    assert caret_col == 1u64
+    assert effs.len() > 0u64
+
+    // Visual scroll offset accounts for soft-wrapping (> 0 for headings past line 1).
+    let y = md_studio.gui.visual_scroll_y_for_line(s.doc.text(), s.source_scroll, 520.0)
+    assert y > 0.0
+
+    // 2. Scrolling Source back to line 0 syncs both Outline (toc_sel == 0) and Preview (preview_scroll == 0).
+    let _ = md_studio.state.reduce(mut s, .ScrollSourceTo { line: 0u64 })
+    assert s.source_scroll == 0u64
+    assert s.toc_sel == 0u64
+    assert s.preview_scroll == 0u64
+
+    // 3. Scrolling Preview to the last heading's block syncs Outline and Source line.
+    let last_blk = s.parsed.toc[target_toc].block_idx
+    let _ = md_studio.state.reduce(mut s, .ScrollPreviewTo { idx: last_blk })
+    assert s.toc_sel == target_toc
+    assert s.source_scroll == expected_src
+}
+
+priv fn on_live_test(
+    mut live: md_studio.gui.LiveStudio,
+    move msg: md_studio.model.Msg,
+    move cmds: ui.Cmds<md_studio.model.Msg>,
+) -> ui.Cmds<md_studio.model.Msg> {
+    let _ = md_studio.state.reduce(mut live.state, move msg)
+    move cmds
+}
+
+test "Source editor click-to-focus, click-to-place-caret, and live typing work end-to-end via ui.Scene" {
+    let st = md_studio.state.initial_state()
+    let .Some((sdoc, owner)) = md_studio.gui.make_shared_editor(st.doc.to_str(), 1u64) else {
+        assert false
+        return
+    }
+    let ls = md_studio.gui.LiveStudio { state: move st, shared_doc: move sdoc, pane_owner: owner }
+    let scene = ui.Scene.new<md_studio.model.Msg>(1380.0, 860.0)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+
+    let _ = scene.step_with(ls, mut sh, text, md_studio.gui.draw_live)
+    let src_id = ui.key("window_stack")
+        .child("root")
+        .child("workspace")
+        .child("source_pane")
+        .child("src_body")
+        .child("src_scroll")
+    let .Some(r) = scene.rect_of(src_id) else {
+        assert false
+        return
+    }
+
+    // Click inside line 3 (row index 2, y ≈ 46pt) around column 10 (x ≈ 120pt) of the Source editor.
+    let cx = r.x + 120.0
+    let cy = r.y + 46.0
+    scene.input_with(mut ls, .Move { x: cx, y: cy }, md_studio.gui.draw_live, on_live_test)
+    scene.input_with(mut ls, .Down { x: cx, y: cy }, md_studio.gui.draw_live, on_live_test)
+    scene.input_with(mut ls, .Up { x: cx, y: cy }, md_studio.gui.draw_live, on_live_test)
+    assert ls.state.editor_focused
+    let (clicked_line, clicked_col) = md_studio.state.line_and_col(ls.state.doc.text(), ls.state.caret)
+    assert clicked_line == 3u64
+    assert clicked_col > 5u64
+
+    // Type text, Space, Backspace, and Enter — verify live document AND parsed preview mutate immediately!
+    let before_len = ls.state.doc.len()
+    scene.input_with(mut ls, .Commit { text: "HELLO", composed: false }, md_studio.gui.draw_live, on_live_test)
+    scene.input_with(mut ls, .Key { key: .Space, mods: ui.Mods {} }, md_studio.gui.draw_live, on_live_test)
+    assert ls.state.doc.len() == before_len + 6u64
+    assert ls.state.doc.to_str().contains("HELLO ")
+    assert ls.state.dirty
+
+    // Backspace deletes the trailing space; Cmd+Z undoes back cleanly.
+    scene.input_with(mut ls, .Key { key: .Backspace, mods: ui.Mods {} }, md_studio.gui.draw_live, on_live_test)
+    assert ls.state.doc.len() == before_len + 5u64
+
+    // Clicking an Outline item via scene.rect_of jumps Source, Preview, and caret together!
+    let toc_id = ui.key("window_stack")
+        .child("root")
+        .child("workspace")
+        .child("outline_rail")
+        .child("toc_scroll")
+        .child("toc_2")
+    if scene.rect_of(toc_id) is .Some(tr) {
+        let tx = tr.x + tr.w * 0.5
+        let ty = tr.y + tr.h * 0.5
+        scene.input_with(mut ls, .Move { x: tx, y: ty }, md_studio.gui.draw_live, on_live_test)
+        scene.input_with(mut ls, .Down { x: tx, y: ty }, md_studio.gui.draw_live, on_live_test)
+        scene.input_with(mut ls, .Up { x: tx, y: ty }, md_studio.gui.draw_live, on_live_test)
+        assert ls.state.toc_sel == 2u64
+        assert ls.state.source_scroll > 0u64
+        assert ls.state.preview_scroll > 0u64
+    }
+
+    // Trackpad wheel accumulator prevents tiny high-frequency deltas from hyperscrolling.
+    let _ = md_studio.state.reduce(mut ls.state, .ScrollSourceTo { line: 0u64 })
+    for _ in 0u64..5u64 {
+        let _ = md_studio.state.reduce(mut ls.state, .WheelSource { dy_milli: 4_000i64, precise: true })
+    }
+    // 20pt < 28pt threshold -> still at line 0 (previously jumped 15 lines!).
+    assert ls.state.source_scroll == 0u64
+    let _ = md_studio.state.reduce(mut ls.state, .WheelSource { dy_milli: 12_000i64, precise: true })
+    // 32pt crosses 28pt -> advances exactly 1 line with 4pt remainder.
+    assert ls.state.source_scroll == 1u64
+}

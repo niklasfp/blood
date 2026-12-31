@@ -444,12 +444,13 @@ compare_enum_surface() {
                 "$C_YELLOW" "$C_RESET" "$mcount" "$model_enum" "$(join_lines "$missing_file")"
         fi
     else
-        # SurfaceMode isn't mirrored as a model.blood enum; check references across *.blood files.
+        # Non-mirrored enums: check references across *.blood files.
         : >"$missing_file"
+        local short_name="${api_enum##*.}"
         local v
         while IFS= read -r v; do
             [ -n "$v" ] || continue
-            if ! grep -qE "SurfaceMode\.${v}([^A-Za-z0-9_]|$)|\.${v}[[:space:]]*\{" "$GALLERY_DIR"/*.blood 2>/dev/null; then
+            if ! grep -qE "(${api_enum}|${short_name})\.${v}([^A-Za-z0-9_]|$)|\.${v}([[:space:]]*\{|[[:space:]]*,|[[:space:]]*\)|[[:space:]]*$)" "$GALLERY_DIR"/*.blood 2>/dev/null; then
                 printf '%s\n' "$v" >>"$missing_file"
             fi
         done <"$sig_list"
@@ -617,6 +618,8 @@ run_check_report() {
         compare_enum_surface "$sig_file" "ui.Glass" "GlassMode"
         compare_enum_surface "$sig_file" "ui.SurfaceMode" ""
         compare_enum_surface "$sig_file" "ui.HostCap" ""
+        compare_enum_surface "$sig_file" "ui.Alert.Style" ""
+        compare_enum_surface "$sig_file" "motion.WheelCurve" ""
         compare_enum_surface "$sig_file" "tui.Border" "BorderMode"
         compare_enum_surface "$sig_file" "terminal.Glyphs" "GlyphMode"
     else

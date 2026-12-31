@@ -329,6 +329,10 @@ pub struct SimSnapshot {
     pub events: Vec<BreakerEvent> = []
     pub prometheus_text: str = ""
     pub otlp_json_bytes: u64 = 0u64
+    pub otlp_metrics_bytes: u64 = 0u64
+    pub otel_user_agent: str = ""
+    pub otel_resource_attr_count: u64 = 0u64
+    pub otel_sdk_version: str = ""
 }
 
 pub struct AppState {

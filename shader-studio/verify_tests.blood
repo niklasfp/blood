@@ -422,3 +422,103 @@ test "live WGSL editor typing, newline, backspace, and animation ticks work clea
     let _ = shader_studio.state.reduce(mut s, .AnimTick)
     assert s.time_s > t0 && s.render_dirty
 }
+
+test "viewport image.crop and image.resample_region (Lanczos/Bilinear) extract without outer pixel bleed" {
+    // Build a 16x16 RGBA8 image: bright red border, uniform pure blue interior [4..12, 4..12).
+    let w: u32 = 16
+    let h: u32 = 16
+    let pixels: Vec<u8> = Vec.with_capacity(16 * 16 * 4)
+    for y in 0..16u32 {
+        for x in 0..16u32 {
+            let inside = x >= 4 && x < 12 && y >= 4 && y < 12
+            pixels.push(if inside { 20u8 } else { 250u8 })
+            pixels.push(if inside { 90u8 } else { 10u8 })
+            pixels.push(if inside { 220u8 } else { 10u8 })
+            pixels.push(255u8)
+        }
+    }
+    let src = image.Image { w, h, pixels: pixels.clone() }
+    let rect = image.Rect { x: 4u32, y: 4u32, w: 8u32, h: 8u32 }
+
+    // 1. Exact 1:1 crop via `image.crop`.
+    let cropped = try { shader_studio.grading.crop_viewport(src, rect)? } catch { _ => { assert false; return } }
+    assert cropped.w == 8u32 && cropped.h == 8u32
+    assert cropped.pixels[0] == 20u8 && cropped.pixels[1] == 90u8 && cropped.pixels[2] == 220u8
+
+    // 2. Resample interior with Lanczos and Bilinear — kernel taps stay strictly inside `rect` (no red bleed).
+    let lanczos = try {
+        shader_studio.grading.resample_viewport_region(src, rect, 12u32, 10u32, .Lanczos)?
+    } catch {
+        _ => { assert false; return }
+    }
+    assert lanczos.w == 12u32 && lanczos.h == 10u32
+    for px in 0..(12u64 * 10u64) {
+        assert lanczos.pixels[px * 4] == 20u8
+        assert lanczos.pixels[px * 4 + 1] == 90u8
+        assert lanczos.pixels[px * 4 + 2] == 220u8
+    }
+
+    let bilin = try {
+        shader_studio.grading.resample_viewport_region(src, rect, 4u32, 4u32, .Bilinear)?
+    } catch {
+        _ => { assert false; return }
+    }
+    assert bilin.w == 4u32 && bilin.h == 4u32
+    assert bilin.pixels[0] == 20u8 && bilin.pixels[2] == 220u8
+
+    // 3. Full cropped+resampled PNG encode -> image.decode round-trip.
+    let png = try {
+        shader_studio.grading.encode_cropped_region_png(move pixels, w, h, rect, 10u32, 6u32, .Lanczos)?
+    } catch {
+        _ => { assert false; return }
+    }
+    let dec = try { image.decode(png.view_of(), image.Caps {})? } catch { _ => { assert false; return } }
+    assert dec.w == 10u32 && dec.h == 6u32
+    assert dec.pixels[0] == 20u8 && dec.pixels[2] == 220u8
+}
+
+priv fn approx_eq_f32(a: f32, b: f32, eps: f32) -> bool {
+    let d = if a >= b { a - b } else { b - a }
+    d <= eps
+}
+
+test "color.ColorMatrix.to_linear_srgb builds Bradford-adapted Display-P3, Rec.2020, and ACEScg matrices" {
+    let spaces: [color.ColorSpace; 4] = [
+        .LinearSrgb
+        .LinearDisplayP3
+        .LinearRec2020
+        .AcesCg
+    ]
+    let white = color.Rgb.new(1.0, 1.0, 1.0)
+    let sample = color.Rgb.new(0.85, 0.25, 0.15)
+    for sp in spaces {
+        let mat_opt = shader_studio.grading.gamut_to_linear_srgb_matrix(sp)
+        assert mat_opt is .Some(_)
+        let .Some(mat) = mat_opt else { return }
+
+        // Reference white maps cleanly to D65 sRGB white (1, 1, 1) after Bradford adaptation.
+        let w_out = shader_studio.grading.convert_gamut_to_linear_srgb(white, mat)
+        assert approx_eq_f32(w_out.r, 1.0, 0.002)
+        assert approx_eq_f32(w_out.g, 1.0, 0.002)
+        assert approx_eq_f32(w_out.b, 1.0, 0.002)
+
+        // Matches `color.convert_space(sample, sp, .LinearSrgb)` closely.
+        let direct = shader_studio.grading.convert_gamut_to_linear_srgb(sample, mat)
+        let ref_c = color.convert_space(sample, sp, .LinearSrgb)
+        assert approx_eq_f32(direct.r, ref_c.r, 0.003)
+        assert approx_eq_f32(direct.g, ref_c.g, 0.003)
+        assert approx_eq_f32(direct.b, ref_c.b, 0.003)
+    }
+
+    // Display-P3 and Rec.2020 pure red have wider gamut than sRGB (r > 1.0, g < 0.0 in linear sRGB).
+    let .Some(p3_mat) = shader_studio.grading.gamut_to_linear_srgb_matrix(.LinearDisplayP3) else { assert false; return }
+    let .Some(r2020_mat) = shader_studio.grading.gamut_to_linear_srgb_matrix(.LinearRec2020) else { assert false; return }
+    let p3_red = shader_studio.grading.convert_gamut_to_linear_srgb(color.Rgb.new(1.0, 0.0, 0.0), p3_mat)
+    let r2020_red = shader_studio.grading.convert_gamut_to_linear_srgb(color.Rgb.new(1.0, 0.0, 0.0), r2020_mat)
+    assert p3_red.r > 1.15 && p3_red.g < -0.02
+    assert r2020_red.r > p3_red.r
+
+    // Degenerate white (`Y <= 0`) is rejected cleanly with `.None`.
+    let invalid = shader_studio.grading.bradford_to_linear_srgb(color.Primaries.DisplayP3.to_xyz(), [0.0, 0.0, 0.0])
+    assert invalid is .None
+}

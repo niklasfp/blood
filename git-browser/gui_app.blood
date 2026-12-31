@@ -1928,6 +1928,40 @@ priv fn apply_gui_msg(
     move cmds
 }
 
+/// Builds a native macOS destructive confirmation `ui.Alert` for Git discard/stash-pop actions.
+pub fn build_confirm_alert(
+    kind: git_browser.model.ConfirmKind,
+    title: str,
+    detail: str,
+) -> ui.Alert {
+    let confirm_label = match kind {
+        .DiscardFile { untracked, .. } => if untracked { "Delete File" } else { "Discard Changes" }
+        .StashPop => "Pop Stash"
+    }
+    ui.Alert {
+        title: title.clone()
+        message: detail.clone()
+        confirm: confirm_label
+        cancel: .Some("Cancel")
+        style: .Warning
+        action: .Destructive
+        replace: true
+    }
+}
+
+/// Decodes a raw `ui.EV_ALERT` `HostEvent` against `pending_id`:
+/// returns `.Some(true)` on `ui.ALERT_CONFIRM`, `.Some(false)` on cancel, or `.None` if unrelated.
+pub fn match_alert_event(pending_id: Option<ui.AlertId>, ev: ui.engine.HostEvent) -> Option<bool> {
+    if ev.kind != ui.EV_ALERT {
+        return .None
+    }
+    let .Some(id) = pending_id else { return .None }
+    if ev.a != id.raw() {
+        return .None
+    }
+    .Some(ev.b == ui.ALERT_CONFIRM)
+}
+
 /// Runs the native GPU desktop GUI window against `start_path`.
 pub fn run_gui(start_path: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
     provide { git_browser.repo.GitWrite.Live } {
@@ -1958,27 +1992,67 @@ pub fn run_gui(start_path: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys
             let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
         }
         let scene = ui.Scene.new<git_browser.model.Msg>(1380.0, 860.0)
-        let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
-        let done = false
-        defer { if !done { drv.abort(mut scene) } }
+        let empty_ev = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+        let evs: [ui.engine.HostEvent; 32] = [empty_ev; 32]
+        let pending_alert: Option<ui.AlertId> = .None
+        let alert_attempted = false
+        let host_hidden = false
+
         loop {
-            match move pump {
-                .Done => break
-                .Draw => {
-                    draw(state, mut scene.draft)
-                    let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
-                    drv = move next_d
-                    pump = move next_p
+            // Present native macOS destructive alert sheet when entering `.Confirm` modal;
+            // if `show_alert` returns `.None` (headless/unsupported), the in-app `.Confirm` modal remains as fallback.
+            if state.modal is .Confirm { kind, title: c_title, detail: c_detail } {
+                if pending_alert is .None && !alert_attempted {
+                    alert_attempted = true
+                    pending_alert = sh.show_alert(build_confirm_alert(kind, c_title, c_detail))
                 }
-                .On { msg } => {
-                    let sink = ui.dispatch_prepare(mut scene)
-                    let sink2 = apply_gui_msg(mut state, move msg, move sink)
-                    ui.dispatch_enqueue(mut scene, move sink2)
-                    pump = drv.after_on(mut scene)
+            } else {
+                alert_attempted = false
+                pending_alert = .None
+            }
+
+            if host_hidden {
+                let h = sh.host_handle()
+                if h == 0u64 || ui.WindowHost.set_visible(h, 1u64) == 1u64 {
+                    host_hidden = false
+                    scene.invalidate()
                 }
             }
+
+            let kind = scene.step_host_with(state, mut sh, draw)
+            let active = scene.wants_frame()
+            if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
+                let _ = sh.present(mut scene, kind, active)
+            }
+            if scene.quit { break }
+
+            let n = sh.poll_window(16u64, mut evs, mut scene, ui.OutlineText {})
+            let alive = for i in 0..n {
+                let ev = evs[i]
+                if ev.kind == ui.EV_HIDDEN {
+                    host_hidden = true
+                    continue
+                }
+                if ev.kind == ui.EV_ALERT {
+                    if match_alert_event(pending_alert, ev) is .Some(confirmed) {
+                        pending_alert = .None
+                        alert_attempted = false
+                        let sink = ui.dispatch_prepare(mut scene)
+                        let alert_msg: git_browser.model.Msg = if confirmed { .ConfirmPending } else { .CloseModal }
+                        let sink2 = apply_gui_msg(mut state, move alert_msg, move sink)
+                        ui.dispatch_enqueue(mut scene, move sink2)
+                        scene.invalidate()
+                    }
+                    continue
+                }
+                if !sh.route_event_with(ev, mut scene, mut state, draw, apply_gui_msg) {
+                    break false
+                }
+            } else {
+                true
+            }
+            if !alive { break }
         }
-        done = true
         0u8
     }
 }

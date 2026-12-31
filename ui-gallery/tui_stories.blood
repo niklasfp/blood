@@ -622,17 +622,45 @@ pub fn draw_story_stage(
                 v.text("ATTR_REVERSE   — High-contrast cursor & selection", tui.TextOptions { foreground: p.accent, reverse: true })
                 v.rich(tui.TextOptions {}) { mut v =>
                     v.span("OSC 8 LINK     — ", tui.Style { foreground: p.muted })
-                    v.link_span("anomalyco/blood (v0.0.26)", "https://github.com/anomalyco/blood", tui.Style { foreground: p.link, underline: true })
+                    v.link_span("anomalyco/blood (v0.0.28)", "https://github.com/anomalyco/blood", tui.Style { foreground: p.link, underline: true })
                 }
             }
         }
         .Motion => {
-            draw_section_label(mut v, "MOTION & SPRINGS · MotionPref & 12 Spring Tokens", p)
-            v.col(tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface, padding: tui.Insets.all(1u8), gap: 1u8 }) { mut v =>
+            draw_section_label(mut v, "MOTION & WHEEL EASE · 12 Springs + motion.WheelEase", p)
+            let wc_idx = s.knobs.wheel_curve % 4u64
+            let wcurve = match wc_idx {
+                0u64 => motion.WheelCurve.Chromium
+                1u64 => motion.WheelCurve.FastStart
+                2u64 => motion.WheelCurve.CubicBezier { x1: 0.16, y1: 1.0, x2: 0.30, y2: 1.0 }
+                _ => motion.WheelCurve.Spring(motion.WheelCurve.fast_start_spring())
+            }
+            let ease = motion.WheelEase.new(0.0, 120.0, 1.0, wcurve)
+            let dur_ms = (ease.duration() * 1000.0).to_i64()
+            let spark = ""
+            let use_ascii = s.env.tui_glyphs is .Ascii
+            for _ in 0u64..24u64 {
+                ease.advance(0.016, false)
+                let frac = (ease.value() / 120.0).clamp(0.0, 1.0)
+                let ch = if use_ascii {
+                    if frac < 0.2 { "_" } else if frac < 0.5 { "." } else if frac < 0.8 { "=" } else { "#" }
+                } else {
+                    if frac < 0.15 { "▁" } else if frac < 0.35 { "▂" } else if frac < 0.55 { "▄" } else if frac < 0.75 { "▆" } else if frac < 0.92 { "▇" } else { "█" }
+                }
+                spark.push(ch)
+            }
+            v.col(tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface, padding: tui.Insets.all(1u8), gap: 0u8 }) { mut v =>
                 v.text("Pref: ${s.env.motion.name()} · Clock: ${s.env.clock.name()} · Token: ${ui_gallery.state.motion_token_name(s.knobs.motion_token)}", tui.TextOptions { foreground: p.accent, bold: true })
                 let pos = if s.knobs.motion_toggled { 820u16 } else { 180u16 }
                 v.progress(tui.ProgressOptions { foreground: p.accent, background: p.raised, width: .Fill, permille: pos })
-                v.button("trig_m", "Trigger Spring Target", .TriggerMotion, tui.ButtonOptions { foreground: p.on_accent, background: p.accent })
+                v.row(tui.Box { gap: 1u8 }) { mut v =>
+                    v.button("trig_m", "Trigger Spring", .TriggerMotion, tui.ButtonOptions { foreground: p.on_accent, background: p.accent })
+                    v.button("twc_0", "Chromium", .SetWheelCurve { idx: 0u64 }, tui.ButtonOptions { foreground: if wc_idx == 0u64 { p.on_accent } else { p.text }, background: if wc_idx == 0u64 { p.accent } else { p.raised } })
+                    v.button("twc_1", "FastStart", .SetWheelCurve { idx: 1u64 }, tui.ButtonOptions { foreground: if wc_idx == 1u64 { p.on_accent } else { p.text }, background: if wc_idx == 1u64 { p.accent } else { p.raised } })
+                    v.button("twc_2", "Bezier", .SetWheelCurve { idx: 2u64 }, tui.ButtonOptions { foreground: if wc_idx == 2u64 { p.on_accent } else { p.text }, background: if wc_idx == 2u64 { p.accent } else { p.raised } })
+                    v.button("twc_3", "Spring", .SetWheelCurve { idx: 3u64 }, tui.ButtonOptions { foreground: if wc_idx == 3u64 { p.on_accent } else { p.text }, background: if wc_idx == 3u64 { p.accent } else { p.raised } })
+                }
+                v.text("WheelEase(120pt, ${dur_ms}ms): $spark (${ease.value().to_i64()}pt)", tui.TextOptions { foreground: p.ok })
             }
         }
         .GlassRenderer => {
@@ -693,12 +721,13 @@ pub fn draw_story_stage(
             }
         }
         .WindowChrome => {
-            draw_section_label(mut v, "WINDOW CHROME & LIVE TELEMETRY", p)
+            draw_section_label(mut v, "WINDOW CHROME, NATIVE ALERTS & TELEMETRY", p)
             v.col(tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface, padding: tui.Insets.all(1u8), gap: 0u8 }) { mut v =>
-                v.text("SurfaceMode: Standard { unified_toolbar: true }", tui.TextOptions { foreground: p.text, bold: true })
+                v.text("SurfaceMode: Standard { unified_toolbar: true } · ui.Alert + EV_ALERT", tui.TextOptions { foreground: p.text, bold: true })
                 v.text("macOS safe inset: 84pt left · Guide: ${if s.env.show_inset_guide { "ON" } else { "OFF" }}", tui.TextOptions { foreground: p.accent })
                 v.text("TUI Nodes: ${s.telemetry.tui_nodes} · ANSI Frame: ${s.telemetry.tui_bytes} B", tui.TextOptions { foreground: p.ok })
                 v.text("GUI Nodes: ${s.telemetry.gui_nodes} · Tris: ${s.telemetry.tris} · GPU: ${s.telemetry.gpu_us} us", tui.TextOptions { foreground: p.link })
+                v.text("Desktop Host: ${s.knobs.desktop_result}", tui.TextOptions { foreground: p.muted })
             }
         }
         .PkgMarkdown => ui_gallery.pkg_media.draw_tui_markdown(mut v, s, p, compact)
@@ -712,6 +741,8 @@ pub fn draw_story_stage(
         .PkgAudioShader => ui_gallery.pkg_audio_shader.draw_tui_audio_shader(mut v, s, p, compact)
         .PkgSecurityData => ui_gallery.pkg_pdf_sec.draw_tui_security_data(mut v, s, p, compact)
         .PkgPdfArchives => ui_gallery.pkg_pdf_sec.draw_tui_pdf_archives(mut v, s, p, compact)
+        .PkgFont => ui_gallery.pkg_font_mcp.draw_tui_font(mut v, s, p, compact)
+        .PkgMcp => ui_gallery.pkg_font_mcp.draw_tui_mcp(mut v, s, p, compact)
     }
 }
 

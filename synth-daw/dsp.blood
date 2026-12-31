@@ -161,11 +161,13 @@ pub fn ClapVoice.step(mut v: ClapVoice) -> f32 {
     out
 }
 
-/// TB-303 style Acid Bass voice using `audio.PolyBlepOsc` + 4-pole `audio.LadderFilter`.
+/// TB-303 style Acid Bass voice using `audio.PolyBlepOsc`, Blood 0.0.28 `audio.WarmSubOsc`
+/// (phase-locked sub with release-tail pitch glide), and 4-pole `audio.LadderFilter`.
 pub struct AcidBassVoice {
     pub active: bool = false
     pub osc: audio.PolyBlepOsc = audio.PolyBlepOsc {}
     pub sub: audio.PolyBlepOsc = audio.PolyBlepOsc {}
+    pub warm_sub: audio.WarmSubOsc = audio.WarmSubOsc.new()
     pub filter: audio.LadderFilter = audio.LadderFilter {}
     pub freq_hz: f32 = 73.42
     pub env: f32 = 0.0
@@ -189,6 +191,10 @@ pub fn AcidBassVoice.trigger(
     v.filt_env = 1.0
     v.vel = audio.clamp_f32(vel, 0.1, 1.0)
     v.update_cnt = 0u32
+    let tight = audio.clamp_f32(0.28 + res * 0.45, 0.0, 1.0)
+    let punch = audio.clamp_f32(0.35 + drive * 0.45, 0.0, 1.0)
+    v.warm_sub.set_tight(tight)
+    v.warm_sub.trigger(v.freq_hz * 0.5, v.vel, 11000u64, 28.0, punch)
     let peak_cut = audio.clamp_f32(base_cutoff * (1.2 + v.vel * 2.2), 180.0, 12000.0)
     v.filter.set_params_at_sr(peak_cut, audio.clamp_f32(res, 0.0, 0.92), 1.0 + drive * 1.4, sr_f32)
 }
@@ -212,9 +218,10 @@ pub fn AcidBassVoice.step(
     }
     v.update_cnt += 1u32
     let saw = v.osc.step(.Saw, v.freq_hz, 0.5)
-    let sub = v.sub.step(.Sine, v.freq_hz * 0.5, 0.5) * 0.35
-    let filtered = v.filter.step(saw * 0.72 + sub)
-    let out = audio.tanh7(filtered * v.env * v.vel * 1.25)
+    let sub = v.sub.step(.Sine, v.freq_hz * 0.5, 0.5) * 0.16
+    let warm = v.warm_sub.step(audio.clamp_f32(0.42 + drive * 0.40, 0.0, 1.0)) * 0.36
+    let filtered = v.filter.step(saw * 0.68 + sub + warm)
+    let out = audio.tanh7(filtered * v.env * v.vel * 1.22)
     v.env *= 0.99962
     v.filt_env *= 0.99935
     if v.env < 0.0005 { v.active = false }
@@ -595,6 +602,81 @@ pub fn extract_scope_48(mono: [f32]) -> [f32; 48] {
     out
 }
 
+/// Builds compact synthetic transient clip buffers and onset frame indices for `audio.HybridDrumRack`.
+pub fn build_hybrid_drum_clips() -> (Vec<audio.Buffer>, Vec<u64>) {
+    let clips: Vec<audio.Buffer> = []
+    let onsets: Vec<u64> = []
+    let clip0 = audio.Buffer.silent(audio.SR, 1024)
+    let sr_f = audio.SR.to_f32()
+    for i in 64..768u64 {
+        let t = (i - 64).to_f32() / 704.0
+        let env = (1.0 - t) * (1.0 - t)
+        let s = (audio.fast_sin01(i.to_f32() * 1100.0 / sr_f) * 0.6 + audio.fast_sin01(i.to_f32() * 3400.0 / sr_f) * 0.4) * env * 0.55
+        clip0.samples[i * 2] = s
+        clip0.samples[i * 2 + 1] = s
+    }
+    let onset0 = clip0.onset_frame()
+    clips.push(move clip0)
+    onsets.push(onset0)
+    (move clips, move onsets)
+}
+
+/// Renders a bandlimited `audio.HybridDrumRack` transient accent layer (exercising `step > 1`
+/// pitched 8-tap sinc resampling on accented hats/rims and choke groups) and mixes it into `samples`.
+pub fn mix_hybrid_drum_layer(
+    s: synth_daw.model.AppState,
+    total_frames: u64,
+    onsets: [u64],
+    mut samples: Vec<f32>,
+    mix_gain: f32,
+) {
+    if total_frames == 0 || samples.len() < total_frames * 2 { return }
+    let (clips, clip_onsets) = build_hybrid_drum_clips()
+    let rack = audio.HybridDrumRack.new()
+    let any_solo = false
+    for i in 0..8u64 {
+        if s.tracks[i].solo { any_solo = true }
+    }
+    let total_steps = onsets.len()
+    let next_ev: u64 = 0u64
+    let room = audio.clamp_f32(s.reverb_pct.to_f32() / 100.0, 0.0, 0.8)
+    let bright = audio.clamp_f32((s.cutoff_hz.to_f32() - 180.0) / 13820.0, 0.1, 1.0)
+    let punch = audio.clamp_f32(0.45 + s.drive_pct.to_f32() / 200.0, 0.2, 1.0)
+    let gain = audio.clamp_f32(mix_gain, 0.0, 0.5)
+
+    for f in 0..total_frames {
+        while next_ev < total_steps && onsets[next_ev] == f {
+            let st = next_ev % 16
+            let seed = (next_ev + 1) * 0x9E37_79B9u64
+            for ti in 0..4u64 {
+                let audible = !s.tracks[ti].muted && (!any_solo || s.tracks[ti].solo)
+                if !audible || !s.tracks[ti].steps[st] { continue }
+                let vel = audio.clamp_f32(s.tracks[ti].velocities[st].to_f32() / 127.0, 0.1, 1.0) * (s.tracks[ti].gain_pct.to_f32() / 100.0)
+                let pan = audio.clamp_f32(s.tracks[ti].pan_pct.to_f32() / 50.0, -1.0, 1.0)
+                if ti == 0 {
+                    rack.trigger(.Kick, clips.view_of(), clip_onsets.view_of(), vel, 0.0, .Some(pan), 0.72, punch, bright, room * 0.25, seed)
+                } else if ti == 1 {
+                    rack.trigger(.Rim, clips.view_of(), clip_onsets.view_of(), vel, 5.0, .Some(pan), 0.65, punch, bright, room * 0.5, seed + 1)
+                } else if ti == 2 {
+                    let hat_role: audio.PadRole = if vel > 0.85 { .OpenHat } else { .ClosedHat }
+                    // +7 semitones exercises bandlimited step > 1 resampling cleanly.
+                    rack.trigger(hat_role, clips.view_of(), clip_onsets.view_of(), vel, 7.0, .Some(pan), 0.75, punch, bright, room * 0.35, seed + 2)
+                } else {
+                    rack.trigger(.Clap, clips.view_of(), clip_onsets.view_of(), vel, 3.0, .Some(pan), 0.55, punch, bright, room * 0.6, seed + 3)
+                }
+            }
+            next_ev += 1
+        }
+        let (dl, dr, rl, rr, _, _) = rack.step(clips.view_of(), (f & 63) == 0)
+        let add_l = (dl + rl * 0.35) * gain
+        let add_r = (dr + rr * 0.35) * gain
+        let cur_l = samples[f * 2] + add_l
+        let cur_r = samples[f * 2 + 1] + add_r
+        samples[f * 2] = audio.clamp_f32(audio.tanh7(cur_l), -1.0, 1.0)
+        samples[f * 2 + 1] = audio.clamp_f32(audio.tanh7(cur_r), -1.0, 1.0)
+    }
+}
+
 /// Renders `bars` full bars of stereo PCM at `sample_rate` Hz using `audio.Groove.mpc` swing timing.
 pub fn render_pattern_pcm(s: synth_daw.model.AppState, bars: u64, sample_rate: u32) -> RenderResult {
     let bar_count = if bars == 0 { 1u64 } else { bars }
@@ -653,6 +735,10 @@ pub fn render_pattern_pcm(s: synth_daw.model.AppState, bars: u64, sample_rate: u
                 focus_mono.push((fr.l + fr.r) * 0.5)
             }
         }
+    }
+
+    if sample_rate == audio.SR {
+        mix_hybrid_drum_layer(s, total_frames, onsets.view_of(), mut samples, 0.14)
     }
 
     let focus_len = if focus_end > focus_start { (focus_end - focus_start).to_f64() } else { 1.0 }

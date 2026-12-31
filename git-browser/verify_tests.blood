@@ -650,3 +650,33 @@ test "stress: 1,200-commit branching DAG runs lane solver, GUI virtualization, a
 test "zero-allocation budget contract holds on Tab and clamp_index hot paths" {
     assert check_zero_alloc_hot_helpers()
 }
+
+test "native ui.Alert confirmation descriptor and ui.EV_ALERT matching handle discard and cancel cleanly" {
+    let discard_alert = git_browser.gui.build_confirm_alert(
+        .DiscardFile { path: "src/main.blood", untracked: false },
+        "Discard unstaged changes?",
+        "This will permanently revert src/main.blood.",
+    )
+    assert discard_alert.style == .Warning
+    assert discard_alert.action == .Destructive
+    assert discard_alert.confirm == "Discard Changes"
+    assert discard_alert.cancel == .Some("Cancel")
+
+    let del_alert = git_browser.gui.build_confirm_alert(
+        .DiscardFile { path: "tmp.txt", untracked: true },
+        "Delete untracked file?",
+        "This will permanently revert tmp.txt.",
+    )
+    assert del_alert.confirm == "Delete File"
+    assert del_alert.action == .Destructive
+
+    let .Some(aid) = ui.AlertId.from_raw(7i32) else { assert false; return }
+    let confirm_ev = ui.engine.HostEvent { kind: ui.EV_ALERT, mods: 0u32, a: aid.raw(), b: ui.ALERT_CONFIRM, t_ns: 0u64 }
+    let cancel_ev = ui.engine.HostEvent { kind: ui.EV_ALERT, mods: 0u32, a: aid.raw(), b: ui.ALERT_CANCEL, t_ns: 0u64 }
+    let stale_ev = ui.engine.HostEvent { kind: ui.EV_ALERT, mods: 0u32, a: 99i32, b: ui.ALERT_CONFIRM, t_ns: 0u64 }
+
+    assert git_browser.gui.match_alert_event(.Some(aid), confirm_ev) == .Some(true)
+    assert git_browser.gui.match_alert_event(.Some(aid), cancel_ev) == .Some(false)
+    assert git_browser.gui.match_alert_event(.Some(aid), stale_ev) is .None
+    assert git_browser.gui.match_alert_event(.None, confirm_ev) is .None
+}

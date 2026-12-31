@@ -333,6 +333,7 @@ pub struct BinaryReport {
     pub build_platform: str = ""
     pub code_signed: bool = false
     pub code_sign_info: str = "unsigned"
+    pub elf_dyn_exports_info: str = ""
     pub load_cmd_count: u64 = 0
     pub total_mapped_size: u64 = 0
     pub graph_nodes: u64 = 0

@@ -539,7 +539,164 @@ test "real macOS Mach-O binary inspection parses segments, sections, symbols, gr
         let hex = bin_inspector.analyzer.build_hex_rows(rep.raw_bytes, 0, 0x100000000u64, 64)
         assert hex.len() == 4
         assert hex[0].hex_left.starts_with("cf fa ed fe")
+        assert rep.elf_dyn_exports_info == ""
     }
+}
+
+@overflow(wrap)
+priv fn test_gnu_hash(name: str) -> u32 {
+    let h: u32 = 5381u32
+    let bs = std.bytes.of_str(name)
+    for b in bs {
+        h = h * 33u32 + b.to_u32()
+    }
+    h
+}
+
+priv fn write_u16_le(mut buf: Vec<u8>, off: u64, v: u16) {
+    buf[off] = (v & 0xFFu16).to_u8()
+    buf[off + 1u64] = ((v >> 8u16) & 0xFFu16).to_u8()
+}
+
+priv fn write_u32_le(mut buf: Vec<u8>, off: u64, v: u32) {
+    buf[off] = (v & 0xFFu32).to_u8()
+    buf[off + 1u64] = ((v >> 8u32) & 0xFFu32).to_u8()
+    buf[off + 2u64] = ((v >> 16u32) & 0xFFu32).to_u8()
+    buf[off + 3u64] = ((v >> 24u32) & 0xFFu32).to_u8()
+}
+
+priv fn write_u64_le(mut buf: Vec<u8>, off: u64, v: u64) {
+    write_u32_le(mut buf, off, (v & 0xFFFF_FFFFu64).to_u32())
+    write_u32_le(mut buf, off + 4u64, ((v >> 32u64) & 0xFFFF_FFFFu64).to_u32())
+}
+
+priv fn build_synthetic_elf64_with_gnu_hash() -> Vec<u8> {
+    // Complete 1024-byte ELF64 ET_DYN image with:
+    //   - Elf64_Ehdr @ 0x000 (64 B)
+    //   - 2 Elf64_Phdr @ 0x040 (PT_LOAD 0..1024, PT_DYNAMIC @ 0x300 len 128)
+    //   - DT_STRTAB @ 0x100 ("\0main\0_start\0")
+    //   - DT_SYMTAB @ 0x140 (3 Elf64_Sym entries: [0]=undef, [1]="main", [2]="_start")
+    //   - DT_VERSYM @ 0x1C0 (3 u16 entries: [0]=0, [1]=2, [2]=2)
+    //   - DT_GNU_HASH @ 0x200 (1 bucket, symoffset=1, bloom_size=1, shift=6)
+    //   - PT_DYNAMIC @ 0x300 (7 Elf64_Dyn entries)
+    let buf: Vec<u8> = Vec.filled<u8>(1024u64, 0u8)
+
+    // ELF64 header (e_ident + fields).
+    buf[0] = 0x7Fu8
+    buf[1] = 'E'
+    buf[2] = 'L'
+    buf[3] = 'F'
+    buf[4] = 2u8 // ELFCLASS64
+    buf[5] = 1u8 // ELFDATA2LSB
+    buf[6] = 1u8 // EV_CURRENT
+    write_u16_le(mut buf, 16u64, binfmt.ET_DYN)
+    write_u16_le(mut buf, 18u64, binfmt.EM_X86_64)
+    write_u32_le(mut buf, 20u64, 1u32) // e_version
+    write_u64_le(mut buf, 24u64, 0x1000u64) // e_entry
+    write_u64_le(mut buf, 32u64, 0x40u64) // e_phoff
+    write_u64_le(mut buf, 40u64, 0u64) // e_shoff
+    write_u16_le(mut buf, 52u64, 64u16) // e_ehsize
+    write_u16_le(mut buf, 54u64, 56u16) // e_phentsize
+    write_u16_le(mut buf, 56u64, 2u16) // e_phnum
+
+    // Phdr[0] @ 0x40: PT_LOAD covering [0..1024) at vaddr 0.
+    write_u32_le(mut buf, 0x40u64, binfmt.PT_LOAD)
+    write_u32_le(mut buf, 0x44u64, 5u32) // PF_R | PF_X
+    write_u64_le(mut buf, 0x48u64, 0u64) // p_offset
+    write_u64_le(mut buf, 0x50u64, 0u64) // p_vaddr
+    write_u64_le(mut buf, 0x58u64, 0u64) // p_paddr
+    write_u64_le(mut buf, 0x60u64, 1024u64) // p_filesz
+    write_u64_le(mut buf, 0x68u64, 1024u64) // p_memsz
+    write_u64_le(mut buf, 0x70u64, 0x1000u64) // p_align
+
+    // Phdr[1] @ 0x78: PT_DYNAMIC @ 0x300 (128 bytes).
+    write_u32_le(mut buf, 0x78u64, binfmt.PT_DYNAMIC)
+    write_u32_le(mut buf, 0x7Cu64, 4u32) // PF_R
+    write_u64_le(mut buf, 0x80u64, 0x300u64) // p_offset
+    write_u64_le(mut buf, 0x88u64, 0x300u64) // p_vaddr
+    write_u64_le(mut buf, 0x90u64, 0x300u64) // p_paddr
+    write_u64_le(mut buf, 0x98u64, 128u64) // p_filesz
+    write_u64_le(mut buf, 0xA0u64, 128u64) // p_memsz
+    write_u64_le(mut buf, 0xA8u64, 8u64) // p_align
+
+    // DT_STRTAB @ 0x100: "\0main\0_start\0" (length 13).
+    let strtab = std.bytes.of_str("\0main\0_start\0")
+    for i in 0u64..strtab.len() {
+        buf[0x100u64 + i] = strtab[i]
+    }
+
+    // DT_SYMTAB @ 0x140 (24 bytes per Elf64_Sym):
+    // sym[1] @ 0x158: st_name=1 ("main"), STB_GLOBAL|STT_FUNC (0x12), STV_DEFAULT (0), st_shndx=1
+    write_u32_le(mut buf, 0x158u64, 1u32)
+    buf[0x15Cu64] = 0x12u8
+    buf[0x15Du64] = 0u8
+    write_u16_le(mut buf, 0x15Eu64, 1u16)
+
+    // sym[2] @ 0x170: st_name=6 ("_start"), STB_GLOBAL|STT_FUNC (0x12), STV_DEFAULT (0), st_shndx=1
+    write_u32_le(mut buf, 0x170u64, 6u32)
+    buf[0x174u64] = 0x12u8
+    buf[0x175u64] = 0u8
+    write_u16_le(mut buf, 0x176u64, 1u16)
+
+    // DT_VERSYM @ 0x1C0: default non-hidden version (2) for sym[1] and sym[2].
+    write_u16_le(mut buf, 0x1C2u64, 2u16)
+    write_u16_le(mut buf, 0x1C4u64, 2u16)
+
+    // DT_GNU_HASH @ 0x200: nbuckets=1, symoffset=1, bloom_size=1, bloom_shift=6.
+    let h_main = test_gnu_hash("main")
+    let h_start = test_gnu_hash("_start")
+    let m1 = (1u64 << (h_main.to_u64() & 63u64)) | (1u64 << ((h_main >> 6u32).to_u64() & 63u64))
+    let m2 = (1u64 << (h_start.to_u64() & 63u64)) | (1u64 << ((h_start >> 6u32).to_u64() & 63u64))
+    write_u32_le(mut buf, 0x200u64, 1u32) // nbuckets
+    write_u32_le(mut buf, 0x204u64, 1u32) // symoffset
+    write_u32_le(mut buf, 0x208u64, 1u32) // bloom_size
+    write_u32_le(mut buf, 0x20Cu64, 6u32) // bloom_shift
+    write_u64_le(mut buf, 0x210u64, m1 | m2) // bloom[0]
+    write_u32_le(mut buf, 0x218u64, 1u32) // buckets[0] = sym 1
+    write_u32_le(mut buf, 0x21Cu64, h_main & 0xFFFF_FFFEu32) // chain[0] (continues)
+    write_u32_le(mut buf, 0x220u64, h_start | 1u32) // chain[1] (end of chain)
+
+    // PT_DYNAMIC @ 0x300: standard ELF64 dynamic tags + values.
+    let dyn_entries: [(i64, u64); 7] = [
+        (5i64, 0x100u64),           // DT_STRTAB
+        (10i64, strtab.len()),      // DT_STRSZ
+        (6i64, 0x140u64),           // DT_SYMTAB
+        (11i64, 24u64),             // DT_SYMENT
+        (0x6FFFFEF5i64, 0x200u64),  // DT_GNU_HASH
+        (0x6FFFFFF0i64, 0x1C0u64),  // DT_VERSYM
+        (0i64, 0u64),               // DT_NULL
+    ]
+    for i in 0u64..dyn_entries.len() {
+        write_u64_le(mut buf, 0x300u64 + i * 16u64, dyn_entries[i].0.to_u64())
+        write_u64_le(mut buf, 0x308u64 + i * 16u64, dyn_entries[i].1)
+    }
+    move buf
+}
+
+test "ELF64 dynamic symbol export inspection via binfmt.exports_dynamic_symbols" {
+    let elf_buf = build_synthetic_elf64_with_gnu_hash()
+    let parsed_opt = binfmt.parse_elf64(elf_buf)
+    assert parsed_opt is .Some(_)
+    let .Some(efile) = parsed_opt else { assert false; return }
+
+    // 1. Direct binfmt.exports_dynamic_symbols checks on DT_GNU_HASH.
+    assert binfmt.exports_dynamic_symbols(elf_buf, efile, []) == .Some(true)
+    assert binfmt.exports_dynamic_symbols(elf_buf, efile, ["main"]) == .Some(true)
+    assert binfmt.exports_dynamic_symbols(elf_buf, efile, ["main", "_start"]) == .Some(true)
+    assert binfmt.exports_dynamic_symbols(elf_buf, efile, ["main", "__libc_start_main"]) == .Some(false)
+
+    // 2. Full analyzer pipeline surfaces verified exports in BinaryReport + CLI summary.
+    let rep = bin_inspector.analyzer.analyze_bytes("/tmp/synth-linux-x86_64.so", elf_buf)
+    assert rep.format is .Elf64
+    assert rep.arch == "x86_64"
+    assert rep.elf_dyn_exports_info.contains("DT_GNU_HASH ok")
+    assert rep.elf_dyn_exports_info.contains("main")
+    assert rep.elf_dyn_exports_info.contains("_start")
+    assert !rep.elf_dyn_exports_info.contains("__libc_start_main")
+
+    let cli_out = bin_inspector.analyzer.format_cli_report(rep)
+    assert cli_out.contains("ELF Exports:")
+    assert cli_out.contains("DT_GNU_HASH ok")
 }
 
 priv fn pure_on_gui_test(
