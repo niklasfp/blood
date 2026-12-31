@@ -1097,75 +1097,6 @@ priv fn draw_source_pane(
             let click_text = doc_text.clone()
             let click_spans = spans.clone()
             v.col("src_scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                v.on_input { move ev =>
-                    match ev.kind {
-                        .Down { .. } => {
-                            let local_x = ev.x - ev.rect.x
-                            let local_y = ev.y - ev.rect.y
-                            let row_off: u64 = if local_y <= 0.0 { 0u64 } else { (local_y / 21.0).to_u64() }
-                            let target_idx = if start_line + row_off < click_spans.len() {
-                                start_line + row_off
-                            } else if click_spans.len() > 0u64 {
-                                click_spans.len() - 1u64
-                            } else {
-                                0u64
-                            }
-                            if target_idx < click_spans.len() {
-                                let (ls, le) = click_spans[target_idx]
-                                let line_len = le - ls
-                                let text_x = local_x - 44.0
-                                let approx_col: u64 = if text_x <= 0.0 { 0u64 } else { (text_x / 7.5).to_u64() }
-                                let raw_off = if approx_col >= line_len { line_len } else { approx_col }
-                                let line_slice: view str = click_text[ls..le]
-                                let safe_off = line_slice.floor_char_boundary(raw_off)
-                                .Send(.EditorOp { op: .SetCaret { pos: ls + safe_off } })
-                            } else {
-                                .Send(.EditorFocusChanged { focused: true })
-                            }
-                        }
-                        .Focus => .Send(.EditorFocusChanged { focused: true })
-                        .Blur => .Send(.EditorFocusChanged { focused: false })
-                        .Wheel { dy, .. } => {
-                            let step: i64 = if dy > 0.0 { 3 } else if dy < 0.0 { -3 } else { 0 }
-                            if step != 0 { .Send(.ScrollSource { delta: step }) } else { .Pass }
-                        }
-                        .Text { text } => .Send(.EditorOp { op: .InsertText { text: move text } })
-                        .Key { key, .. } => {
-                            if ev.mods.cmd {
-                                match key {
-                                    .Char { ch: 'z' } => {
-                                        if ev.mods.shift {
-                                            .Send(.EditorOp { op: .Redo })
-                                        } else {
-                                            .Send(.EditorOp { op: .Undo })
-                                        }
-                                    }
-                                    .Char { ch: 'a' } => .Send(.EditorOp { op: .SelectAll })
-                                    .Char { ch: 's' } => .Send(.SaveFile)
-                                    .Char { ch: 'e' } => .Send(.ExportPdf)
-                                    _ => .Pass
-                                }
-                            } else {
-                                match key {
-                                    .Escape => .Send(.EditorFocusChanged { focused: false })
-                                    .Enter => .Send(.EditorOp { op: .Newline })
-                                    .Space => .Send(.EditorOp { op: .InsertText { text: " " } })
-                                    .Tab => .Send(.EditorOp { op: .Tab })
-                                    .Backspace => .Send(.EditorOp { op: .Backspace })
-                                    .Delete => .Send(.EditorOp { op: .Delete })
-                                    .Left => .Send(.EditorOp { op: .MoveCaret { delta: -1 } })
-                                    .Right => .Send(.EditorOp { op: .MoveCaret { delta: 1 } })
-                                    .Up => .Send(.EditorOp { op: .MoveLine { delta: -1 } })
-                                    .Down => .Send(.EditorOp { op: .MoveLine { delta: 1 } })
-                                    .Home => .Send(.EditorOp { op: .LineHome })
-                                    .End => .Send(.EditorOp { op: .LineEnd })
-                                    _ => .Pass
-                                }
-                            }
-                        }
-                        _ => .Pass
-                    }
-                }
                 for li in start_line..end_line {
                     let (ls, le) = spans[li]
                     let line_slice: view str = doc_text[ls..le]
@@ -1190,6 +1121,74 @@ priv fn draw_source_pane(
                     if is_fence_toggle {
                         in_fence = !in_fence
                     }
+                }
+            }
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Down { .. } => {
+                        // `ev.x` / `ev.y` are already local to `src_scroll`'s rect.
+                        let row_off: u64 = if ev.y <= 0.0 { 0u64 } else { (ev.y / 21.0).to_u64() }
+                        let target_idx = if start_line + row_off < click_spans.len() {
+                            start_line + row_off
+                        } else if click_spans.len() > 0u64 {
+                            click_spans.len() - 1u64
+                        } else {
+                            0u64
+                        }
+                        if target_idx < click_spans.len() {
+                            let (ls, le) = click_spans[target_idx]
+                            let line_len = le - ls
+                            let text_x = ev.x - 44.0
+                            let approx_col: u64 = if text_x <= 0.0 { 0u64 } else { (text_x / 7.5).to_u64() }
+                            let raw_off = if approx_col >= line_len { line_len } else { approx_col }
+                            let line_slice: view str = click_text[ls..le]
+                            let safe_off = line_slice.floor_char_boundary(raw_off)
+                            .Send(.EditorOp { op: .SetCaret { pos: ls + safe_off } })
+                        } else {
+                            .Send(.EditorFocusChanged { focused: true })
+                        }
+                    }
+                    .Focus => .Send(.EditorFocusChanged { focused: true })
+                    .Blur => .Send(.EditorFocusChanged { focused: false })
+                    .Wheel { dy, .. } => {
+                        let step: i64 = if dy > 0.0 { 3 } else if dy < 0.0 { -3 } else { 0 }
+                        if step != 0 { .Send(.ScrollSource { delta: step }) } else { .Pass }
+                    }
+                    .Text { text } => .Send(.EditorOp { op: .InsertText { text: move text } })
+                    .Key { key, .. } => {
+                        if ev.mods.cmd {
+                            match key {
+                                .Char { ch: 'z' } => {
+                                    if ev.mods.shift {
+                                        .Send(.EditorOp { op: .Redo })
+                                    } else {
+                                        .Send(.EditorOp { op: .Undo })
+                                    }
+                                }
+                                .Char { ch: 'a' } => .Send(.EditorOp { op: .SelectAll })
+                                .Char { ch: 's' } => .Send(.SaveFile)
+                                .Char { ch: 'e' } => .Send(.ExportPdf)
+                                _ => .Pass
+                            }
+                        } else {
+                            match key {
+                                .Escape => .Send(.EditorFocusChanged { focused: false })
+                                .Enter => .Send(.EditorOp { op: .Newline })
+                                .Space => .Send(.EditorOp { op: .InsertText { text: " " } })
+                                .Tab => .Send(.EditorOp { op: .Tab })
+                                .Backspace => .Send(.EditorOp { op: .Backspace })
+                                .Delete => .Send(.EditorOp { op: .Delete })
+                                .Left => .Send(.EditorOp { op: .MoveCaret { delta: -1 } })
+                                .Right => .Send(.EditorOp { op: .MoveCaret { delta: 1 } })
+                                .Up => .Send(.EditorOp { op: .MoveLine { delta: -1 } })
+                                .Down => .Send(.EditorOp { op: .MoveLine { delta: 1 } })
+                                .Home => .Send(.EditorOp { op: .LineHome })
+                                .End => .Send(.EditorOp { op: .LineEnd })
+                                _ => .Pass
+                            }
+                        }
+                    }
+                    _ => .Pass
                 }
             }
             draw_v_scrollbar(mut v, p, "src_sb", total_lines, vis_rows, start_line, track_h, false)

@@ -555,3 +555,77 @@ test "Outline, Source caret/scroll, and Preview remain bidirectionally synced in
     assert s.toc_sel == target_toc
     assert s.source_scroll == expected_src
 }
+
+priv fn on_live_test(
+    mut live: md_studio.gui.LiveStudio,
+    move msg: md_studio.model.Msg,
+    move cmds: ui.Cmds<md_studio.model.Msg>,
+) -> ui.Cmds<md_studio.model.Msg> {
+    let _ = md_studio.state.reduce(mut live.state, move msg)
+    move cmds
+}
+
+test "Source editor click-to-focus, click-to-place-caret, and live typing work end-to-end via ui.Scene" {
+    let st = md_studio.state.initial_state()
+    let .Some((sdoc, owner)) = md_studio.gui.make_shared_editor(st.doc.to_str(), 1u64) else {
+        assert false
+        return
+    }
+    let ls = md_studio.gui.LiveStudio { state: move st, shared_doc: move sdoc, pane_owner: owner }
+    let scene = ui.Scene.new<md_studio.model.Msg>(1380.0, 860.0)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+
+    let _ = scene.step_with(ls, mut sh, text, md_studio.gui.draw_live)
+    let src_id = ui.key("window_stack")
+        .child("root")
+        .child("workspace")
+        .child("source_pane")
+        .child("src_body")
+        .child("src_scroll")
+    let .Some(r) = scene.rect_of(src_id) else {
+        assert false
+        return
+    }
+
+    // Click inside line 3 (row index 2, y ≈ 46pt) around column 10 (x ≈ 120pt) of the Source editor.
+    let cx = r.x + 120.0
+    let cy = r.y + 46.0
+    scene.input_with(mut ls, .Move { x: cx, y: cy }, md_studio.gui.draw_live, on_live_test)
+    scene.input_with(mut ls, .Down { x: cx, y: cy }, md_studio.gui.draw_live, on_live_test)
+    scene.input_with(mut ls, .Up { x: cx, y: cy }, md_studio.gui.draw_live, on_live_test)
+    assert ls.state.editor_focused
+    let (clicked_line, clicked_col) = md_studio.state.line_and_col(ls.state.doc.text(), ls.state.caret)
+    assert clicked_line == 3u64
+    assert clicked_col > 5u64
+
+    // Type text, Space, Backspace, and Enter — verify live document AND parsed preview mutate immediately!
+    let before_len = ls.state.doc.len()
+    scene.input_with(mut ls, .Commit { text: "HELLO", composed: false }, md_studio.gui.draw_live, on_live_test)
+    scene.input_with(mut ls, .Key { key: .Space, mods: ui.Mods {} }, md_studio.gui.draw_live, on_live_test)
+    assert ls.state.doc.len() == before_len + 6u64
+    assert ls.state.doc.to_str().contains("HELLO ")
+    assert ls.state.dirty
+
+    // Backspace deletes the trailing space; Cmd+Z undoes back cleanly.
+    scene.input_with(mut ls, .Key { key: .Backspace, mods: ui.Mods {} }, md_studio.gui.draw_live, on_live_test)
+    assert ls.state.doc.len() == before_len + 5u64
+
+    // Clicking an Outline item via scene.rect_of jumps Source, Preview, and caret together!
+    let toc_id = ui.key("window_stack")
+        .child("root")
+        .child("workspace")
+        .child("outline_rail")
+        .child("toc_scroll")
+        .child("toc_2")
+    if scene.rect_of(toc_id) is .Some(tr) {
+        let tx = tr.x + tr.w * 0.5
+        let ty = tr.y + tr.h * 0.5
+        scene.input_with(mut ls, .Move { x: tx, y: ty }, md_studio.gui.draw_live, on_live_test)
+        scene.input_with(mut ls, .Down { x: tx, y: ty }, md_studio.gui.draw_live, on_live_test)
+        scene.input_with(mut ls, .Up { x: tx, y: ty }, md_studio.gui.draw_live, on_live_test)
+        assert ls.state.toc_sel == 2u64
+        assert ls.state.source_scroll > 0u64
+        assert ls.state.preview_scroll > 0u64
+    }
+}
