@@ -1651,6 +1651,8 @@ pub fn bootstrap_state(reset_count: u64 = 0u64) -> mcp_inspector.model.AppState 
     let stdio_cfg = build_stdio_config_view()
     let last_wire = if wire_log.len() > 0u64 { wire_log.len() - 1u64 } else { 0u64 }
 
+    let default_args = if tools.len() > 1u64 { tools[1].sample_args_json.clone() } else { "{}" }
+
     mcp_inspector.model.AppState {
         active_tab: .SessionTools
         theme: .Dark
@@ -1663,6 +1665,15 @@ pub fn bootstrap_state(reset_count: u64 = 0u64) -> mcp_inspector.model.AppState 
         capabilities_json: move caps_json
         session_ready: ready
         session_reset_count: reset_count
+        is_external: false
+        external_cmd: "docker mcp gateway run --profile default"
+        external_pid: 0u32
+        tool_args_draft: move default_args
+        pending_connect_external: false
+        pending_disconnect_external: false
+        pending_external_tool_exec: false
+        pending_external_resource_read: false
+        pending_external_prompt_get: false
         tools: move tools
         selected_tool: 1u64
         tool_exec_count: 1u64
@@ -1782,6 +1793,489 @@ pub fn run_stdio_probe(exe_path: str) -> str needs { std.sys.Process, std.sys.Cl
 
     let _ = child.close(mut client)
     "STDIO PROBE OK\n  child_pid: $pid\n  protocol:  $ver\n  tools:     $tools_count\n  math_eval: $tool_out\n"
+}
+
+/// Live external stdio MCP child-process session (e.g., Docker MCP Toolkit `docker mcp gateway run`).
+pub struct LiveStdioConn {
+    pub child: mcp.process.Child
+    pub client: mcp.client.Client
+    pub cmd_line: str
+}
+
+/// Splits a command line string into argv tokens by ASCII whitespace (supporting simple quotes).
+pub fn split_cmd_line(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    let in_sq = false
+    let in_dq = false
+    let bs = std.bytes.of_str(raw)
+    for b in bs {
+        if b == '\'' && !in_dq {
+            in_sq = !in_sq
+        } else if b == '"' && !in_sq {
+            in_dq = !in_dq
+        } else if (b == ' ' || b == '\t' || b == '\n') && !in_sq && !in_dq {
+            if !cur.is_empty() {
+                out.push(cur.to_str() ?? "")
+                cur.clear()
+            }
+        } else {
+            cur.push_byte(b)
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur.to_str() ?? "")
+    }
+    out
+}
+
+/// Closes a live external stdio MCP child process cleanly.
+pub fn disconnect_external_stdio(move conn: LiveStdioConn) needs { std.sys.Process } {
+    let LiveStdioConn { child, client, .. } = move conn
+    let _ = child.close(mut client)
+}
+
+/// Spawns an external stdio MCP server (e.g. `docker mcp gateway run --profile default`) via
+/// `mcp.process.connect` in dual-era `.Auto` mode, negotiates capabilities, and discovers tools,
+/// resources, and prompts into `s` (read-only — never auto-invokes external tools).
+pub fn connect_external_stdio(
+    cmd_line: str,
+    mut s: mcp_inspector.model.AppState,
+) -> Option<LiveStdioConn> needs { std.sys.Process, std.sys.Clock } {
+    let argv = split_cmd_line(cmd_line.trim())
+    if argv.is_empty() {
+        s.toast_ok = false
+        s.toast_text = "External stdio command is empty"
+        return .None
+    }
+    let cmd = std.sys.command(argv[0])
+    for i in 1u64..argv.len() {
+        cmd.args.push(argv[i].clone())
+    }
+    let ccfg = mcp.client.Client.Config {
+        mode: .Auto
+        ..mcp.client.Client.Config.new("blood-mcp-inspector", "0.1.0")
+    }
+    let pcfg = mcp.process.Config {
+        startup_timeout: std.time.seconds(25i64)
+        probe_timeout: std.time.seconds(4i64)
+        read_timeout: std.time.seconds(15i64)
+        close_grace: std.time.seconds(2i64)
+        max_stderr_bytes: 8_192u64
+    }
+    let conn_res = try mcp.process.connect(cmd, move ccfg, pcfg)
+    let pair = match move conn_res {
+        .Ok(p) => move p
+        .Err(e) => {
+            s.toast_ok = false
+            s.toast_text = "Stdio connect failed: ${e.message}"
+            return .None
+        }
+    }
+    let (child, client) = move pair
+    let pid = child.pid()
+    let ver = client.protocol_version() ?? "unknown"
+    let era = match client.era() {
+        .Some(.Modern) => "Modern"
+        .Some(.Handshake) => "Handshake"
+        .None => "Unknown"
+    }
+    let srv_name = "external-mcp"
+    let srv_ver = "0.0.0"
+    if client.server_info() is .Some(si) {
+        srv_name = si.name.clone()
+        srv_ver = si.version.clone()
+    }
+    let srv_inst = client.instructions() ?? ""
+    let caps_json = if client.capabilities() is .Some(cobj) {
+        (try std.json.format_pretty(cobj.as_str())).ok() ?? cobj.as_str().clone()
+    } else {
+        "{}"
+    }
+
+    let wire: Vec<mcp_inspector.model.WireEntry> = []
+    push_wire(
+        mut wire,
+        .ServerToClient,
+        "initialize/ready",
+        "Connected PID $pid -> $srv_name v$srv_ver ($ver, $era)",
+        "{\"command\":\"$cmd_line\",\"pid\":$pid,\"server\":\"$srv_name\",\"version\":\"$srv_ver\",\"protocol\":\"$ver\",\"era\":\"$era\",\"capabilities\":$caps_json}",
+    )
+
+    let tools: Vec<mcp_inspector.model.ToolCatalogItem> = []
+    let resources: Vec<mcp_inspector.model.ResourceItem> = []
+    let prompts: Vec<mcp_inspector.model.PromptItem> = []
+
+    // Fetch tools/list (paginated up to 6 pages so large Docker MCP catalogs load cleanly)
+    let cursor: Option<str> = .None
+    for _ in 0u64..6u64 {
+        push_wire(mut wire, .ClientToServer, "tools/list", "Listing external MCP tools", "{\"method\":\"tools/list\"}")
+        let req_ok = (try client.list_tools_page(cursor.clone())).is_ok()
+            && (try child.flush(mut client)).is_ok()
+        if !req_ok { break }
+        let got_page = false
+        let next_c: Option<str> = .None
+        for _ in 0u64..12u64 {
+            let step_res = try child.next(mut client, .Some(std.time.seconds(8i64)))
+            let .Ok(step) = step_res else { break }
+            match step {
+                .Event { event } => match event {
+                    .Response { response: .Tools { page }, .. } => {
+                        for t in page.tools {
+                            let ro = if t.annotations is .Some(a) { a.read_only_hint ?? false } else { false }
+                            let idem = if t.annotations is .Some(a) { a.idempotent_hint ?? false } else { false }
+                            let ow = if t.annotations is .Some(a) { a.open_world_hint ?? false } else { false }
+                            let sch = (try std.json.format_pretty(t.input_schema.as_str())).ok() ?? t.input_schema.as_str().clone()
+                            tools.push(mcp_inspector.model.ToolCatalogItem {
+                                name: t.name.clone()
+                                title: (t.title ?? t.name).clone()
+                                description: (t.description ?? "").clone()
+                                read_only: ro
+                                idempotent: idem
+                                open_world: ow
+                                sample_args_json: "{}"
+                                input_schema_json: move sch
+                            })
+                        }
+                        push_wire(
+                            mut wire,
+                            .ServerToClient,
+                            "tools/list",
+                            "Discovered ${page.tools.len()} tools (total ${tools.len()})",
+                            "{\"page_tools\":${page.tools.len()},\"total_tools\":${tools.len()}}",
+                        )
+                        next_c = page.next_cursor
+                        got_page = true
+                        break
+                    }
+                    .Failed { error, .. } => {
+                        push_wire(mut wire, .ServerToClient, "tools/list error", error.message.clone(), "{\"error\":\"${error.message}\"}")
+                        break
+                    }
+                    _ => {}
+                }
+                _ => break
+            }
+        }
+        if !got_page || next_c.is_none() { break }
+        cursor = move next_c
+    }
+
+    // Best-effort resources/list (ignore -32601 if server doesn't support resources)
+    if (try client.list_resources_page()).is_ok() && (try child.flush(mut client)).is_ok() {
+        for _ in 0u64..8u64 {
+            let step_res = try child.next(mut client, .Some(std.time.seconds(3i64)))
+            let .Ok(step) = step_res else { break }
+            match step {
+                .Event { event } => match event {
+                    .Response { response: .Resources { page }, .. } => {
+                        for r in page.resources {
+                            resources.push(mcp_inspector.model.ResourceItem {
+                                uri: r.uri.clone()
+                                name: r.name.clone()
+                                title: (r.title ?? r.name).clone()
+                                mime_type: (r.mime_type ?? "text/plain").clone()
+                                description: (r.description ?? "").clone()
+                                size_bytes: r.size ?? 0u64
+                            })
+                        }
+                        push_wire(mut wire, .ServerToClient, "resources/list", "Discovered ${resources.len()} resources", "{\"resources\":${resources.len()}}")
+                        break
+                    }
+                    .Failed { .. } => break
+                    _ => {}
+                }
+                _ => break
+            }
+        }
+    }
+
+    // Best-effort prompts/list
+    if (try client.list_prompts_page()).is_ok() && (try child.flush(mut client)).is_ok() {
+        for _ in 0u64..8u64 {
+            let step_res = try child.next(mut client, .Some(std.time.seconds(3i64)))
+            let .Ok(step) = step_res else { break }
+            match step {
+                .Event { event } => match event {
+                    .Response { response: .Prompts { page }, .. } => {
+                        for p in page.prompts {
+                            let anames: Vec<str> = []
+                            for a in p.arguments { anames.push(a.name.clone()) }
+                            prompts.push(mcp_inspector.model.PromptItem {
+                                name: p.name.clone()
+                                title: (p.title ?? p.name).clone()
+                                description: (p.description ?? "").clone()
+                                args_summary: std.text.join(anames, ", ")
+                            })
+                        }
+                        push_wire(mut wire, .ServerToClient, "prompts/list", "Discovered ${prompts.len()} prompts", "{\"prompts\":${prompts.len()}}")
+                        break
+                    }
+                    .Failed { .. } => break
+                    _ => {}
+                }
+                _ => break
+            }
+        }
+    }
+
+    s.is_external = true
+    s.external_cmd = cmd_line.clone()
+    s.external_pid = pid
+    s.session_ready = true
+    s.protocol_version = ver.clone()
+    s.protocol_era = era
+    s.server_name = srv_name.clone()
+    s.server_version = srv_ver.clone()
+    s.server_instructions = move srv_inst
+    s.capabilities_json = move caps_json
+    let tool_cnt = tools.len()
+    s.tools = move tools
+    s.selected_tool = 0u64
+    s.tool_args_draft = "{}"
+    s.tool_exec_count = 0u64
+    s.last_tool_exec = .None
+    s.resources = move resources
+    s.selected_resource = 0u64
+    s.resource_read = .None
+    s.prompts = move prompts
+    s.selected_prompt = 0u64
+    s.prompt_preview = .None
+    s.wire_log = move wire
+    s.selected_wire = if s.wire_log.len() > 0u64 { s.wire_log.len() - 1u64 } else { 0u64 }
+    s.toast_ok = true
+    s.toast_text = "Connected live to $srv_name v$srv_ver ($ver, $tool_cnt tools, PID $pid)"
+
+    .Some(LiveStdioConn { child: move child, client: move client, cmd_line: cmd_line.clone() })
+}
+
+/// Executes a live `tools/call` against a connected external stdio MCP server.
+pub fn execute_external_tool(
+    mut conn: LiveStdioConn,
+    tool_name: str,
+    args_json: str,
+    call_seq: u64,
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+) -> mcp_inspector.model.ToolExecRecord needs { std.sys.Process, std.sys.Clock } {
+    let ver = conn.client.protocol_version() ?? "unknown"
+    let clean_args = if args_json.trim().is_empty() { "{}" } else { args_json.trim().clone() }
+    let parsed_args = match try mcp.JsonObject.parse(clean_args) {
+        .Ok(obj) => Option.Some(move obj)
+        .Err(_) => {
+            return mcp_inspector.model.ToolExecRecord {
+                call_seq
+                tool_name: tool_name.clone()
+                args_json: clean_args
+                result_text: "Invalid JSON object in arguments"
+                structured_json: "{}"
+                is_error: true
+                protocol_version: ver
+            }
+        }
+    }
+    push_wire(
+        mut wire_log,
+        .ClientToServer,
+        "tools/call",
+        "External tools/call $tool_name (#$call_seq)",
+        "{\"method\":\"tools/call\",\"params\":{\"name\":\"$tool_name\",\"arguments\":$clean_args}}",
+    )
+    let send_ok = (try conn.client.call_tool(tool_name, parsed_args)).is_ok()
+        && (try conn.child.flush(mut conn.client)).is_ok()
+    if !send_ok {
+        return mcp_inspector.model.ToolExecRecord {
+            call_seq
+            tool_name: tool_name.clone()
+            args_json: clean_args
+            result_text: "Failed to write tools/call to stdio pipe"
+            structured_json: "{}"
+            is_error: true
+            protocol_version: ver
+        }
+    }
+
+    for _ in 0u64..16u64 {
+        let step_res = try conn.child.next(mut conn.client, .Some(std.time.seconds(15i64)))
+        let .Ok(step) = step_res else { break }
+        match step {
+            .Event { event } => match event {
+                .Response { response: .CallTool { outcome }, .. } => match outcome {
+                    .Complete { result } => {
+                        let text_out = ""
+                        for c in result.content {
+                            if c is .Text { text } {
+                                if !text_out.is_empty() { text_out.push("\n") }
+                                text_out.push(text)
+                            }
+                        }
+                        if text_out.is_empty() { text_out = "(empty content)" }
+                        let struct_raw = if result.structured is .Some(v) {
+                            (try std.json.format_pretty(v.as_str())).ok() ?? v.as_str().clone()
+                        } else {
+                            (try std.json.format_pretty(result.raw.as_str())).ok() ?? result.raw.as_str().clone()
+                        }
+                        push_wire(mut wire_log, .ServerToClient, "tools/call", "Reply from $tool_name", struct_raw.clone())
+                        return mcp_inspector.model.ToolExecRecord {
+                            call_seq
+                            tool_name: tool_name.clone()
+                            args_json: clean_args
+                            result_text: move text_out
+                            structured_json: move struct_raw
+                            is_error: result.is_error
+                            protocol_version: ver
+                        }
+                    }
+                    .Other { result_type, raw } => {
+                        let body = (try std.json.format_pretty(raw.as_str())).ok() ?? raw.as_str().clone()
+                        push_wire(mut wire_log, .ServerToClient, "tools/call", "Non-standard resultType=$result_type", body.clone())
+                        return mcp_inspector.model.ToolExecRecord {
+                            call_seq
+                            tool_name: tool_name.clone()
+                            args_json: clean_args
+                            result_text: "resultType=$result_type"
+                            structured_json: move body
+                            is_error: false
+                            protocol_version: ver
+                        }
+                    }
+                    .InputRequired { .. } => {
+                        return mcp_inspector.model.ToolExecRecord {
+                            call_seq
+                            tool_name: tool_name.clone()
+                            args_json: clean_args
+                            result_text: "Server requested interactive input_required continuation"
+                            structured_json: "{}"
+                            is_error: false
+                            protocol_version: ver
+                        }
+                    }
+                }
+                .Failed { error, .. } => {
+                    let msg = error.message.clone()
+                    push_wire(mut wire_log, .ServerToClient, "tools/call error", msg, "{\"error\":\"$msg\"}")
+                    return mcp_inspector.model.ToolExecRecord {
+                        call_seq
+                        tool_name: tool_name.clone()
+                        args_json: clean_args
+                        result_text: msg
+                        structured_json: "{}"
+                        is_error: true
+                        protocol_version: ver
+                    }
+                }
+                _ => {}
+            }
+            .Timeout => break
+            .Closed { .. } => break
+        }
+    }
+
+    mcp_inspector.model.ToolExecRecord {
+        call_seq
+        tool_name: tool_name.clone()
+        args_json: clean_args
+        result_text: "Timed out waiting for external tool response"
+        structured_json: "{}"
+        is_error: true
+        protocol_version: ver
+    }
+}
+
+/// Executes a live `resources/read` against a connected external stdio MCP server.
+pub fn read_external_resource(
+    mut conn: LiveStdioConn,
+    uri: str,
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+) -> Option<mcp_inspector.model.ResourceReadView> needs { std.sys.Process, std.sys.Clock } {
+    push_wire(mut wire_log, .ClientToServer, "resources/read", "External resources/read $uri", "{\"method\":\"resources/read\",\"params\":{\"uri\":\"$uri\"}}")
+    if (try conn.client.read_resource(uri)).is_err() || (try conn.child.flush(mut conn.client)).is_err() {
+        return .None
+    }
+    for _ in 0u64..12u64 {
+        let step_res = try conn.child.next(mut conn.client, .Some(std.time.seconds(8i64)))
+        let .Ok(step) = step_res else { break }
+        if step is .Event { event: .Response { response: .ReadResource { result }, .. } } {
+            let ttl_ms = if result.cache is .Some(ch) { ch.ttl_ms } else { 0u64 }
+            let scope = if result.cache is .Some(ch) { ch.scope.to_str() } else { "none" }
+            if result.contents.len() > 0u64 {
+                if result.contents[0] is .Text { uri: ruri, mime_type, text, meta } {
+                    let meta_str = if meta is .Some(m) {
+                        (try std.json.format_pretty(m.as_str())).ok() ?? m.as_str().clone()
+                    } else {
+                        "{}"
+                    }
+                    push_wire(mut wire_log, .ServerToClient, "resources/read", "Read $ruri (${text.len()} B)", text.clone())
+                    return .Some(mcp_inspector.model.ResourceReadView {
+                        uri: ruri.clone()
+                        mime_type: (mime_type ?? "text/plain").clone()
+                        text: text.clone()
+                        cache_ttl_ms: ttl_ms
+                        cache_scope: scope
+                        meta_json: move meta_str
+                    })
+                }
+            }
+            return .None
+        }
+    }
+    .None
+}
+
+/// Executes a live `prompts/get` against a connected external stdio MCP server.
+pub fn get_external_prompt(
+    mut conn: LiveStdioConn,
+    name: str,
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+) -> Option<mcp_inspector.model.PromptPreview> needs { std.sys.Process, std.sys.Clock } {
+    push_wire(mut wire_log, .ClientToServer, "prompts/get", "External prompts/get $name", "{\"method\":\"prompts/get\",\"params\":{\"name\":\"$name\"}}")
+    if (try conn.client.get_prompt(name)).is_err() || (try conn.child.flush(mut conn.client)).is_err() {
+        return .None
+    }
+    for _ in 0u64..12u64 {
+        let step_res = try conn.child.next(mut conn.client, .Some(std.time.seconds(8i64)))
+        let .Ok(step) = step_res else { break }
+        if step is .Event { event: .Response { response: .GetPrompt { result }, .. } } {
+            let role_s = "user"
+            let content_s = ""
+            if result.messages.len() > 0u64 {
+                role_s = result.messages[0].role.to_str()
+                if result.messages[0].content is .Text { text } { content_s = text.clone() }
+            }
+            push_wire(mut wire_log, .ServerToClient, "prompts/get", "Loaded prompt $name", content_s)
+            return .Some(mcp_inspector.model.PromptPreview {
+                name: name.clone()
+                description: (result.description ?? "").clone()
+                role: role_s
+                content_text: move content_s
+            })
+        }
+    }
+    .None
+}
+
+/// Formats a concise CLI report for `--connect-stdio <CMD...> --selftest` / `--docker-mcp --selftest`.
+pub fn format_external_report(s: mcp_inspector.model.AppState) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("=== Blood 0.0.28 MCP Inspector — Live External Stdio Discovery ===\n")
+    b.push_str("  command:          ${s.external_cmd}\n")
+    b.push_str("  connected:        ${s.is_external && s.session_ready}\n")
+    b.push_str("  server:           ${s.server_name} v${s.server_version}\n")
+    b.push_str("  protocol_version: ${s.protocol_version} (${s.protocol_era} Era)\n")
+    b.push_str("  tools:            ${s.tools.len()}\n")
+    b.push_str("  resources:        ${s.resources.len()}\n")
+    b.push_str("  prompts:          ${s.prompts.len()}\n")
+    if !s.toast_ok && !s.toast_text.is_empty() {
+        b.push_str("  error:            ${s.toast_text}\n")
+    }
+    let show_n = if s.tools.len() > 40u64 { 40u64 } else { s.tools.len() }
+    if show_n > 0u64 {
+        b.push_str("\nDiscovered Tools (first $show_n of ${s.tools.len()}):\n")
+        for i in 0u64..show_n {
+            let t = s.tools[i]
+            b.push_str("  - ${t.name}: ${t.description}\n")
+        }
+    }
+    b.to_str() ?? ""
 }
 
 /// Formats a comprehensive `--selftest` conformance report covering all MCP 2026-07-28 + AWS-LC suites.

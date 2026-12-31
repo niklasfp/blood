@@ -340,6 +340,17 @@ pub struct AppState {
     pub session_ready: bool = false
     pub session_reset_count: u64 = 0u64
 
+    // Live external stdio MCP connection (e.g. Docker MCP Toolkit)
+    pub is_external: bool = false
+    pub external_cmd: str = "docker mcp gateway run --profile default"
+    pub external_pid: u32 = 0u32
+    pub tool_args_draft: str = "{}"
+    pub pending_connect_external: bool = false
+    pub pending_disconnect_external: bool = false
+    pub pending_external_tool_exec: bool = false
+    pub pending_external_resource_read: bool = false
+    pub pending_external_prompt_get: bool = false
+
     // Tab 1: Tools
     pub tools: Vec<ToolCatalogItem> = []
     pub selected_tool: u64 = 0u64
@@ -458,7 +469,7 @@ pub struct AppState {
 }
 
 /// Elm/TEA messages for all GUI and TUI interactions.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum Msg {
     SelectTab { tab: InspectorTab }
     NextTab
@@ -466,6 +477,7 @@ pub enum Msg {
     ToggleTheme
     SetTheme { theme: ThemeMode }
     SelectTool { idx: u64 }
+    SetToolArgs { json: str }
     ExecuteSelectedTool
     SelectResource { idx: u64 }
     ReadSelectedResource
@@ -480,6 +492,9 @@ pub enum Msg {
     SelectHttpExchange { idx: u64 }
     RunHttpProbe
     SelectWire { idx: u64 }
+    SetExternalCmd { cmd: str }
+    RequestConnectExternal
+    RequestDisconnectExternal
     MoveUp
     MoveDown
     TriggerPrimaryAction

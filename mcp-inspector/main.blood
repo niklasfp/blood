@@ -23,6 +23,7 @@ pub struct CliConfig {
     pub width: f32 = 1380.0
     pub height: f32 = 860.0
     pub probe_exe: str = ""
+    pub connect_stdio: str = ""
 }
 
 priv fn parse_size(raw: str) -> Option<(f32, f32)> {
@@ -42,8 +43,18 @@ pub fn parse_args(args: [str]) -> CliConfig {
     let expect_theme = false
     let expect_size = false
     let expect_probe_exe = false
+    let expect_connect_stdio = false
+    let connect_parts: Vec<str> = []
 
     for a in args {
+        if expect_connect_stdio {
+            if a == "--gui" || a == "--tui" || a == "--selftest" {
+                expect_connect_stdio = false
+            } else {
+                connect_parts.push(a.clone())
+                continue
+            }
+        }
         if expect_out {
             cfg.out_path = a.clone()
             expect_out = false
@@ -94,6 +105,10 @@ pub fn parse_args(args: [str]) -> CliConfig {
         } else if a == "--stdio-probe" {
             cfg.mode = .StdioProbe
             expect_probe_exe = true
+        } else if a == "--docker-mcp" {
+            cfg.connect_stdio = "docker mcp gateway run --profile default"
+        } else if a == "--connect-stdio" {
+            expect_connect_stdio = true
         } else if a == "--list-scenes" {
             cfg.mode = .ListScenes
         } else if a == "--snap" {
@@ -110,6 +125,9 @@ pub fn parse_args(args: [str]) -> CliConfig {
             expect_out = true
         }
     }
+    if connect_parts.len() > 0u64 {
+        cfg.connect_stdio = std.text.join(connect_parts, " ")
+    }
     cfg
 }
 
@@ -119,6 +137,8 @@ priv fn usage_text() -> str {
 
     Usage:
       mcp-inspector [--gui]                                Launch native macOS Metal GPU GUI (default)
+      mcp-inspector --docker-mcp                           Launch GUI connected live to Docker MCP Toolkit
+      mcp-inspector --connect-stdio <CMD...> [--selftest]  Connect live to any external stdio MCP server
       mcp-inspector --tui                                  Launch interactive 24-bit Terminal UI
       mcp-inspector --tui-snap <DIR>                       Render 4 24-bit ANSI TUI snapshots to <DIR>
       mcp-inspector --selftest                             Run full MCP 2026-07-28 + AWS-LC conformance report
@@ -156,6 +176,13 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             }
             .SelfTest => {
                 let st = mcp_inspector.state.initial_state()
+                if !cfg.connect_stdio.is_empty() {
+                    if mcp_inspector.engine.connect_external_stdio(cfg.connect_stdio, mut st) is .Some(conn) {
+                        mcp_inspector.engine.disconnect_external_stdio(move conn)
+                    }
+                    std.sys.Stdio.write_out(mcp_inspector.engine.format_external_report(st))?
+                    return if st.is_external && st.session_ready { 0u8 } else { 1u8 }
+                }
                 std.sys.Stdio.write_out(mcp_inspector.engine.format_selftest_report(st))?
                 if st.session_ready && st.webhook_audit.verified_ok && st.tls_probe.client_hello_ok { 0u8 } else { 1u8 }
             }
@@ -170,7 +197,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             .TuiSnap => mcp_inspector.tui.render_tui_snapshots(cfg.out_path)?
             .Snap => mcp_inspector.gui.render_snap(cfg.out_path, cfg.scene_name, cfg.theme_override, cfg.width, cfg.height)
             .Audit => mcp_inspector.gui.render_audit_suite(cfg.out_path)?
-            .Gui => mcp_inspector.gui.run_gui()
+            .Gui => mcp_inspector.gui.run_gui(cfg.connect_stdio)
         }
     }
 }

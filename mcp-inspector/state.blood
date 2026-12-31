@@ -45,51 +45,71 @@ pub fn reduce(
         .SelectTool { idx } => {
             if idx < s.tools.len() {
                 s.selected_tool = idx
+                s.tool_args_draft = s.tools[idx].sample_args_json.clone()
             }
+        }
+        .SetToolArgs { json } => {
+            s.tool_args_draft = move json
         }
         .ExecuteSelectedTool => {
             if s.selected_tool < s.tools.len() {
-                let tool_name = s.tools[s.selected_tool].name.clone()
-                let args_json = s.tools[s.selected_tool].sample_args_json.clone()
-                s.tool_exec_count += 1u64
-                let rec = mcp_inspector.engine.execute_live_tool(
-                    tool_name.clone(),
-                    args_json,
-                    s.tool_exec_count,
-                    mut s.wire_log,
-                    mut s.subscription,
-                )
-                s.toast_ok = !rec.is_error
-                s.toast_text = "tools/call $tool_name -> ${rec.result_text}"
-                s.last_tool_exec = .Some(move rec)
-                if s.wire_log.len() > 0u64 {
-                    s.selected_wire = s.wire_log.len() - 1u64
-                }
-            }
-        }
-        .SelectResource { idx } => {
-            if idx < s.resources.len() {
-                s.selected_resource = idx
-                let uri = s.resources[idx].uri.clone()
-                if mcp_inspector.engine.execute_live_resource_read(uri.clone(), mut s.wire_log, mut s.subscription) is .Some(rr) {
-                    s.resource_read = .Some(move rr)
-                    s.toast_text = "resources/read $uri"
-                    s.toast_ok = true
+                if s.is_external {
+                    s.pending_external_tool_exec = true
+                } else {
+                    let tool_name = s.tools[s.selected_tool].name.clone()
+                    let args_json = if s.tool_args_draft.trim().is_empty() {
+                        s.tools[s.selected_tool].sample_args_json.clone()
+                    } else {
+                        s.tool_args_draft.clone()
+                    }
+                    s.tool_exec_count += 1u64
+                    let rec = mcp_inspector.engine.execute_live_tool(
+                        tool_name.clone(),
+                        args_json,
+                        s.tool_exec_count,
+                        mut s.wire_log,
+                        mut s.subscription,
+                    )
+                    s.toast_ok = !rec.is_error
+                    s.toast_text = "tools/call $tool_name -> ${rec.result_text}"
+                    s.last_tool_exec = .Some(move rec)
                     if s.wire_log.len() > 0u64 {
                         s.selected_wire = s.wire_log.len() - 1u64
                     }
                 }
             }
         }
+        .SelectResource { idx } => {
+            if idx < s.resources.len() {
+                s.selected_resource = idx
+                if s.is_external {
+                    s.pending_external_resource_read = true
+                } else {
+                    let uri = s.resources[idx].uri.clone()
+                    if mcp_inspector.engine.execute_live_resource_read(uri.clone(), mut s.wire_log, mut s.subscription) is .Some(rr) {
+                        s.resource_read = .Some(move rr)
+                        s.toast_text = "resources/read $uri"
+                        s.toast_ok = true
+                        if s.wire_log.len() > 0u64 {
+                            s.selected_wire = s.wire_log.len() - 1u64
+                        }
+                    }
+                }
+            }
+        }
         .ReadSelectedResource => {
             if s.selected_resource < s.resources.len() {
-                let uri = s.resources[s.selected_resource].uri.clone()
-                if mcp_inspector.engine.execute_live_resource_read(uri.clone(), mut s.wire_log, mut s.subscription) is .Some(rr) {
-                    s.resource_read = .Some(move rr)
-                    s.toast_text = "Read $uri (CachePolicy refreshed)"
-                    s.toast_ok = true
-                    if s.wire_log.len() > 0u64 {
-                        s.selected_wire = s.wire_log.len() - 1u64
+                if s.is_external {
+                    s.pending_external_resource_read = true
+                } else {
+                    let uri = s.resources[s.selected_resource].uri.clone()
+                    if mcp_inspector.engine.execute_live_resource_read(uri.clone(), mut s.wire_log, mut s.subscription) is .Some(rr) {
+                        s.resource_read = .Some(move rr)
+                        s.toast_text = "Read $uri (CachePolicy refreshed)"
+                        s.toast_ok = true
+                        if s.wire_log.len() > 0u64 {
+                            s.selected_wire = s.wire_log.len() - 1u64
+                        }
                     }
                 }
             }
@@ -97,26 +117,34 @@ pub fn reduce(
         .SelectPrompt { idx } => {
             if idx < s.prompts.len() {
                 s.selected_prompt = idx
-                let pname = s.prompts[idx].name.clone()
-                if mcp_inspector.engine.execute_live_prompt_get(pname.clone(), mut s.wire_log, mut s.subscription) is .Some(pp) {
-                    s.prompt_preview = .Some(move pp)
-                    s.toast_text = "prompts/get $pname"
-                    s.toast_ok = true
-                    if s.wire_log.len() > 0u64 {
-                        s.selected_wire = s.wire_log.len() - 1u64
+                if s.is_external {
+                    s.pending_external_prompt_get = true
+                } else {
+                    let pname = s.prompts[idx].name.clone()
+                    if mcp_inspector.engine.execute_live_prompt_get(pname.clone(), mut s.wire_log, mut s.subscription) is .Some(pp) {
+                        s.prompt_preview = .Some(move pp)
+                        s.toast_text = "prompts/get $pname"
+                        s.toast_ok = true
+                        if s.wire_log.len() > 0u64 {
+                            s.selected_wire = s.wire_log.len() - 1u64
+                        }
                     }
                 }
             }
         }
         .GetSelectedPrompt => {
             if s.selected_prompt < s.prompts.len() {
-                let pname = s.prompts[s.selected_prompt].name.clone()
-                if mcp_inspector.engine.execute_live_prompt_get(pname.clone(), mut s.wire_log, mut s.subscription) is .Some(pp) {
-                    s.prompt_preview = .Some(move pp)
-                    s.toast_text = "Loaded prompt $pname"
-                    s.toast_ok = true
-                    if s.wire_log.len() > 0u64 {
-                        s.selected_wire = s.wire_log.len() - 1u64
+                if s.is_external {
+                    s.pending_external_prompt_get = true
+                } else {
+                    let pname = s.prompts[s.selected_prompt].name.clone()
+                    if mcp_inspector.engine.execute_live_prompt_get(pname.clone(), mut s.wire_log, mut s.subscription) is .Some(pp) {
+                        s.prompt_preview = .Some(move pp)
+                        s.toast_text = "Loaded prompt $pname"
+                        s.toast_ok = true
+                        if s.wire_log.len() > 0u64 {
+                            s.selected_wire = s.wire_log.len() - 1u64
+                        }
                     }
                 }
             }
@@ -182,8 +210,22 @@ pub fn reduce(
                 s.selected_wire = idx
             }
         }
+        .SetExternalCmd { cmd } => {
+            s.external_cmd = move cmd
+        }
+        .RequestConnectExternal => {
+            s.pending_connect_external = true
+        }
+        .RequestDisconnectExternal => {
+            s.pending_disconnect_external = true
+        }
         .MoveUp => match s.active_tab {
-            .SessionTools => s.selected_tool = clamp_step_index(s.selected_tool, s.tools.len(), true)
+            .SessionTools => {
+                s.selected_tool = clamp_step_index(s.selected_tool, s.tools.len(), true)
+                if s.selected_tool < s.tools.len() {
+                    s.tool_args_draft = s.tools[s.selected_tool].sample_args_json.clone()
+                }
+            }
             .ResourcesPrompts => s.selected_resource = clamp_step_index(s.selected_resource, s.resources.len(), true)
             .OAuthDiscovery => {
                 let prev = (s.oauth.preset_idx + 2u64) % 3u64
@@ -193,7 +235,12 @@ pub fn reduce(
             .HttpStdio => s.selected_http = clamp_step_index(s.selected_http, s.http_exchanges.len(), true)
         }
         .MoveDown => match s.active_tab {
-            .SessionTools => s.selected_tool = clamp_step_index(s.selected_tool, s.tools.len(), false)
+            .SessionTools => {
+                s.selected_tool = clamp_step_index(s.selected_tool, s.tools.len(), false)
+                if s.selected_tool < s.tools.len() {
+                    s.tool_args_draft = s.tools[s.selected_tool].sample_args_json.clone()
+                }
+            }
             .ResourcesPrompts => s.selected_resource = clamp_step_index(s.selected_resource, s.resources.len(), false)
             .OAuthDiscovery => {
                 let next = (s.oauth.preset_idx + 1u64) % 3u64

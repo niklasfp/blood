@@ -148,7 +148,7 @@ priv fn action_btn(
         pad: ui.Insets { top: 5.0, right: 10.0, bottom: 5.0, left: 10.0 }
     })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st }) { mut v =>
-        v.on_click(msg)
+        v.on_click(msg.clone())
         sf_icon(mut v, "ic", icon, 11.0, fg)
         v.text("lb", label, v.style(ui.Style { font: font_semi(11.0), color: .Some(fg) }))
     }
@@ -324,10 +324,10 @@ priv fn draw_tab_session_tools(mut v: ui.View<mcp_inspector.model.Msg>, p: Palet
                 pill(
                     mut v,
                     "ready_p",
-                    if s.session_ready { "SESSION READY" } else { "OFFLINE" },
-                    if s.session_ready { p.emerald } else { p.rose },
-                    if s.session_ready { p.emerald_bg } else { p.rose_bg },
-                    if s.session_ready { p.emerald.with_alpha(0.45) } else { p.rose.with_alpha(0.45) },
+                    if s.is_external { "LIVE STDIO · PID ${s.external_pid}" } else if s.session_ready { "SESSION READY" } else { "OFFLINE" },
+                    if s.is_external { p.cyan } else if s.session_ready { p.emerald } else { p.rose },
+                    if s.is_external { p.cyan_bg } else if s.session_ready { p.emerald_bg } else { p.rose_bg },
+                    if s.is_external { p.cyan.with_alpha(0.45) } else if s.session_ready { p.emerald.with_alpha(0.45) } else { p.rose.with_alpha(0.45) },
                 )
                 v.text("srv", "${s.server_name} v${s.server_version}", v.style(ui.Style { font: font_bold(12.5), color: .Some(p.text) }))
                 v.text("ver", "Protocol ${s.protocol_version} (${s.protocol_era} Era)", v.style(ui.Style { font: font_mono(11.5), color: .Some(p.cyan) }))
@@ -336,6 +336,11 @@ priv fn draw_tab_session_tools(mut v: ui.View<mcp_inspector.model.Msg>, p: Palet
                 pill(mut v, "cap_t", "${s.tools.len()} Tools", p.accent, p.row_sel, p.accent.with_alpha(0.45))
                 pill(mut v, "cap_r", "${s.resources.len()} Resources", p.emerald, p.emerald_bg, p.emerald.with_alpha(0.45))
                 pill(mut v, "cap_w", "${s.wire_log.len()} Wire Frames", p.violet, p.violet_bg, p.violet.with_alpha(0.45))
+                if s.is_external {
+                    action_btn(mut v, "disc_btn", "Disconnect", "xmark.circle.fill", p.rose, p.rose_bg, p.rose.with_alpha(0.45), .RequestDisconnectExternal)
+                } else {
+                    action_btn(mut v, "conn_docker_btn", "Connect Docker MCP", "bolt.fill", p.emerald, p.emerald_bg, p.emerald.with_alpha(0.45), .RequestConnectExternal)
+                }
             }
         }
 
@@ -358,7 +363,8 @@ priv fn draw_tab_session_tools(mut v: ui.View<mcp_inspector.model.Msg>, p: Palet
                     )
                 }
 
-                v.col("tool_list", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                let tl_scroll_st = v.style(ui.Style { clip_children: true })
+                v.scroll("tool_list", ui.Box { w: .Fill, h: .Fixed { pt: 245.0 }, gap: 6.0, style: tl_scroll_st }) { mut v =>
                     for i in 0u64..s.tools.len() {
                         let t = s.tools[i]
                         let sel = i == s.selected_tool
@@ -372,7 +378,7 @@ priv fn draw_tab_session_tools(mut v: ui.View<mcp_inspector.model.Msg>, p: Palet
                         v.col("t_$i", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: row_st }) { mut v =>
                             v.on_click(.SelectTool { idx: i })
                             v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-                                v.text("nm", t.name, v.style(ui.Style { font: font_mono(12.5), color: .Some(if sel { p.accent } else { p.text }) }))
+                                v.text("nm", truncate_line(t.name, 30u64), v.style(ui.Style { font: font_mono(12.0), color: .Some(if sel { p.accent } else { p.text }) }))
                                 v.row("tags", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
                                     if t.read_only {
                                         pill(mut v, "ro", "RO", p.emerald, p.emerald_bg, p.emerald.with_alpha(0.35))
@@ -382,7 +388,7 @@ priv fn draw_tab_session_tools(mut v: ui.View<mcp_inspector.model.Msg>, p: Palet
                                     }
                                 }
                             }
-                            v.text("ds", t.description, v.style(ui.Style { font: font_sans(11.0), color: .Some(p.muted) }))
+                            v.text("ds", truncate_line(t.description, 88u64), v.style(ui.Style { font: font_sans(11.0), color: .Some(p.muted) }))
                         }
                     }
                 }
@@ -390,7 +396,16 @@ priv fn draw_tab_session_tools(mut v: ui.View<mcp_inspector.model.Msg>, p: Palet
                 if s.selected_tool < s.tools.len() {
                     let cur = s.tools[s.selected_tool]
                     v.text("arg_lbl", "PAYLOAD ARGUMENTS (${cur.name})", v.style(ui.Style { font: font_bold(10.5), color: .Some(p.muted) }))
-                    draw_json_well(mut v, p, "arg_well", cur.sample_args_json, 5u64, 52u64, false)
+                    let arg_fld_st = v.style(ui.Style {
+                        bg: .Some(p.well_bg)
+                        border: .Some(p.hairline_strong)
+                        border_w: 1.0
+                        radius: 7.0
+                        pad: ui.Insets { top: 6.0, right: 10.0, bottom: 6.0, left: 10.0 }
+                        font: font_mono(11.0)
+                        color: .Some(p.text)
+                    })
+                    v.field("arg_field", "{}", s.tool_args_draft, ui.FieldSpec { style: arg_fld_st }, { move txt => .SetToolArgs { json: move txt } })
                     v.text("sch_lbl", "INPUT SCHEMA", v.style(ui.Style { font: font_bold(10.5), color: .Some(p.muted) }))
                     draw_json_well(mut v, p, "sch_well", cur.input_schema_json, 14u64, 52u64, true)
                 }
@@ -405,7 +420,7 @@ priv fn draw_tab_session_tools(mut v: ui.View<mcp_inspector.model.Msg>, p: Palet
                         mut v,
                         p,
                         "ex_hdr",
-                        "LIVE TOOL EXECUTION (mcp.testing.Pair -> mcp.Session)",
+                        if s.is_external { "LIVE TOOL EXECUTION (External Stdio · ${s.server_name})" } else { "LIVE TOOL EXECUTION (mcp.testing.Pair -> mcp.Session)" },
                         "Calls: ${s.tool_exec_count}",
                         p.emerald,
                         p.emerald_bg,
@@ -942,14 +957,32 @@ priv fn draw_tab_http_stdio(mut v: ui.View<mcp_inspector.model.Msg>, p: Palette,
                     mut v,
                     p,
                     "sdh",
-                    "STDIO TRANSPORT (mcp.process.Config)",
-                    if s.stdio_cfg.validated_ok { "VALIDATED" } else { "INVALID" },
-                    p.emerald,
-                    p.emerald_bg,
+                    "STDIO TRANSPORT (mcp.process.connect)",
+                    if s.is_external { "CONNECTED · PID ${s.external_pid}" } else if s.stdio_cfg.validated_ok { "VALIDATED" } else { "INVALID" },
+                    if s.is_external { p.cyan } else { p.emerald },
+                    if s.is_external { p.cyan_bg } else { p.emerald_bg },
                 )
+                let cmd_fld_st = v.style(ui.Style {
+                    bg: .Some(p.well_bg)
+                    border: .Some(p.hairline_strong)
+                    border_w: 1.0
+                    radius: 6.0
+                    pad: ui.Insets { top: 5.0, right: 8.0, bottom: 5.0, left: 8.0 }
+                    font: font_mono(11.0)
+                    color: .Some(p.text)
+                })
+                v.row("ext_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.col("ext_inp", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                        v.field("ext_cmd_fld", "docker mcp gateway run --profile default", s.external_cmd, ui.FieldSpec { style: cmd_fld_st }, { move cmd => .SetExternalCmd { cmd: move cmd } })
+                    }
+                    if s.is_external {
+                        action_btn(mut v, "ext_disc", "Disconnect", "xmark.circle.fill", p.rose, p.rose_bg, p.rose.with_alpha(0.45), .RequestDisconnectExternal)
+                    } else {
+                        action_btn(mut v, "ext_conn", "Connect", "bolt.fill", p.emerald, p.emerald_bg, p.emerald.with_alpha(0.45), .RequestConnectExternal)
+                    }
+                }
                 kv_row(mut v, p, "sd1", "Timeouts (ms)", "startup=${s.stdio_cfg.startup_timeout_ms} · probe=${s.stdio_cfg.probe_timeout_ms} · read=${s.stdio_cfg.read_timeout_ms}", p.text)
                 kv_row(mut v, p, "sd2", "Close / Stderr", "grace=${s.stdio_cfg.close_grace_ms}ms · max_stderr=${s.stdio_cfg.max_stderr_bytes}B", p.cyan)
-                kv_row(mut v, p, "sd3", "CLI Live Probe", s.stdio_cfg.probe_command, p.amber)
             }
         }
 
@@ -1182,21 +1215,34 @@ priv fn apply_gui_msg(
     move cmds
 }
 
-/// Runs the native macOS Metal GPU window with `unified_toolbar: true` and native `ui.Alert` support!
-pub fn run_gui() -> u8 needs {
+/// Runs the native macOS Metal GPU window with `unified_toolbar: true`, native `ui.Alert`,
+/// and live external stdio MCP server connectivity (e.g. Docker MCP Toolkit).
+pub fn run_gui(connect_cmd: str = "") -> u8 needs {
     ui.WindowHost,
     crypto.awslc.Sys,
     tls.awslc.Sys,
     std.sys.TlsRoots,
+    std.sys.Process,
+    std.sys.Clock,
 } {
     let state = mcp_inspector.state.initial_state()
+    let ext_conn: Option<mcp_inspector.engine.LiveStdioConn> = if !connect_cmd.is_empty() {
+        state.external_cmd = connect_cmd.clone()
+        mcp_inspector.engine.connect_external_stdio(connect_cmd, mut state)
+    } else {
+        .None
+    }
+
     let mode = ui.SurfaceMode.Standard {
         unified_toolbar: true
         min_w_pt: 1020.0
         min_h_pt: 660.0
     }
     let sh = ui.Window.open(1380.0, 860.0, "MCP Inspector — 2026-07-28 Protocol Lab", ui.tokens.Theme.Dark, mode)
-    if !sh.is_open() { return 2u8 }
+    if !sh.is_open() {
+        if move ext_conn is .Some(c) { mcp_inspector.engine.disconnect_external_stdio(move c) }
+        return 2u8
+    }
     defer sh.close()
 
     let scene = ui.Scene.new<mcp_inspector.model.Msg>(1380.0, 860.0)
@@ -1204,11 +1250,97 @@ pub fn run_gui() -> u8 needs {
     let ev_buf = Vec.filled<ui.engine.HostEvent>(64u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
 
     loop {
+        // Handle pending external stdio connect / disconnect / live calls
+        if state.pending_disconnect_external {
+            state.pending_disconnect_external = false
+            let prev = std.mem.replace(mut ext_conn, .None)
+            if move prev is .Some(c) {
+                mcp_inspector.engine.disconnect_external_stdio(move c)
+            }
+            let keep_theme = state.theme
+            let keep_tab = state.active_tab
+            let keep_cmd = state.external_cmd.clone()
+            state = mcp_inspector.state.initial_state()
+            state.theme = keep_theme
+            state.active_tab = keep_tab
+            state.external_cmd = move keep_cmd
+            state.toast_ok = true
+            state.toast_text = "Disconnected external stdio server — back on built-in 2026-07-28 lab"
+            scene.invalidate()
+        }
+        if state.pending_connect_external {
+            state.pending_connect_external = false
+            let prev = std.mem.replace(mut ext_conn, .None)
+            if move prev is .Some(c) {
+                mcp_inspector.engine.disconnect_external_stdio(move c)
+            }
+            let target = state.external_cmd.clone()
+            let next_conn = mcp_inspector.engine.connect_external_stdio(target, mut state)
+            let old_none = std.mem.replace(mut ext_conn, move next_conn)
+            if move old_none is .Some(c) { mcp_inspector.engine.disconnect_external_stdio(move c) }
+            scene.invalidate()
+        }
+        if state.pending_external_tool_exec {
+            state.pending_external_tool_exec = false
+            let cur_conn = std.mem.replace(mut ext_conn, .None)
+            if move cur_conn is .Some(c) {
+                if state.selected_tool < state.tools.len() {
+                    let tname = state.tools[state.selected_tool].name.clone()
+                    let args_j = state.tool_args_draft.clone()
+                    state.tool_exec_count += 1u64
+                    let rec = mcp_inspector.engine.execute_external_tool(mut c, tname.clone(), args_j, state.tool_exec_count, mut state.wire_log)
+                    state.toast_ok = !rec.is_error
+                    state.toast_text = "External tools/call $tname (${if rec.is_error { "error" } else { "ok" }})"
+                    state.last_tool_exec = .Some(move rec)
+                    if state.wire_log.len() > 0u64 { state.selected_wire = state.wire_log.len() - 1u64 }
+                }
+                let old_none = std.mem.replace(mut ext_conn, .Some(move c))
+                if move old_none is .Some(d) { mcp_inspector.engine.disconnect_external_stdio(move d) }
+                scene.invalidate()
+            }
+        }
+        if state.pending_external_resource_read {
+            state.pending_external_resource_read = false
+            let cur_conn = std.mem.replace(mut ext_conn, .None)
+            if move cur_conn is .Some(c) {
+                if state.selected_resource < state.resources.len() {
+                    let uri = state.resources[state.selected_resource].uri.clone()
+                    if mcp_inspector.engine.read_external_resource(mut c, uri.clone(), mut state.wire_log) is .Some(rr) {
+                        state.resource_read = .Some(move rr)
+                        state.toast_ok = true
+                        state.toast_text = "External resources/read $uri"
+                        if state.wire_log.len() > 0u64 { state.selected_wire = state.wire_log.len() - 1u64 }
+                    }
+                }
+                let old_none = std.mem.replace(mut ext_conn, .Some(move c))
+                if move old_none is .Some(d) { mcp_inspector.engine.disconnect_external_stdio(move d) }
+                scene.invalidate()
+            }
+        }
+        if state.pending_external_prompt_get {
+            state.pending_external_prompt_get = false
+            let cur_conn = std.mem.replace(mut ext_conn, .None)
+            if move cur_conn is .Some(c) {
+                if state.selected_prompt < state.prompts.len() {
+                    let pname = state.prompts[state.selected_prompt].name.clone()
+                    if mcp_inspector.engine.get_external_prompt(mut c, pname.clone(), mut state.wire_log) is .Some(pp) {
+                        state.prompt_preview = .Some(move pp)
+                        state.toast_ok = true
+                        state.toast_text = "External prompts/get $pname"
+                        if state.wire_log.len() > 0u64 { state.selected_wire = state.wire_log.len() - 1u64 }
+                    }
+                }
+                let old_none = std.mem.replace(mut ext_conn, .Some(move c))
+                if move old_none is .Some(d) { mcp_inspector.engine.disconnect_external_stdio(move d) }
+                scene.invalidate()
+            }
+        }
+
         // Present native macOS ui.Alert sheet if requested by the Reset button / key.
         if state.pending_reset_alert && pending_alert_id.is_none() {
             let alert = ui.Alert {
-                title: "Reset MCP 2026-07-28 Session & Wire Trace?"
-                message: "This will re-run the Modern-era discover handshake, clear tool execution history, and rebuild the live JSON-RPC wire trace."
+                title: "Reset MCP Session & Wire Trace?"
+                message: "This will disconnect any external stdio session, re-run the built-in 2026-07-28 handshake, and clear tool execution history."
                 confirm: "Reset Session"
                 cancel: .Some("Cancel")
                 style: .Warning
@@ -1218,6 +1350,8 @@ pub fn run_gui() -> u8 needs {
                 pending_alert_id = .Some(aid)
             } else {
                 // Fallback if host cannot display alert sheet
+                let prev = std.mem.replace(mut ext_conn, .None)
+                if move prev is .Some(c) { mcp_inspector.engine.disconnect_external_stdio(move c) }
                 mcp_inspector.state.reduce(mut state, .ConfirmResetSession)
                 scene.invalidate()
             }
@@ -1235,6 +1369,8 @@ pub fn run_gui() -> u8 needs {
                     if ev.a == aid.raw() {
                         pending_alert_id = .None
                         if ev.b == ui.ALERT_CONFIRM {
+                            let prev = std.mem.replace(mut ext_conn, .None)
+                            if move prev is .Some(c) { mcp_inspector.engine.disconnect_external_stdio(move c) }
                             mcp_inspector.state.reduce(mut state, .ConfirmResetSession)
                         } else {
                             mcp_inspector.state.reduce(mut state, .CancelResetSession)
@@ -1252,6 +1388,7 @@ pub fn run_gui() -> u8 needs {
         }
         if !keep_running || state.should_quit || scene.quit { break }
     }
+    if move ext_conn is .Some(c) { mcp_inspector.engine.disconnect_external_stdio(move c) }
     0u8
 }
 
