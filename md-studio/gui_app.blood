@@ -939,13 +939,116 @@ priv fn draw_outline_rail(
     }
 }
 
-/// Renders the live multiline `v.editor_in_styled` source pane backed by `ui.SharedDocument` + scrollbar.
+priv fn pad_src_line_no(n: u64) -> str {
+    if n < 10u64 { return "  $n" }
+    if n < 100u64 { return " $n" }
+    "$n"
+}
+
+/// Classifies a Markdown source line into an editorial syntax ink color.
+priv fn md_line_color(p: EditorialPalette, line: view str, in_fence: bool) -> (ui.Color, bool) {
+    if in_fence { return (p.accent_alt, false) }
+    let trimmed = line.trim()
+    if trimmed.starts_with("```") { return (p.muted, false) }
+    if trimmed.starts_with("#") { return (p.accent, true) }
+    if trimmed.starts_with(">") { return (p.muted, false) }
+    if trimmed.starts_with("$$") { return (p.accent_alt, false) }
+    if trimmed.starts_with("---") || trimmed.starts_with("***") { return (p.muted, false) }
+    (p.ink, false)
+}
+
+/// Splits `text` into `(line_start_byte, line_end_byte)` ranges for every logical line.
+priv fn split_line_spans(text: view str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let n = text.len()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if text.byte(i) == '\n' {
+            out.push((start, i))
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    out.push((start, n))
+    out
+}
+
+/// Renders one monospace Markdown source line with line-number gutter, active-line tint,
+/// click-to-place-caret, selection tint, and a crisp 2pt vertical cursor bar.
+priv fn draw_source_line(
+    mut v: ui.View<md_studio.model.Msg>,
+    p: EditorialPalette,
+    row_ix: u64,
+    line_no_1based: u64,
+    line_start: u64,
+    line_end: u64,
+    line_text: str,
+    is_caret_line: bool,
+    caret_col_bytes: u64,
+    editor_focused: bool,
+    sel_lo: u64,
+    sel_hi: u64,
+    in_fence: bool,
+) {
+    let has_sel = sel_hi > sel_lo && line_end > sel_lo && line_start < sel_hi
+    let row_bg = if has_sel {
+        p.accent.with_alpha(0.18)
+    } else if is_caret_line {
+        p.accent.with_alpha(if editor_focused { 0.12 } else { 0.06 })
+    } else {
+        ui.Color.clear()
+    }
+    let num_st = v.style(ui.Style {
+        font: font_mono(11.0)
+        color: .Some(if is_caret_line { p.accent } else { p.muted.with_alpha(0.70) })
+    })
+    let (line_col, is_bold_hdr) = md_line_color(p, line_text, in_fence)
+    let txt_font = if is_bold_hdr {
+        ui.Font { size_pt: 12.5, face: ui.FACE_BOLD, line_height: 19.0 }
+    } else {
+        ui.Font { size_pt: 12.5, face: ui.FACE_MONO, line_height: 19.0 }
+    }
+    let txt_st = v.style(ui.Style { font: txt_font, color: .Some(line_col) })
+    let caret_col = if editor_focused { p.accent } else { p.accent.with_alpha(0.45) }
+    let caret_st = v.style(ui.Style { bg: .Some(caret_col), radius: 1.0 })
+    let row_st = v.style(ui.Style {
+        bg: .Some(row_bg)
+        radius: 3.0
+        pad: ui.Insets.xy(6.0, 1.5)
+        clip_children: true
+    })
+
+    let line_len = line_text.len()
+    v.row_ix(row_ix, ui.Box { w: .Fill, h: .Fixed { pt: 21.0 }, gap: 10.0, align: .Center, style: row_st }) { mut v =>
+        v.text_box("ln", pad_src_line_no(line_no_1based), .Fixed { pt: 28.0 }, .Hug, num_st)
+        v.row("code", ui.Box { w: .Fixed { pt: 1600.0 }, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
+            if is_caret_line {
+                let cpos = if caret_col_bytes > line_len { line_len } else { line_text.floor_char_boundary(caret_col_bytes) }
+                if cpos > 0u64 {
+                    let left: view str = line_text[0u64..cpos]
+                    v.text("cl", left.to_owned(), txt_st)
+                }
+                v.rect("caret", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 16.0 }, style: caret_st })
+                if cpos < line_len {
+                    let right: view str = line_text[cpos..line_len]
+                    v.text("cr", right.to_owned(), txt_st)
+                }
+            } else {
+                v.text("ct", if line_len == 0u64 { " " } else { line_text }, txt_st)
+            }
+        }
+    }
+}
+
+/// Renders the live interactive Markdown source code editor with line-number gutter,
+/// active-line highlight, visible accent cursor bar, click-to-place-caret, and synced scrollbar.
 priv fn draw_source_pane(
     mut v: ui.View<md_studio.model.Msg>,
     p: EditorialPalette,
     s: md_studio.model.AppState,
-    shared_doc: ui.SharedDocument,
-    pane_owner: ui.authority.Owner,
+    _shared_doc: ui.SharedDocument,
+    _pane_owner: ui.authority.Owner,
     pane_w: ui.Sizing,
 ) {
     let border_col = if s.editor_focused { p.accent.with_alpha(0.75) } else { p.hairline }
@@ -954,35 +1057,72 @@ priv fn draw_source_pane(
         border_w: 1.0
         border: .Some(border_col)
         radius: 8.0
-        pad: ui.Insets { left: 14.0, top: 10.0, right: 8.0, bottom: 10.0 }
+        pad: ui.Insets { left: 10.0, top: 10.0, right: 8.0, bottom: 10.0 }
         clip_children: true
     })
     let hdr_st = v.style(ui.Style { font: font_semibold(10.5), color: .Some(p.muted) })
     let meta_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
-    let (cur_line, cur_col) = md_studio.state.line_and_col(s.doc.text(), s.caret)
-    let ed_st = v.style(ui.Style {
-        bg: .Some(p.editor_bg)
-        color: .Some(p.ink)
-        font: ui.Font { size_pt: 12.5, face: ui.FACE_MONO, line_height: 19.0 }
-        pad: ui.Insets.xy(4.0, 6.0)
-    })
+    let doc_text = s.doc.to_str()
+    let (cur_line, cur_col) = md_studio.state.line_and_col(doc_text, s.caret)
     let track_h = if v.vp().h > 200.0 { v.vp().h - 140.0 } else { 620.0 }
+    let vis_rows: u64 = if track_h > 84.0 { (track_h / 21.0).to_u64() } else { 28u64 }
+    let sel_lo = if s.anchor < s.caret { s.anchor } else { s.caret }
+    let sel_hi = if s.anchor > s.caret { s.anchor } else { s.caret }
+
+    let spans = split_line_spans(doc_text)
+    let total_lines = spans.len()
+    let start_line = md_studio.state.clamp_index(s.source_scroll, total_lines)
+    let end_line = if start_line + vis_rows < total_lines { start_line + vis_rows } else { total_lines }
+
+    // Pre-scan code fence parity up to `start_line` so fenced blocks stay color-coded when scrolled.
+    let in_fence = false
+    for fi in 0u64..start_line {
+        let (fs, fe) = spans[fi]
+        let fl: view str = doc_text[fs..fe]
+        if fl.trim().starts_with("```") {
+            in_fence = !in_fence
+        }
+    }
 
     v.col("source_pane", ui.Box { w: pane_w, h: .Fill, gap: 8.0, style: card_st }) { mut v =>
         v.row("src_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             let dirty_mark = if s.dirty { " · edited" } else { "" }
-            let foc_mark = if s.editor_focused { " · EDITING" } else { "" }
+            let foc_mark = if s.editor_focused { " · EDITING" } else { " · click to edit" }
             v.text("sl", ui.tokens.fit("SOURCE${dirty_mark}${foc_mark}", 34, .Right), hdr_st)
             v.text("sc", "Ln $cur_line, Col $cur_col · ⌘Z ${s.doc.undo_len()}", meta_st)
         }
         v.rect("src_sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
 
         v.row("src_body", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
-            v.scroll("src_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.editor_in_styled("source_editor", "Markdown Source", .Fill, .Hug, ed_st, shared_doc, pane_owner)
+            let click_text = doc_text.clone()
+            let click_spans = spans.clone()
+            v.col("src_scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                 v.on_input { move ev =>
                     match ev.kind {
-                        .Down { .. } => .Send(.EditorFocusChanged { focused: true })
+                        .Down { .. } => {
+                            let local_x = ev.x - ev.rect.x
+                            let local_y = ev.y - ev.rect.y
+                            let row_off: u64 = if local_y <= 0.0 { 0u64 } else { (local_y / 21.0).to_u64() }
+                            let target_idx = if start_line + row_off < click_spans.len() {
+                                start_line + row_off
+                            } else if click_spans.len() > 0u64 {
+                                click_spans.len() - 1u64
+                            } else {
+                                0u64
+                            }
+                            if target_idx < click_spans.len() {
+                                let (ls, le) = click_spans[target_idx]
+                                let line_len = le - ls
+                                let text_x = local_x - 44.0
+                                let approx_col: u64 = if text_x <= 0.0 { 0u64 } else { (text_x / 7.5).to_u64() }
+                                let raw_off = if approx_col >= line_len { line_len } else { approx_col }
+                                let line_slice: view str = click_text[ls..le]
+                                let safe_off = line_slice.floor_char_boundary(raw_off)
+                                .Send(.EditorOp { op: .SetCaret { pos: ls + safe_off } })
+                            } else {
+                                .Send(.EditorFocusChanged { focused: true })
+                            }
+                        }
                         .Focus => .Send(.EditorFocusChanged { focused: true })
                         .Blur => .Send(.EditorFocusChanged { focused: false })
                         .Wheel { dy, .. } => {
@@ -1026,8 +1166,33 @@ priv fn draw_source_pane(
                         _ => .Pass
                     }
                 }
+                for li in start_line..end_line {
+                    let (ls, le) = spans[li]
+                    let line_slice: view str = doc_text[ls..le]
+                    let is_fence_toggle = line_slice.trim().starts_with("```")
+                    let is_cur = (li + 1u64) == cur_line
+                    let col_bytes = if is_cur && s.caret >= ls { s.caret - ls } else { 0u64 }
+                    draw_source_line(
+                        mut v,
+                        p,
+                        li - start_line,
+                        li + 1u64,
+                        ls,
+                        le,
+                        line_slice.to_owned(),
+                        is_cur,
+                        col_bytes,
+                        s.editor_focused,
+                        sel_lo,
+                        sel_hi,
+                        in_fence && !is_fence_toggle,
+                    )
+                    if is_fence_toggle {
+                        in_fence = !in_fence
+                    }
+                }
             }
-            draw_v_scrollbar(mut v, p, "src_sb", s.parsed.line_count, 32, s.source_scroll, track_h, false)
+            draw_v_scrollbar(mut v, p, "src_sb", total_lines, vis_rows, start_line, track_h, false)
         }
     }
 }

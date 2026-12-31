@@ -455,6 +455,7 @@ pub fn apply_editor_op(mut s: md_studio.model.AppState, op: md_studio.model.Edit
             let snapped = ui.doc.boundary(txt, cl, .Before)
             s.caret = snapped
             s.anchor = snapped
+            s.editor_focused = true
         }
     }
 
