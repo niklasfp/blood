@@ -1482,6 +1482,66 @@ pub fn make_shared_editor(text: str, window_id: u64) -> Option<(ui.SharedDocumen
     .Some((move sdoc, owner))
 }
 
+/// Exact `ui.Id` of the source editor's `v.scroll("src_scroll", ...)` container.
+priv fn src_scroll_node_id() -> ui.Id {
+    ui.key("window_stack")
+        .child("root")
+        .child("workspace")
+        .child("source_pane")
+        .child("src_body")
+        .child("src_scroll")
+}
+
+/// Estimates the wrapped visual Y offset (in points) of `target_line_0based` inside `source_editor`.
+pub fn visual_scroll_y_for_line(text: view str, target_line_0based: u64, pane_w: f32) -> f32 {
+    if target_line_0based == 0u64 { return 0.0 }
+    // Monospace 12.5pt (~7.55pt advance) inside pane padding + scrollbar gutter.
+    let inner_w = if pane_w > 120.0 { pane_w - 48.0 } else { 220.0 }
+    let cols_f = inner_w / 7.55
+    let cols = if cols_f > 20.0 { cols_f.to_u64() } else { 20u64 }
+
+    let visual_rows: u64 = 0u64
+    let cur_line: u64 = 0u64
+    let cur_chars: u64 = 0u64
+    let i: u64 = 0u64
+    let n = text.len()
+    while i < n && cur_line < target_line_0based {
+        let b = text.byte(i)
+        if b == '\n' {
+            let wraps = if cur_chars == 0u64 { 1u64 } else { (cur_chars + cols - 1u64) / cols }
+            visual_rows += wraps
+            cur_line += 1u64
+            cur_chars = 0u64
+        } else if (b & 0xC0u8) != 0x80u8 {
+            cur_chars += 1u64
+        }
+        i += 1u64
+    }
+    visual_rows.to_f64().to_f32() * 19.0
+}
+
+/// Programmatically moves the GPU `src_scroll` viewport to match `ls.state.source_scroll`.
+priv fn sync_source_viewport_scroll(mut scene: ui.Scene<md_studio.model.Msg>, ls: LiveStudio) {
+    if ls.state.view_mode is .Preview { return }
+    let vp_w = if scene.draft.vp().w > 640.0 { scene.draft.vp().w } else { 1380.0 }
+    let rail_w: f32 = if ls.state.show_outline { 226.0 } else { 0.0 }
+    let usable_w = vp_w - 24.0 - rail_w
+    let split_source_w = usable_w * (ls.state.split_pct.to_f64() / 100.0).to_f32()
+    let clamped_src_w = if split_source_w < 260.0 { 260.0 } else if split_source_w > usable_w - 300.0 { usable_w - 300.0 } else { split_source_w }
+    let pane_w = match ls.state.view_mode {
+        .Split => clamped_src_w
+        _ => usable_w
+    }
+
+    let id = src_scroll_node_id()
+    let target_y = visual_scroll_y_for_line(ls.state.doc.text(), ls.state.source_scroll, pane_w)
+    let clamped_y = match scene.scroll_range_of(id) {
+        .Some(sr) => if target_y > sr.most { sr.most } else if target_y < 0.0 { 0.0 } else { target_y }
+        .None => target_y
+    }
+    let _ = scene.eph.set_list_scroll(id, clamped_y, scene.now_ns)
+}
+
 /// Syncs `LiveStudio.shared_doc` to match `LiveStudio.state.doc` and positions the live caret/selection.
 pub fn sync_shared_editor(mut ls: LiveStudio, window_id: u64) {
     let text = ls.state.doc.to_str()
@@ -1682,8 +1742,17 @@ pub fn run_gui(file_path: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.
                     }
                 } else {
                     let prev_mode = ls.state.theme_mode
+                    let prev_src_scroll = ls.state.source_scroll
+                    let prev_view = ls.state.view_mode
+                    let prev_doc = ls.state.doc_idx
                     let effs = md_studio.state.reduce(mut ls.state, move msg)
                     apply_live_effects(mut ls, move effs, mut sink)
+                    if ls.state.source_scroll != prev_src_scroll
+                        || !(ls.state.view_mode == prev_view)
+                        || ls.state.doc_idx != prev_doc
+                    {
+                        sync_source_viewport_scroll(mut scene, ls)
+                    }
                     if !(ls.state.theme_mode == prev_mode) {
                         let _ = sh.set_theme(if ls.state.theme_mode is .Light { .Light } else { .Dark })
                     }
@@ -1713,6 +1782,10 @@ priv fn capture_studio_png(
     let scene = ui.Scene.new<md_studio.model.Msg>(1380.0, 860.0)
     let k1 = scene.step_host_with(ls, mut sh, draw_live)
     let _ = sh.present_offscreen(mut scene, k1, true)
+    sync_source_viewport_scroll(mut scene, ls)
+    scene.invalidate()
+    let k2 = scene.step_host_with(ls, mut sh, draw_live)
+    let _ = sh.present_offscreen(mut scene, k2, true)
     let .Some((sdoc2, owner2)) = make_shared_editor(ls.state.doc.to_str(), 1u64) else { return false }
     let ls_copy = LiveStudio { state: ls.state.duplicate(), shared_doc: move sdoc2, pane_owner: owner2 }
     scene.input_with(mut ls_copy, .Tick { now_ns: 650_000_000u64 }, draw_live, pure_on_noop)

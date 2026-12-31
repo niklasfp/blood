@@ -28,6 +28,119 @@ pub fn clamp_index(idx: u64, len: u64) -> u64
     }
 }
 
+/// Computes the byte offset of the start of a 1-based line number in `text`.
+pub fn offset_of_line(text: view str, target_line_1based: u64) -> u64 {
+    if target_line_1based <= 1u64 { return 0u64 }
+    let line: u64 = 1u64
+    let i: u64 = 0u64
+    let n = text.len()
+    while i < n {
+        if text.byte(i) == '\n' {
+            line += 1u64
+            if line >= target_line_1based {
+                return i + 1u64
+            }
+        }
+        i += 1u64
+    }
+    n
+}
+
+/// Syncs `toc_sel` and `preview_scroll` proportionally from a 0-based source line.
+priv fn sync_toc_and_preview_from_source(mut s: md_studio.model.AppState, line_0based: u64) {
+    let target_line = line_0based + 1u64
+    let toc_len = s.parsed.toc.len()
+    let blocks_len = s.parsed.blocks.len()
+    if toc_len == 0u64 {
+        s.toc_sel = 0u64
+        if s.parsed.line_count > 1u64 && blocks_len > 1u64 {
+            let scaled = (line_0based * (blocks_len - 1u64)) / (s.parsed.line_count - 1u64)
+            s.preview_scroll = clamp_index(scaled, blocks_len)
+        }
+        return
+    }
+    let best: u64 = 0u64
+    for ti in 0..toc_len {
+        if s.parsed.toc[ti].source_line <= target_line {
+            best = ti
+        }
+    }
+    s.toc_sel = clamp_index(best, toc_len)
+
+    let cur_src = if s.parsed.toc[best].source_line > 0u64 { s.parsed.toc[best].source_line - 1u64 } else { 0u64 }
+    let cur_blk = s.parsed.toc[best].block_idx
+    let next_src = if best + 1u64 < toc_len {
+        let nl = s.parsed.toc[best + 1u64].source_line
+        if nl > 0u64 { nl - 1u64 } else { cur_src + 1u64 }
+    } else if s.parsed.line_count > 0u64 {
+        s.parsed.line_count - 1u64
+    } else {
+        cur_src
+    }
+    let next_blk = if best + 1u64 < toc_len {
+        s.parsed.toc[best + 1u64].block_idx
+    } else if blocks_len > 0u64 {
+        blocks_len - 1u64
+    } else {
+        cur_blk
+    }
+
+    if line_0based <= cur_src || next_src <= cur_src || next_blk <= cur_blk {
+        s.preview_scroll = clamp_index(cur_blk, blocks_len)
+    } else {
+        let num = (line_0based - cur_src) * (next_blk - cur_blk)
+        let den = next_src - cur_src
+        s.preview_scroll = clamp_index(cur_blk + (num / den), blocks_len)
+    }
+}
+
+/// Syncs `toc_sel` and `source_scroll` proportionally from `preview_scroll`.
+priv fn sync_toc_and_source_from_preview(mut s: md_studio.model.AppState) {
+    let toc_len = s.parsed.toc.len()
+    let blocks_len = s.parsed.blocks.len()
+    if toc_len == 0u64 {
+        s.toc_sel = 0u64
+        if blocks_len > 1u64 && s.parsed.line_count > 1u64 {
+            let scaled = (s.preview_scroll * (s.parsed.line_count - 1u64)) / (blocks_len - 1u64)
+            s.source_scroll = clamp_index(scaled, s.parsed.line_count)
+        }
+        return
+    }
+    let best: u64 = 0u64
+    for ti in 0..toc_len {
+        if s.parsed.toc[ti].block_idx <= s.preview_scroll {
+            best = ti
+        }
+    }
+    s.toc_sel = clamp_index(best, toc_len)
+
+    let cur_blk = s.parsed.toc[best].block_idx
+    let cur_src = if s.parsed.toc[best].source_line > 0u64 { s.parsed.toc[best].source_line - 1u64 } else { 0u64 }
+    let next_blk = if best + 1u64 < toc_len {
+        s.parsed.toc[best + 1u64].block_idx
+    } else if blocks_len > 0u64 {
+        blocks_len - 1u64
+    } else {
+        cur_blk
+    }
+    let next_src = if best + 1u64 < toc_len {
+        let nl = s.parsed.toc[best + 1u64].source_line
+        if nl > 0u64 { nl - 1u64 } else { cur_src + 1u64 }
+    } else if s.parsed.line_count > 0u64 {
+        s.parsed.line_count - 1u64
+    } else {
+        cur_src
+    }
+
+    if s.preview_scroll <= cur_blk || next_blk <= cur_blk || next_src <= cur_src {
+        s.source_scroll = clamp_index(cur_src, s.parsed.line_count)
+    } else {
+        let num = (s.preview_scroll - cur_blk) * (next_src - cur_src)
+        let den = next_blk - cur_blk
+        s.source_scroll = clamp_index(cur_src + (num / den), s.parsed.line_count)
+    }
+}
+
 /// Computes 1-based `(line, col)` of byte offset `pos` inside `text`.
 pub fn line_and_col(text: view str, pos: u64) -> (u64, u64) {
     let lim = if pos <= text.len() { pos } else { text.len() }
@@ -440,6 +553,10 @@ pub fn reduce(mut s: md_studio.model.AppState, move msg: md_studio.model.Msg) ->
                 s.preview_scroll = clamp_index(s.parsed.toc[cl].block_idx, s.parsed.blocks.len())
                 let ln = s.parsed.toc[cl].source_line
                 s.source_scroll = clamp_index(if ln > 0 { ln - 1 } else { 0 }, s.parsed.line_count)
+                let off = offset_of_line(s.doc.text(), ln)
+                s.caret = off
+                s.anchor = off
+                effs.push(.SyncSharedDoc { full_reset: false })
             }
         }
         .SetThemeMode { mode } => {
@@ -490,35 +607,27 @@ pub fn reduce(mut s: md_studio.model.AppState, move msg: md_studio.model.Msg) ->
             let raw = s.preview_scroll.to_i64() + delta
             let next = if raw < 0 { 0u64 } else { raw.to_u64() }
             s.preview_scroll = clamp_index(next, s.parsed.blocks.len())
-            // Keep active TOC highlight tracking nearest heading at or above preview_scroll.
-            let best: u64 = 0
-            for ti in 0..s.parsed.toc.len() {
-                if s.parsed.toc[ti].block_idx <= s.preview_scroll {
-                    best = ti
-                }
-            }
-            s.toc_sel = clamp_index(best, s.parsed.toc.len())
+            sync_toc_and_source_from_preview(mut s)
         }
         .ScrollPreviewTo { idx } => {
             s.preview_scroll = clamp_index(idx, s.parsed.blocks.len())
-            let best: u64 = 0
-            for ti in 0..s.parsed.toc.len() {
-                if s.parsed.toc[ti].block_idx <= s.preview_scroll {
-                    best = ti
-                }
-            }
-            s.toc_sel = clamp_index(best, s.parsed.toc.len())
+            sync_toc_and_source_from_preview(mut s)
         }
         .ScrollSource { delta } => {
             let raw = s.source_scroll.to_i64() + delta
             let next = if raw < 0 { 0u64 } else { raw.to_u64() }
             s.source_scroll = clamp_index(next, s.parsed.line_count)
+            sync_toc_and_preview_from_source(mut s, s.source_scroll)
         }
         .ScrollSourceTo { line } => {
             s.source_scroll = clamp_index(line, s.parsed.line_count)
+            sync_toc_and_preview_from_source(mut s, s.source_scroll)
         }
         .EditorOp { op } => {
             let _ = apply_editor_op(mut s, op)
+            let (cur_line, _) = line_and_col(s.doc.text(), s.caret)
+            let zero_line = if cur_line > 0u64 { cur_line - 1u64 } else { 0u64 }
+            sync_toc_and_preview_from_source(mut s, zero_line)
             effs.push(.SyncSharedDoc { full_reset: false })
         }
         .EditorFocusChanged { focused } => {
