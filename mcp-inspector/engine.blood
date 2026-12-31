@@ -1852,24 +1852,38 @@ pub fn connect_external_stdio(
     for i in 1u64..argv.len() {
         cmd.args.push(argv[i].clone())
     }
-    let ccfg = mcp.client.Client.Config {
-        mode: .Auto
-        ..mcp.client.Client.Config.new("blood-mcp-inspector", "0.1.0")
-    }
     let pcfg = mcp.process.Config {
         startup_timeout: std.time.seconds(25i64)
-        probe_timeout: std.time.seconds(4i64)
+        probe_timeout: std.time.seconds(2i64)
         read_timeout: std.time.seconds(15i64)
         close_grace: std.time.seconds(2i64)
         max_stderr_bytes: 8_192u64
     }
-    let conn_res = try mcp.process.connect(cmd, move ccfg, pcfg)
+    let ccfg_auto = mcp.client.Client.Config {
+        mode: .Auto
+        ..mcp.client.Client.Config.new("blood-mcp-inspector", "0.1.0")
+    }
+    let fallback_note = ""
+    let conn_res = try mcp.process.connect(cmd, move ccfg_auto, pcfg)
     let pair = match move conn_res {
         .Ok(p) => move p
-        .Err(e) => {
-            s.toast_ok = false
-            s.toast_text = "Stdio connect failed: ${e.message}"
-            return .None
+        .Err(first_err) => {
+            // Some 2025-11-25 stdio servers (e.g. Docker AI MCP Gateway / Go mcp-sdk) reject
+            // 2026-07-28 `server/discover` with -32600/-32602 ("invalid during session initialization")
+            // instead of -32601 MethodNotFound. Retry directly in Legacy handshake mode!
+            fallback_note = first_err.message.clone()
+            let ccfg_legacy = mcp.client.Client.Config {
+                mode: .Legacy
+                ..mcp.client.Client.Config.new("blood-mcp-inspector", "0.1.0")
+            }
+            match try mcp.process.connect(cmd, move ccfg_legacy, pcfg) {
+                .Ok(p2) => move p2
+                .Err(e2) => {
+                    s.toast_ok = false
+                    s.toast_text = "Stdio connect failed: ${e2.message}"
+                    return .None
+                }
+            }
         }
     }
     let (child, client) = move pair
@@ -1894,6 +1908,15 @@ pub fn connect_external_stdio(
     }
 
     let wire: Vec<mcp_inspector.model.WireEntry> = []
+    if !fallback_note.is_empty() {
+        push_wire(
+            mut wire,
+            .ServerToClient,
+            "discover->legacy",
+            "Auto probe rejected ($fallback_note); retried in Legacy initialize mode",
+            "{\"probe\":\"server/discover\",\"rejection\":\"$fallback_note\",\"retry_mode\":\"Legacy (initialize)\"}",
+        )
+    }
     push_wire(
         mut wire,
         .ServerToClient,
