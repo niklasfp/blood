@@ -410,7 +410,9 @@ priv fn draw_number_row(
                 send,
             )
             v.cursor(.Text)
-            v.text("u", unit_suffix, unit_st)
+            v.row("u_box", ui.Box { w: .Fixed { pt: 18.0 }, h: .Hug, align: .Center }) { mut v =>
+                v.text("u", unit_suffix, unit_st)
+            }
         }
     }
 }
