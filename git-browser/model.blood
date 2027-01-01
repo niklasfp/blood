@@ -319,6 +319,7 @@ pub struct AppState {
     pub status_top_pct: u64 = 54
     pub drag_sidebar_anchor: u64 = 38
     pub drag_status_anchor: u64 = 54
+    pub titlebar_left: f32 = 0.0
     pub loading: bool = false
     pub error_text: str = ""
 }

@@ -2,6 +2,8 @@ namespace mcp_inspector.engine
 
 priv const WEBHOOK_TEST_SECRET: str = "whsec_MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 priv const WEBHOOK_ALT_SECRET: str = "whsec_ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA="
+// Test-only ephemeral RSA-2048 PKCS#8 DER key for local AWS-LC sign/verify lab probes (NEVER use in production).
+priv const RSA_TEST_PKCS8_B64: str = "MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDi0mJagdRGUL5v9jtcnSJygtI/C17m05lZgU24gNrZyfSEq5WZRcdlSxuXgttLq+BKoFEhuFxbK5pLSrK6sO6B3gnH7Xj1qm1ekHm2SzX9dG6/BKm7fp97ArLChIUlYbXqSBZ9zplkYKmx21hRIc9cw9u4q8HS66BUBBWzsRGGvT3kmyHXUfJm7FM3yX+SOdUJtaPUqWprf42TEy0JiaxhLhco977LUAE5haCcBrpkslpofcsxhfolqxHF3kuKpnEIEYvM1eADM9bNCVV6tRB4Zx4fw61gMwZt+q6EuoB/kXay4ehVpvmbU7mW9O1TBbWkej/yuVeFEw1GvAlu4tcLAgMBAAECggEANlUD5z8zLHa571LRrGEdd8WbfCuKm4szMAv3pIsFIWctcbwyNQlQdpSTsurPAeTVcLrPRF8HjHU42/E0N+Ea+LPJrwDU2S/uS9kato50i9ZgktQYnkd6BzrBvDOHO0mZDFohPRiIiNFYxLhQgvqw0708vBM0dgQoHwftdOIk2xu1HqKK060z649AGDNPOC7jOizCRpRJAKFBA/FM+WmOtUpR9eaWeIpXqAk3T8eB/qxfZlo4reC91nE3xAAU9pRJ8gD4dpUlRUjRtk+/R14HKeQDS7OfBYamCyNCO1n2GS/6R5PN9Sfg2iXK2avdEUCEytFV3QiTa3nm6TXJWVZQZQKBgQD5BWMURJzWbYFOSIF0cDTMTtkufYiCC5CF+20EEAeOezkSnPUDPxWKDJVS6P+tvh5prEKKQ9cjYYNegZamKlEnyAqaVyHkIDMrSCtoDjK26eTbcbSP6onBdOyGtGmgW2RgezkareVyXtUSjHAm2ESUqQjx6fADQYp53KaY/VaWBwKBgQDpLbpO4VUjqK2IwWcFPv74IMpEtNyiyvyk1QyL9u5jF7O4IrByt6IenuuqpI7JbdjUTtksQ/dUWH5SOgRUgX1rAF1ll14g4YZ82G0WcWeOc2D3Uge7fb0bKhpKT1zlFHqnJ91JrEJrxCkvn5aYZKovCrAVvmKq2LUUjMx6vVVV3QKBgQCNkrV4kWWFNu57nhcTJrOtr+ojVzUjkgWRVpbs51wUchPJdDiLpvLM8Eh4wYSSt3K86zVNPDJ0p/yy3wPR5l8LOdxlUMIw2umcYsRivSex/BmjdOqNo2678IiEMM+YXj0b6RJXC6RVuHp0uCkOvIeI6Ozv8+sDPuDGVV7VvbnbQwKBgQCXpAFRYwD3W67fDMduhfVScCCaZfRGejOrDlJGg6OsFbHuwcB2Gi34M+mW48VoAWPNTim1u82QsKwV1V0Th9KET4xtkO7J+2B2uFjZC48I+MfKjzIwIClnDQ5j3RDQeWz6X9ZtHvVjGAKg0ewh1vVF+nFg8ps/+AZrAtXHzHE+kQKBgFmS2LuHoDk17L4U3SYioDmJMqjE6OxhbCOT5oud5WlKiGzgY1JDlwCdWHpPhazknbpC61KbQLgMc0sbwYKsHVfo1kAWenBMzRlRoSx9oLN8lxqUMkmI4b3aLYI0aA+ilunyykq6k1IU6f8afAw44h2+f2Jl+Z9GaIGuuOsG9GsE"
 
 /// Builds the live MCP 2026-07-28 server catalog used by both in-memory `Pair` and `mcp.http.Server`.
 pub fn build_catalog() -> mcp.Catalog fails { mcp.Error } {
@@ -155,7 +157,7 @@ pub fn build_session_config() -> mcp.Session.Config {
 /// Sample arguments JSON for each built-in tool.
 pub fn sample_args_for_tool(name: str) -> str {
     if name == "echo" {
-        return "{\"message\":\"Hello MCP 2026-07-28 on Blood 0.0.28\",\"uppercase\":false}"
+        return "{\"message\":\"Hello MCP 2026-07-28 on Blood 0.0.30\",\"uppercase\":false}"
     }
     if name == "math_eval" {
         return "{\"op\":\"mul\",\"a\":42,\"b\":1337}"
@@ -1115,6 +1117,94 @@ pub fn run_events_and_awslc_audit(
     (move cat_views, move audit)
 }
 
+/// Runs `v0.0.29` AWS-LC asymmetric ECDSA P-256 & RSA-2048 signing/verification probes
+/// (`crypto.p256` & `crypto.rsa` under `crypto.awslc.Live`), verifying both valid signatures
+/// and tampered-payload rejection.
+/// Note: Blood's crypto packages are unaudited pre-alpha — for lab/testing only, not production security.
+pub fn run_awslc_asymmetric_probe(
+    mut wire_log: Vec<mcp_inspector.model.WireEntry>,
+) -> mcp_inspector.model.AsymCryptoAudit needs { crypto.awslc.Sys } {
+    let payload = std.bytes.of_str("mcp-inspector v0.0.30 AWS-LC ECDSA-P256 + RSA-2048 conformance probe")
+    let tampered = std.bytes.of_str("mcp-inspector v0.0.30 TAMPERED payload")
+
+    let p256_ok = false
+    let p256_tamper_rej = false
+    let p256_sig_len = 0u64
+    let p256_pk_len = 0u64
+
+    let rsa_pss_ok = false
+    let rsa_pkcs1_ok = false
+    let rsa_tamper_rej = false
+    let rsa_sig_len = 0u64
+    let rsa_bits = 0u64
+
+    provide { crypto.awslc.Live } {
+        // 1. ECDSA P-256 sign + verify + tamper rejection.
+        let p256_d: [u8; 32] = [
+            0x29u8, 0x71u8, 0xC4u8, 0x5Au8, 0x18u8, 0xB3u8, 0x62u8, 0x0Fu8,
+            0x9Du8, 0x44u8, 0xE1u8, 0x7Bu8, 0x30u8, 0x88u8, 0x52u8, 0xA6u8,
+            0x14u8, 0x6Eu8, 0xC9u8, 0x37u8, 0xF2u8, 0x05u8, 0x8Au8, 0x4Du8,
+            0xB1u8, 0x22u8, 0x79u8, 0xE0u8, 0x5Cu8, 0x93u8, 0x1Bu8, 0x67u8,
+        ]
+        if (try crypto.p256.SecretKey.from_bytes(p256_d)).ok() is .Some(sk) {
+            let pk_opt = (try sk.public_key()).ok()
+            let sig_opt = (try sk.sign(payload.view_of())).ok()
+            crypto.p256.SecretKey.wipe(move sk)
+            if pk_opt is .Some(pk) && sig_opt is .Some(sig) {
+                p256_pk_len = pk.to_uncompressed().len()
+                p256_sig_len = sig.to_bytes().len()
+                p256_ok = (try pk.verify(payload.view_of(), sig)).ok() ?? false
+                p256_tamper_rej = !((try pk.verify(tampered.view_of(), sig)).ok() ?? true)
+            }
+        }
+
+        // 2. RSA-2048 PSS & PKCS1v15 SHA-256 sign + verify + tamper rejection.
+        if (try std.enc.base64_decode_vec(std.bytes.of_str(RSA_TEST_PKCS8_B64), .Standard)).ok() is .Some(der) {
+            if (try crypto.rsa.SecretKey.from_pkcs8_der(der.view_of())).ok() is .Some(rsk) {
+                let rpk_opt = (try rsk.public_key()).ok()
+                let pss_sig_opt = (try rsk.sign(.Pss, .Sha256, payload.view_of())).ok()
+                let pkcs_sig_opt = (try rsk.sign(.Pkcs1v15, .Sha256, payload.view_of())).ok()
+                crypto.rsa.SecretKey.wipe(move rsk)
+                if rpk_opt is .Some(rpk) {
+                    rsa_bits = rpk.modulus().len() * 8u64
+                    if pss_sig_opt is .Some(psig) {
+                        rsa_sig_len = psig.len()
+                        rsa_pss_ok = (try rpk.verify(.Pss, .Sha256, payload.view_of(), psig.view_of())).ok() ?? false
+                        let pss_tamp = (try rpk.verify(.Pss, .Sha256, tampered.view_of(), psig.view_of())).ok() ?? true
+                        rsa_tamper_rej = !pss_tamp
+                    }
+                    if pkcs_sig_opt is .Some(ksig) {
+                        rsa_pkcs1_ok = (try rpk.verify(.Pkcs1v15, .Sha256, payload.view_of(), ksig.view_of())).ok() ?? false
+                        let pkcs_tamp = (try rpk.verify(.Pkcs1v15, .Sha256, tampered.view_of(), ksig.view_of())).ok() ?? true
+                        rsa_tamper_rej = rsa_tamper_rej && !pkcs_tamp
+                    }
+                }
+            }
+        }
+    }
+
+    push_wire(
+        mut wire_log,
+        .CryptoAwsLc,
+        "crypto.p256+rsa",
+        "AWS-LC P-256=$p256_ok (${p256_sig_len}B) · RSA-${rsa_bits} PSS=$rsa_pss_ok PKCS1=$rsa_pkcs1_ok (unaudited pre-alpha)",
+        "{\"backend\":\"crypto.awslc.Live\",\"notice\":\"unaudited pre-alpha crypto\",\"p256\":{\"verified\":$p256_ok,\"tamperRejected\":$p256_tamper_rej,\"sigBytes\":$p256_sig_len,\"pubkeyBytes\":$p256_pk_len},\"rsa\":{\"modulusBits\":$rsa_bits,\"pssVerified\":$rsa_pss_ok,\"pkcs1v15Verified\":$rsa_pkcs1_ok,\"tamperRejected\":$rsa_tamper_rej,\"sigBytes\":$rsa_sig_len}}",
+    )
+
+    mcp_inspector.model.AsymCryptoAudit {
+        p256_verified_ok: p256_ok
+        p256_tamper_rejected: p256_tamper_rej
+        p256_sig_bytes: p256_sig_len
+        p256_pubkey_bytes: p256_pk_len
+        rsa_pss_verified_ok: rsa_pss_ok
+        rsa_pkcs1_verified_ok: rsa_pkcs1_ok
+        rsa_tamper_rejected: rsa_tamper_rej
+        rsa_sig_bytes: rsa_sig_len
+        rsa_modulus_bits: rsa_bits
+        pre_alpha_notice: "Pre-alpha unaudited AWS-LC bindings (lab/test only — not for production security)"
+    }
+}
+
 /// Builds and verifies real `mcp.skills.Registry` entries using `digest_sha256`, `validate_skill`, and `verify_file`.
 pub fn build_verified_skills() -> Vec<mcp_inspector.model.SkillView> {
     let out: Vec<mcp_inspector.model.SkillView> = []
@@ -1320,7 +1410,7 @@ pub fn run_http_server_probes(
         })
     }
 
-    // 4. Legacy 2025-11-25 initialize under EraPolicy.Dual (mints Mcp-Session-Id!)
+    // 4. Legacy 2025-11-25 initialize under EraPolicy.Dual (mints Mcp-Session-Id & advertises resources.subscribe: true!)
     let req4_hdrs: Vec<mcp.http.Header> = [
         mcp.http.Header { name: "Host", value: "127.0.0.1:8787" },
         mcp.http.Header { name: "Origin", value: "http://127.0.0.1:3000" },
@@ -1331,7 +1421,7 @@ pub fn run_http_server_probes(
     if (try srv.handle(mcp.http.Request { method: .Post, headers: req4_hdrs.clone(), body: move req4_body }, 4_000_000u64, .Some("sess_dual_2025_01"))).ok() is .Some(o4) {
         let body_str = format_http_body(o4.response.body)
         out.push(mcp_inspector.model.HttpExchange {
-            label: "POST initialize (Legacy 2025-11-25 Fallback)"
+            label: "POST initialize (2025-11-25 · resources.subscribe)"
             method: "POST"
             status: o4.response.status
             era_policy: "Dual"
@@ -1343,6 +1433,44 @@ pub fn run_http_server_probes(
             resp_headers: format_http_headers(o4.response.headers.view_of())
             resp_body: move body_str
             accepted: o4.response.status == 200u16
+        })
+    }
+
+    // 5. v0.0.29 `mcp.http.Server.close_session` lifecycle: close legacy session and confirm stale Mcp-Session-Id is rejected (404)!
+    let count_before = srv.session_count()
+    let closed_streams = srv.close_session("sess_dual_2025_01")
+    let count_after = srv.session_count()
+    let req5_hdrs: Vec<mcp.http.Header> = [
+        mcp.http.Header { name: "Host", value: "127.0.0.1:8787" },
+        mcp.http.Header { name: "Origin", value: "http://127.0.0.1:3000" },
+        mcp.http.Header { name: "Content-Type", value: "application/json" },
+        mcp.http.Header { name: "Accept", value: "application/json, text/event-stream" },
+        mcp.http.Header { name: "MCP-Protocol-Version", value: "2025-11-25" },
+        mcp.http.Header { name: "Mcp-Session-Id", value: "sess_dual_2025_01" },
+    ]
+    let req5_body = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/list\",\"params\":{}}")
+    if (try srv.handle(mcp.http.Request { method: .Post, headers: req5_hdrs.clone(), body: move req5_body }, 5_000_000u64)).ok() is .Some(o5) {
+        let body_str = format_http_body(o5.response.body)
+        push_wire(
+            mut wire_log,
+            .HttpExchange,
+            "close_session",
+            "Closed sess_dual_2025_01 (sessions $count_before->$count_after, streams=${closed_streams.len()}), follow-up HTTP ${o5.response.status}",
+            body_str,
+        )
+        out.push(mcp_inspector.model.HttpExchange {
+            label: "close_session ($count_before->$count_after) -> stale POST (${o5.response.status})"
+            method: "POST"
+            status: o5.response.status
+            era_policy: "Dual"
+            origin_policy: "LoopbackOnly"
+            header_policy: "Strict"
+            session_id: "sess_dual_2025_01 (closed)"
+            rpc_id: "#5"
+            req_headers: format_http_headers(req5_hdrs.view_of())
+            resp_headers: format_http_headers(o5.response.headers.view_of())
+            resp_body: move body_str
+            accepted: o5.response.status == 404u16
         })
     }
 
@@ -1383,7 +1511,7 @@ pub fn run_tls_awslc_probe(
         if (try tls.ServerName.parse(sni_host)).ok() is .Some(sn) {
             let seed: [u8; 32] = [0x28u8; 32]
             let now = std.time.Timestamp { ns: 1_785_200_000_000_000_000i64 }
-            if (try tls.Tls.open_client(sn, shared_roots, ["h2", "http/1.1"], [], seed, now)).ok() is .Some(conn) {
+            if (try tls.Tls.open_client(sn, shared_roots, ["h2", "http/1.1"], [], [], seed, now)).ok() is .Some(conn) {
                 let rx: Vec<u8> = []
                 let tx: Vec<u8> = []
                 let step_ok = (try tls.Tls.step(conn, mut rx, mut tx)).is_ok()
@@ -1645,6 +1773,7 @@ pub fn bootstrap_state(reset_count: u64 = 0u64) -> mcp_inspector.model.AppState 
     let oauth = run_oauth_audit(0u64)
     let tasks = build_initial_tasks()
     let (events_catalog, webhook_audit) = run_events_and_awslc_audit(1u64, mut wire_log)
+    let asym_crypto = run_awslc_asymmetric_probe(mut wire_log)
     let skills = build_verified_skills()
     let http_exchanges = run_http_server_probes(mut wire_log)
     let tls_probe = run_tls_awslc_probe(mut wire_log)
@@ -1690,6 +1819,7 @@ pub fn bootstrap_state(reset_count: u64 = 0u64) -> mcp_inspector.model.AppState 
         selected_task: 0u64
         events_catalog: move events_catalog
         webhook_audit: move webhook_audit
+        asym_crypto: move asym_crypto
         skills: move skills
         selected_skill: 0u64
         http_exchanges: move http_exchanges
@@ -2381,7 +2511,7 @@ pub fn get_external_prompt(
 /// Formats a concise CLI report for `--connect-stdio <CMD...> --selftest` / `--docker-mcp --selftest`.
 pub fn format_external_report(s: mcp_inspector.model.AppState) -> str {
     let b = std.bytes.Bytes.new()
-    b.push_str("=== Blood 0.0.28 MCP Inspector — Live External Stdio Discovery ===\n")
+    b.push_str("=== Blood 0.0.30 MCP Inspector — Live External Stdio Discovery ===\n")
     b.push_str("  command:          ${s.external_cmd}\n")
     b.push_str("  connected:        ${s.is_external && s.session_ready}\n")
     b.push_str("  server:           ${s.server_name} v${s.server_version}\n")
@@ -2406,7 +2536,7 @@ pub fn format_external_report(s: mcp_inspector.model.AppState) -> str {
 /// Formats a comprehensive `--selftest` conformance report covering all MCP 2026-07-28 + AWS-LC suites.
 pub fn format_selftest_report(s: mcp_inspector.model.AppState) -> str {
     let b = std.bytes.Bytes.new()
-    b.push_str("=== Blood 0.0.28 MCP Inspector — 2026-07-28 Conformance Self-Test ===\n\n")
+    b.push_str("=== Blood 0.0.30 MCP Inspector — 2026-07-28 Conformance Self-Test ===\n\n")
     b.push_str("[1] Session & Tools (mcp, mcp.client, mcp.testing)\n")
     b.push_str("  session_ready:    ${s.session_ready}\n")
     b.push_str("  protocol_version: ${s.protocol_version} (${s.protocol_era})\n")
@@ -2440,6 +2570,9 @@ pub fn format_selftest_report(s: mcp_inspector.model.AppState) -> str {
     b.push_str("  event_types:      ${s.events_catalog.len()}\n")
     b.push_str("  webhook_backend:  ${s.webhook_audit.crypto_backend}\n")
     b.push_str("  hmac_verified:    ${s.webhook_audit.verified_ok} (rotation=${s.webhook_audit.rotation_verified_ok}, tamper_blocked=${s.webhook_audit.tamper_rejected}, expired_blocked=${s.webhook_audit.expired_rejected})\n")
+    b.push_str("  awslc_p256:       verified=${s.asym_crypto.p256_verified_ok} tamper_blocked=${s.asym_crypto.p256_tamper_rejected} (${s.asym_crypto.p256_sig_bytes}B sig, ${s.asym_crypto.p256_pubkey_bytes}B pubkey)\n")
+    b.push_str("  awslc_rsa:        ${s.asym_crypto.rsa_modulus_bits}-bit pss=${s.asym_crypto.rsa_pss_verified_ok} pkcs1v15=${s.asym_crypto.rsa_pkcs1_verified_ok} tamper_blocked=${s.asym_crypto.rsa_tamper_rejected} (${s.asym_crypto.rsa_sig_bytes}B sig)\n")
+    b.push_str("  crypto_notice:    ${s.asym_crypto.pre_alpha_notice}\n")
     b.push_str("  deduper:          unique=${s.webhook_audit.deduper_unique} blocked_dups=${s.webhook_audit.deduper_dups_blocked}\n")
     b.push_str("  heartbeat:        granted=${s.webhook_audit.heartbeat_granted} interval=${s.webhook_audit.heartbeat_interval_ms}ms dead=${s.webhook_audit.heartbeat_dead}\n")
     b.push_str("  skills_verified:  ${s.skills.len()}\n\n")

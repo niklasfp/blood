@@ -216,7 +216,17 @@ pub struct TableData {
     pub rows: Vec<Vec<str>> = []
 }
 
-/// One parsed top-level document block ready for GUI preview and vector PDF publishing.
+/// One parsed BibTeX reference entry (`pkg/bibtex`, `caps: []`).
+pub struct BibEntry {
+    pub key: str = ""
+    pub kind: str = ""
+    pub author: str = ""
+    pub title: str = ""
+    pub year: str = ""
+    pub venue: str = ""
+}
+
+/// One parsed top-level document block ready for GUI preview, EPUB 3, and vector PDF publishing.
 pub enum DocBlock {
     Heading { level: u64, title: str, source_line: u64 }
     Paragraph { text: str, runs: Vec<InlineRun>, quote_depth: u64 }
@@ -225,6 +235,7 @@ pub enum DocBlock {
     MathBlock { source: str, layout: MathLayout }
     MermaidBlock { data: MermaidData }
     Table { table: TableData }
+    BibBlock { raw: str, entries: Vec<BibEntry>, error: str }
     Rule
 }
 
@@ -236,11 +247,12 @@ pub struct TocEntry {
     pub source_line: u64 = 1
 }
 
-/// Complete parsed representation of the active Markdown + LaTeX + Mermaid document.
+/// Complete parsed representation of the active Markdown + LaTeX + Mermaid + BibTeX document.
 pub struct ParsedDocument {
     pub title: str = ""
     pub blocks: Vec<DocBlock> = []
     pub toc: Vec<TocEntry> = []
+    pub bib_entries: Vec<BibEntry> = []
     pub word_count: u64 = 0
     pub line_count: u64 = 0
     pub math_count: u64 = 0
@@ -307,6 +319,9 @@ pub enum Msg {
     ExportPdf
     PdfExportDone { path: str, pages: u64, bytes: u64 }
     PdfExportFailed { reason: str }
+    ExportEpub
+    EpubExportDone { path: str, chapters: u64, bytes: u64 }
+    EpubExportFailed { reason: str }
     PollWatch
     DismissToast
     Quit
@@ -316,6 +331,7 @@ pub enum Msg {
 pub enum AppEffect {
     SyncSharedDoc { full_reset: bool }
     ExportPdf { out_path: str }
+    ExportEpub { out_path: str }
     SaveFile { path: str }
     Quit
 }
@@ -349,6 +365,8 @@ pub struct AppState {
     pub watch_reloads: u64 = 0
     pub pdf_exports: u64 = 0
     pub last_pdf_path: str = ""
+    pub epub_exports: u64 = 0
+    pub last_epub_path: str = ""
 }
 
 pub fn AppState.duplicate(s: AppState) -> AppState {
@@ -381,5 +399,7 @@ pub fn AppState.duplicate(s: AppState) -> AppState {
         watch_reloads: s.watch_reloads
         pdf_exports: s.pdf_exports
         last_pdf_path: s.last_pdf_path.clone()
+        epub_exports: s.epub_exports
+        last_epub_path: s.last_epub_path.clone()
     }
 }

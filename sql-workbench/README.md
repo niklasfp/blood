@@ -41,22 +41,37 @@ A standalone dual-frontend **Local SQLite + Parquet + CSV Workbench** built in [
 - **Synchronized Dark/Light Theming & Live Accent Studio**:
   - Instant Dark Obsidian / Light Porcelain switching (`T`) and **6 live accent presets** (`t` to cycle, `p` or the toolbar swatch pill to open **Theme & Accent Studio**): **Electric Indigo**, **Mint Emerald**, **Blood Crimson**, **Solar Amber**, **Arctic Cyan**, and **Neon Rose**.
 - **Two frontends in one binary (`main.blood`)**:
-  - **GUI (`gui_app.blood`)**: Distinct **edge-to-edge TablePlus / DataGrip Data-IDE** with full-bleed macOS unified titlebar (`ui.SurfaceMode.Standard { unified_toolbar: true }` + `84pt` left traffic-light inset), **live interactive multiline syntax-highlighted SQL editor** (`View.on_input` — click to focus, type multi-line SQL with live `pkg/syntax` coloring, arrow/Home/End cursor navigation, `⌘Enter` to execute against SQLite), razor-sharp `1pt` draggable splitters, high-density spreadsheet grid with vertical column dividers & proportional vertical scrollbar, sticky bottom Status & Exact Decimal Aggregation Bar, GPU vector `v.canvas` smooth cubic Bézier charts & radial telemetry donut, and Retina 2x headless PNG capture (`--screenshot`).
+  - **GUI (`gui_app.blood`)**: Distinct **edge-to-edge TablePlus / DataGrip Data-IDE** with full-bleed macOS unified titlebar (`ui.SurfaceMode.Standard { unified_toolbar: true }` with native `Window.set_traffic_light_inset` + `Window.titlebar_insets()` dynamic safe inset), semantic `ui.View.cursor` pointer shapes (`.Pointer`, `.Text`, `.ResizeEW`, `.ResizeNS`), **live interactive multiline syntax-highlighted SQL editor** (`View.on_input` — click to focus, type multi-line SQL with live `pkg/syntax` coloring, arrow/Home/End cursor navigation, `⌘Enter` to execute against SQLite), razor-sharp `1pt` draggable splitters, high-density spreadsheet grid with vertical column dividers & proportional vertical scrollbar, sticky bottom Status & Exact Decimal Aggregation Bar, GPU vector `v.canvas` smooth cubic Bézier charts & radial telemetry donut, and Retina 2x headless PNG capture (`--screenshot`).
   - **TUI (`tui_app.blood`)**: Full-screen 24-bit truecolor retained-frame terminal UI with a non-blocking background SQLite/CSV/Parquet worker (`scope`/`fork` + `std.sync.Channel` + `terminal.WakeChannel`), resizable split pane (`<`/`>`), Unicode block charts, syntax-highlighted SQL & DDL, and headless 24-bit ANSI capture (`--tui-dump`).
 - **Formal verification & tests (`verify_tests.blood`)**:
   - Exhaustive BFS state-space model checking (`verify.spec.explore` with deadlock checking), Tarjan SCC temporal liveness (`Spec.liveness`), formal conformance replay against the real `sql_workbench.state.reduce` (`Spec.conform`), fail-first mutation gate (`verify.breaks`), **420 property-based testing trials** (`verify.property` on RFC 4180 CSV round-trip, exact `pkg/decimal` summation vs integer cents, and splitter drag/nudge invariants), `ensures` postconditions, `@budget(max_heap_allocs: 0)` zero-alloc verification, real temporary SQLite DB E2E (seed + JOIN/GROUP BY + decimal sum + CSV export/re-import + Parquet guard), and headless `ui.FakeShell` + `tui.TestApp` tests.
 
 ## Build Times, Memory Usage & Executable Size Report
 
-Measured on Apple Silicon (`macos-arm64`, `blood 0.0.28`, release build):
+Measured on Apple Silicon (`macos-arm64`, `blood 0.0.30 (#76630ce8)`):
 
-| Metric | Measured Result |
-|---|---|
-| `blood check` / `blood lint` | `ok: check` · **0 lint findings** |
-| `blood test` | **12/12 passed** (BFS model check, Tarjan liveness, conformance, mutation gate, 420 PBT trials, zero-alloc budget, SQLite E2E, `pkg/parquet` writer round-trip across all 4 codecs, `bsqlite.Database.export_bytes` snapshot, headless GUI & TUI tests) |
-| `blood build --release` | **12.24 s** · **7.79 MiB** (`8,173,138 B`) unified GUI + TUI binary |
-| CLI `--export-parquet --codec zstd` (`/usr/bin/time -l`) | **10.31 MiB** peak RSS |
-| 5× Retina 2x Metal GPU Audit (`--screenshot`, `/usr/bin/time -l`) | **102.39 MiB** peak RSS |
+### Toolchain & Test Loop Times
+
+| Command | Time | Result / Notes |
+|---|---|---|
+| `blood check` (warm) | **185 ms** | `ok: check` |
+| `blood lint` | **171 ms** | `ok: 0 lint findings` |
+| `blood test` (all 12 tests, uncached `BLOOD_NO_VERDICT_CACHE=1`) | **20.84 s** | **12/12 passed** (BFS model check, Tarjan liveness, conformance, mutation gate, 420 PBT trials, zero-alloc budget, SQLite E2E, `pkg/parquet` writer round-trip across all 4 codecs, `bsqlite.Database.export_bytes` snapshot, headless GUI & TUI tests) |
+
+### Build Times & Executable Sizes
+
+| Target Entrypoint | Profile | Build Time | Executable Size | Contents |
+|---|---|---|---|---|
+| `sql_workbench.main` | Release (`blood build --release`) | **104.62 s** *(concurrent load)* | **7.38 MiB** (`7,742,702 B`) | Unified Metal GPU GUI + 24-bit TUI + `pkg/bsqlite` + `pkg/parquet` + `pkg/csv` + `pkg/decimal` |
+| `sql_workbench.main` | Dev (`blood build --dev`) | **27.03 s** | **17.51 MiB** (`18,364,846 B`) | Unoptimized `-O0` debug build |
+
+### Runtime Latency & Memory Usage (`/usr/bin/time -l`, Release Binary)
+
+| Workload | Wall Time | Max RSS | Peak Memory Footprint |
+|---|---|---|---|
+| CLI `--help` startup | **290 ms** | **4.66 MiB** (`4,882,432 B`) | **1.72 MiB** (`1,802,600 B`) |
+| CLI `--export-parquet --codec zstd` (45 rows, 10 cols → `2,963 B`) | **40 ms** | **9.17 MiB** (`9,617,408 B`) | **2.56 MiB** (`2,687,360 B`) |
+| 5× Retina 2x Metal GPU Audit (`--screenshot`) | **960 ms** | **103.58 MiB** (`108,609,536 B`) | **86.20 MiB** (`90,391,296 B`) |
 
 ## Running
 

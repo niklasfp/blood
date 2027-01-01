@@ -1,0 +1,712 @@
+namespace ui_gallery.pkg_publishing
+
+// ---------------------------------------------------------------------------
+// Pure, Deterministic v0.0.29 / v0.0.30 Publishing & Systems Showcases
+// (Zero ambient `needs` — safe inside GUI & TUI draw passes and unit tests)
+// ---------------------------------------------------------------------------
+
+priv fn str_trunc(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes {
+        return s.clone()
+    }
+    let cut = s.floor_char_boundary(max_bytes)
+    let head: view str = s[0u64..cut]
+    "${head.to_owned()}…"
+}
+
+// ---------------------------------------------------------------------------
+// 1. pkg/epub — EPUB 3 Encode & Open Round-Trip
+// ---------------------------------------------------------------------------
+
+pub struct EpubChapterSummary {
+    pub id: str
+    pub path: str
+    pub bytes: u64
+    pub verified: bool
+}
+
+pub struct EpubDemo {
+    pub preset: u64
+    pub title: str
+    pub creator: str
+    pub language: str
+    pub package_path: str
+    pub archive_bytes: u64
+    pub manifest_count: u64
+    pub chapters: Vec<EpubChapterSummary>
+    pub ok: bool
+    pub error_text: str
+}
+
+pub fn run_epub_demo(preset: u64) -> EpubDemo {
+    let idx = preset % 2u64
+    let meta = if idx == 0u64 {
+        epub.Metadata {
+            identifier: "urn:uuid:b100d-0030-spec-2026"
+            title: "The Blood Language Guide"
+            language: "en"
+            creators: ["Blood Core Team"]
+            publisher: "Anomaly Press"
+            date: "2026-04-15"
+            description: "Zero-RC systems programming with algebraic effects."
+        }
+    } else {
+        epub.Metadata {
+            identifier: "urn:uuid:b100d-0030-notes-2026"
+            title: "Blood v0.0.30 Release Anthology"
+            language: "en"
+            creators: ["Compiler & UI Teams", "Stdlib Maintainers"]
+            publisher: "Blood Foundation"
+            date: "2026-04-20"
+            description: "Highlights across pkg/ui, pkg/epub, pkg/bibtex, and pkg/s3."
+        }
+    }
+
+    let ch1_html = if idx == 0u64 {
+        std.bytes.of_str("<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Ownership</title></head><body><h1>1. Ownership &amp; Effects</h1><p>Flat zero-RC buffers with explicit provide/needs layers.</p></body></html>")
+    } else {
+        std.bytes.of_str("<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>UI Controls</title></head><body><h1>1. RangeSlider &amp; NumberInput</h1><p>Unified View.editor, PointerCursor, and TitlebarInsets.</p></body></html>")
+    }
+    let ch2_html = if idx == 0u64 {
+        std.bytes.of_str("<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Verification</title></head><body><h1>2. Formal Verification</h1><p>Exhaustive BFS model checking and zero-alloc budgets.</p></body></html>")
+    } else {
+        std.bytes.of_str("<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Publishing</title></head><body><h1>2. Publishing Stack</h1><p>Pure-Blood EPUB 3, BibTeX, HTML DOM, XML Writer, and PDF inspection.</p></body></html>")
+    }
+    let ch3_html = std.bytes.of_str("<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Appendix</title></head><body><h1>3. Stdlib &amp; Sim</h1><p>In-memory std.Log.Sim deterministic span capture.</p></body></html>")
+
+    let t1 = if idx == 0u64 { "1. Ownership & Effects" } else { "1. RangeSlider & NumberInput" }
+    let t2 = if idx == 0u64 { "2. Formal Verification" } else { "2. Publishing Stack" }
+    let t3 = "3. Stdlib & Sim"
+
+    let inputs: [epub.Chapter.Input; 3] = [
+        epub.Chapter.Input { title: t1, xhtml: ch1_html.view_of() }
+        epub.Chapter.Input { title: t2, xhtml: ch2_html.view_of() }
+        epub.Chapter.Input { title: t3, xhtml: ch3_html.view_of() }
+    ]
+
+    try {
+        let encoded = epub.encode(meta, inputs)?
+        let archive_bytes = encoded.len()
+        let book = epub.Book.open(encoded.view_of())?
+        let bm = book.metadata()
+        let title = bm.title.clone()
+        let creator = if bm.creators.is_empty() { "Unknown" } else { bm.creators[0].clone() }
+        let language = bm.language.clone()
+        let package_path = book.package_path().to_owned()
+        let manifest_count = book.manifest().len()
+        let chapters: Vec<EpubChapterSummary> = []
+        for ch in book.chapters() {
+            let res = book.read_resource(ch.path)?
+            let verified = res.len() == ch.bytes.len() && res.len() > 40u64
+            chapters.push(EpubChapterSummary {
+                id: ch.id.clone()
+                path: ch.path.clone()
+                bytes: ch.bytes.len()
+                verified
+            })
+        }
+        EpubDemo {
+            preset: idx
+            title
+            creator
+            language
+            package_path
+            archive_bytes
+            manifest_count
+            chapters: move chapters
+            ok: true
+            error_text: ""
+        }
+    } catch {
+        e => EpubDemo {
+            preset: idx
+            title: ""
+            creator: ""
+            language: ""
+            package_path: ""
+            archive_bytes: 0u64
+            manifest_count: 0u64
+            chapters: []
+            ok: false
+            error_text: "epub error: $e"
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. pkg/bibtex — Structured Bibliography Parser
+// ---------------------------------------------------------------------------
+
+pub struct BibCard {
+    pub key: str
+    pub kind: str
+    pub title: str
+    pub author: str
+    pub year: str
+    pub venue: str
+    pub field_count: u64
+}
+
+pub struct BibtexDemo {
+    pub preset: u64
+    pub entries: Vec<BibCard>
+    pub total_fields: u64
+    pub ok: bool
+    pub error_text: str
+}
+
+pub fn run_bibtex_demo(preset: u64) -> BibtexDemo {
+    let idx = preset % 2u64
+    let src = if idx == 0u64 {
+        """
+        @article{plotkin2009handlers,
+          author  = {Gordon Plotkin and Matija Pretnar},
+          title   = {Handlers of Algebraic Effects},
+          journal = {ESOP},
+          year    = {2009}
+        }
+        @inproceedings{leijen2017koka,
+          author    = {Daan Leijen},
+          title     = {Type Directed Compilation of Row-Typed Algebraic Effects},
+          booktitle = {POPL},
+          year      = {2017}
+        }
+        @book{knuth1984texbook,
+          author    = {Donald E. Knuth},
+          title     = {The TeXbook},
+          publisher = {Addison-Wesley},
+          year      = {1984}
+        }
+        """
+    } else {
+        """
+        @inproceedings{levien2022vello,
+          author    = {Raph Levien},
+          title     = {GPU-Accelerated 2D Vector Rendering with Compute Shaders},
+          booktitle = {High-Performance Graphics},
+          year      = {2022}
+        }
+        @article{porter1984compositing,
+          author  = {Thomas Porter and Tom Duff},
+          title   = {Compositing Digital Images},
+          journal = {SIGGRAPH},
+          year    = {1984}
+        }
+        @misc{blood2026ui,
+          author = {Blood UI Team},
+          title  = {Retained Slab Layout and Liquid Glass Rendering},
+          howpublished = {Blood v0.0.30 Docs},
+          year   = {2026}
+        }
+        """
+    }
+
+    try {
+        let parsed = bibtex.parse(src)?
+        let cards: Vec<BibCard> = []
+        let total_fields: u64 = 0u64
+        for e in parsed {
+            total_fields += e.fields.len()
+            let title = if e.get("title") is .Some(v) { v.to_owned() } else { "(untitled)" }
+            let author = if e.get("author") is .Some(v) { v.to_owned() } else { "Unknown" }
+            let year = if e.get("year") is .Some(v) { v.to_owned() } else { "n.d." }
+            let venue = if e.get("journal") is .Some(v) {
+                v.to_owned()
+            } else if e.get("booktitle") is .Some(v) {
+                v.to_owned()
+            } else if e.get("publisher") is .Some(v) {
+                v.to_owned()
+            } else if e.get("howpublished") is .Some(v) {
+                v.to_owned()
+            } else {
+                e.kind.clone()
+            }
+            cards.push(BibCard {
+                key: e.key.clone()
+                kind: e.kind.clone()
+                title
+                author
+                year
+                venue
+                field_count: e.fields.len()
+            })
+        }
+        BibtexDemo {
+            preset: idx
+            entries: move cards
+            total_fields
+            ok: true
+            error_text: ""
+        }
+    } catch {
+        bibtex.Error { kind, at } => BibtexDemo {
+            preset: idx
+            entries: []
+            total_fields: 0u64
+            ok: false
+            error_text: "bibtex error@$at: $kind"
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. pkg/s3/sigv4 + crypto.Unaudited (Deterministic Pure-Blood SigV4 Demo)
+// ---------------------------------------------------------------------------
+
+pub struct Sigv4Demo {
+    pub preset: u64
+    pub method: str
+    pub path: str
+    pub amz_date: str
+    pub payload_sha256: str
+    pub auth_header: str
+    pub presigned_url: str
+    pub ok: bool
+    pub error_text: str
+}
+
+pub fn run_sigv4_demo(preset: u64) -> Sigv4Demo {
+    let idx = preset % 2u64
+    let method = if idx == 0u64 { "GET" } else { "PUT" }
+    let path = if idx == 0u64 { "/releases/v0.0.30/blood-spec.epub" } else { "/snapshots/2026-04-15/ui-audit.json" }
+    let body = if idx == 0u64 {
+        std.bytes.of_str("")
+    } else {
+        std.bytes.of_str("{\"toolchain\":\"blood 0.0.30\",\"stories\":32,\"drift\":0}")
+    }
+
+    let ts = std.time.parse_rfc3339("2026-04-15T12:00:00Z") catch {
+        std.Malformed => return Sigv4Demo {
+            preset: idx, method, path, amz_date: "", payload_sha256: "", auth_header: "", presigned_url: ""
+            ok: false, error_text: "invalid timestamp"
+        }
+    }
+
+    let creds = s3.sigv4.Credentials {
+        access_key_id: "AKIAIOSFODNN7EXAMPLE"
+        secret_access_key: std.Redacted.new("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")
+    }
+    let scope = s3.sigv4.Scope { region_name: "us-east-1", service_name: "s3" }
+    let payload = s3.sigv4.hash_payload(body.view_of())
+
+    provide { crypto.Unaudited } {
+        try {
+            let signed = s3.sigv4.sign(
+                creds,
+                scope,
+                s3.sigv4.SignInput {
+                    method: method.clone()
+                    path: path.clone()
+                    query: if idx == 0u64 { [("response-content-type", "application/epub+zip")] } else { [] }
+                    headers: [("host", "blood-artifacts.s3.us-east-1.amazonaws.com")]
+                    payload
+                    timestamp: ts
+                },
+            )?
+            let presigned = s3.sigv4.presign_url(
+                creds,
+                scope,
+                "https://blood-artifacts.s3.us-east-1.amazonaws.com",
+                s3.sigv4.SignInput {
+                    method: method.clone()
+                    path: path.clone()
+                    query: []
+                    headers: [("host", "blood-artifacts.s3.us-east-1.amazonaws.com")]
+                    payload: .Unsigned
+                    timestamp: ts
+                },
+                std.time.seconds(900),
+            )?
+            Sigv4Demo {
+                preset: idx
+                method
+                path
+                amz_date: signed.amz_date
+                payload_sha256: signed.content_sha256
+                auth_header: signed.authorization
+                presigned_url: move presigned
+                ok: true
+                error_text: ""
+            }
+        } catch {
+            s3.sigv4.Error { kind, message } => Sigv4Demo {
+                preset: idx, method, path, amz_date: "", payload_sha256: "", auth_header: "", presigned_url: ""
+                ok: false, error_text: "sigv4 ($kind): $message"
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. v0.0.29 Core Upgrades: html.Tree, xml.Writer, pdf.read_info/outlines/box, std.Log.Sim
+// ---------------------------------------------------------------------------
+
+pub struct V29CoreDemo {
+    pub html_title: str
+    pub html_nodes: u64
+    pub html_attr_ver: str
+    pub html_excerpt: str
+    pub xml_bytes: u64
+    pub xml_preview: str
+    pub pdf_title: str
+    pub pdf_author: str
+    pub pdf_box_text: str
+    pub pdf_outlines: u64
+    pub pdf_outline_first: str
+    pub log_level_label: str
+    pub log_records: u64
+    pub log_events: u64
+    pub log_spans: u64
+    pub log_first_event: str
+    pub ok: bool
+}
+
+/// Builds a compact valid PDF 1.7 with `/Info`, `/Outlines`, and `/MediaBox [0 0 612 792]`.
+priv fn build_inspectable_pdf() -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("%PDF-1.7\n")
+    let offsets: Vec<u64> = Vec.filled<u64>(9u64, 0u64)
+
+    offsets[1u64] = out.len()
+    out.push_str("1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>\nendobj\n")
+
+    offsets[2u64] = out.len()
+    out.push_str("2 0 obj\n<< /Type /Pages /Count 1 /Kids [ 3 0 R ] >>\nendobj\n")
+
+    offsets[3u64] = out.len()
+    out.push_str("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>\nendobj\n")
+
+    let stream = "BT /F1 12 Tf 72 720 Td (Blood 0.0.30 PDF Inspection) Tj ET"
+    offsets[4u64] = out.len()
+    out.push_str("4 0 obj\n<< /Length ${stream.len()} >>\nstream\n$stream\nendstream\nendobj\n")
+
+    offsets[5u64] = out.len()
+    out.push_str("5 0 obj\n<< /Title (Blood Publishing Spec) /Author (Blood Core Team) /Creator (ui-gallery) >>\nendobj\n")
+
+    offsets[6u64] = out.len()
+    out.push_str("6 0 obj\n<< /Type /Outlines /First 7 0 R /Last 8 0 R /Count 2 >>\nendobj\n")
+
+    offsets[7u64] = out.len()
+    out.push_str("7 0 obj\n<< /Title (1. Overview) /Parent 6 0 R /Next 8 0 R /Dest [3 0 R /Fit] >>\nendobj\n")
+
+    offsets[8u64] = out.len()
+    out.push_str("8 0 obj\n<< /Title (2. Benchmarks) /Parent 6 0 R /Prev 7 0 R /Dest [3 0 R /Fit] >>\nendobj\n")
+
+    let xref_pos = out.len()
+    out.push_str("xref\n0 9\n0000000000 65535 f \n")
+    for i in 1u64..9u64 {
+        let off = "${offsets[i]}"
+        let pad_len = if off.len() < 10u64 { 10u64 - off.len() } else { 0u64 }
+        for _ in 0u64..pad_len {
+            out.push_byte('0')
+        }
+        out.push_str(off)
+        out.push_str(" 00000 n \n")
+    }
+    out.push_str("trailer\n<< /Size 9 /Root 1 0 R /Info 5 0 R >>\nstartxref\n${xref_pos}\n%%EOF\n")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn run_v29_core_demo(log_level: u64) -> V29CoreDemo {
+    let ok = true
+
+    // 1. pkg/html flat-arena DOM parse (html.Tree)
+    let sample_html = "<!doctype html><html><head><title>Blood 0.0.30 Digest</title></head><body><article data-version=\"0.0.30\"><h2>Pure-Blood DOM</h2><p>Arena tree with 0 hidden refcounts.</p></article></body></html>"
+    let (html_title, html_nodes, html_attr_ver, html_excerpt) = try {
+        let tree = html.parse(std.bytes.of_str(sample_html).view_of())?
+        let title = if tree.title() is .Some(t) { t.to_owned() } else { "(none)" }
+        let nodes = tree.nodes().len()
+        let (ver, excerpt) = if tree.find_first(0u64, "article") is .Some(aid) {
+            let v = if tree.attr(aid, "data-version") is .Some(a) { a.to_owned() } else { "?" }
+            (v, tree.text_content(aid))
+        } else {
+            ("?", "")
+        }
+        (title, nodes, ver, excerpt)
+    } catch {
+        e => {
+            ok = false
+            ("parse-error: $e", 0u64, "?", "")
+        }
+    }
+
+    // 2. pkg/xml streaming XML 1.0 Writer
+    let (xml_bytes, xml_preview) = try {
+        let w = xml.Writer.new(xml.Writer.Options {
+            indent: .Spaces(2u8)
+            empty_element: .SelfClose
+            root: .Document
+        })
+        w.declaration()?
+        w.element("catalog") { mut w =>
+            w.attr("release", "0.0.30")?
+            w.text_element("engine", "Blood Metal + TUI")?
+            w.empty_element("module", [("name", "epub"), ("pure", "true")])?
+        }?
+        let xml_str = w.finish()?
+        let len = xml_str.len()
+        (len, xml_str.replace("\n", " "))
+    } catch {
+        e => {
+            ok = false
+            (0u64, "xml-error: $e")
+        }
+    }
+
+    // 3. pkg/pdf pure-Blood inspection (read_info, read_outlines, page_box)
+    let pdf_bytes = build_inspectable_pdf()
+    let (pdf_title, pdf_author, pdf_box_text, pdf_outlines, pdf_outline_first) = try {
+        let doc = pdf.parse_doc(pdf_bytes.view_of())?
+        let info = pdf.read_info(pdf_bytes.view_of(), mut doc)?
+        let pages = pdf.collect_pages(pdf_bytes.view_of(), mut doc)?
+        let outlines = pdf.read_outlines(pdf_bytes.view_of(), mut doc, pages.view_of())?
+        let box_txt = if !pages.is_empty() {
+            match pdf.page_box(pdf_bytes.view_of(), mut doc, pages[0])? {
+                .Some(b) => "${b.width.to_i64()}x${b.height.to_i64()}pt (rot ${b.rotate}°)"
+                .None => "no MediaBox"
+            }
+        } else {
+            "0 pages"
+        }
+        let first_ol = if !outlines.is_empty() { outlines[0].title.clone() } else { "(none)" }
+        (
+            info.title ?? "(untitled)",
+            info.author ?? "(unknown)",
+            box_txt,
+            outlines.len(),
+            first_ol,
+        )
+    } catch {
+        e => {
+            ok = false
+            ("pdf-error: $e", "", "", 0u64, "")
+        }
+    }
+
+    // 4. std.Log.Sim / std.sim.Log in-memory structured log & span capture
+    let lvl_idx = log_level % 3u64
+    let (min_lvl, log_level_label) = match lvl_idx {
+        0u64 => (std.log.Level.Trace, "Trace")
+        1u64 => (std.log.Level.Info, "Info")
+        _ => (std.log.Level.Warn, "Warn")
+    }
+    let (log_records, log_events, log_spans, log_first_event) = provide { std.Log.Sim } {
+        std.sim.Log.set_min_level(.Some(min_lvl))
+        let sp = std.Log.span("publish_pipeline", [.Str("pkg", "epub"), .Uint("chapters", 3u64)])
+        std.Log.trace("encoded OPF manifest", [.Uint("items", 5u64)])
+        std.Log.info("signed S3 artifact", [.Str("region", "us-east-1"), .Bool("unaudited", true)])
+        std.Log.warn("using crypto.Unaudited for demo", [.Str("scope", "ui-gallery")])
+        sp.end()
+        let recs = std.sim.Log.len()
+        let evs = std.sim.Log.events()
+        let spans = std.sim.Log.spans()
+        let first = if !evs.is_empty() {
+            "[${evs[0].level.as_str()}] ${evs[0].msg}"
+        } else {
+            "(filtered)"
+        }
+        (recs, evs.len(), spans.len(), first)
+    }
+
+    V29CoreDemo {
+        html_title
+        html_nodes
+        html_attr_ver
+        html_excerpt
+        xml_bytes
+        xml_preview
+        pdf_title
+        pdf_author
+        pdf_box_text
+        pdf_outlines
+        pdf_outline_first
+        log_level_label
+        log_records
+        log_events
+        log_spans
+        log_first_event
+        ok
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GUI Showcase — StoryId.PkgPublishing
+// ---------------------------------------------------------------------------
+
+pub fn draw_gui_publishing(
+    mut v: ui.View<ui_gallery.model.Msg>,
+    p: ui_gallery.gui_theme.GuiPalette,
+    s: ui_gallery.model.AppState,
+) {
+    let th = p.ui_theme
+    let stage_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        corners: .Squircle
+        radius: 12.0
+        pad: ui.Insets.all(14.0)
+        direction: if s.env.rtl { ui.Direction.RightToLeft } else { ui.Direction.LeftToRight }
+    })
+    let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(12.0))
+    let box_st = v.style(ui.Style {
+        bg: .Some(p.stage_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    let lbl_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) })
+    let title_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(12.5), color: .Some(p.text) })
+    let body_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_regular(11.5), color: .Some(p.text_secondary) })
+    let mono_st = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.2), color: .Some(p.text) })
+    let ok_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.2), color: .Some(p.ok) })
+    let acc_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.2), color: .Some(p.accent) })
+    let muted_mono = v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(9.8), color: .Some(p.muted) })
+
+    let ep = run_epub_demo(s.knobs.epub_preset)
+    let bib = run_bibtex_demo(s.knobs.bib_preset)
+    let s3d = run_sigv4_demo(s.knobs.sigv4_preset)
+    let v29 = run_v29_core_demo(s.knobs.pub_log_level)
+
+    let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
+
+    v.col("pub_root", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: stage_st }) { mut v =>
+        v.text("pub_hdr", "PUBLISHING, CLOUD SIGNING & V0.0.29 UPGRADES — pkg/epub · pkg/bibtex · pkg/s3/sigv4 · html.Tree · xml.Writer · pdf · std.Log.Sim", lbl_st)
+
+        // Top 2-column grid: pkg/epub + pkg/bibtex
+        v.grid("pub_top", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols2) { mut v =>
+            // Card 1: pkg/epub
+            v.col("ep_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("ep_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("ep_t", "pkg/epub · EPUB 3 Round-Trip", title_st)
+                    ui.kit.badge(mut v, "ep_b", if ep.ok { "${ep.archive_bytes} B · VERIFIED" } else { "ERROR" }, if ep.ok { .Ok } else { .Danger }, th)
+                }
+                v.row("ep_pills", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "ep_p0", "Language Guide", ep.preset == 0u64, .SetEpubPreset { idx: 0u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "ep_p1", "Release Anthology", ep.preset == 1u64, .SetEpubPreset { idx: 1u64 })
+                }
+                v.text("ep_meta", "\"${ep.title}\" by ${ep.creator} [${ep.language}] · ${ep.manifest_count} manifest items", body_st)
+                v.col("ep_box", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: box_st }) { mut v =>
+                    v.text("ep_pkg", "OPF rootfile: ${ep.package_path}", muted_mono)
+                    for i in 0u64..ep.chapters.len() {
+                        let ch = ep.chapters[i]
+                        let mark = if ch.verified { "✓" } else { "✗" }
+                        v.text("ep_ch_$i", "$mark spine[$i] ${ch.id} → ${ch.path} (${ch.bytes} B)", ok_mono)
+                    }
+                }
+            }
+
+            // Card 2: pkg/bibtex
+            v.col("bib_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("bib_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("bib_t", "pkg/bibtex · Citation Database", title_st)
+                    ui.kit.badge(mut v, "bib_b", "${bib.entries.len()} entries · ${bib.total_fields} fields", .Accent, th)
+                }
+                v.row("bib_pills", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "bib_p0", "Systems & Effects", bib.preset == 0u64, .SetBibPreset { idx: 0u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "bib_p1", "UI & Graphics", bib.preset == 1u64, .SetBibPreset { idx: 1u64 })
+                }
+                v.col("bib_list", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: box_st }) { mut v =>
+                    for i in 0u64..bib.entries.len() {
+                        let e = bib.entries[i]
+                        v.text("bib_k_$i", "@${e.kind}{${e.key}} (${e.year} · ${e.venue})", acc_mono)
+                        v.text("bib_v_$i", "  ${str_trunc(e.title, 44u64)} — ${str_trunc(e.author, 28u64)}", mono_st)
+                    }
+                }
+            }
+        }
+
+        // Bottom 2-column grid: pkg/s3/sigv4 + v0.0.29 Core Upgrades
+        v.grid("pub_bot", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols2) { mut v =>
+            // Card 3: pkg/s3/sigv4 + crypto.Unaudited
+            v.col("s3_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("s3_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("s3_t", "pkg/s3/sigv4 · SigV4", title_st)
+                    v.row("s3_bgs", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                        ui.kit.badge(mut v, "s3_un", "UNAUDITED", .Warn, th)
+                        ui.kit.badge(mut v, "s3_ok", if s3d.ok { "SIGNED" } else { "ERR" }, if s3d.ok { .Ok } else { .Danger }, th)
+                    }
+                }
+                v.row("s3_pills", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "s3_p0", "GET + Presign", s3d.preset == 0u64, .SetSigv4Preset { idx: 0u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "s3_p1", "PUT Snapshot", s3d.preset == 1u64, .SetSigv4Preset { idx: 1u64 })
+                }
+                v.col("s3_box", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: box_st }) { mut v =>
+                    v.text("s3_l0", "${s3d.method} ${s3d.path}  ·  X-Amz-Date: ${s3d.amz_date}", acc_mono)
+                    v.text("s3_l1", "SHA-256: ${str_trunc(s3d.payload_sha256, 36u64)}", mono_st)
+                    v.text("s3_l2", "Auth: ${str_trunc(s3d.auth_header, 48u64)}", ok_mono)
+                    v.text("s3_l3", "Presign (15m): ${str_trunc(s3d.presigned_url, 46u64)}", muted_mono)
+                }
+                v.text("s3_note", "Pure-Blood crypto.Unaudited layer (caps: []) — demo only, never for production.", muted_mono)
+            }
+
+            // Card 4: v0.0.29 Core Upgrades (html.Tree, xml.Writer, pdf.read_info/outlines/box, std.Log.Sim)
+            v.col("v29_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.row("v29_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("v29_t", "html.Tree · xml.Writer · pdf · std.Log.Sim", title_st)
+                    ui.kit.badge(mut v, "v29_ok", if v29.ok { "4/4 LIVE" } else { "ERR" }, if v29.ok { .Ok } else { .Danger }, th)
+                }
+                v.row("v29_log", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("v29_ll", "std.sim.Log min:", muted_mono)
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "lg_0", "Trace", (s.knobs.pub_log_level % 3u64) == 0u64, .SetPubLogLevel { level: 0u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "lg_1", "Info", (s.knobs.pub_log_level % 3u64) == 1u64, .SetPubLogLevel { level: 1u64 })
+                    ui_gallery.gui_theme.draw_pill(mut v, p, "lg_2", "Warn", (s.knobs.pub_log_level % 3u64) == 2u64, .SetPubLogLevel { level: 2u64 })
+                }
+                v.col("v29_box", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: box_st }) { mut v =>
+                    v.text("v29_h", "html.Tree: \"${v29.html_title}\" · ${v29.html_nodes} nodes · v=${v29.html_attr_ver}", acc_mono)
+                    v.text("v29_x", "xml.Writer: ${v29.xml_bytes} B · ${str_trunc(v29.xml_preview, 40u64)}", mono_st)
+                    v.text("v29_p", "pdf: \"${v29.pdf_title}\" · ${v29.pdf_box_text} · ${v29.pdf_outlines} outlines", ok_mono)
+                    v.text("v29_s", "Log.Sim (${v29.log_level_label}): ${v29.log_records} recs · ${v29.log_events} ev · ${v29.log_spans} span · ${str_trunc(v29.log_first_event, 28u64)}", mono_st)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// TUI & Live Twin Showcase — StoryId.PkgPublishing
+// ---------------------------------------------------------------------------
+
+pub fn draw_tui_publishing(
+    mut v: tui.View<ui_gallery.model.Msg>,
+    s: ui_gallery.model.AppState,
+    p: ui_gallery.tui_stories.TuiPalette,
+    compact: bool,
+) {
+    let bdr = ui_gallery.tui_stories.to_tui_border(s.env.tui_border)
+    let ep = run_epub_demo(s.knobs.epub_preset)
+    let bib = run_bibtex_demo(s.knobs.bib_preset)
+    let s3d = run_sigv4_demo(s.knobs.sigv4_preset)
+    let v29 = run_v29_core_demo(s.knobs.pub_log_level)
+
+    v.text("PUBLISHING, SIGV4 & V0.0.29 CORE (epub · bibtex · s3.sigv4 · html.Tree · xml.Writer · std.Log.Sim)", tui.TextOptions { foreground: p.accent, bold: true })
+    v.col(tui.Box {
+        width: .Fill
+        border: bdr
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.xy(1u8, 0u8)
+        gap: 0u8
+    }) { mut v =>
+        v.text("EPUB: \"${ep.title}\" (${ep.archive_bytes} B · ${ep.manifest_count} manifest · ${ep.chapters.len()} chapters)", tui.TextOptions { foreground: p.ok, bold: true })
+        v.text("BibTeX: ${bib.entries.len()} entries · ${bib.total_fields} fields", tui.TextOptions { foreground: p.text })
+        if !bib.entries.is_empty() {
+            v.text("  @${bib.entries[0].kind}{${bib.entries[0].key}} — ${str_trunc(bib.entries[0].title, 44u64)}", tui.TextOptions { foreground: p.muted })
+        }
+        v.text("SigV4 [PRE-ALPHA/UNAUDITED]: ${s3d.method} ${s3d.path} · ${s3d.amz_date}", tui.TextOptions { foreground: p.warn })
+        v.text("  Auth: ${str_trunc(s3d.auth_header, 52u64)}", tui.TextOptions { foreground: p.muted })
+        if !compact {
+            v.divider(tui.DividerOptions { foreground: p.border })
+            v.text("html.Tree: \"${v29.html_title}\" (${v29.html_nodes} nodes) · xml.Writer: ${v29.xml_bytes} B", tui.TextOptions { foreground: p.link })
+            v.text("pdf.read_info: \"${v29.pdf_title}\" · ${v29.pdf_box_text} · ${v29.pdf_outlines} outlines", tui.TextOptions { foreground: p.ok })
+            v.text("std.Log.Sim (${v29.log_level_label}): ${v29.log_records} recs · ${v29.log_events} events · ${v29.log_spans} spans", tui.TextOptions { foreground: p.text })
+            v.row(tui.Box { gap: 1u8 }) { mut v =>
+                v.button("tp_ep", "Toggle EPUB", .SetEpubPreset { idx: s.knobs.epub_preset + 1u64 }, tui.ButtonOptions { foreground: p.text, background: p.raised })
+                v.button("tp_bb", "Toggle BibTeX", .SetBibPreset { idx: s.knobs.bib_preset + 1u64 }, tui.ButtonOptions { foreground: p.text, background: p.raised })
+                v.button("tp_s3", "Toggle SigV4", .SetSigv4Preset { idx: s.knobs.sigv4_preset + 1u64 }, tui.ButtonOptions { foreground: p.text, background: p.raised })
+                v.button("tp_lg", "Log: ${v29.log_level_label}", .SetPubLogLevel { level: s.knobs.pub_log_level + 1u64 }, tui.ButtonOptions { foreground: p.on_accent, background: p.accent })
+            }
+        }
+    }
+}

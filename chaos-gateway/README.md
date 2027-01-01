@@ -59,13 +59,13 @@ Blood enforces **compile-time least-privilege authority** per dependency in [`pa
     3. **Cascading 5xx Outage** (`cascading-5xx`)
     4. **Thundering Herd + Recovery** (`thundering-herd`)
 - **Real Live HTTP/1.1 API Gateway Server ([`server.blood`](server.blood))**:
-  - Run `blood run -- --serve 8080` (plaintext via `tls.Disabled`) or `blood run -- --serve 8443 --tls cert.pem key.pem` (cross-platform TLS 1.3 via Blood `0.0.28` `tls.awslc.Live` + `http.BoundServer.run_tls`) to bind a real `pkg/http` server with live `curl`-testable endpoints:
-    - `GET /health` & `GET /status` — JSON fleet health, active chaos mode, `otel.USER_AGENT` (`OTel-OTLP-Exporter-blood/0.0.28`), OTLP standard resource (`otel.Resource.standard().merge(...)`), cumulative latency histogram summary (`otel.HistogramDataPoint.from_cumulative`), and per-backend circuit breaker states.
+  - Run `blood run -- --serve 8080` (plaintext via `tls.Disabled`) or `blood run -- --serve 8443 --tls cert.pem key.pem` (cross-platform TLS 1.3 via `tls.awslc.Live` + `http.BoundServer.run_tls`) to bind a real `pkg/http` server with live `curl`-testable endpoints, configured with `otel.Sampler.from_env()` (`OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`):
+    - `GET /health` & `GET /status` — JSON fleet health, active chaos mode, `otel.USER_AGENT` (`OTel-OTLP-Exporter-blood/0.0.30`), OTLP standard resource (`otel.Resource.standard().merge(...)`), cumulative latency histogram summary (`otel.HistogramDataPoint.from_cumulative`), and per-backend circuit breaker states.
     - `GET /metrics` — Live OpenMetrics / Prometheus exposition from `pkg/metrics` (`chaos_gateway_http_requests_total`, `chaos_gateway_http_cache_hits_total`, `chaos_gateway_http_rate_limited_429_total`, `chaos_gateway_http_latency_ms` histogram).
     - `GET /v1/*` — Full data-plane pipeline: `pkg/ratelimit` token-bucket (`429` + `Retry-After`) → `pkg/cache` TinyLFU (`X-Cache: MISS` → `HIT`) → weighted routing over live `CircuitBreaker` nodes → W3C `traceparent` response header.
     - `POST /chaos/{healthy,storm,latency,herd,reset}` — Mutate live chaos fault injection, flush TinyLFU cache, tighten rate-limit buckets, trip circuit breakers with real `503`s, and reset back to healthy on the fly.
 - **Dual Frontends Sharing One Elm/TEA Reducer ([`state.blood`](state.blood), [`gui_app.blood`](gui_app.blood), [`tui_app.blood`](tui_app.blood))**:
-  - **Matte-Obsidian SRE NOC Wallboard (Metal GPU GUI)**: Distinct horizontal ops-wallboard architecture with full-bleed macOS unified titlebar (`unified_toolbar: true`, `84pt` left traffic-light inset), 5-cell top KPI strip with color-coded LED bars, horizontal Fault Profile & 4-node Fleet Health bar, wide dual vector telemetry charts (`RPS & Fault Timeline` + `pkg/metrics` Latency Histogram), draggable bottom split console, proportional vertical scrollbar on the OTel Trace Waterfall, Dark/Light + 6 live accents, and Capability Audit modal.
+  - **Matte-Obsidian SRE NOC Wallboard (Metal GPU GUI)**: Distinct horizontal ops-wallboard architecture with full-bleed macOS unified titlebar (`unified_toolbar: true`, native `sh.set_traffic_light_inset` + `sh.titlebar_insets()` clearance with `84pt` Headless fallback, and `ui.PointerCursor` `.Pointer`/`.ResizeEW` feedback), 5-cell top KPI strip with color-coded LED bars, horizontal Fault Profile & 4-node Fleet Health bar, wide dual vector telemetry charts (`RPS & Fault Timeline` + `pkg/metrics` Latency Histogram), draggable bottom split console, proportional vertical scrollbar on the OTel Trace Waterfall, Dark/Light + 6 live accents, and Capability Audit modal.
   - **24-bit Truecolor TUI**: Live KPI telemetry ribbon, Unicode RPS/p95 sparklines, colored histogram bars, circuit-breaker badges & transition feed, OTel waterfall with `traceparent`, resizable panes (`<`/`>`), and headless `--tui-dump`.
 - **Formal Verification & Testing ([`verify_tests.blood`](verify_tests.blood))**:
   - **Exhaustive BFS (`Spec.explore`)**: Explores all 12 reachable states of the Circuit Breaker FSM and proves safety (`Open` never admits traffic, `Closed` failure count `< threshold`, `HalfOpen` recovery count `< recovery_threshold`, deadlock freedom).
@@ -74,19 +74,22 @@ Blood enforces **compile-time least-privilege authority** per dependency in [`pa
   - **Mutation Gate (`verify.breaks`)**: Proves that planting an `Open`-state traffic leak is deterministically caught.
   - **Property-Based Testing (`verify.property`)**: 120 trials for `ratelimit.Limiter` burst + `retry_after_ns` invariants, 100 trials for bounded `cache.Cache` (TinyLFU) capacity, and 24 multi-seed trials for bit-for-bit deterministic chaos simulation reproducibility.
   - **Zero-Allocation Budget (`@budget(max_heap_allocs: 0)`)**: Verifies 0 heap allocations across 1,000+ circuit-breaker transitions and weighted backend selections.
+  - **Structured Logging & Multi-Signal OTel (`std.Log.Sim`, `otel.Sampler.from_env`, `otel.MemoryExporter`)**: Zero-dependency in-memory `std.Log.Sim` / `std.sim.Log` assertions for gateway request spans, breaker warnings, and min-level filtering; `otel.Sampler.from_env()` env-driven head sampling tests; and multi-signal `otel.MemoryExporter` (`export_traces`, `export_metrics`, `export_logs`) verification.
   - **Headless UI/TUI Tests**: `tui.TestApp` and `ui.FakeShell` tests covering all tabs, scenarios, Theme Studio, and Capability Audit.
 
 ## Build Times, Memory Usage & Executable Size Report
 
-Measured on Apple Silicon (`macos-arm64`, `blood 0.0.28`, release build with statically linked `tls.awslc`):
+Measured on Apple Silicon (`macos-arm64`, `blood 0.0.30`, release build with statically linked `tls.awslc`):
 
 | Metric | Measured Result |
 |---|---|
-| `blood check` / `blood lint` | `ok: check` · **0 lint findings** |
-| `blood test` | **12/12 passed** (BFS model check, Tarjan `Open ~> Closed` liveness, conformance, mutation gate, 244 PBT trials, zero-alloc budget, live HTTP/1.1 handler, native macOS arm64 `tls.awslc.Live` + `tls.Disabled`, `otel.Resource.standard()` + `HistogramDataPoint.from_cumulative` + `USER_AGENT`, headless GUI & TUI tests) |
-| `blood build --release` | **7.21 s** · **5.82 MiB** (`6,105,010 B`) unified GUI + TUI + HTTP/1.1 + AWS-LC TLS 1.3 binary |
-| `--sim` CLI run (`/usr/bin/time -l`) | **6.36 MiB** peak RSS |
-| `--screenshot` (4× Retina 2x Metal GPU PNG renders, `/usr/bin/time -l`) | **80.50 MiB** peak RSS |
+| `blood check` | **0.22 s** · `32.4 MiB` peak RSS (`ok: check`) |
+| `blood lint` | **0.20 s** · `32.4 MiB` peak RSS (`ok: 0 lint findings`) |
+| `blood test` (uncached `BLOOD_NO_VERDICT_CACHE=1`) | **4.80 s** · **14/14 passed** (BFS model check, Tarjan `Open ~> Closed` liveness, conformance, mutation gate, 244 PBT trials, zero-alloc budget, live HTTP/1.1 handler, native macOS arm64 `tls.awslc.Live` + `tls.Disabled`, `otel.Resource.standard()` + `HistogramDataPoint.from_cumulative` + `USER_AGENT`, `std.Log.Sim`/`std.sim.Log`, `otel.Sampler.from_env` + multi-signal `otel.MemoryExporter`, headless GUI & TUI tests) |
+| `blood build --dev` | **5.59 s** · **10.99 MiB** (`11,527,662 B`) |
+| `blood build --release` | **0.29 s** (warm) · **5.69 MiB** (`5,971,778 B`) unified GUI + TUI + HTTP/1.1 + AWS-LC TLS 1.3 binary |
+| `--sim` CLI run (`/usr/bin/time -l`) | **10 ms** · **6.06 MiB** peak RSS (`2.31 MiB` peak memory footprint) |
+| `--screenshot` (4× Retina 2x Metal GPU PNG renders, `/usr/bin/time -l`) | **460 ms** · **83.41 MiB** peak RSS (`73.59 MiB` peak memory footprint) |
 
 ## Running
 

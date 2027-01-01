@@ -1,12 +1,12 @@
 # Blood Native PDF Viewer (`pdf-viewer`)
 
-A standalone native macOS Metal desktop PDF viewer written in **Blood (`v0.0.25`)** combining:
+A standalone native macOS Metal desktop PDF viewer written in **Blood (`v0.0.30`)** combining:
 
-1. **Anomaly's Darkline PDF Renderer & Editor** (`anomalyco/darkline` → `crates/ffi` → `libreader.dylib`, ABI `v52`, plus a tiny `reader-ops` C ABI shim `libdarkline_pdfa.dylib`, `MIT OR Apache-2.0`) wired via Blood's typed `extern service` FFI for zero-copy RGBA8 rasterization (`reader_render`, `READER_RENDER_DARK_PAGES`), Retina thumbnails, UTF-8 text extraction, outlines, full-document search, **live page editing** (`reader_edit_*`: merge, split/extract, rotate, reorder, duplicate, insert blank, delete, undo/redo, compress, save), **PDF/A-2b archival conversion & PDF/A standards audit** (`reader-ops::edit::pdfa` + `inspect::Inspector::standards`), and **PDF → CommonMark/GFM Markdown export** (`reader_export`).
-2. **Blood's Pure `pkg/pdf`, `pkg/md` & `pkg/html` Engines** running side-by-side for structural PDF auditing (`check_doc`, `collect_pages`, `extract_all_text`) plus bidirectional **PDF ↔ Markdown & HTML5** conversion (Markdown → multi-page PDF with `/Outlines`, semantic HTML → Markdown/PDF, and PDF → standalone styled HTML5).
-3. **Blood Native `pkg/ui` (Metal GPU)** with a **Clean Matte Dark** default theme (`ui.Glass.Flat`, crisp 1px hairlines, zero glass blur, `unified_toolbar: true` with `84pt` macOS traffic-light safe inset), native `pkg/ui/desktop` Open/Save dialogs (`Cmd+O` opens `.pdf`, `.md`, or `.html`; `Export .md` / `Export .html`), and an optional **Matte Light** theme.
+1. **Anomaly's Darkline PDF Renderer & Editor** (`anomalyco/darkline` → `crates/ffi` → `libreader.dylib`, ABI `v52`, plus a tiny `reader-ops` C ABI shim `libdarkline_pdfa.dylib`, `MIT OR Apache-2.0`) linked via Blood `v0.0.30`'s structured `Ffi.links` manifest and typed `extern service` FFI for zero-copy RGBA8 rasterization (`reader_render`, `READER_RENDER_DARK_PAGES`), Retina thumbnails, UTF-8 text extraction, outlines, full-document search, **live page editing** (`reader_edit_*`: merge, split/extract, rotate, reorder, duplicate, insert blank, delete, undo/redo, compress, save), **PDF/A-2b archival conversion & PDF/A standards audit** (`reader-ops::edit::pdfa` + `inspect::Inspector::standards`), and **PDF → CommonMark/GFM Markdown export** (`reader_export`).
+2. **Blood's Pure `pkg/pdf`, `pkg/md` & `pkg/html` Engines** running side-by-side with zero FFI for structural PDF auditing (`check_doc`, `collect_pages`, `extract_all_text`), **native pure-Blood PDF metadata, outline & page-box inspection** (`pdf.read_info`, `pdf.read_outlines`, `pdf.page_box` — displaying Title/Author/Creator/Producer, oriented page-box geometry, outline cross-check, and serving as a zero-FFI outline fallback when Darkline returns no bookmarks), plus bidirectional **PDF ↔ Markdown & HTML5** conversion.
+3. **Blood Native `pkg/ui` (Metal GPU)** with a **Clean Matte Dark** default theme (`ui.Glass.Flat`, crisp 1px hairlines, zero glass blur, dynamic macOS unified titlebar via `Window.set_traffic_light_inset` + `Window.titlebar_insets()`, declarative `ui.PointerCursor` shapes forwarded via `Window.set_cursor(scene.cursor())`), native `pkg/ui/desktop` Open/Save dialogs (`Cmd+O` opens `.pdf`, `.md`, or `.html`; `Export .md` / `Export .html`), and an optional **Matte Light** theme.
 
-> **Pre-alpha notice:** Blood (`v0.0.25`) is early pre-alpha software with no backward-compatibility guarantees before 1.0.
+> **Pre-alpha notice:** Blood (`v0.0.30`) is early pre-alpha software with no backward-compatibility guarantees before 1.0.
 
 ---
 
@@ -45,7 +45,7 @@ A standalone native macOS Metal desktop PDF viewer written in **Blood (`v0.0.25`
 | [`ops.blood`](ops.blood) | Pure page-range parser (`"1-2,4"`), page-order helpers with `ensures` contracts, and high-level PDF merge, split/extract, rotate, compress, and PDF/A CLI report helpers. |
 | [`convert.blood`](convert.blood) | Bidirectional **PDF ↔ Markdown & HTML5** converter: Darkline `EXPORT_MARKDOWN`, `pkg/md` + `pkg/html` HTML5 emitter, pure-Blood CommonMark/GFM → multi-page PDF 1.4 layout engine with `/Outlines`, and semantic HTML → Markdown/PDF parser. |
 | [`sample_pdf.blood`](sample_pdf.blood) | Pure-Blood multi-page PDF 1.4 generator creating a built-in 4-page technical report (vector diagrams, tables, bar chart, cubic Bezier curves, multi-font text, `/Info`, `/Outlines`) so the app launches with real rendered content immediately. |
-| [`inspector.blood`](inspector.blood) | Pure-Blood `pkg/pdf` structural analyzer producing `PdfDossier` metrics (`check_doc`, `collect_pages`, `extract_all_text`). |
+| [`inspector.blood`](inspector.blood) | Pure-Blood (zero-FFI) `pkg/pdf` structural, metadata, outline, and page-box analyzer producing `PdfDossier` (`check_doc`, `collect_pages`, `extract_all_text`, `read_info`, `read_outlines`, `page_box`) plus pure-Blood outline fallback conversion. |
 | [`model.blood`](model.blood) | Pure viewer state, zoom/page clamping with `ensures` contracts, viewport scale calculations, and state reducer. |
 | [`theme.blood`](theme.blood) | Clean Matte Dark default & Matte Light non-glass (`Glass.Flat`) palettes and typography helpers. |
 | [`gui.blood`](gui.blood) | Native Metal `pkg/ui` window loop (`RunDriver`), GPU texture lifecycle (`upload_image` / `replace_image` / `release_image`), 3-pane layout, native `ui.desktop.open_files` dialog, and `--audit` / `--snap` headless Retina capture modes. |
@@ -146,39 +146,39 @@ blood lint
 blood test
 ```
 
-The test suite (`14/14` passing, `0` lint findings) verifies:
+The test suite (`17/17` passing, `0` lint findings) verifies:
 
-- **Pure `pkg/pdf` structural inspection**: parses the built-in 4-page PDF 1.4 fixture (`19` objects, `4` streams, `906` words) via `check_doc`, `collect_pages`, and `extract_all_text`.
+- **Pure `pkg/pdf` structural, metadata, outline & page-box inspection**: parses the built-in 4-page PDF 1.4 fixture (`19` objects, `4` streams, `906` words) via `check_doc`, `collect_pages`, `extract_all_text`, plus zero-FFI `pdf.read_info` (Title/Author/Creator), `pdf.page_box` (`612×792 pt`, `0°` rotation), and `pdf.read_outlines` (4 bookmarks + fallback conversion).
 - **State reducer & contracts**: `clamp_zoom` (`50..=200`), `clamp_page` (`< page_count`), and pure page-order helpers (`order_after_delete`/`swap`/`duplicate`) with `ensures` postconditions and `@budget(max_heap_allocs: 0)` zero-heap verification.
 - **`pkg/verify` exhaustive model checking**: explores the full reachable state space of navigation, zoom, dark-pages, and panel toggles to prove page bounds, zoom bounds, and display scale bounds (`0.25..=3.0`) across every reachable action sequence.
 - **`pkg/verify` property testing**: 300 randomized trials checking viewport scale and clamping invariants across window sizes `600×420` to `2400×1600`.
-- **Darkline FFI integration**: opens a real PDF through `libreader.dylib` (`ABI v52`), verifies page sizes (`612×792 pt`), renders both Light Paper and `READER_RENDER_DARK_PAGES` RGBA8 buffers (checking real ink pixels and dark-paper tone mapping), renders thumbnails, extracts UTF-8 text, decodes `/Outlines` bookmarks, and executes `reader_search`.
+- **Darkline FFI integration (`Ffi.links`)**: opens a real PDF through `libreader.dylib` (`ABI v52`), verifies page sizes (`612×792 pt`), renders both Light Paper and `READER_RENDER_DARK_PAGES` RGBA8 buffers (checking real ink pixels and dark-paper tone mapping), renders thumbnails, extracts UTF-8 text, decodes `/Outlines` bookmarks, and executes `reader_search`.
 - **Live Editing, Merge, Split, Compress & PDF/A-2b**: verifies `EditSession` rotate (`612×792 → 792×612`), insert blank, undo/redo, delete, and `save_as`; merges two 4-page PDFs into 8 pages, extracts `"1-2,7-8"` into 4 pages, compresses via `reader_edit_reduce`, and converts to **PDF/A-2b** (`pdfa_claim: "none" → "2B"`, XMP present, sRGB ICC OutputIntent embedded).
 - **Bidirectional PDF ↔ Markdown & HTML round-trips**: exports PDF → Markdown (`reader_export`) and PDF → standalone HTML5 (`<style>` verified), converts CommonMark/GFM Markdown → multi-page PDF with `/Outlines` verified by both `pkg/pdf` and Darkline, and converts semantic HTML → GFM Markdown & Darkline-renderable PDF.
-- **Headless `pkg/ui` `ui.Tape` replay**: drives real keyboard shortcuts through `ui.Scene` + `ui.FakeShell` + `ui.OutlineText`.
+- **Headless `pkg/ui` `ui.Tape`, `ui.Alert` & `ui.PointerCursor`**: drives real keyboard shortcuts through `ui.Scene` + `ui.FakeShell` + `ui.OutlineText`, verifies native `ui.Alert` destructive guards, and asserts `.Pointer` cursor resolution on toolbar buttons, thumbnail cards, and outline rows.
 
 ---
 
 ## Build Times, Memory Usage & Executable Size Report
 
-Measured on Apple Silicon macOS (`arm64`) with **Blood `v0.0.25`** (`store vintage #e480e909`), **Rust `1.100.1`** (`libreader.dylib` + `libdarkline_pdfa.dylib` built from `anomalyco/darkline`), using `/usr/bin/time -l`:
+Measured on Apple Silicon macOS (`arm64`) with **Blood `v0.0.30`** (`store vintage #0a10e4f8`), **Rust `1.100.1`** (`libreader.dylib` + `libdarkline_pdfa.dylib` built from `anomalyco/darkline`), using `/usr/bin/time -l`:
 
 ### Toolchain Commands
 
 | Command | Wall Time | Max RSS | Peak Memory Footprint | Result |
 |---|---:|---:|---:|---|
-| `blood check` | `0.05 s` | `29.8 MiB` (`31,195,136 B`) | `14.5 MiB` (`15,204,712 B`) | `ok: check` |
-| `blood lint` | `0.05 s` | `28.9 MiB` (`30,294,016 B`) | `14.6 MiB` (`15,270,248 B`) | `ok: 0 lint findings` |
-| `blood test` (14 tests) | `3.54 s` | `1,144.4 MiB` (`1,199,964,160 B`) | `1,035.7 MiB` (`1,086,031,216 B`) | `14/14 passed` |
-| `blood build --dev` | `1.59 s` | `395.2 MiB` (`414,351,360 B`) | `310.8 MiB` (`325,878,432 B`) | `ok` |
-| `blood build --release` | `0.15 s` | `135.4 MiB` (`141,967,360 B`) | `118.4 MiB` (`124,191,176 B`) | `ok` |
+| `blood check` (warm) | `0.06 s` | `22.4 MiB` (`23,461,888 B`) | `10.6 MiB` (`11,092,352 B`) | `ok: check` |
+| `blood lint` | `0.05 s` | `22.0 MiB` (`23,068,672 B`) | `10.9 MiB` (`11,403,624 B`) | `ok: 0 lint findings` |
+| `blood test` (17 tests, uncached) | `3.48 s` | `692.0 MiB` (`725,598,208 B`) | `634.5 MiB` (`665,355,248 B`) | `17/17 passed` |
+| `blood build --dev` | `6.76 s` | `367.7 MiB` (`385,564,672 B`) | `297.4 MiB` (`311,837,344 B`) | `ok` |
+| `blood build --release` | `14.20 s` (cold) | `818.9 MiB` (`858,652,672 B`) | `617.7 MiB` (`647,742,568 B`) | `ok` |
 
 ### Executable & Shared Library Sizes
 
 | Artifact | Size (Human) | Exact Bytes | Notes |
 |---|---:|---:|---|
-| `pdf-viewer` (`--release`) | **2.53 MiB** | `2,654,591 B` | Native macOS Metal GUI + `pkg/pdf` + `pkg/md` + `pkg/html` + Darkline FFI |
-| `pdf-viewer` (`--dev`) | **10.37 MiB** | `10,873,867 B` | Unoptimized debug build |
+| `pdf-viewer` (`--release`) | **2.67 MiB** | `2,804,463 B` | Native macOS Metal GUI + `pkg/pdf` + `pkg/md` + `pkg/html` + Darkline FFI (`Ffi.links`) |
+| `pdf-viewer` (`--dev`) | **9.97 MiB** | `10,453,387 B` | Unoptimized debug build |
 | `vendor/lib/libreader.dylib` | **45.9 MiB** | `48,176,768 B` | Darkline `crates/ffi` release dylib (gitignored, built locally) |
 | `vendor/lib/libdarkline_pdfa.dylib` | **14.96 MiB** | `15,682,720 B` | Darkline `reader-ops` PDF/A-2b & standards shim (gitignored, built locally) |
 
@@ -186,6 +186,7 @@ Measured on Apple Silicon macOS (`arm64`) with **Blood `v0.0.25`** (`store vinta
 
 | Workload | Wall Time | Max RSS | Peak Memory Footprint | Notes |
 |---|---:|---:|---:|---|
-| `--inspect` (Darkline + `pkg/pdf` CLI audit) | `0.01 s` | `12.2 MiB` (`12,763,136 B`) | `4.5 MiB` (`4,735,456 B`) | Opens PDF in both engines, inspects 19 objects & 4 pages |
-| `--snap` (Headless Retina 2x `2880×1800` PNG) | `0.13 s` | `111.5 MiB` (`116,932,608 B`) | `110.5 MiB` (`115,917,496 B`) | Renders 4 thumbnails + 1 full Retina page + Metal offscreen PNG |
-| Single-page Retina 2x raster (`1159×1500 px`) | `1.8–5.0 ms` | — | — | Measured in-app around `reader_render` + Metal `replace_image` |
+| `--inspect` (Darkline + `pkg/pdf` CLI audit) | `0.26 s` | `15.7 MiB` (`16,449,536 B`) | `5.3 MiB` (`5,603,808 B`) | Opens PDF in both engines, reads `/Info`, `PageBox`, `/Outlines`, 19 objects & 4 pages |
+| `--snap` (Headless Retina 2x `2880×1800` PNG) | `0.25 s` | `116.2 MiB` (`121,880,576 B`) | `107.8 MiB` (`113,083,088 B`) | Renders 4 thumbnails + 1 full Retina page + Metal offscreen PNG |
+| `--audit` (7× Retina 2x offscreen PNGs) | `0.53 s` | `123.6 MiB` (`129,646,592 B`) | `119.9 MiB` (`125,764,304 B`) | Full 7-scene visual audit across Matte Dark, Dark Pages, Outline, Text, 150% Zoom, Matte Light, 1024×720 |
+| Single-page Retina 2x raster (`1159×1500 px`) | `2.1–4.2 ms` | — | — | Measured in-app around `reader_render` + Metal `replace_image` |

@@ -1,0 +1,323 @@
+namespace md_studio.epub_export
+
+/// Result of exporting a parsed Markdown document to a validated EPUB 3 archive via `pkg/epub`.
+pub struct EpubExportReport {
+    pub bytes: Vec<u8>
+    pub chapter_count: u64
+    pub title: str
+}
+
+/// Appends XML-escaped text (`&`, `<`, `>`, `"`, `'`) into `out`.
+priv fn push_xml_escaped(mut out: std.bytes.Bytes, s: str) {
+    let n = s.len()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let b = s.byte(i)
+        let esc = match b {
+            '&' => "&amp;"
+            '<' => "&lt;"
+            '>' => "&gt;"
+            '"' => "&quot;"
+            '\'' => "&#39;"
+            _ => ""
+        }
+        if !esc.is_empty() {
+            if i > start {
+                let seg: view str = s[start..i]
+                out.push_str(seg)
+            }
+            out.push_str(esc)
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    if start < n {
+        let tail: view str = s[start..n]
+        out.push_str(tail)
+    }
+}
+
+/// Builds a deterministic URL-safe slug from `title` for the EPUB Dublin Core identifier.
+priv fn slugify_id(title: str) -> str {
+    let out = ""
+    let last_dash = true
+    let n = title.len()
+    for i in 0..n {
+        if out.len() >= 48 { break }
+        let b = title.byte(i)
+        let is_lower = b >= 'a' && b <= 'z'
+        let is_upper = b >= 'A' && b <= 'Z'
+        let is_digit = b >= '0' && b <= '9'
+        if is_lower || is_digit {
+            std.text.push_scalar(mut out, b.to_u32())
+            last_dash = false
+        } else if is_upper {
+            std.text.push_scalar(mut out, (b + 32u8).to_u32())
+            last_dash = false
+        } else if !last_dash {
+            out.push("-")
+            last_dash = true
+        }
+    }
+    if out.is_empty() { "document" } else { move out }
+}
+
+/// Renders inline Markdown runs into XHTML inline markup.
+priv fn push_inline_runs_xhtml(mut out: std.bytes.Bytes, fallback: str, runs: [md_studio.model.InlineRun]) {
+    if runs.len() == 0 {
+        push_xml_escaped(mut out, fallback)
+        return
+    }
+    for r in runs {
+        match r.kind {
+            .Bold => {
+                out.push_str("<strong>")
+                push_xml_escaped(mut out, r.text)
+                out.push_str("</strong>")
+            }
+            .Italic => {
+                out.push_str("<em>")
+                push_xml_escaped(mut out, r.text)
+                out.push_str("</em>")
+            }
+            .Code => {
+                out.push_str("<code>")
+                push_xml_escaped(mut out, r.text)
+                out.push_str("</code>")
+            }
+            .Strike => {
+                out.push_str("<del>")
+                push_xml_escaped(mut out, r.text)
+                out.push_str("</del>")
+            }
+            .Link => {
+                out.push_str("<span class=\"link\">")
+                push_xml_escaped(mut out, r.text)
+                out.push_str("</span>")
+            }
+            .MathInline => {
+                out.push_str("<code class=\"math-inline\">")
+                push_xml_escaped(mut out, r.text)
+                out.push_str("</code>")
+            }
+            .Plain => {
+                push_xml_escaped(mut out, r.text)
+            }
+        }
+    }
+}
+
+/// Renders one `DocBlock` into well-formed XHTML 1.1 body elements.
+priv fn push_block_xhtml(mut out: std.bytes.Bytes, blk: md_studio.model.DocBlock) {
+    match blk {
+        .Heading { level, title, .. } => {
+            let tag = match level {
+                1 => "h1"
+                2 => "h2"
+                3 => "h3"
+                4 => "h4"
+                5 => "h5"
+                _ => "h6"
+            }
+            out.push_str("<${tag}>")
+            push_xml_escaped(mut out, title)
+            out.push_str("</${tag}>\n")
+        }
+        .Paragraph { text, runs, quote_depth } => {
+            if quote_depth > 0 {
+                out.push_str("<blockquote><p>")
+                push_inline_runs_xhtml(mut out, text, runs.view_of())
+                out.push_str("</p></blockquote>\n")
+            } else {
+                out.push_str("<p>")
+                push_inline_runs_xhtml(mut out, text, runs.view_of())
+                out.push_str("</p>\n")
+            }
+        }
+        .ListItem { ordered, ordinal, task, text, runs, .. } => {
+            let marker = match task {
+                .Checked => "☑ "
+                .Unchecked => "☐ "
+                .None => if ordered { "${ordinal}. " } else { "• " }
+            }
+            out.push_str("<p class=\"list-item\"><span class=\"marker\">")
+            push_xml_escaped(mut out, marker)
+            out.push_str("</span>")
+            push_inline_runs_xhtml(mut out, text, runs.view_of())
+            out.push_str("</p>\n")
+        }
+        .CodeBlock { lang, raw, .. } => {
+            out.push_str("<figure class=\"code\"><figcaption>")
+            push_xml_escaped(mut out, lang)
+            out.push_str("</figcaption><pre><code>")
+            push_xml_escaped(mut out, raw)
+            out.push_str("</code></pre></figure>\n")
+        }
+        .MathBlock { source, .. } => {
+            out.push_str("<figure class=\"math\"><figcaption>TeX</figcaption><pre class=\"tex\">")
+            push_xml_escaped(mut out, source)
+            out.push_str("</pre></figure>\n")
+        }
+        .MermaidBlock { data } => {
+            out.push_str("<figure class=\"diagram\"><figcaption>Mermaid Diagram</figcaption>")
+            if data.has_scene && !data.svg.is_empty() && data.svg.starts_with("<svg") {
+                out.push_str(data.svg)
+            } else {
+                out.push_str("<pre>")
+                push_xml_escaped(mut out, data.source)
+                out.push_str("</pre>")
+            }
+            out.push_str("</figure>\n")
+        }
+        .Table { table } => {
+            out.push_str("<table><thead><tr>")
+            for hdr in table.headers {
+                out.push_str("<th>")
+                push_xml_escaped(mut out, hdr)
+                out.push_str("</th>")
+            }
+            out.push_str("</tr></thead><tbody>\n")
+            for row in table.rows {
+                out.push_str("<tr>")
+                for cell in row {
+                    out.push_str("<td>")
+                    push_xml_escaped(mut out, cell)
+                    out.push_str("</td>")
+                }
+                out.push_str("</tr>\n")
+            }
+            out.push_str("</tbody></table>\n")
+        }
+        .BibBlock { entries, error, .. } => {
+            out.push_str("<section class=\"bibliography\"><h3>References</h3>")
+            if !error.is_empty() && entries.len() == 0 {
+                out.push_str("<p class=\"bib-err\">")
+                push_xml_escaped(mut out, error)
+                out.push_str("</p>")
+            } else {
+                out.push_str("<ol class=\"bib-list\">\n")
+                for ent in entries {
+                    out.push_str("<li><span class=\"bib-key\">[")
+                    push_xml_escaped(mut out, ent.key)
+                    out.push_str("]</span> ")
+                    if !ent.author.is_empty() {
+                        push_xml_escaped(mut out, ent.author)
+                        out.push_str(". ")
+                    }
+                    if !ent.title.is_empty() {
+                        out.push_str("<em>")
+                        push_xml_escaped(mut out, ent.title)
+                        out.push_str("</em>")
+                    }
+                    if !ent.venue.is_empty() {
+                        out.push_str(", ")
+                        push_xml_escaped(mut out, ent.venue)
+                    }
+                    if !ent.year.is_empty() {
+                        out.push_str(" (")
+                        push_xml_escaped(mut out, ent.year)
+                        out.push_str(")")
+                    }
+                    out.push_str(".</li>\n")
+                }
+                out.push_str("</ol>")
+            }
+            out.push_str("</section>\n")
+        }
+        .Rule => {
+            out.push_str("<hr/>\n")
+        }
+    }
+}
+
+/// Wraps rendered body XHTML in a valid EPUB 3 XHTML 1.1 document envelope with editorial CSS.
+priv fn wrap_xhtml_chapter(chapter_title: str, body_bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(body_bytes.len() + 768)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    out.push_str("<!DOCTYPE html>\n")
+    out.push_str("<html xmlns=\"http://www.w3.org/1999/xhtml\" xml:lang=\"en\" lang=\"en\">\n")
+    out.push_str("<head>\n<meta charset=\"utf-8\"/>\n<title>")
+    push_xml_escaped(mut out, chapter_title)
+    out.push_str("</title>\n<style>")
+    out.push_str("body{font-family:Georgia,serif;line-height:1.58;margin:1.5em;color:#201d1a;background:#faf8f3;}")
+    out.push_str("h1,h2,h3{color:#201d1a;margin-top:1.2em;}")
+    out.push_str("blockquote{border-left:3px solid #b2482e;margin-left:0;padding-left:1em;color:#443f38;font-style:italic;}")
+    out.push_str("pre,code{font-family:ui-monospace,Menlo,monospace;font-size:0.9em;background:#efebe2;padding:0.15em 0.35em;border-radius:4px;}")
+    out.push_str("pre{padding:0.8em;overflow-x:auto;}table{border-collapse:collapse;width:100%;margin:1em 0;}")
+    out.push_str("th,td{border:1px solid #dcd5c8;padding:0.4em 0.6em;text-align:left;}th{background:#ede8de;}")
+    out.push_str(".bib-key{font-family:ui-monospace,Menlo,monospace;font-weight:bold;color:#b2482e;}")
+    out.push_str("</style>\n</head>\n<body>\n")
+    out.push_bytes(body_bytes)
+    out.push_str("</body>\n</html>\n")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Splits `parsed` into logical XHTML chapters (grouped at `##` headings, or one chapter if none)
+/// and encodes a deterministic EPUB 3 archive validated via `epub.Book.open`.
+pub fn build_epub(parsed: md_studio.model.ParsedDocument) -> EpubExportReport fails { epub.Error } {
+    let doc_title = if parsed.title.is_empty() { "Untitled Document" } else { parsed.title.clone() }
+    let titles: Vec<str> = []
+    let bodies: Vec<str> = []
+    let cur_title = doc_title.clone()
+    let cur_body = std.bytes.Bytes.with_capacity(1024)
+    let cur_blocks: u64 = 0u64
+
+    for blk in parsed.blocks {
+        let starts_chapter = match blk {
+            .Heading { level, .. } => level == 2 && cur_blocks > 0u64
+            _ => false
+        }
+        if starts_chapter {
+            let xhtml = wrap_xhtml_chapter(cur_title, cur_body.view_of())
+            titles.push(move cur_title)
+            bodies.push(move xhtml)
+            cur_body = std.bytes.Bytes.with_capacity(1024)
+            cur_blocks = 0u64
+            if blk is .Heading { title, .. } {
+                cur_title = title.clone()
+            } else {
+                cur_title = "Section"
+            }
+        }
+        push_block_xhtml(mut cur_body, blk)
+        cur_blocks += 1u64
+    }
+
+    if cur_blocks > 0u64 || titles.len() == 0u64 {
+        if cur_blocks == 0u64 {
+            cur_body.push_str("<h1>")
+            push_xml_escaped(mut cur_body, cur_title)
+            cur_body.push_str("</h1>\n")
+        }
+        let xhtml = wrap_xhtml_chapter(cur_title, cur_body.view_of())
+        titles.push(move cur_title)
+        bodies.push(move xhtml)
+    }
+
+    let meta = epub.Metadata {
+        identifier: "urn:md-studio:${slugify_id(doc_title)}"
+        title: doc_title.clone()
+        language: "en"
+        creators: ["md-studio"]
+        publisher: "md-studio (Blood pkg/epub)"
+        description: "${parsed.word_count} words, ${parsed.math_count} TeX, ${parsed.mermaid_count} Mermaid, ${parsed.bib_entries.len()} refs"
+    }
+
+    let inputs: Vec<epub.Chapter.Input> = Vec.with_capacity(titles.len())
+    for i in 0..titles.len() {
+        let t_view: view str = titles.get_view(i) ?? ""
+        let x_view: [u8] = bodies[i]
+        inputs.push(epub.Chapter.Input { title: t_view, xhtml: x_view })
+    }
+
+    let raw_bytes = epub.encode(meta, inputs.view_of())?
+    let book = epub.Book.open(raw_bytes.view_of())?
+    let ch_count = book.chapters().len()
+
+    EpubExportReport {
+        bytes: move raw_bytes
+        chapter_count: ch_count
+        title: move doc_title
+    }
+}

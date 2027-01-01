@@ -1,0 +1,1388 @@
+/// Desktop `pkg/ui` Studio showcasing `View.editor` + `SharedDocument`, `NumberInput`,
+/// `range_slider`, `PointerCursor`, macOS `set_traffic_light_inset` + `titlebar_insets`,
+/// and Retina 2x headless GPU auditing (`--list-scenes`, `--snap`, `--audit`).
+namespace pub_studio.gui_app
+
+/// Complete GUI wrapper pairing `StudioState` with live `SharedDocument`, `NumberInput` widgets,
+/// and native titlebar safe-inset state.
+pub struct GuiState {
+    pub studio: pub_studio.model.StudioState
+    pub editor_doc: ui.SharedDocument
+    pub editor_owner: ui.authority.Owner
+    pub editor_window_id: u64 = 1u64
+    pub font_num: ui.kit.NumberInput
+    pub lh_num: ui.kit.NumberInput
+    pub margin_num: ui.kit.NumberInput
+    pub titlebar_left_inset: f32 = 84.0
+    pub pending_export_epub: bool = false
+    pub pending_export_pdf: bool = false
+    pub last_export_path: str = ""
+}
+
+pub fn font_input_spec() -> ui.kit.NumberInput.Spec {
+    ui.kit.NumberInput.Spec {
+        min: .Some(pub_studio.model.MIN_FONT_PT)
+        max: .Some(pub_studio.model.MAX_FONT_PT)
+        step: 1.0
+        decimals: 0u8
+        unit: "pt"
+        scrub_per_point: .Some(0.15)
+    }
+}
+
+pub fn lh_input_spec() -> ui.kit.NumberInput.Spec {
+    ui.kit.NumberInput.Spec {
+        min: .Some(pub_studio.model.MIN_LINE_PCT)
+        max: .Some(pub_studio.model.MAX_LINE_PCT)
+        step: 5.0
+        decimals: 0u8
+        unit: "%"
+        scrub_per_point: .Some(0.5)
+    }
+}
+
+pub fn margin_input_spec() -> ui.kit.NumberInput.Spec {
+    ui.kit.NumberInput.Spec {
+        min: .Some(pub_studio.model.MIN_MARGIN_PT)
+        max: .Some(pub_studio.model.MAX_MARGIN_PT)
+        step: 4.0
+        decimals: 0u8
+        unit: "pt"
+        scrub_per_point: .Some(0.5)
+    }
+}
+
+/// Constructs a mounted `SharedDocument` + `Owner` for the chapter editor pane.
+pub fn make_chapter_editor(text: str, window_id: u64) -> Option<(ui.SharedDocument, ui.authority.Owner)> {
+    let doc_id = ui.key("chapter_xhtml_doc")
+    let pane_id = ui.key("root").child("body").child("stage").child("editor_split").child("editor_pane").child("ed_scroll").child("chapter_editor")
+    let sdoc = ui.SharedDocument.new(
+        doc_id,
+        text.clone(),
+        ui.doc.HistoryLimit { edits: 256u64, bytes: 4_194_304u64 },
+        4u64,
+    )?
+    let owner = sdoc.mount(pane_id, window_id)?
+    .Some((sdoc, owner))
+}
+
+/// Builds a ready-to-render `GuiState` for desktop, headless GPU, or `FakeShell` tests.
+pub fn make_gui_state(move studio: pub_studio.model.StudioState, window_id: u64) -> Option<GuiState> {
+    let initial_text = if studio.active_chapter < studio.project.chapters.len() {
+        studio.project.chapters[studio.active_chapter].xhtml.clone()
+    } else {
+        ""
+    }
+    let (sdoc, owner) = make_chapter_editor(initial_text, window_id)?
+    .Some(GuiState {
+        studio: studio
+        editor_doc: sdoc
+        editor_owner: owner
+        editor_window_id: window_id
+        font_num: ui.kit.NumberInput.new()
+        lh_num: ui.kit.NumberInput.new()
+        margin_num: ui.kit.NumberInput.new()
+        titlebar_left_inset: 84.0
+    })
+}
+
+/// Remounts `editor_doc` whenever the active chapter changes or a citation/snippet is inserted.
+pub fn sync_editor_from_active_chapter(mut gs: GuiState) {
+    if gs.studio.active_chapter >= gs.studio.project.chapters.len() { return }
+    let text = gs.studio.project.chapters[gs.studio.active_chapter].xhtml.clone()
+    if make_chapter_editor(text, gs.editor_window_id) is .Some((sdoc, owner)) {
+        gs.editor_doc = sdoc
+        gs.editor_owner = owner
+    }
+}
+
+/// Live effective font size (includes active `NumberInput` scrub/step preview).
+pub fn effective_font_pt(gs: GuiState) -> f64 {
+    pub_studio.model.clamp_font_size(gs.font_num.value(gs.studio.typography.font_size_pt))
+}
+
+/// Live effective line height percentage (includes active `NumberInput` preview).
+pub fn effective_line_pct(gs: GuiState) -> f64 {
+    pub_studio.model.clamp_line_height(gs.lh_num.value(gs.studio.typography.line_height_pct))
+}
+
+/// Live effective page margin (includes active `NumberInput` preview).
+pub fn effective_margin_pt(gs: GuiState) -> f64 {
+    pub_studio.model.clamp_margin(gs.margin_num.value(gs.studio.typography.page_margin_pt))
+}
+
+/// Reducer handling every GUI `Msg` cleanly.
+pub fn on_msg(mut gs: GuiState, move msg: pub_studio.model.Msg) {
+    match move msg {
+        .SelectTab(t) => {
+            gs.studio.tab = t
+        }
+        .SelectChapter(ix) => {
+            if ix < gs.studio.project.chapters.len() && ix != gs.studio.active_chapter {
+                gs.studio.active_chapter = ix
+                gs.studio.dom_snap = pub_studio.publishing.parse_chapter_dom(gs.studio.project.chapters[ix].xhtml)
+                sync_editor_from_active_chapter(mut gs)
+            }
+        }
+        .ToggleTheme => {
+            gs.studio.theme = gs.studio.theme.toggle()
+        }
+        .SetTheme(m) => {
+            gs.studio.theme = m
+        }
+        .ToggleDomDrawer => {
+            gs.studio.show_dom_drawer = !gs.studio.show_dom_drawer
+        }
+        .EditorChanged(ch) => {
+            if gs.editor_doc.apply_change(ch) is .Some(_) {
+                let updated = gs.editor_doc.text().to_owned()
+                if gs.studio.active_chapter < gs.studio.project.chapters.len() {
+                    let ix = gs.studio.active_chapter
+                    gs.studio.project.chapters[ix].xhtml = updated.clone()
+                    gs.studio.project.chapters[ix].word_count = pub_studio.model.count_xhtml_words(std.bytes.of_str(updated).view_of())
+                    gs.studio.edit_count += 1u64
+                    pub_studio.publishing.recompile_studio(mut gs.studio)
+                }
+            }
+        }
+        .FontSizeEvent(ev) => {
+            match gs.font_num.apply(move ev, gs.studio.typography.font_size_pt, font_input_spec()) {
+                .Preview(_) => {}
+                .Commit { after, .. } => {
+                    gs.studio.typography.font_size_pt = pub_studio.model.clamp_font_size(after)
+                    pub_studio.publishing.recompile_studio(mut gs.studio)
+                }
+                .Revert(before) => {
+                    gs.studio.typography.font_size_pt = pub_studio.model.clamp_font_size(before)
+                }
+                .Unchanged => {}
+            }
+        }
+        .LineHeightEvent(ev) => {
+            match gs.lh_num.apply(move ev, gs.studio.typography.line_height_pct, lh_input_spec()) {
+                .Preview(_) => {}
+                .Commit { after, .. } => {
+                    gs.studio.typography.line_height_pct = pub_studio.model.clamp_line_height(after)
+                    pub_studio.publishing.recompile_studio(mut gs.studio)
+                }
+                .Revert(before) => {
+                    gs.studio.typography.line_height_pct = pub_studio.model.clamp_line_height(before)
+                }
+                .Unchanged => {}
+            }
+        }
+        .MarginEvent(ev) => {
+            match gs.margin_num.apply(move ev, gs.studio.typography.page_margin_pt, margin_input_spec()) {
+                .Preview(_) => {}
+                .Commit { after, .. } => {
+                    gs.studio.typography.page_margin_pt = pub_studio.model.clamp_margin(after)
+                    pub_studio.publishing.recompile_studio(mut gs.studio)
+                }
+                .Revert(before) => {
+                    gs.studio.typography.page_margin_pt = pub_studio.model.clamp_margin(before)
+                }
+                .Unchanged => {}
+            }
+        }
+        .ExportRangeChanged { low, high } => {
+            let count = gs.studio.project.chapters.len()
+            if count > 0u64 {
+                let lo = (low + 0.5).to_u64()
+                let hi = (high + 0.5).to_u64()
+                let (nlo, nhi) = pub_studio.model.normalize_chapter_range(lo, hi, count)
+                if nlo != gs.studio.typography.export_start || nhi != gs.studio.typography.export_end {
+                    gs.studio.typography.export_start = nlo
+                    gs.studio.typography.export_end = nhi
+                    pub_studio.publishing.recompile_studio(mut gs.studio)
+                }
+            }
+        }
+        .BibSearchChanged(q) => {
+            gs.studio.bib_query = q
+        }
+        .InsertCitation(key) => {
+            let snip = "<p>Referenced citation: <code>[${key}]</code> — verified via pkg/bibtex.</p>"
+            let _ = pub_studio.publishing.insert_into_active_chapter(mut gs.studio, snip)
+            sync_editor_from_active_chapter(mut gs)
+            gs.studio.status_line = "Inserted [${key}] into active chapter & re-verified EPUB 3"
+        }
+        .InsertSnippet(snip) => {
+            let _ = pub_studio.publishing.insert_into_active_chapter(mut gs.studio, snip)
+            sync_editor_from_active_chapter(mut gs)
+            gs.studio.status_line = "Inserted XHTML snippet & re-verified EPUB 3"
+        }
+        .RecompileAll => {
+            pub_studio.publishing.recompile_studio(mut gs.studio)
+        }
+        .ExportEpub => {
+            gs.pending_export_epub = true
+        }
+        .ExportPdf => {
+            gs.pending_export_pdf = true
+        }
+        .OpenExternalEpub => {
+            gs.studio.status_line = "Pass a path via CLI: pub-studio <book.epub> or --inspect <book.epub>"
+        }
+        .OpenExternalPdf => {
+            gs.studio.status_line = "Pass a path via CLI: pub-studio --inspect-pdf <file.pdf>"
+        }
+        .Quit => {
+            gs.studio.should_quit = true
+        }
+    }
+}
+
+/// Top full-bleed editorial titlebar respecting macOS `84pt` traffic-light safe inset.
+priv fn draw_titlebar(mut v: ui.View<pub_studio.model.Msg>, gs: GuiState, p: pub_studio.gui_theme.Palette) {
+    let s = gs.studio
+    let bar_st = v.style(ui.Style {
+        bg: .Some(p.bar_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        pad: ui.Insets { left: gs.titlebar_left_inset, top: 8.0, right: 14.0, bottom: 8.0, specified: true }
+    })
+    let brand_st = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_BOLD)
+        color: .Some(p.accent)
+    })
+    let ok_pill_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+        bg: .Some(p.ok_soft)
+        color: .Some(p.ok)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 3.0)
+    })
+    let btn_row_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        hover_bg: .Some(p.hover_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 7.0
+        pad: ui.Insets.xy(10.0, 5.0)
+    })
+    let btn_lbl_st = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+        color: .Some(p.ink)
+    })
+    let accent_row_st = v.style(ui.Style {
+        bg: .Some(p.accent)
+        radius: 7.0
+        pad: ui.Insets.xy(11.0, 5.0)
+    })
+    let accent_lbl_st = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+        color: .Some(p.on_accent)
+    })
+
+    v.row("titlebar", ui.Box {
+        style: bar_st
+        w: .Fill
+        h: .Fixed { pt: 48.0 }
+        align: .Center
+        justify: .SpaceBetween
+        gap: 10.0
+    }) { mut v =>
+        v.row("brand_group", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+            v.text("brand", "PUB STUDIO", brand_st)
+            let ok_txt = if s.epub_snap.roundtrip_ok { "EPUB 3 ✓" } else { "EPUB ERR" }
+            v.text("epub_badge", ok_txt, ok_pill_st)
+        }
+
+        // Workspace tab pills (separate container & label styles prevent double-padding clip)
+        let tabs_shell = v.style(ui.Style {
+            bg: .Some(p.surface_alt)
+            border: .Some(p.border)
+            border_w: 1.0
+            radius: 9.0
+            pad: ui.Insets.xy(3.0, 3.0)
+        })
+        v.row("tabs", ui.Box { style: tabs_shell, w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+            let all_tabs: [pub_studio.model.WorkspaceTab] = [.Reader, .Editor, .Bibliography, .PdfInspector]
+            for tb in all_tabs {
+                let active = s.tab == tb
+                let tab_row_st = v.style(ui.Style {
+                    bg: .Some(if active { p.paper } else { ui.Color.clear() })
+                    hover_bg: .Some(if active { p.paper } else { p.hover_bg })
+                    radius: 7.0
+                    pad: ui.Insets.xy(11.0, 5.0)
+                })
+                let tab_lbl_st = v.style(ui.Style {
+                    font: ui.Font.sized(12.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
+                    color: .Some(if active { p.ink } else { p.muted })
+                })
+                v.row("tab_${tb.index()}", ui.Box { style: tab_row_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                    v.cursor(.Pointer)
+                    v.on_click(.SelectTab(tb))
+                    v.text("lbl", tb.title(), tab_lbl_st)
+                }
+            }
+        }
+
+        // Right controls
+        v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+            v.row("theme_btn", ui.Box { style: btn_row_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                v.cursor(.Pointer)
+                v.on_click(.ToggleTheme)
+                v.text("lbl", s.theme.short_name(), btn_lbl_st)
+            }
+            v.row("exp_epub", ui.Box { style: btn_row_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                v.cursor(.Pointer)
+                v.on_click(.ExportEpub)
+                v.text("lbl", "Export EPUB", btn_lbl_st)
+            }
+            v.row("exp_pdf", ui.Box { style: accent_row_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                v.cursor(.Pointer)
+                v.on_click(.ExportPdf)
+                v.text("lbl", "Export PDF", accent_lbl_st)
+            }
+        }
+    }
+}
+
+/// Reusable numeric control row pairing a scrubbable `number_scrub` label (`ResizeEW`)
+/// with a live `number_field` (`Text`).
+priv fn draw_number_row(
+    mut v: ui.View<pub_studio.model.Msg>,
+    key: str,
+    label: str,
+    unit_suffix: str,
+    num_state: ui.kit.NumberInput,
+    committed: f64,
+    spec: ui.kit.NumberInput.Spec,
+    p: pub_studio.gui_theme.Palette,
+    send: (move ui.kit.NumberInput.Event) -> pub_studio.model.Msg,
+) {
+    let lbl_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
+        color: .Some(p.ink_secondary)
+    })
+    let unit_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_MONO)
+        color: .Some(p.muted)
+    })
+    let fld_st = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_MONO)
+        bg: .Some(p.paper)
+        border: .Some(p.border_strong)
+        border_w: 1.0
+        color: .Some(p.ink)
+        radius: 6.0
+        pad: ui.Insets.xy(7.0, 4.0)
+    })
+    let scrub_st = v.style(ui.Style {
+        bg: .Some(p.surface_alt)
+        hover_bg: .Some(p.hover_bg)
+        radius: 5.0
+        pad: ui.Insets.xy(6.0, 4.0)
+    })
+
+    v.row(key, ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 6.0 }) { mut v =>
+        v.row("scrub", ui.Box { style: scrub_st, w: .Fixed { pt: 108.0 }, h: .Hug, align: .Center }) { mut v =>
+            v.cursor(.ResizeEW)
+            ui.kit.number_scrub(mut v, num_state, spec, send)
+            v.text("lbl", "↔ ${label}", lbl_st)
+        }
+        v.row("val_box", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+            ui.kit.number_field(
+                mut v,
+                "fld",
+                label,
+                num_state,
+                committed,
+                spec,
+                ui.FieldSpec {
+                    w: .Fixed { pt: 58.0 }
+                    h: .Fixed { pt: 26.0 }
+                    style: fld_st
+                },
+                send,
+            )
+            v.cursor(.Text)
+            v.text("u", unit_suffix, unit_st)
+        }
+    }
+}
+
+/// Left sidebar rail: Chapters, `ui.kit.range_slider` export range, `NumberInput` typography,
+/// and verified EPUB/PDF container health.
+priv fn draw_sidebar(mut v: ui.View<pub_studio.model.Msg>, gs: GuiState, p: pub_studio.gui_theme.Palette) {
+    let s = gs.studio
+    let rail_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border: .Some(p.border)
+        border_w: 1.0
+        pad: ui.Insets.xy(12.0, 12.0)
+    })
+    let sec_st = v.style(ui.Style {
+        font: ui.Font.sized(10.5, ui.FACE_BOLD)
+        color: .Some(p.muted)
+    })
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.paper)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 9.0
+        pad: ui.Insets.xy(10.0, 10.0)
+    })
+    let mono_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_MONO)
+        color: .Some(p.ink_secondary)
+    })
+    let ok_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+        color: .Some(p.ok)
+    })
+
+    v.scroll("sidebar", ui.Box { style: rail_st, w: .Fixed { pt: 256.0 }, h: .Fill, gap: 12.0 }) { mut v =>
+        // Chapter spine list
+        v.text("h_ch", "MANUSCRIPT SPINE (${s.project.chapters.len()})", sec_st)
+        v.col("ch_list", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            for i in 0u64..s.project.chapters.len() {
+                let ch = s.project.chapters[i]
+                let on = i == s.active_chapter
+                let row_st = v.style(ui.Style {
+                    bg: .Some(if on { p.accent_soft } else { ui.Color.clear() })
+                    hover_bg: .Some(if on { p.accent_soft } else { p.hover_bg })
+                    border: .Some(if on { p.accent } else { ui.Color.clear() })
+                    border_w: if on { 1.0 } else { 0.0 }
+                    radius: 7.0
+                    pad: ui.Insets.xy(9.0, 7.0)
+                })
+                let ch_t_st = v.style(ui.Style {
+                    font: ui.Font.sized(12.5, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
+                    color: .Some(if on { p.accent } else { p.ink })
+                })
+                let ch_m_st = v.style(ui.Style {
+                    font: ui.Font.sized(10.5, ui.FACE_MONO)
+                    color: .Some(p.muted)
+                })
+                v.col("ch_${i}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    v.cursor(.Pointer)
+                    v.on_click(.SelectChapter(i))
+                    v.text("t", pub_studio.publishing.truncate_str(ch.title, 26u64), ch_t_st)
+                    v.text("m", "${ch.word_count} words · ${ch.id}.xhtml", ch_m_st)
+                }
+            }
+        }
+
+        // Export chapter range (`ui.kit.range_slider`)
+        v.col("range_card", ui.Box { style: card_st, w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            v.row("rh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("l", "EXPORT CHAPTER RANGE", sec_st)
+                v.text("v", "Ch ${s.typography.export_start}–${s.typography.export_end}", ok_st)
+            }
+            let max_f = if s.project.chapters.len() > 1u64 { s.project.chapters.len().to_f32() } else { 2.0 }
+            ui.kit.range_slider(
+                mut v,
+                "export_slider",
+                "Export Chapter Range",
+                s.typography.export_start.to_f32(),
+                s.typography.export_end.to_f32(),
+                ui.kit.RangeSliderSpec {
+                    min: 1.0
+                    max: max_f
+                    step: 1.0
+                    min_gap: 0.0
+                    width: 206.0
+                },
+                p.theme,
+                { lo, hi => .ExportRangeChanged { low: lo, high: hi } },
+            )
+            v.text("rs_sub", "Drives EPUB spine & PDF Writer slice", mono_st)
+        }
+
+        // Typography controls (`ui.kit.NumberInput` + `number_scrub`)
+        v.col("typo_card", ui.Box { style: card_st, w: .Fill, h: .Hug, gap: 7.0 }) { mut v =>
+            v.text("tl", "TYPOGRAPHY (SCRUB / TYPE)", sec_st)
+            draw_number_row(
+                mut v, "num_font", "Body Size", "pt",
+                gs.font_num, s.typography.font_size_pt, font_input_spec(), p,
+                { move ev => .FontSizeEvent(move ev) },
+            )
+            draw_number_row(
+                mut v, "num_lh", "Leading", "%",
+                gs.lh_num, s.typography.line_height_pct, lh_input_spec(), p,
+                { move ev => .LineHeightEvent(move ev) },
+            )
+            draw_number_row(
+                mut v, "num_margin", "Margin", "pt",
+                gs.margin_num, s.typography.page_margin_pt, margin_input_spec(), p,
+                { move ev => .MarginEvent(move ev) },
+            )
+        }
+
+        // Container health summary
+        v.col("health_card", ui.Box { style: card_st, w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            v.text("hl", "VERIFIED BUILD PIPELINE", sec_st)
+            v.text("h1", "EPUB 3: ${s.epub_snap.byte_len} B · ${s.epub_snap.manifest.len()} items", mono_st)
+            v.text("h2", "HTML DOM: ${s.dom_snap.node_count} arena nodes", mono_st)
+            v.text("h3", "BibTeX: ${s.citations.len()} citations parsed", mono_st)
+            v.text("h4", "PDF 1.7: ${s.pdf_snap.page_count} pages · ${s.pdf_snap.byte_len} B", mono_st)
+            v.text("h5", "Zero-FFI Pure Blood Stack ✓", ok_st)
+        }
+    }
+}
+
+/// Renders structured typography blocks extracted from `html.Tree` (`html.parse`).
+priv fn draw_typeset_blocks(
+    mut v: ui.View<pub_studio.model.Msg>,
+    key_prefix: str,
+    gs: GuiState,
+    p: pub_studio.gui_theme.Palette,
+) {
+    let s = gs.studio
+    let body_pt = effective_font_pt(gs).to_f32()
+    let lh_pt = body_pt * (effective_line_pct(gs).to_f32() / 100.0)
+    let h1_st = v.style(ui.Style {
+        font: ui.Font { size_pt: body_pt + 8.0, face: ui.FACE_BOLD, line_height: (body_pt + 8.0) * 1.25 }
+        color: .Some(p.ink)
+    })
+    let h2_st = v.style(ui.Style {
+        font: ui.Font { size_pt: body_pt + 3.0, face: ui.FACE_SEMIBOLD, line_height: (body_pt + 3.0) * 1.3 }
+        color: .Some(p.accent)
+    })
+    let p_st = v.style(ui.Style {
+        font: ui.Font { size_pt: body_pt, face: ui.FACE_REGULAR, line_height: lh_pt }
+        color: .Some(p.ink)
+    })
+    let quote_box_st = v.style(ui.Style {
+        bg: .Some(p.quote_bg)
+        border: .Some(p.accent)
+        border_w: 1.5
+        radius: 6.0
+        pad: ui.Insets.xy(14.0, 10.0)
+    })
+    let quote_txt_st = v.style(ui.Style {
+        font: ui.Font { size_pt: body_pt - 0.5, face: ui.FACE_MEDIUM, line_height: lh_pt }
+        color: .Some(p.ink_secondary)
+    })
+    let li_bullet_st = v.style(ui.Style {
+        font: ui.Font.sized(body_pt, ui.FACE_BOLD)
+        color: .Some(p.accent)
+    })
+    let code_box_st = v.style(ui.Style {
+        bg: .Some(p.code_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 7.0
+        pad: ui.Insets.xy(12.0, 10.0)
+    })
+    let code_txt_st = v.style(ui.Style {
+        font: ui.Font { size_pt: if body_pt > 2.5 { body_pt - 2.5 } else { 11.0 }, face: ui.FACE_MONO, line_height: 18.0 }
+        color: .Some(p.ink)
+    })
+    let link_pill_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
+        bg: .Some(p.accent_soft)
+        border: .Some(p.border)
+        border_w: 1.0
+        color: .Some(p.accent)
+        radius: 6.0
+        pad: ui.Insets.xy(9.0, 4.0)
+    })
+
+    for i in 0u64..s.dom_snap.blocks.len() {
+        let blk = s.dom_snap.blocks[i]
+        match blk {
+            .Heading { level, text } => {
+                let st = if level == 1u8 { h1_st } else { h2_st }
+                v.text("${key_prefix}_h_${i}", text, st)
+            }
+            .Paragraph { text } => {
+                v.text("${key_prefix}_p_${i}", text, p_st)
+            }
+            .Blockquote { text } => {
+                v.col("${key_prefix}_q_${i}", ui.Box { style: quote_box_st, w: .Fill, h: .Hug }) { mut v =>
+                    v.text("qt", text, quote_txt_st)
+                }
+            }
+            .ListItem { text } => {
+                v.row("${key_prefix}_li_${i}", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Start }) { mut v =>
+                    v.text("b", "•", li_bullet_st)
+                    v.text("t", text, p_st)
+                }
+            }
+            .CodeBlock { text } => {
+                v.col("${key_prefix}_c_${i}", ui.Box { style: code_box_st, w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    let lix = 0u64
+                    for ln in text.lines() {
+                        v.text("ln_${lix}", ln, code_txt_st)
+                        lix += 1u64
+                    }
+                }
+            }
+            .LinkItem { label, href } => {
+                v.row("${key_prefix}_lnk_${i}", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    v.cursor(.Pointer)
+                    v.text("a", "↗ ${label}  (${pub_studio.publishing.truncate_str(href, 42u64)})", link_pill_st)
+                }
+            }
+        }
+    }
+}
+
+/// Tab 1: Editorial Paper Reader + Live `pkg/html` Flat-Arena DOM Inspector.
+priv fn draw_reader_tab(mut v: ui.View<pub_studio.model.Msg>, gs: GuiState, p: pub_studio.gui_theme.Palette) {
+    let s = gs.studio
+    let pad_pt = (effective_margin_pt(gs) * 0.62).to_f32()
+    let paper_st = v.style(ui.Style {
+        bg: .Some(p.paper)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 11.0
+        pad: ui.Insets.xy(pad_pt, 26.0)
+    })
+    let running_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_MONO)
+        color: .Some(p.muted)
+    })
+    let drawer_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 10.0
+        pad: ui.Insets.xy(12.0, 12.0)
+    })
+    let hdr_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_BOLD)
+        color: .Some(p.accent)
+    })
+    let elm_st = v.style(ui.Style {
+        font: ui.Font.sized(10.5, ui.FACE_MONO)
+        color: .Some(p.ink)
+    })
+    let txt_st = v.style(ui.Style {
+        font: ui.Font.sized(10.5, ui.FACE_MONO)
+        color: .Some(p.muted)
+    })
+    let ok_st = v.style(ui.Style {
+        font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD)
+        color: .Some(p.ok)
+    })
+
+    v.row("reader_split", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }) { mut v =>
+        // Editorial paper reader
+        v.scroll("paper_scroll", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+            v.col("paper_sheet", ui.Box { style: paper_st, w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+                v.row("running_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    let authors = std.text.join(s.project.creators, ", ")
+                    v.text("rh_l", "${s.project.publisher} · ${authors}", running_st)
+                    let body_label = match s.dom_snap.body_node_id {
+                        .Some(bid) => "html.Tree: ${s.dom_snap.node_count} nodes (body #${bid})"
+                        .None => "html.Tree: ${s.dom_snap.node_count} nodes"
+                    }
+                    v.text("rh_r", body_label, running_st)
+                }
+                draw_typeset_blocks(mut v, "rd", gs, p)
+            }
+        }
+
+        // Right flat-arena `html.Tree` DOM Inspector
+        if s.show_dom_drawer {
+            v.col("dom_drawer", ui.Box { style: drawer_st, w: .Fixed { pt: 312.0 }, h: .Fill, gap: 8.0 }) { mut v =>
+                v.row("dh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("t", "LIVE HTML.TREE DOM ARENA", hdr_st)
+                    v.text("c", "${s.dom_snap.node_count} nodes", ok_st)
+                }
+                v.text("sub", "Parsed via html.parse · Tree.children / attr / find_first", running_st)
+                v.scroll("dom_rows", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
+                    for i in 0u64..s.dom_snap.rows.len() {
+                        let r = s.dom_snap.rows[i]
+                        let indent = ""
+                        for _ in 0u64..r.depth { indent.push("  ") }
+                        let max_preview = if r.depth >= 5u64 { 16u64 } else if r.depth >= 3u64 { 21u64 } else { 26u64 }
+                        let line = if r.kind_label == "TXT" {
+                            "${indent}#${r.id} \"${pub_studio.publishing.truncate_str(r.text_preview, max_preview)}\""
+                        } else if r.attr_summary != "" {
+                            "${indent}#${r.id} ${r.tag} ${pub_studio.publishing.truncate_str(r.attr_summary, 18u64)}"
+                        } else {
+                            "${indent}#${r.id} ${r.tag}"
+                        }
+                        v.text("dr_${i}", line, if r.kind_label == "ELM" { elm_st } else { txt_st })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Tab 2: Live Multiline `ui.View.editor` (`SharedDocument`) + Instant EPUB 3 Round-Trip Preview.
+priv fn draw_editor_tab(mut v: ui.View<pub_studio.model.Msg>, gs: GuiState, p: pub_studio.gui_theme.Palette) {
+    let s = gs.studio
+    let pane_st = v.style(ui.Style {
+        bg: .Some(p.paper)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 10.0
+        pad: ui.Insets.xy(14.0, 12.0)
+    })
+    let hdr_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_BOLD)
+        color: .Some(p.accent)
+    })
+    let meta_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_MONO)
+        color: .Some(p.muted)
+    })
+    let ok_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+        bg: .Some(p.ok_soft)
+        color: .Some(p.ok)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 3.0)
+    })
+    let chip_row_st = v.style(ui.Style {
+        bg: .Some(p.surface_alt)
+        hover_bg: .Some(p.hover_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 4.0)
+    })
+    let chip_lbl_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_MONO)
+        color: .Some(p.ink)
+    })
+    let ed_st = v.style(ui.Style {
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MONO, line_height: 18.0 }
+        bg: .Some(p.code_bg)
+        border: .Some(p.border_strong)
+        border_w: 1.0
+        color: .Some(p.ink)
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 10.0)
+    })
+
+    v.row("editor_split", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }) { mut v =>
+        // Left: Unified `ui.View.editor` bound to `ui.SharedDocument`
+        v.col("editor_pane", ui.Box { style: pane_st, w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            v.row("ed_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("t", "LIVE XHTML AUTHORING (ui.View.editor + SharedDocument)", hdr_st)
+                v.text("stats", "rev ${gs.editor_doc.rev()} · ${gs.editor_doc.line_count()} lines · ${gs.editor_doc.len()} B", meta_st)
+            }
+            // Quick citation / snippet toolbar
+            v.row("ed_chips", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                let cite_keys: [str] = ["lindqvist2026", "plotkin2009", "epub3spec"]
+                for k in cite_keys {
+                    v.row("ic_${k}", ui.Box { style: chip_row_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                        v.cursor(.Pointer)
+                        v.on_click(.InsertCitation(k.clone()))
+                        v.text("l", "+[${k}]", chip_lbl_st)
+                    }
+                }
+                v.row("ic_quote", ui.Box { style: chip_row_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                    v.cursor(.Pointer)
+                    v.on_click(.InsertSnippet("<blockquote>Verified live via Blood v0.0.30 SharedDocument + epub.encode!</blockquote>"))
+                    v.text("l", "+Quote", chip_lbl_st)
+                }
+            }
+            v.scroll("ed_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.editor(
+                    "chapter_editor",
+                    "Chapter XHTML Source",
+                    gs.editor_doc,
+                    gs.editor_owner,
+                    ui.EditorSpec {
+                        w: .Fill
+                        h: .Hug
+                        font: .Some(ui.Font { size_pt: 12.0, face: ui.FACE_MONO, line_height: 18.0 })
+                        style: ed_st
+                    },
+                    { move ch => .EditorChanged(move ch) },
+                )
+                v.cursor(.Text)
+            }
+        }
+
+        // Right: Live EPUB 3 Round-Trip + `html.Tree` Preview
+        v.col("preview_pane", ui.Box { style: pane_st, w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            v.row("pv_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("t", "LIVE ROUND-TRIP PREVIEW", hdr_st)
+                v.text("ok", "EPUB 3 Verified · ${s.epub_snap.byte_len} B", ok_st)
+            }
+            v.scroll("pv_scroll", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                draw_typeset_blocks(mut v, "edp", gs, p)
+            }
+        }
+    }
+}
+
+/// Tab 3: Searchable BibTeX Citation Cards (`pkg/bibtex`) + `xml.Writer` OPF 3.0 & EPUB Manifest.
+priv fn draw_bib_xml_tab(mut v: ui.View<pub_studio.model.Msg>, gs: GuiState, p: pub_studio.gui_theme.Palette) {
+    let s = gs.studio
+    let pane_st = v.style(ui.Style {
+        bg: .Some(p.paper)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 10.0
+        pad: ui.Insets.xy(14.0, 12.0)
+    })
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 8.0
+        pad: ui.Insets.xy(11.0, 9.0)
+    })
+    let hdr_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_BOLD)
+        color: .Some(p.accent)
+    })
+    let title_st = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+        color: .Some(p.ink)
+    })
+    let sub_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_REGULAR)
+        color: .Some(p.ink_secondary)
+    })
+    let mono_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_MONO)
+        color: .Some(p.muted)
+    })
+    let kind_st = v.style(ui.Style {
+        font: ui.Font.sized(10.5, ui.FACE_MONO)
+        bg: .Some(p.accent_soft)
+        color: .Some(p.accent)
+        radius: 5.0
+        pad: ui.Insets.xy(6.0, 2.0)
+    })
+    let ok_st = v.style(ui.Style {
+        font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD)
+        bg: .Some(p.ok_soft)
+        color: .Some(p.ok)
+        radius: 5.0
+        pad: ui.Insets.xy(7.0, 2.0)
+    })
+    let ins_row_st = v.style(ui.Style {
+        bg: .Some(p.paper)
+        hover_bg: .Some(p.hover_bg)
+        border: .Some(p.border_strong)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 4.0)
+    })
+    let ins_lbl_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+        color: .Some(p.accent)
+    })
+    let search_st = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+        bg: .Some(p.surface)
+        border: .Some(p.border_strong)
+        border_w: 1.0
+        color: .Some(p.ink)
+        radius: 7.0
+        pad: ui.Insets.xy(9.0, 5.0)
+    })
+    let code_box_st = v.style(ui.Style {
+        bg: .Some(p.code_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    let code_st = v.style(ui.Style {
+        font: ui.Font { size_pt: 11.0, face: ui.FACE_MONO, line_height: 16.0 }
+        color: .Some(p.ink)
+    })
+
+    v.row("bib_xml_split", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }) { mut v =>
+        // Left: Searchable BibTeX cards
+        v.col("bib_pane", ui.Box { style: pane_st, w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            v.row("bh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("t", "BIBTEX BIBLIOGRAPHY (bibtex.parse + Entry.get)", hdr_st)
+                v.text("c", "${s.citations.len()} entries", ok_st)
+            }
+            v.field(
+                "bib_search",
+                "Filter citations by key, author, or title...",
+                s.bib_query,
+                ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: search_st },
+                { move next => .BibSearchChanged(move next) },
+            )
+            v.cursor(.Text)
+            v.scroll("bib_list", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                let q = s.bib_query.trim()
+                for i in 0u64..s.citations.len() {
+                    let c = s.citations[i]
+                    if q != "" && !c.key.contains(q) && !c.title.contains(q) && !c.author.contains(q) && !c.year.contains(q) {
+                        continue
+                    }
+                    v.col("cit_${i}", ui.Box { style: card_st, w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                        v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.row("tags", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                v.text("k", "@${c.kind}", kind_st)
+                                v.text("id", "[${c.key}] · ${c.year}", mono_st)
+                            }
+                            v.row("ins", ui.Box { style: ins_row_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                                v.cursor(.Pointer)
+                                v.on_click(.InsertCitation(c.key.clone()))
+                                v.text("l", "Insert [${c.key}]", ins_lbl_st)
+                            }
+                        }
+                        v.text("title", c.title, title_st)
+                        v.text("auth", "${c.author} — ${c.venue}", sub_st)
+                        if c.doi != "" {
+                            v.text("doi", "DOI: ${c.doi}", mono_st)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right: Live `xml.Writer` OPF 3.0 XML + Verified EPUB Manifest
+        v.col("xml_pane", ui.Box { style: pane_st, w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            v.row("xh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("t", "LIVE OPF 3.0 XML (${s.epub_snap.opf_line_count} lines · xml.Writer)", hdr_st)
+                let rb_lbl = if s.epub_snap.xml_rollback_verified { "Rollback-Safe Validated ✓" } else { "Check Failed" }
+                v.text("ok", rb_lbl, ok_st)
+            }
+            v.scroll("opf_scroll", ui.Box { style: code_box_st, w: .Fill, h: .Fixed { pt: 360.0 }, gap: 1.0 }) { mut v =>
+                let lno = 1u64
+                for ln in s.epub_snap.opf_xml.lines() {
+                    let num = if lno < 10u64 { " ${lno}" } else { "${lno}" }
+                    v.text("opf_${lno}", "${num} │ ${ln}", code_st)
+                    lno += 1u64
+                }
+            }
+            v.row("mh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("t", "VERIFIED EPUB 3 MANIFEST (${s.epub_snap.manifest.len()} items)", hdr_st)
+                v.text("p", s.epub_snap.package_path, mono_st)
+            }
+            v.scroll("man_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                for i in 0u64..s.epub_snap.manifest.len() {
+                    let m = s.epub_snap.manifest[i]
+                    v.row("mi_${i}", ui.Box { style: card_st, w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("id", "${m.id}  →  ${m.path}", code_st)
+                        v.text("mt", m.media_type, mono_st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Tab 4: Pure-Blood `pkg/pdf` Inspector (`read_info`, `read_outlines`, `page_box`, `extract_all_text`, `pdf.Writer`).
+priv fn draw_pdf_tab(mut v: ui.View<pub_studio.model.Msg>, gs: GuiState, p: pub_studio.gui_theme.Palette) {
+    let ps = gs.studio.pdf_snap
+    let kpi_st = v.style(ui.Style {
+        bg: .Some(p.paper)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 9.0
+        pad: ui.Insets.xy(12.0, 10.0)
+    })
+    let pane_st = v.style(ui.Style {
+        bg: .Some(p.paper)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 10.0
+        pad: ui.Insets.xy(14.0, 12.0)
+    })
+    let lbl_st = v.style(ui.Style {
+        font: ui.Font.sized(10.5, ui.FACE_BOLD)
+        color: .Some(p.muted)
+    })
+    let val_st = v.style(ui.Style {
+        font: ui.Font.sized(17.0, ui.FACE_BOLD)
+        color: .Some(p.ink)
+    })
+    let val_ok_st = v.style(ui.Style {
+        font: ui.Font.sized(17.0, ui.FACE_BOLD)
+        color: .Some(p.ok)
+    })
+    let hdr_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_BOLD)
+        color: .Some(p.accent)
+    })
+    let key_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD)
+        color: .Some(p.muted)
+    })
+    let body_st = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+        color: .Some(p.ink)
+    })
+    let mono_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_MONO)
+        color: .Some(p.ink_secondary)
+    })
+    let pill_st = v.style(ui.Style {
+        font: ui.Font.sized(10.5, ui.FACE_MONO)
+        bg: .Some(p.accent_soft)
+        color: .Some(p.accent)
+        radius: 5.0
+        pad: ui.Insets.xy(7.0, 2.0)
+    })
+    let row_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 7.0
+        pad: ui.Insets.xy(10.0, 7.0)
+    })
+    let code_box_st = v.style(ui.Style {
+        bg: .Some(p.code_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+
+    v.col("pdf_root", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        // Top 4 KPI cards
+        v.row("kpi_row", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+            v.col("k1", ui.Box { style: kpi_st, w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                v.text("l", "PDF FORMAT & PAGES", lbl_st)
+                v.text("v", "PDF ${ps.version} · ${ps.page_count} pages", val_st)
+                v.text("s", ps.source_label, mono_st)
+            }
+            v.col("k2", ui.Box { style: kpi_st, w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                v.text("l", "XREF OBJECTS & STREAMS", lbl_st)
+                v.text("v", "${ps.obj_count} objs · ${ps.stream_count} streams", val_st)
+                v.text("s", "Verified via pdf.check_doc", mono_st)
+            }
+            v.col("k3", ui.Box { style: kpi_st, w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                v.text("l", "RANGE SLICE (pdf.Writer)", lbl_st)
+                v.text("v", "pp. ${ps.range_spec} · ${ps.range_subset_bytes} B", val_st)
+                v.text("s", "${ps.range_subset_pages} pages renumbered", mono_st)
+            }
+            v.col("k4", ui.Box { style: kpi_st, w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                v.text("l", "ENGINE & FFI STATUS", lbl_st)
+                v.text("v", "${ps.byte_len} B · Zero FFI ✓", val_ok_st)
+                v.text("s", "Pure Blood pkg/pdf (caps: [])", mono_st)
+            }
+        }
+
+        // Two-column inspector
+        v.row("pdf_cols", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }) { mut v =>
+            // Left: `/Info` metadata + `/Outlines` bookmark tree
+            v.col("pdf_left", ui.Box { style: pane_st, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                v.text("hi", "DOCUMENT /Info METADATA (pdf.read_info)", hdr_st)
+                let info_rows: [(str, Option<str>)] = [
+                    ("Title", ps.info.title.clone())
+                    ("Author", ps.info.author.clone())
+                    ("Subject", ps.info.subject.clone())
+                    ("Creator", ps.info.creator.clone())
+                    ("Producer", ps.info.producer.clone())
+                ]
+                v.col("info_tbl", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                    for i in 0u64..info_rows.len() {
+                        let ir = info_rows[i]
+                        let v_str = match ir.1 { .Some(x) => x, .None => "—" }
+                        v.row("ir_${i}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                            v.text_box("k", ir.0, .Fixed { pt: 72.0 }, .Hug, key_st)
+                            v.text("v", v_str, body_st)
+                        }
+                    }
+                }
+
+                v.text("ho", "HIERARCHICAL /Outlines (pdf.read_outlines · ${ps.outlines.len()} items)", hdr_st)
+                v.scroll("ol_scroll", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
+                    for i in 0u64..ps.outlines.len() {
+                        let ol = ps.outlines[i]
+                        let pg_lbl = match ol.page { .Some(n) => "Page ${n + 1u64}", .None => "Unresolved" }
+                        let prefix = if ol.depth == 0u64 { "▸ " } else { "  ↳ " }
+                        v.row("ol_${i}", ui.Box { style: row_st, w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("t", "${prefix}${ol.title}", body_st)
+                            v.text("p", pg_lbl, pill_st)
+                        }
+                    }
+                }
+            }
+
+            // Right: `pdf.page_box` geometry + `pdf.extract_all_text` raw preview
+            v.col("pdf_right", ui.Box { style: pane_st, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                v.text("hb", "PAGE GEOMETRY (pdf.page_box · /CropBox clipped to /MediaBox)", hdr_st)
+                v.col("box_tbl", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                    for i in 0u64..ps.page_boxes.len() {
+                        if i >= 8u64 { break }
+                        let b = ps.page_boxes[i]
+                        let orient = if b.width > b.height { "Landscape" } else { "Portrait" }
+                        v.row("pb_${i}", ui.Box { style: row_st, w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("p", "Page ${i + 1u64} · ${b.width.to_u64()} × ${b.height.to_u64()} pt", body_st)
+                            v.text("r", "${orient} · /Rotate ${b.rotate}°", pill_st)
+                        }
+                    }
+                }
+
+                v.text("ht", "RAW EXTRACTED TEXT (pdf.extract_all_text)", hdr_st)
+                v.scroll("txt_scroll", ui.Box { style: code_box_st, w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                    let lix = 0u64
+                    for ln in ps.extracted_text.lines() {
+                        if lix >= 28u64 { break }
+                        let trimmed = ln.trim()
+                        if trimmed != "" {
+                            v.text("pt_${lix}", pub_studio.publishing.truncate_str(trimmed, 74u64), mono_st)
+                            lix += 1u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Bottom status bar.
+priv fn draw_statusbar(mut v: ui.View<pub_studio.model.Msg>, gs: GuiState, p: pub_studio.gui_theme.Palette) {
+    let bar_st = v.style(ui.Style {
+        bg: .Some(p.bar_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        pad: ui.Insets.xy(14.0, 5.0)
+    })
+    let txt_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_MONO)
+        color: .Some(p.muted)
+    })
+    let ok_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+        color: .Some(p.ok)
+    })
+
+    v.row("statusbar", ui.Box {
+        style: bar_st
+        w: .Fill
+        h: .Fixed { pt: 28.0 }
+        justify: .SpaceBetween
+        align: .Center
+    }) { mut v =>
+        v.text("st_l", "${gs.studio.project.source_label} · ${gs.studio.status_line}", txt_st)
+        v.text("st_r", "SharedDoc rev ${gs.editor_doc.rev()} · Blood v0.0.30 · ${gs.studio.theme.name()}", ok_st)
+    }
+}
+
+/// Root GUI view declaration.
+pub fn draw(gs: GuiState, mut v: ui.View<pub_studio.model.Msg>) {
+    let p = pub_studio.gui_theme.palette(gs.studio.theme)
+    let root_st = v.style(ui.Style { bg: .Some(p.canvas) })
+    let stage_st = v.style(ui.Style { pad: ui.Insets.xy(14.0, 12.0) })
+
+    v.col("root", ui.Box { style: root_st, w: .Fill, h: .Fill }) { mut v =>
+        draw_titlebar(mut v, gs, p)
+        v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            draw_sidebar(mut v, gs, p)
+            v.col("stage", ui.Box { style: stage_st, w: .Fill, h: .Fill }) { mut v =>
+                match gs.studio.tab {
+                    .Reader => draw_reader_tab(mut v, gs, p)
+                    .Editor => draw_editor_tab(mut v, gs, p)
+                    .Bibliography => draw_bib_xml_tab(mut v, gs, p)
+                    .PdfInspector => draw_pdf_tab(mut v, gs, p)
+                }
+            }
+        }
+        draw_statusbar(mut v, gs, p)
+    }
+}
+
+/// Handles pending file exports triggered by GUI toolbar buttons.
+priv fn flush_pending_exports(mut gs: GuiState) needs { std.sys.Fs } {
+    if gs.pending_export_epub {
+        gs.pending_export_epub = false
+        let out_path = "/tmp/pub-studio-export.epub"
+        let err_msg = try {
+            std.sys.Fs.write(out_path, gs.studio.epub_snap.bytes)?
+            ""
+        } catch { e => std.text.show(e) }
+        if err_msg == "" {
+            gs.studio.export_count += 1u64
+            gs.last_export_path = out_path.clone()
+            gs.studio.status_line = "Exported verified EPUB 3 (${gs.studio.epub_snap.byte_len} B) -> ${out_path}"
+        } else {
+            gs.studio.status_line = "Failed writing EPUB: ${err_msg}"
+        }
+    }
+    if gs.pending_export_pdf {
+        gs.pending_export_pdf = false
+        let out_path = "/tmp/pub-studio-export.pdf"
+        let err_msg = try {
+            std.sys.Fs.write(out_path, gs.studio.pdf_snap.bytes)?
+            ""
+        } catch { e => std.text.show(e) }
+        if err_msg == "" {
+            gs.studio.export_count += 1u64
+            gs.last_export_path = out_path.clone()
+            gs.studio.status_line = "Exported pure-Blood PDF 1.7 (${gs.studio.pdf_snap.byte_len} B) -> ${out_path}"
+        } else {
+            gs.studio.status_line = "Failed writing PDF: ${err_msg}"
+        }
+    }
+}
+
+/// Launches the live native desktop `pkg/ui` window.
+pub fn run_desktop(move studio: pub_studio.model.StudioState) -> u8 needs { ui.WindowHost, std.sys.Fs } {
+    let .Some(gs) = make_gui_state(move studio, 1u64) else { return 2u8 }
+    let sh = ui.Window.open(
+        1360.0,
+        860.0,
+        "Blood Pub Studio — Digital Publishing & E-Book Studio",
+        pub_studio.gui_theme.to_ui_theme(gs.studio.theme),
+        ui.SurfaceMode.Standard { unified_toolbar: true, tabbed: false, min_w_pt: 1000.0, min_h_pt: 680.0 },
+    )
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+
+    // Native macOS traffic-light placement + dynamic titlebar clearance (84pt fallback).
+    let _ = sh.set_traffic_light_inset(.Some(ui.TrafficLightInset { start: 14.0, top: 14.0 }))
+    let insets = sh.titlebar_insets()
+    gs.titlebar_left_inset = if insets.left >= 60.0 { insets.left } else { 84.0 }
+
+    let scene = ui.Scene.new<pub_studio.model.Msg>(1360.0, 860.0)
+    let ev: Vec<ui.engine.HostEvent> = Vec.filled(64u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 })
+    let outline = ui.OutlineText {}
+    let prev_theme = gs.studio.theme
+
+    while sh.is_open() && !gs.studio.should_quit {
+        let n = sh.poll_window(16u64, mut ev, mut scene, outline)
+        let alive = for i in 0u64..n {
+            let e = ev[i]
+            if !sh.route_event_with(
+                e,
+                mut scene,
+                mut gs,
+                { st, mut v => draw(st, mut v) },
+                { mut st, move m, move cmds =>
+                    on_msg(mut st, move m)
+                    cmds
+                },
+            ) {
+                break false
+            }
+        } else {
+            true
+        }
+        if !alive { break }
+        if gs.studio.theme != prev_theme {
+            prev_theme = gs.studio.theme
+            let _ = sh.set_theme(pub_studio.gui_theme.to_ui_theme(prev_theme))
+            scene.invalidate()
+        }
+        if gs.pending_export_epub || gs.pending_export_pdf {
+            flush_pending_exports(mut gs)
+            scene.invalidate()
+        }
+        let kind = scene.step_host_with(gs, mut sh) { st, mut v => draw(st, mut v) }
+        let _ = sh.present(mut scene, kind, true)
+    }
+    0u8
+}
+
+/// Supported headless Retina 2x scene names (source of truth for `--list-scenes`, `--snap`, `--audit`).
+pub fn list_scenes() -> Vec<str> {
+    [
+        "reader-light"
+        "editor-dark"
+        "bibliography-xml"
+        "pdf-inspector"
+        "narrow-reader-1024"
+    ]
+}
+
+/// Applies named scene configuration to `GuiState`.
+priv fn configure_scene(mut gs: GuiState, scene_name: str, theme_override: Option<pub_studio.model.ThemeMode>) -> (f32, f32) {
+    let w: f32 = 1360.0
+    let h: f32 = 860.0
+    if scene_name == "reader-light" {
+        gs.studio.tab = .Reader
+        gs.studio.theme = .Light
+        gs.studio.active_chapter = 0u64
+        gs.studio.show_dom_drawer = true
+    } else if scene_name == "editor-dark" {
+        gs.studio.tab = .Editor
+        gs.studio.theme = .Dark
+        gs.studio.active_chapter = 1u64
+        gs.studio.dom_snap = pub_studio.publishing.parse_chapter_dom(gs.studio.project.chapters[1].xhtml)
+        sync_editor_from_active_chapter(mut gs)
+        // Drive a genuine live citation insert so Editor screenshot shows live round-trip state!
+        on_msg(mut gs, .InsertCitation("plotkin2009"))
+    } else if scene_name == "bibliography-xml" {
+        gs.studio.tab = .Bibliography
+        gs.studio.theme = .Light
+        gs.studio.active_chapter = 2u64
+        gs.studio.dom_snap = pub_studio.publishing.parse_chapter_dom(gs.studio.project.chapters[2].xhtml)
+        sync_editor_from_active_chapter(mut gs)
+    } else if scene_name == "pdf-inspector" {
+        gs.studio.tab = .PdfInspector
+        gs.studio.theme = .Dark
+        gs.studio.typography.export_start = 1u64
+        gs.studio.typography.export_end = 3u64
+        pub_studio.publishing.recompile_studio(mut gs.studio)
+    } else if scene_name == "narrow-reader-1024" {
+        gs.studio.tab = .Reader
+        gs.studio.theme = .Dark
+        gs.studio.active_chapter = 2u64
+        gs.studio.show_dom_drawer = false
+        gs.studio.dom_snap = pub_studio.publishing.parse_chapter_dom(gs.studio.project.chapters[2].xhtml)
+        sync_editor_from_active_chapter(mut gs)
+        w = 1024.0
+        h = 720.0
+    }
+    if theme_override is .Some(th) {
+        gs.studio.theme = th
+    }
+    (w, h)
+}
+
+/// Captures one offscreen Retina 2x GPU PNG screenshot for `scene_name`.
+pub fn capture_scene_png(
+    out_png: str,
+    scene_name: str,
+    theme_override: Option<pub_studio.model.ThemeMode>,
+    size_override: Option<(f32, f32)>,
+) -> u8 needs { ui.WindowHost } {
+    let .Some(gs) = make_gui_state(pub_studio.publishing.initial_studio_state(), 1u64) else { return 2u8 }
+    let (base_w, base_h) = configure_scene(mut gs, scene_name, theme_override)
+    let (w, h) = match size_override {
+        .Some(sz) => sz
+        .None => (base_w, base_h)
+    }
+
+    let sh = ui.Window.open(
+        w,
+        h,
+        "Pub Studio Audit — ${scene_name}",
+        pub_studio.gui_theme.to_ui_theme(gs.studio.theme),
+        ui.SurfaceMode.Headless { scale: .Retina2x },
+    )
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+
+    let _ = sh.set_traffic_light_inset(.Some(ui.TrafficLightInset { start: 14.0, top: 14.0 }))
+    let insets = sh.titlebar_insets()
+    gs.titlebar_left_inset = if insets.left >= 60.0 { insets.left } else { 84.0 }
+
+    let scene = ui.Scene.new<pub_studio.model.Msg>(w, h)
+    scene.invalidate()
+    let k1 = scene.step_host_with(gs, mut sh) { st, mut v => draw(st, mut v) }
+    let _ = sh.present_offscreen(mut scene, k1, true)
+
+    // Advance clock to settle springs/transitions, then re-present and capture Retina 2x PNG.
+    scene.input_with(
+        mut gs,
+        .Tick { now_ns: scene.now_ns + 650_000_000u64 },
+        { st, mut v => draw(st, mut v) },
+        { mut st, move m, move cmds =>
+            on_msg(mut st, move m)
+            cmds
+        },
+    )
+    scene.invalidate()
+    let k2 = scene.step_host_with(gs, mut sh) { st, mut v => draw(st, mut v) }
+    let _ = sh.present_offscreen(mut scene, k2, true)
+
+    let ok = sh.screenshot(out_png)
+    if ok { 0u8 } else { 3u8 }
+}
+
+/// Captures the full Retina 2x visual audit suite (`--audit OUT_DIR`).
+pub fn run_visual_audit(out_dir: str) -> u8 needs { ui.WindowHost, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(out_dir)?
+    let scenes = list_scenes()
+    for sc in scenes {
+        let out_png = std.path.join(out_dir, "${sc}.png")
+        let rc = capture_scene_png(out_png, sc, .None, .None)
+        if rc != 0u8 { return rc }
+    }
+    0u8
+}

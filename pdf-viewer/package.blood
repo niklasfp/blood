@@ -42,14 +42,10 @@ Package {
             "darkline_pdfa_check",
             "darkline_pdfa_last_error",
         ]
-        macos: Link {
-            lib_dirs: ["vendor/lib"]
-            libs: ["reader", "darkline_pdfa"]
-        }
-        linux: Link {
-            lib_dirs: ["vendor/lib"]
-            libs: ["reader", "darkline_pdfa"]
-        }
+        links: [
+            Link { target: "macos", libs: ["reader", "darkline_pdfa"], lib_dirs: ["vendor/lib"] }
+            Link { target: "linux", libs: ["reader", "darkline_pdfa"], lib_dirs: ["vendor/lib"] }
+        ]
     }
     deps: [
         Dep { name: "pdf", source: .Blood }

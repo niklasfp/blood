@@ -362,7 +362,7 @@ pub fn draw_story_stage(
             }
         }
         .Inputs => {
-            draw_section_label(mut v, "INPUTS & SLIDERS · input_box · Slider · Range", p)
+            draw_section_label(mut v, "INPUTS & SLIDERS · input_box · Slider · Range · NumberInput", p)
             v.col(tui.Box {
                 width: .Fill
                 border: bdr
@@ -380,7 +380,9 @@ pub fn draw_story_stage(
                     cursor_col: s.knobs.field_text.len().to_u32()
                 })
                 let pct = (s.knobs.slider_val * 100.0).to_i64()
-                v.text("Slider value: $pct% (step ${(s.knobs.slider_step * 100.0).to_i64()}%)", tui.TextOptions { foreground: p.muted })
+                let lo_pct = (s.knobs.range_low * 100.0).to_i64()
+                let hi_pct = (s.knobs.range_high * 100.0).to_i64()
+                v.text("Slider: $pct% · Range: [$lo_pct%..$hi_pct%] · NumberInput: ${s.knobs.num_val} px", tui.TextOptions { foreground: p.muted })
                 v.progress(tui.ProgressOptions {
                     foreground: p.accent
                     background: p.raised
@@ -390,6 +392,8 @@ pub fn draw_story_stage(
                 v.row(tui.Box { gap: 1u8 }) { mut v =>
                     v.button("sl_dn", " -10% ", .SetSliderVal { val: s.knobs.slider_val - 0.1 }, tui.ButtonOptions { foreground: p.text, background: p.raised })
                     v.button("sl_up", " +10% ", .SetSliderVal { val: s.knobs.slider_val + 0.1 }, tui.ButtonOptions { foreground: p.text, background: p.raised })
+                    v.button("nm_dn", " -2.5px ", .StepNumberVal { delta: -2.5 }, tui.ButtonOptions { foreground: p.text, background: p.raised })
+                    v.button("nm_up", " +2.5px ", .StepNumberVal { delta: 2.5 }, tui.ButtonOptions { foreground: p.text, background: p.raised })
                 }
             }
         }
@@ -721,10 +725,10 @@ pub fn draw_story_stage(
             }
         }
         .WindowChrome => {
-            draw_section_label(mut v, "WINDOW CHROME, NATIVE ALERTS & TELEMETRY", p)
+            draw_section_label(mut v, "WINDOW CHROME, TITLEBARINSETS, POINTERCURSOR & TELEMETRY", p)
             v.col(tui.Box { width: .Fill, border: bdr, border_color: p.border, background: p.surface, padding: tui.Insets.all(1u8), gap: 0u8 }) { mut v =>
-                v.text("SurfaceMode: Standard { unified_toolbar: true } · ui.Alert + EV_ALERT", tui.TextOptions { foreground: p.text, bold: true })
-                v.text("macOS safe inset: 84pt left · Guide: ${if s.env.show_inset_guide { "ON" } else { "OFF" }}", tui.TextOptions { foreground: p.accent })
+                v.text("SurfaceMode: Standard { unified_toolbar: true } · TrafficLightInset { 14, 14 }", tui.TextOptions { foreground: p.text, bold: true })
+                v.text("PointerCursor: Default | Pointer | Text | ResizeEW | ResizeNS · Guide: ${if s.env.show_inset_guide { "ON" } else { "OFF" }}", tui.TextOptions { foreground: p.accent })
                 v.text("TUI Nodes: ${s.telemetry.tui_nodes} · ANSI Frame: ${s.telemetry.tui_bytes} B", tui.TextOptions { foreground: p.ok })
                 v.text("GUI Nodes: ${s.telemetry.gui_nodes} · Tris: ${s.telemetry.tris} · GPU: ${s.telemetry.gpu_us} us", tui.TextOptions { foreground: p.link })
                 v.text("Desktop Host: ${s.knobs.desktop_result}", tui.TextOptions { foreground: p.muted })
@@ -743,6 +747,7 @@ pub fn draw_story_stage(
         .PkgPdfArchives => ui_gallery.pkg_pdf_sec.draw_tui_pdf_archives(mut v, s, p, compact)
         .PkgFont => ui_gallery.pkg_font_mcp.draw_tui_font(mut v, s, p, compact)
         .PkgMcp => ui_gallery.pkg_font_mcp.draw_tui_mcp(mut v, s, p, compact)
+        .PkgPublishing => ui_gallery.pkg_publishing.draw_tui_publishing(mut v, s, p, compact)
     }
 }
 

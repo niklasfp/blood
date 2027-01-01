@@ -374,7 +374,7 @@ extract_model_enum_variants() {
     ' "$GALLERY_DIR/model.blood" >"$out_file"
 }
 
-# Extract all package names listed in `blood guide packages`.
+# Extract all package names listed in `blood guide packages` (or `blood pkg search` in Blood 0.0.30+).
 extract_guide_packages() {
     local out_file="$1"
     blood guide packages 2>/dev/null | awk '
@@ -398,6 +398,11 @@ extract_guide_packages() {
             }
         }
     ' | LC_ALL=C sort -u >"$out_file"
+    if [ ! -s "$out_file" ]; then
+        blood pkg search 2>/dev/null | awk '
+            /^[a-z][a-z0-9_.-]*[[:space:]]/ { print $1 }
+        ' | LC_ALL=C sort -u >"$out_file"
+    fi
 }
 
 # Print a compact comma-separated list from a newline-delimited file.

@@ -17,6 +17,7 @@ priv fn draw_wall_tile(
         v.row("${key}_h", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
             v.text("${key}_t", title, hdr_st)
             v.row("${key}_go", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                v.cursor(.Pointer)
                 v.on_click(.SelectStory { id: target })
                 v.text("${key}_g", "Open ›", open_st)
             }
@@ -200,6 +201,8 @@ pub fn draw_story_stage(
     odo: Option<motion.Odometer>,
     editor_doc: Option<ui.SharedDocument>,
     editor_owner: Option<ui.authority.Owner>,
+    num_input: ui.kit.NumberInput,
+    titlebar_left: f32,
     demo_img: ui.ImageId,
     mermaid_img: ui.ImageId,
     noise_img: ui.ImageId,
@@ -291,31 +294,123 @@ pub fn draw_story_stage(
             }
         }
         .Inputs => {
-            v.col("st_inputs", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: stage_st }) { mut v =>
-                v.text("in_sl_l", "SNAPPED SLIDER (ui.kit.slider)", lbl_st)
-                v.row("in_sl_r", ui.Box { w: .Fill, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
-                    ui.kit.slider(mut v, "sl_hero", "Gain", s.knobs.slider_val, ui.kit.SliderSpec {
-                        min: 0.0, max: 1.0, step: s.knobs.slider_step, width: 280.0, disabled: s.knobs.slider_disabled
-                    }, th) { val => ui_gallery.model.Msg.SetSliderVal { val } }
-                    v.text("sl_val", "${(s.knobs.slider_val * 100.0).to_i64()}%", mono_st)
+            let nspec = ui_gallery.gui_app.demo_number_spec(s.knobs.slider_disabled)
+            let card_st = ui_gallery.gui_theme.specimen_surface_style(mut v, p, s.env, ui.Insets.all(12.0))
+            let fld_st = v.style(ui.Style {
+                bg: .Some(p.surface)
+                border_w: 1.0
+                border: .Some(p.border_strong)
+                radius: 7.0
+                pad: ui.Insets.xy(10.0, 6.0)
+                color: .Some(p.text)
+                font: ui_gallery.gui_theme.font_mono(12.0)
+            })
+            let scrub_st = v.style(ui.Style {
+                bg: .Some(p.raised)
+                hover_bg: .Some(p.hover)
+                border_w: 1.0
+                border: .Some(p.border_strong)
+                corners: .Rounded
+                radius: 6.0
+                pad: ui.Insets.xy(8.0, 6.0)
+            })
+            let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
+
+            v.col("st_inputs", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: stage_st }) { mut v =>
+                v.grid("in_top_grid", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols2) { mut v =>
+                    // Left card: Single Slider + Dual-Handle Range Slider
+                    v.col("in_sl_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+                        v.row("in_sl_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                            v.text("in_sl_l", "SLIDER & RANGE SLIDER (ui.kit.slider)", lbl_st)
+                            ui.kit.badge(mut v, "in_sl_bdg", "${(s.knobs.slider_val * 100.0).to_i64()}%", .Accent, th)
+                        }
+                        v.row("in_sl_r", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                            ui.kit.slider(mut v, "sl_hero", "Gain", s.knobs.slider_val, ui.kit.SliderSpec {
+                                min: 0.0, max: 1.0, step: s.knobs.slider_step, width: 248.0, disabled: s.knobs.slider_disabled
+                            }, th) { val => ui_gallery.model.Msg.SetSliderVal { val } }
+                            v.text("sl_val", "${(s.knobs.slider_val * 100.0).to_i64()}%", mono_st)
+                        }
+                        ui.kit.divider_h(mut v, "in_sl_div", th)
+                        v.row("in_rng_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                            v.text("in_rng_l", "DUAL-HANDLE RANGE (ui.kit.range_slider)", lbl_st)
+                            ui.kit.badge(mut v, "in_rng_b", "${(s.knobs.range_low * 100.0).to_i64()}% – ${(s.knobs.range_high * 100.0).to_i64()}%", .Ok, th)
+                        }
+                        v.row("in_rng_r", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                            ui.kit.range_slider(
+                                mut v,
+                                "rng_hero",
+                                "Frequency Band",
+                                s.knobs.range_low,
+                                s.knobs.range_high,
+                                ui.kit.RangeSliderSpec {
+                                    min: 0.0
+                                    max: 1.0
+                                    step: 0.05
+                                    min_gap: 0.1
+                                    width: 248.0
+                                    disabled: s.knobs.slider_disabled
+                                },
+                                th,
+                            ) { low, high => ui_gallery.model.Msg.SetRangeSlider { low, high } }
+                        }
+                    }
+
+                    // Right card: NumberInput (number_field + number_scrub + preview/commit/cancel)
+                    v.col("in_num_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+                        let num_err = num_input.error()
+                        let num_badge_lbl = match num_err {
+                            .Some(_) => "INVALID"
+                            .None => if num_input.is_editing() { "PREVIEW" } else { "COMMITTED" }
+                        }
+                        let num_badge_tone = match num_err {
+                            .Some(_) => ui.kit.BadgeTone.Danger
+                            .None => if num_input.is_editing() { ui.kit.BadgeTone.Warn } else { ui.kit.BadgeTone.Ok }
+                        }
+                        v.row("in_num_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                            v.text("in_num_l", "NUMBER INPUT (ui.kit.number + edit)", lbl_st)
+                            ui.kit.badge(mut v, "in_num_b", num_badge_lbl, num_badge_tone, th)
+                        }
+                        v.row("in_num_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            // Drag-scrub handle with ResizeEW cursor
+                            v.row("num_scrub_hdl", ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: scrub_st }) { mut v =>
+                                v.cursor(.ResizeEW)
+                                ui.kit.number_scrub(mut v, num_input, nspec) { move ev =>
+                                    ui_gallery.model.Msg.NumberInputEv { ev: move ev }
+                                }
+                                v.text("num_sc_t", "↔ Spacing", v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(11.0), color: .Some(p.accent) }))
+                            }
+                            ui.kit.number_field(
+                                mut v,
+                                "num_hero",
+                                "Spacing px",
+                                num_input,
+                                s.knobs.num_val,
+                                nspec,
+                                ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: fld_st },
+                            ) { move ev => ui_gallery.model.Msg.NumberInputEv { ev: move ev } }
+                            ui.kit.badge(mut v, "num_unit", "px", .Neutral, th)
+                        }
+                        v.row("in_num_btns", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                            v.row("in_num_st", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                ui.kit.button(mut v, "num_dn", "-2.5", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .StepNumberVal { delta: -2.5 })
+                                ui.kit.button(mut v, "num_up", "+2.5", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .StepNumberVal { delta: 2.5 })
+                            }
+                            v.text("in_num_val", "Value: ${num_input.value(s.knobs.num_val)} px", mono_st)
+                        }
+                        v.text("in_num_stat", "${s.knobs.num_status} · Up/Down ±2.5 · Drag ↔ to scrub", v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.0), color: .Some(p.muted) }))
+                    }
                 }
+
                 ui.kit.divider_h(mut v, "in_d1", th)
-                v.text("in_fl_l", "FIELDS (v.field · ui.kit.field + TextField · v.platform_field_with_hint)", lbl_st)
-                let fld_st = v.style(ui.Style {
-                    bg: .Some(p.surface)
-                    border_w: 1.0
-                    border: .Some(p.border_strong)
-                    radius: 7.0
-                    pad: ui.Insets.xy(10.0, 6.0)
-                    color: .Some(p.text)
-                    font: ui_gallery.gui_theme.font_mono(12.5)
-                })
-                v.field("fld_hero", "Package Identifier", s.knobs.field_text, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: fld_st }) { move txt =>
-                    ui_gallery.model.Msg.SetFieldText { text: move txt }
+                v.text("in_fl_l", "TEXT FIELDS (v.field · v.platform_field_with_hint)", lbl_st)
+                v.grid("in_fld_grid", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }, cols2) { mut v =>
+                    v.field("fld_hero", "Package Identifier", s.knobs.field_text, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: fld_st }) { move txt =>
+                        ui_gallery.model.Msg.SetFieldText { text: move txt }
+                    }
+                    v.platform_field_with_hint("pf_hero", "Native Platform Field", "Type in native AppKit NSTextField...", s.knobs.field_text, ui.doc.Selection {}, 1u64, false, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: fld_st })
                 }
-                v.platform_field_with_hint("pf_hero", "Native Platform Field", "Type in native AppKit NSTextField...", s.knobs.field_text, ui.doc.Selection {}, 1u64, false, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: fld_st })
+
                 ui.kit.divider_h(mut v, "in_d2", th)
-                v.text("in_ed_l", "MULTILINE EDITOR (v.editor_in + SharedDocument)", lbl_st)
                 let ed_st = v.style(ui.Style {
                     bg: .Some(p.surface)
                     border_w: 1.0
@@ -326,7 +421,21 @@ pub fn draw_story_stage(
                     font: ui_gallery.gui_theme.font_mono(12.0)
                 })
                 if editor_doc is .Some(doc) && editor_owner is .Some(owner) {
-                    v.editor_in_styled("ed_hero", "Blood Source Editor", .Fill, .Fixed { pt: 112.0 }, ed_st, doc, owner)
+                    v.row("in_ed_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                        v.text("in_ed_l", "UNIFIED MULTILINE EDITOR (v.editor + SharedDocument.apply_change)", lbl_st)
+                        v.row("in_ed_bgs", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            ui.kit.badge(mut v, "ed_rev", "rev #${doc.rev()}", .Accent, th)
+                            ui.kit.badge(mut v, "ed_ln", "${doc.line_count()} lines · ${doc.len()} B", .Ok, th)
+                            ui.kit.badge(mut v, "ed_un", "undo ${doc.undo_len()} / redo ${doc.redo_len()}", .Neutral, th)
+                        }
+                    }
+                    v.editor(
+                        "ed_hero",
+                        "Blood Source Editor",
+                        doc,
+                        owner,
+                        ui.EditorSpec { w: .Fill, h: .Fixed { pt: 108.0 }, style: ed_st },
+                    ) { move ch => ui_gallery.model.Msg.EditorChanged { change: move ch } }
                 }
             }
         }
@@ -938,6 +1047,7 @@ pub fn draw_story_stage(
                             glass: ui_gallery.gui_theme.to_ui_glass(s.env.glass)
                         })
                         v.row("cs_$i", ui.Box { w: .Fixed { pt: 76.0 }, h: .Fixed { pt: 58.0 }, align: .Center, justify: .Center, style: sst }) { mut v =>
+                            v.cursor(.Pointer)
                             v.on_click(.SetCorners { corners: sh })
                             v.text("cst_$i", sh.name(), v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.text) }))
                         }
@@ -1013,6 +1123,7 @@ pub fn draw_story_stage(
                             pad: ui.Insets.xy(10.0, 8.0)
                         })
                         v.row("tb_$i", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: bst }) { mut v =>
+                            v.cursor(.Pointer)
                             v.on_click(.SetTuiBorder { border: bm })
                             v.text("tbg_$i", glyphs[i], v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(13.0), color: .Some(p.accent) }))
                             v.text("tbn_$i", bm.name(), body_st)
@@ -1029,12 +1140,19 @@ pub fn draw_story_stage(
             }
         }
         .WindowChrome => {
-            v.col("st_win", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: stage_st }) { mut v =>
-                v.text("wn_l", "SURFACEMODES, MACOS 84PT TRAFFIC-LIGHT INSET & LIVE TELEMETRY", lbl_st)
+            let eff_left: f32 = if titlebar_left > 0.0 {
+                titlebar_left + 12.0
+            } else if std.os.macos() {
+                84.0
+            } else {
+                14.0
+            }
+            v.col("st_win", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: stage_st }) { mut v =>
+                v.text("wn_l", "SURFACEMODES, TITLEBARINSETS, TRAFFICLIGHTINSET & POINTERCURSOR (v0.0.30)", lbl_st)
                 let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
                 v.grid("wn_modes", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }, cols2) { mut v =>
-                    ui.kit.card_titled(mut v, "sm_std", "SurfaceMode.Standard", "unified_toolbar: true · min 960x620", .Elevated, th) { mut v =>
-                        v.text("sm_s1", "Full-bleed top toolbar with 84pt left safe inset.", body_st)
+                    ui.kit.card_titled(mut v, "sm_std", "SurfaceMode.Standard", "TrafficLightInset { start: 14, top: 14 }", .Elevated, th) { mut v =>
+                        v.text("sm_s1", "titlebar_insets().left = ${titlebar_left.to_i64()}pt → effective toolbar inset ${eff_left.to_i64()}pt.", body_st)
                     }
                     ui.kit.card_titled(mut v, "sm_fp", "SurfaceMode.FloatingPanel", "NonActivating · floats across Spaces", .Outlined, th) { mut v =>
                         v.text("sm_s2", "Spotlight / launcher utility panel chrome.", body_st)
@@ -1043,21 +1161,51 @@ pub fn draw_story_stage(
                         v.text("sm_s3", "Never steals key focus or activates app.", body_st)
                     }
                     ui.kit.card_titled(mut v, "sm_hd", "SurfaceMode.Headless", "Retina2x / Scale1x offscreen GPU", .Default, th) { mut v =>
-                        v.text("sm_s4", "Powers deterministic --snap and --audit PNGs.", body_st)
+                        v.text("sm_s4", "Powers deterministic --snap and --audit PNGs (insets=0 → 84pt fallback).", body_st)
                     }
                 }
                 v.row("wn_btns", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-                    ui.kit.button(mut v, "wn_ig", if s.env.show_inset_guide { "Hide 84pt Inset Guide" } else { "Show 84pt Inset Guide" }, ui.kit.ButtonStyle { kind: .Primary, size: .Md }, th, .ToggleInsetGuide)
+                    ui.kit.button(mut v, "wn_ig", if s.env.show_inset_guide { "Hide Inset Guide" } else { "Show Inset Guide" }, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, th, .ToggleInsetGuide)
                     ui.kit.badge(mut v, "wn_caps", "${ui.ALL_HOST_CAPS.len()} HostCaps · QuadFrost", .Ok, th)
                     v.text("wn_tel", "GPU: ${s.telemetry.gpu_us}us · ${s.telemetry.tris} tris · ${s.telemetry.gui_nodes} nodes · ${s.telemetry.gui_a11y} a11y", mono_st)
                 }
+
+                ui.kit.divider_h(mut v, "wn_d1", th)
+                v.text("wn_cur_l", "POINTER CURSORS (ui.View.cursor(ui.PointerCursor) — hover each chip)", lbl_st)
+                let cur_chip_st = v.style(ui.Style {
+                    bg: .Some(p.raised)
+                    hover_bg: .Some(p.accent_soft)
+                    border_w: 1.0
+                    border: .Some(p.border_strong)
+                    corners: .Rounded
+                    radius: 8.0
+                    pad: ui.Insets.xy(12.0, 7.0)
+                })
+                let cursors: [(str, str, ui.PointerCursor); 5] = [
+                    ("Default", "↖ Arrow", .Default)
+                    ("Pointer", "☞ Hand", .Pointer)
+                    ("Text", "I I-Beam", .Text)
+                    ("ResizeEW", "↔ Horiz", .ResizeEW)
+                    ("ResizeNS", "↕ Vert", .ResizeNS)
+                ]
+                v.row("wn_cursors", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    for i in 0u64..5u64 {
+                        let item = cursors[i]
+                        v.row("wcur_$i", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center, gap: 5.0, style: cur_chip_st }) { mut v =>
+                            v.cursor(item.2)
+                            v.on_click(.Noop)
+                            v.text("wcur_t_$i", "${item.1} · ${item.0}", v.style(ui.Style { font: ui_gallery.gui_theme.font_mono(10.5), color: .Some(p.text) }))
+                        }
+                    }
+                }
+
                 ui.kit.divider_h(mut v, "wn_d2", th)
                 v.text("wn_dl", "NATIVE DESKTOP HOST & ALERTS (pkg/ui/desktop + ui.Window.show_alert / EV_ALERT)", lbl_st)
                 v.row("wn_dsk", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                     ui.kit.button(mut v, "dk_al", "Show Native Alert", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, th, .DesktopShowAlert)
                     ui.kit.button(mut v, "dk_op", "Open File...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .DesktopOpenFile)
                     ui.kit.button(mut v, "dk_sv", "Save File...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .DesktopSaveFile)
-                    ui.kit.button(mut v, "dk_bd", if s.knobs.dock_badge_on { "Clear Dock Badge" } else { "Dock Badge '31'" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .DesktopToggleDockBadge)
+                    ui.kit.button(mut v, "dk_bd", if s.knobs.dock_badge_on { "Clear Dock Badge" } else { "Dock Badge '32'" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, th, .DesktopToggleDockBadge)
                     ui.kit.button(mut v, "dk_nt", "Notify", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, th, .DesktopNotify)
                     ui.kit.button(mut v, "dk_up", "Check Updates", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, th, .CheckBloodUpdate)
                 }
@@ -1077,6 +1225,7 @@ pub fn draw_story_stage(
         .PkgPdfArchives => ui_gallery.pkg_pdf_sec.draw_gui_pdf_archives(mut v, p, s)
         .PkgFont => ui_gallery.pkg_font_mcp.draw_gui_font(mut v, p, s)
         .PkgMcp => ui_gallery.pkg_font_mcp.draw_gui_mcp(mut v, p, s)
+        .PkgPublishing => ui_gallery.pkg_publishing.draw_gui_publishing(mut v, p, s)
     }
 }
 
@@ -1156,7 +1305,7 @@ pub fn draw_code_tab(mut v: ui.View<ui_gallery.model.Msg>, p: ui_gallery.gui_the
     let lexer = syntax.start("rust")
     let lines = code.lines()
     v.col("code_view", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: box_st }) { mut v =>
-        v.text("cv_hdr", "EXACT BLOOD 0.0.28 API SNIPPET (updates live as you tweak knobs)", v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) }))
+        v.text("cv_hdr", "EXACT BLOOD 0.0.30 API SNIPPET (updates live as you tweak knobs)", v.style(ui.Style { font: ui_gallery.gui_theme.font_semibold(10.5), color: .Some(p.muted) }))
         for li in 0u64..lines.len() {
             let line = lines[li]
             let spans: Vec<syntax.Span> = []

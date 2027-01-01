@@ -148,6 +148,7 @@ priv fn action_btn(
         pad: ui.Insets { top: 5.0, right: 10.0, bottom: 5.0, left: 10.0 }
     })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st }) { mut v =>
+        v.cursor(.Pointer)
         v.on_click(msg.clone())
         sf_icon(mut v, "ic", icon, 11.0, fg)
         v.text("lb", label, v.style(ui.Style { font: font_semi(11.0), color: .Some(fg) }))
@@ -294,6 +295,7 @@ priv fn draw_toolbar_tab(
         pad: ui.Insets { top: 5.0, right: 10.0, bottom: 5.0, left: 9.0 }
     })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st }) { mut v =>
+        v.cursor(.Pointer)
         v.on_click(.SelectTab { tab })
         v.text("n", num, v.style(ui.Style { font: font_mono(10.0), color: .Some(num_fg) }))
         v.text("l", label, v.style(ui.Style { font: font_semi(11.5), color: .Some(fg) }))
@@ -376,6 +378,7 @@ priv fn draw_tab_session_tools(mut v: ui.View<mcp_inspector.model.Msg>, p: Palet
                             pad: ui.Insets { top: 8.0, right: 10.0, bottom: 8.0, left: 10.0 }
                         })
                         v.col("t_$i", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: row_st }) { mut v =>
+                            v.cursor(.Pointer)
                             v.on_click(.SelectTool { idx: i })
                             v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                                 v.text("nm", truncate_line(t.name, 30u64), v.style(ui.Style { font: font_mono(12.0), color: .Some(if sel { p.accent } else { p.text }) }))
@@ -491,6 +494,7 @@ priv fn draw_tab_session_tools(mut v: ui.View<mcp_inspector.model.Msg>, p: Palet
                                     pad: ui.Insets { top: 4.0, right: 6.0, bottom: 4.0, left: 6.0 }
                                 })
                                 v.row("wf_$i", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: r_st }) { mut v =>
+                                    v.cursor(.Pointer)
                                     v.on_click(.SelectWire { idx: i })
                                     v.text("sq", "#${w.seq}", v.style(ui.Style { font: font_mono(10.0), color: .Some(p.muted) }))
                                     draw_wire_dir_badge(mut v, p, "bd", w.dir)
@@ -542,6 +546,7 @@ priv fn draw_tab_resources_prompts(mut v: ui.View<mcp_inspector.model.Msg>, p: P
                         pad: ui.Insets { top: 7.0, right: 10.0, bottom: 7.0, left: 10.0 }
                     })
                     v.col("r_$i", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: rst }) { mut v =>
+                        v.cursor(.Pointer)
                         v.on_click(.SelectResource { idx: i })
                         v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                             v.text("u", r.uri, v.style(ui.Style { font: font_mono(11.5), color: .Some(if sel { p.accent } else { p.text }) }))
@@ -570,6 +575,7 @@ priv fn draw_tab_resources_prompts(mut v: ui.View<mcp_inspector.model.Msg>, p: P
                         pad: ui.Insets { top: 7.0, right: 10.0, bottom: 7.0, left: 10.0 }
                     })
                     v.col("p_$i", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: pst }) { mut v =>
+                        v.cursor(.Pointer)
                         v.on_click(.SelectPrompt { idx: i })
                         v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                             v.text("n", pr.name, v.style(ui.Style { font: font_mono(11.5), color: .Some(if sel { p.accent } else { p.text }) }))
@@ -668,6 +674,7 @@ priv fn draw_tab_oauth(mut v: ui.View<mcp_inspector.model.Msg>, p: Palette, s: m
                         pad: ui.Insets { top: 5.0, right: 10.0, bottom: 5.0, left: 10.0 }
                     })
                     v.row("op_$i", ui.Box { w: .Hug, h: .Hug, style: bst }) { mut v =>
+                        v.cursor(.Pointer)
                         v.on_click(.SelectOAuthPreset { idx: i })
                         v.text("tx", labels[i], v.style(ui.Style { font: font_semi(11.0), color: .Some(if active { p.on_accent } else { p.text }) }))
                     }
@@ -804,6 +811,7 @@ priv fn draw_tab_tasks_events_skills(mut v: ui.View<mcp_inspector.model.Msg>, p:
                     pad: ui.Insets { top: 8.0, right: 10.0, bottom: 8.0, left: 10.0 }
                 })
                 v.col("tk_$i", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: tst }) { mut v =>
+                    v.cursor(.Pointer)
                     v.on_click(.SelectTask { idx: i })
                     v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                         v.text("id", "${tk.task_id} · ${tk.title}", v.style(ui.Style { font: font_semi(11.5), color: .Some(p.text) }))
@@ -846,6 +854,23 @@ priv fn draw_tab_tasks_events_skills(mut v: ui.View<mcp_inspector.model.Msg>, p:
                 kv_row(mut v, p, "wh2", "Webhook ID / TS", "${wh.webhook_id}  @  ${wh.timestamp_secs}s", p.text)
                 kv_row(mut v, p, "wh3", "HMAC Signature", wh.signature, p.amber)
                 kv_row(mut v, p, "wh4", "Security Checks", "valid=${wh.verified_ok} · key_rotation=${wh.rotation_verified_ok} · tamper_blocked=${wh.tamper_rejected} · expired_blocked=${wh.expired_rejected}", p.emerald)
+                kv_row(
+                    mut v,
+                    p,
+                    "wh_p256",
+                    "ECDSA P-256 (v0.0.29)",
+                    "verify=${s.asym_crypto.p256_verified_ok} · tamper_blocked=${s.asym_crypto.p256_tamper_rejected} · sig=${s.asym_crypto.p256_sig_bytes}B · pub=${s.asym_crypto.p256_pubkey_bytes}B",
+                    if s.asym_crypto.p256_verified_ok && s.asym_crypto.p256_tamper_rejected { p.emerald } else { p.rose },
+                )
+                kv_row(
+                    mut v,
+                    p,
+                    "wh_rsa",
+                    "RSA-${s.asym_crypto.rsa_modulus_bits} (v0.0.29)",
+                    "PSS=${s.asym_crypto.rsa_pss_verified_ok} · PKCS1v15=${s.asym_crypto.rsa_pkcs1_verified_ok} · tamper_blocked=${s.asym_crypto.rsa_tamper_rejected} · sig=${s.asym_crypto.rsa_sig_bytes}B",
+                    if s.asym_crypto.rsa_pss_verified_ok && s.asym_crypto.rsa_pkcs1_verified_ok && s.asym_crypto.rsa_tamper_rejected { p.emerald } else { p.rose },
+                )
+                kv_row(mut v, p, "wh_note", "Pre-Alpha Notice", s.asym_crypto.pre_alpha_notice, p.amber)
                 kv_row(mut v, p, "wh5", "EventDeduper", "${wh.deduper_unique} unique accepted · ${wh.deduper_dups_blocked} duplicate IDs blocked", p.cyan)
                 kv_row(mut v, p, "wh6", "HeartbeatTracker", "granted=${wh.heartbeat_granted} · interval=${wh.heartbeat_interval_ms}ms · dead=${wh.heartbeat_dead}", p.violet)
             }
@@ -940,6 +965,7 @@ priv fn draw_tab_http_stdio(mut v: ui.View<mcp_inspector.model.Msg>, p: Palette,
                         pad: ui.Insets { top: 8.0, right: 10.0, bottom: 8.0, left: 10.0 }
                     })
                     v.col("hx_$i", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: est }) { mut v =>
+                        v.cursor(.Pointer)
                         v.on_click(.SelectHttpExchange { idx: i })
                         v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                             v.text("lb", ex.label, v.style(ui.Style { font: font_semi(11.5), color: .Some(p.text) }))
@@ -1051,7 +1077,7 @@ priv fn draw_help_modal(mut v: ui.View<mcp_inspector.model.Msg>, p: Palette, s: 
             pad: ui.Insets.all(20.0)
         })
         v.col("help_box", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: 8.0, style: box_st }) { mut v =>
-            section_title(mut v, p, "hh", "MCP Inspector — Keyboard Shortcuts", "Blood 0.0.28", p.accent, p.row_sel)
+            section_title(mut v, p, "hh", "MCP Inspector — Keyboard Shortcuts", "Blood 0.0.30", p.accent, p.row_sel)
             kv_row(mut v, p, "k1", "1 – 5 / Tab", "Switch Inspector Tabs", p.text)
             kv_row(mut v, p, "k2", "j / k / ↑ / ↓", "Move selection in active tab", p.text)
             kv_row(mut v, p, "k3", "Enter / Space", "Execute tool / Read resource / Re-sign AWS-LC / Probe HTTP", p.emerald)
@@ -1065,13 +1091,21 @@ priv fn draw_help_modal(mut v: ui.View<mcp_inspector.model.Msg>, p: Palette, s: 
     }
 }
 
-/// Top-level native Metal GPU view with full-bleed macOS unified toolbar (`84pt` left safe inset).
+/// Top-level native Metal GPU view with full-bleed macOS unified toolbar (`sh.titlebar_insets()` + 84pt Headless fallback).
 pub fn draw(s: mcp_inspector.model.AppState, mut v: ui.View<mcp_inspector.model.Msg>) {
     let p = palette_for(s.theme)
     let root_st = v.style(ui.Style { bg: .Some(p.canvas) })
+    let titlebar_left: f32 = s.titlebar_left_inset_x10.to_f32() / 10.0
+    let left_inset: f32 = if titlebar_left > 0.0 {
+        titlebar_left + 12.0
+    } else if std.os.macos() {
+        84.0
+    } else {
+        14.0
+    }
     let hdr_st = v.style(ui.Style {
         bg: .Some(p.header_bg)
-        pad: ui.Insets { top: 8.0, right: 16.0, bottom: 8.0, left: 84.0 }
+        pad: ui.Insets { top: 8.0, right: 16.0, bottom: 8.0, left: left_inset }
     })
     let body_st = v.style(ui.Style {
         pad: ui.Insets.all(14.0)
@@ -1133,6 +1167,7 @@ pub fn draw(s: mcp_inspector.model.AppState, mut v: ui.View<mcp_inspector.model.
                         pad: ui.Insets { top: 5.0, right: 9.0, bottom: 5.0, left: 9.0 }
                     })
                     v.row("help_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, style: h_st }) { mut v =>
+                        v.cursor(.Pointer)
                         v.on_click(.ToggleHelp)
                         v.text("ht", "?", v.style(ui.Style { font: font_bold(11.0), color: .Some(p.muted) }))
                     }
@@ -1244,6 +1279,9 @@ pub fn run_gui(connect_cmd: str = "") -> u8 needs {
         return 2u8
     }
     defer sh.close()
+    let _ = sh.set_traffic_light_inset(.Some(ui.TrafficLightInset { start: 14.0, top: 14.0 }))
+    let tb_left = sh.titlebar_insets().left
+    state.titlebar_left_inset_x10 = if tb_left > 0.0 { (tb_left * 10.0).to_i64().to_u64() } else { 0u64 }
 
     let scene = ui.Scene.new<mcp_inspector.model.Msg>(1380.0, 860.0)
     let pending_alert_id: Option<ui.AlertId> = .None
@@ -1367,6 +1405,8 @@ pub fn run_gui(connect_cmd: str = "") -> u8 needs {
             }
         }
 
+        let tb_live = sh.titlebar_insets().left
+        state.titlebar_left_inset_x10 = if tb_live > 0.0 { (tb_live * 10.0).to_i64().to_u64() } else { 0u64 }
         let k = scene.step_host_with(state, mut sh, draw)
         let _ = sh.present(mut scene, k, true)
         if !sh.is_open() || state.should_quit || scene.quit { break }

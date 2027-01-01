@@ -1,0 +1,263 @@
+/// Entry point for Blood Pub Studio: Desktop GUI, Terminal TUI, Headless GPU/TUI Audits,
+/// and pure-Blood CLI inspection/export tools for EPUB 3 and PDF 1.7.
+namespace pub_studio
+
+priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let usage = """
+Blood Pub Studio (v0.1.0 · Blood v0.0.30)
+Digital Publishing & E-Book Studio — pkg/epub · pkg/html · pkg/xml · pkg/bibtex · pkg/pdf · pkg/ui · pkg/tui
+
+Usage:
+  pub-studio [FILE.epub]                     Launch native desktop GUI (optional .epub to open)
+  pub-studio --tui [FILE.epub]               Launch interactive terminal TUI
+  pub-studio --tui-snap OUT_DIR              Capture headless TUI snapshots
+  pub-studio --list-scenes                   List headless Retina 2x GPU audit scenes
+  pub-studio --snap PNG --scene NAME [--theme dark|light] [--size WxH]
+  pub-studio --audit OUT_DIR                 Capture all Retina 2x GPU audit PNGs
+  pub-studio --inspect FILE.epub             Inspect EPUB 3 metadata, manifest, spine & HTML DOM
+  pub-studio --inspect-pdf FILE.pdf          Inspect PDF /Info, /Outlines, /PageBox & raw text (zero FFI)
+  pub-studio --export-epub OUT.epub          Compile & verify deterministic EPUB 3 to disk
+  pub-studio --export-pdf OUT.pdf            Compile & verify pure-Blood PDF 1.7 to disk
+  pub-studio --coverage                      Print Blood v0.0.29–v0.0.30 API coverage summary
+"""
+    std.sys.Stdio.write_out(std.bytes.of_str(usage).view_of())?
+}
+
+priv fn write_line(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let line = "${s}\n"
+    std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())?
+}
+
+priv fn parse_size_arg(s: str) -> Option<(f32, f32)> {
+    let parts = s.split("x")
+    if parts.len() != 2u64 { return .None }
+    let w = std.num.parse_u64(parts[0]) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    let h = std.num.parse_u64(parts[1]) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    if w < 320u64 || h < 240u64 { return .None }
+    .Some((w.to_f32(), h.to_f32()))
+}
+
+priv fn run_inspect_epub(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read(path)?
+    let (project, snap) = pub_studio.publishing.load_external_epub(raw, path) catch { e => {
+        write_line("EPUB open failed: ${std.text.show(e)}")?
+        return 1u8
+    } }
+    write_line("=== EPUB 3 INSPECTION: ${path} ===")?
+    write_line("Title:        ${snap.title}")?
+    write_line("Identifier:   ${snap.identifier}")?
+    write_line("Language:     ${snap.language}")?
+    write_line("Creators:     ${std.text.join(snap.creators, ", ")}")?
+    write_line("Publisher:    ${snap.publisher}")?
+    write_line("Package Path: ${snap.package_path}")?
+    write_line("Archive Size: ${snap.byte_len} bytes")?
+    write_line("Manifest:     ${snap.manifest.len()} items")?
+    write_line("Spine:        ${snap.chapters.len()} chapters")?
+    for i in 0u64..project.chapters.len() {
+        let ch = project.chapters[i]
+        let dom = pub_studio.publishing.parse_chapter_dom(ch.xhtml)
+        write_line("  [${i + 1u64}] ${ch.title} (${ch.word_count} words, ${dom.node_count} HTML DOM nodes, ${dom.blocks.len()} blocks)")?
+    }
+    0u8
+}
+
+priv fn run_inspect_pdf(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read(path)?
+    let ps = pub_studio.publishing.inspect_pdf_bytes(raw, path, 1u64, 2u64)
+    if !ps.ok {
+        write_line("PDF inspection failed: ${ps.error_msg}")?
+        return 1u8
+    }
+    write_line("=== PURE-BLOOD PDF INSPECTION (Zero FFI): ${path} ===")?
+    write_line("Version:      PDF ${ps.version}")?
+    write_line("Size:         ${ps.byte_len} bytes")?
+    write_line("Structure:    ${ps.page_count} pages, ${ps.obj_count} objects, ${ps.stream_count} streams")?
+    let t_str = match ps.info.title { .Some(x) => x, .None => "(none)" }
+    let a_str = match ps.info.author { .Some(x) => x, .None => "(none)" }
+    let p_str = match ps.info.producer { .Some(x) => x, .None => "(none)" }
+    write_line("/Info Title:  ${t_str}")?
+    write_line("/Info Author: ${a_str}")?
+    write_line("/Info Prod:   ${p_str}")?
+    write_line("/Outlines:    ${ps.outlines.len()} bookmarks")?
+    for ol in ps.outlines {
+        let pg = match ol.page { .Some(n) => "p.${n + 1u64}", .None => "-" }
+        write_line("  - [depth ${ol.depth}] ${ol.title} -> ${pg}")?
+    }
+    write_line("Page Boxes:   ${ps.page_boxes.len()} pages")?
+    for i in 0u64..ps.page_boxes.len() {
+        let b = ps.page_boxes[i]
+        write_line("  - Page ${i + 1u64}: ${b.width.to_u64()}x${b.height.to_u64()} pt (rotate ${b.rotate} deg)")?
+    }
+    if ps.range_subset_pages > 0u64 {
+        write_line("Range Slice:  pages ${ps.range_spec} -> ${ps.range_subset_pages}p (${ps.range_subset_bytes} B via pdf.Writer)")?
+    }
+    0u8
+}
+
+priv fn run_coverage() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let report = """
+=== Blood Pub Studio — v0.0.29–v0.0.30 API Coverage ===
+[1] pkg/epub (caps: [])
+    - epub.encode(metadata, chapters) deterministic EPUB 3 builder
+    - epub.Book.open, .metadata(), .manifest(), .chapters(), .package_path(), .read_resource()
+[2] pkg/html (v0.0.29 flat-arena DOM)
+    - html.parse -> html.Tree (.nodes(), .children(), .attr(), .find_first(), .title(), .text_content())
+[3] pkg/xml (v0.0.29 streaming validating Writer)
+    - xml.Writer (.declaration(), .element(), .attr(), .text_element(), .empty_element(), .finish())
+    - Rollback-on-error verification (DuplicateAttr, InvalidName, InvalidComment)
+[4] pkg/bibtex (caps: [])
+    - bibtex.parse + Entry.get searchable citation cards & chapter insertion
+[5] pkg/pdf (v0.0.29 pure-Blood zero-FFI)
+    - Pure-Blood PDF 1.7 book generator (/Info, /Outlines, /MediaBox, /CropBox, xref)
+    - pdf.parse_doc, pdf.check_doc, pdf.collect_pages, pdf.read_info, pdf.read_outlines, pdf.page_box
+    - pdf.extract_all_text + pdf.Writer / pdf.parse_page_spec / pdf.append_doc_pages / pdf.finish_pdf
+[6] pkg/ui (v0.0.29–v0.0.30 Desktop Showcase)
+    - ui.View.editor (ui.EditorSpec + ui.SharedDocument.apply_change / .line_count() / .rev())
+    - ui.kit.NumberInput (ui.kit.number_field + ui.kit.number_scrub)
+    - ui.kit.range_slider (ui.kit.RangeSliderSpec)
+    - ui.View.cursor (ui.PointerCursor.Pointer / .Text / .ResizeEW)
+    - ui.Window.set_traffic_light_inset + sh.titlebar_insets() (84pt Headless fallback)
+    - ui.SurfaceMode.Standard { unified_toolbar: true } & ui.SurfaceMode.Headless { scale: .Retina2x }
+[7] pkg/tui + pkg/terminal
+    - Interactive --tui + headless --tui-snap (tui.Runtime.render + capture_text)
+"""
+    std.sys.Stdio.write_out(std.bytes.of_str(report).view_of())?
+    0u8
+}
+
+priv fn load_studio_maybe_epub(path: str) -> pub_studio.model.StudioState needs { std.sys.Fs } {
+    let st = pub_studio.publishing.initial_studio_state()
+    if path == "" { return st }
+    let raw = std.sys.Fs.read(path) catch { e => {
+        st.status_line = "Could not read ${path}: ${std.text.show(e)}"
+        return st
+    } }
+    let (project, snap) = pub_studio.publishing.load_external_epub(raw, path) catch { e => {
+        st.status_line = "Invalid EPUB ${path}: ${std.text.show(e)}"
+        return st
+    } }
+    let ch_n = snap.chapters.len()
+    let byte_n = snap.byte_len
+    st.project = project
+    st.epub_snap = snap
+    st.active_chapter = 0u64
+    st.citations = []
+    if st.project.chapters.len() > 0u64 {
+        st.typography.export_start = 1u64
+        st.typography.export_end = st.project.chapters.len()
+        st.dom_snap = pub_studio.publishing.parse_chapter_dom(st.project.chapters[0].xhtml)
+    }
+    let pdf_bytes = pub_studio.publishing.build_book_pdf(st.project, st.citations.view_of(), st.typography)
+    st.pdf_snap = pub_studio.publishing.inspect_pdf_bytes(pdf_bytes, "Converted from ${path}", st.typography.export_start, st.typography.export_end)
+    st.status_line = "Opened ${path} (${ch_n} chapters, ${byte_n} B)"
+    st
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide {
+        std.sys.Host
+        ui.WindowHost
+        terminal.HostSys
+        terminal.TermWakeCtlSys
+        terminal.TermWakeSys
+        std.os.Libc
+        std.os.ExitCleanup
+    } {
+        let args = std.os.args()
+        let mode = "gui"
+        let epub_in = ""
+        let snap_png = ""
+        let snap_scene = "reader-light"
+        let snap_theme: Option<pub_studio.model.ThemeMode> = .None
+        let snap_size: Option<(f32, f32)> = .None
+        let out_path = ""
+
+        let i = 0u64
+        while i < args.len() {
+            let a = args[i]
+            if a == "--help" || a == "-h" {
+                print_usage()?
+                return 0u8
+            } else if a == "--coverage" {
+                return run_coverage()?
+            } else if a == "--list-scenes" {
+                for sc in pub_studio.gui_app.list_scenes() {
+                    write_line(sc)?
+                }
+                return 0u8
+            } else if a == "--tui" {
+                mode = "tui"
+            } else if a == "--tui-snap" && i + 1u64 < args.len() {
+                mode = "tui-snap"
+                out_path = args[i + 1u64].clone()
+                i += 1u64
+            } else if a == "--audit" && i + 1u64 < args.len() {
+                mode = "audit"
+                out_path = args[i + 1u64].clone()
+                i += 1u64
+            } else if a == "--snap" && i + 1u64 < args.len() {
+                mode = "snap"
+                snap_png = args[i + 1u64].clone()
+                i += 1u64
+            } else if a == "--scene" && i + 1u64 < args.len() {
+                snap_scene = args[i + 1u64].clone()
+                i += 1u64
+            } else if a == "--theme" && i + 1u64 < args.len() {
+                let tv = args[i + 1u64]
+                if tv == "dark" { snap_theme = .Some(.Dark) }
+                else if tv == "light" { snap_theme = .Some(.Light) }
+                i += 1u64
+            } else if a == "--size" && i + 1u64 < args.len() {
+                snap_size = parse_size_arg(args[i + 1u64])
+                i += 1u64
+            } else if a == "--inspect" && i + 1u64 < args.len() {
+                return run_inspect_epub(args[i + 1u64])?
+            } else if a == "--inspect-pdf" && i + 1u64 < args.len() {
+                return run_inspect_pdf(args[i + 1u64])?
+            } else if a == "--export-epub" && i + 1u64 < args.len() {
+                let target = args[i + 1u64]
+                let st = pub_studio.publishing.initial_studio_state()
+                std.sys.Fs.write(target, st.epub_snap.bytes)?
+                write_line("Exported verified EPUB 3 (${st.epub_snap.byte_len} bytes, ${st.epub_snap.chapters.len()} chapters) -> ${target}")?
+                return 0u8
+            } else if a == "--export-pdf" && i + 1u64 < args.len() {
+                let target = args[i + 1u64]
+                let st = pub_studio.publishing.initial_studio_state()
+                std.sys.Fs.write(target, st.pdf_snap.bytes)?
+                write_line("Exported verified PDF ${st.pdf_snap.version} (${st.pdf_snap.byte_len} bytes, ${st.pdf_snap.page_count} pages, ${st.pdf_snap.outlines.len()} outlines) -> ${target}")?
+                return 0u8
+            } else if !a.starts_with("-") && epub_in == "" {
+                epub_in = a.clone()
+            }
+            i += 1u64
+        }
+
+        if mode == "tui-snap" {
+            let rc = pub_studio.tui_app.render_tui_snapshots(out_path)?
+            write_line("Wrote 4 headless TUI snapshots -> ${out_path}")?
+            return rc
+        }
+        if mode == "audit" {
+            let rc = pub_studio.gui_app.run_visual_audit(out_path)?
+            if rc == 0u8 {
+                write_line("Wrote 5 Retina 2x GPU audit PNGs -> ${out_path}")?
+            }
+            return rc
+        }
+        if mode == "snap" {
+            return pub_studio.gui_app.capture_scene_png(snap_png, snap_scene, snap_theme, snap_size)
+        }
+
+        let studio = load_studio_maybe_epub(epub_in)
+        if mode == "tui" {
+            return pub_studio.tui_app.run_tui(move studio)
+        }
+        pub_studio.gui_app.run_desktop(move studio)
+    }
+}

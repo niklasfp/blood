@@ -1,0 +1,86 @@
+/// Editorial Light & Obsidian Dark design tokens for Pub Studio (`pkg/ui`).
+namespace pub_studio.gui_theme
+
+/// Editorial color & surface palette.
+pub struct Palette {
+    pub theme: ui.tokens.Theme
+    pub canvas: ui.Color
+    pub surface: ui.Color
+    pub surface_alt: ui.Color
+    pub paper: ui.Color
+    pub bar_bg: ui.Color
+    pub border: ui.Color
+    pub border_strong: ui.Color
+    pub ink: ui.Color
+    pub ink_secondary: ui.Color
+    pub muted: ui.Color
+    pub accent: ui.Color
+    pub accent_soft: ui.Color
+    pub on_accent: ui.Color
+    pub ok: ui.Color
+    pub ok_soft: ui.Color
+    pub warn: ui.Color
+    pub code_bg: ui.Color
+    pub quote_bg: ui.Color
+    pub hover_bg: ui.Color
+}
+
+priv fn rgb(r: u8, g: u8, b: u8) -> ui.Color {
+    ui.Color.srgb(r, g, b, 1.0)
+}
+
+pub fn palette(mode: pub_studio.model.ThemeMode) -> Palette {
+    match mode {
+        .Light => Palette {
+            theme: .Light
+            canvas: rgb(245u8, 242u8, 235u8)        // Warm archival linen
+            surface: rgb(250u8, 248u8, 243u8)       // Soft rail ivory
+            surface_alt: rgb(239u8, 235u8, 226u8)   // Subtle card tint
+            paper: rgb(255u8, 254u8, 250u8)         // Crisp book paper
+            bar_bg: rgb(242u8, 238u8, 230u8)        // Unified editorial chrome
+            border: rgb(220u8, 213u8, 200u8)        // Fine hairline rule
+            border_strong: rgb(191u8, 182u8, 166u8)
+            ink: rgb(28u8, 26u8, 23u8)              // Deep print charcoal
+            ink_secondary: rgb(66u8, 62u8, 56u8)
+            muted: rgb(112u8, 105u8, 95u8)
+            accent: rgb(148u8, 56u8, 38u8)          // Terracotta vermilion ink
+            accent_soft: rgb(245u8, 230u8, 225u8)
+            on_accent: rgb(255u8, 253u8, 250u8)
+            ok: rgb(34u8, 118u8, 72u8)              // Forest verification green
+            ok_soft: rgb(228u8, 244u8, 234u8)
+            warn: rgb(168u8, 106u8, 20u8)
+            code_bg: rgb(242u8, 239u8, 231u8)
+            quote_bg: rgb(249u8, 245u8, 237u8)
+            hover_bg: rgb(233u8, 227u8, 216u8)
+        }
+        .Dark => Palette {
+            theme: .Dark
+            canvas: rgb(17u8, 18u8, 22u8)           // Obsidian slate canvas
+            surface: rgb(23u8, 25u8, 31u8)          // Elevated rail charcoal
+            surface_alt: rgb(31u8, 34u8, 42u8)      // Card surface
+            paper: rgb(26u8, 28u8, 35u8)            // Dark editorial sheet
+            bar_bg: rgb(20u8, 22u8, 27u8)           // Unified titlebar
+            border: rgb(46u8, 50u8, 61u8)           // Crisp hairline rule
+            border_strong: rgb(72u8, 78u8, 94u8)
+            ink: rgb(238u8, 235u8, 228u8)           // Warm paper white
+            ink_secondary: rgb(194u8, 190u8, 180u8)
+            muted: rgb(136u8, 140u8, 152u8)
+            accent: rgb(224u8, 132u8, 86u8)         // Warm copper-amber
+            accent_soft: rgb(58u8, 38u8, 31u8)
+            on_accent: rgb(20u8, 16u8, 14u8)
+            ok: rgb(86u8, 196u8, 132u8)             // Mint verified badge
+            ok_soft: rgb(26u8, 54u8, 39u8)
+            warn: rgb(230u8, 174u8, 78u8)
+            code_bg: rgb(19u8, 21u8, 27u8)
+            quote_bg: rgb(32u8, 34u8, 43u8)
+            hover_bg: rgb(38u8, 42u8, 52u8)
+        }
+    }
+}
+
+pub fn to_ui_theme(mode: pub_studio.model.ThemeMode) -> ui.tokens.Theme {
+    match mode {
+        .Light => .Light
+        .Dark => .Dark
+    }
+}

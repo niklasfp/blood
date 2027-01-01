@@ -327,6 +327,126 @@ pub fn encode_latency_metrics_otlp(
     otel.encode_export_metrics_request(req)?
 }
 
+/// Loads an OpenTelemetry head `Sampler` from `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`
+/// via `v0.0.29` `otel.Sampler.from_env()`.
+pub fn load_sampler_from_env() -> otel.Sampler needs { std.sys.Env } fails { otel.Error } {
+    otel.Sampler.from_env()?
+}
+
+/// Exports traces, metrics, and structured OTLP log records into a single multi-signal
+/// `otel.MemoryExporter` (`v0.0.29`) for deterministic inspection and tests.
+pub fn collect_multi_signal_export(
+    res: otel.Resource,
+    move spans: Vec<otel.SpanData>,
+    hsnap: metrics.HistogramSnapshot,
+    time_unix_nano: u64,
+    summary_msg: str,
+) -> otel.MemoryExporter fails { otel.Error } {
+    let exp = otel.MemoryExporter.new()
+    let scope = otel.Scope.new("chaos-gateway", "0.1.0")
+
+    // 1. Grouped OTLP traces signal.
+    exp.export_traces(otel.ExportTraceRequest {
+        resource_spans: [
+            otel.ResourceSpans {
+                resource: res.clone()
+                scope_spans: [
+                    otel.ScopeSpans {
+                        scope: scope.clone()
+                        spans: move spans
+                        schema_url: ""
+                    }
+                ]
+                schema_url: ""
+            }
+        ]
+    })
+
+    // 2. OTLP histogram metrics signal.
+    let dp = build_latency_histogram_point(hsnap, time_unix_nano)?
+    let hist = otel.Histogram {
+        data_points: [move dp]
+        aggregation_temporality: .Cumulative
+    }
+    let metric = otel.Metric {
+        name: "chaos_gateway.request.latency"
+        description: "End-to-end gateway request latency distribution"
+        unit: "ms"
+        data: .Histogram(move hist)
+        metadata: []
+    }
+    exp.export_metrics(otel.ExportMetricsRequest {
+        resource_metrics: [
+            otel.ResourceMetrics {
+                resource: res.clone()
+                scope_metrics: [
+                    otel.ScopeMetrics {
+                        r#scope: scope.clone()
+                        metrics: [move metric]
+                        schema_url: ""
+                    }
+                ]
+                schema_url: ""
+            }
+        ]
+    })?
+
+    // 3. OTLP structured logs signal.
+    exp.export_logs(otel.ExportLogsRequest {
+        resource_logs: [
+            otel.ResourceLogs {
+                resource: res.clone()
+                scope_logs: [
+                    otel.ScopeLogs {
+                        scope: move scope
+                        log_records: [
+                            otel.LogRecord {
+                                time_unix_nano
+                                severity_number: .Info
+                                severity_text: "INFO"
+                                body: .Some(.Str(summary_msg.clone()))
+                                attributes: [
+                                    otel.Attribute { key: "gateway.component", value: .Str("chaos-sim") }
+                                ]
+                                event_name: "gateway.simulation.complete"
+                            }
+                        ]
+                        schema_url: ""
+                    }
+                ]
+                schema_url: ""
+            }
+        ]
+    })
+
+    move exp
+}
+
+/// Emits structured gateway request + circuit-breaker transition logs via `std.Log`
+/// (assertable zero-dependency via `provide { std.Log.Sim }`).
+pub fn emit_gateway_audit_log(
+    route: str,
+    backend: str,
+    status: u16,
+    tripped: bool,
+) needs { std.Log } {
+    std.Log.with_span("gateway.request", [
+        .Str("http.route", route),
+        .Str("net.peer.name", backend),
+    ]) {
+        std.Log.info("gateway dispatched request", [
+            .Uint("http.status_code", status.to_u64()),
+            .Bool("breaker.tripped", tripped),
+        ])
+        if tripped {
+            std.Log.warn("circuit breaker opened", [
+                .Str("backend", backend),
+                .Str("state", "OPEN"),
+            ])
+        }
+    }
+}
+
 priv fn empty_snapshot(scenario: chaos_gateway.model.ScenarioId, seed: u64) -> chaos_gateway.model.SimSnapshot {
     chaos_gateway.model.SimSnapshot {
         scenario
@@ -937,15 +1057,27 @@ priv fn run_simulation_checked(
     let avg_ms = if total_raw > 0u64 { total_latency_sum / total_raw } else { 0u64 }
     let cstats = resp_cache.stats()
 
-    // Encode OTel spans to OTLP JSON, latency histogram to OTLP protobuf, and Prometheus text.
+    // Encode OTel spans to OTLP JSON, latency histogram to OTLP protobuf, and multi-signal MemoryExporter.
     let res = build_otel_resource()
     let otel_sdk_version = resource_sdk_version(res)
     let otel_resource_attr_count = res.attributes.len()
-    let otlp_json = otel.encode_spans_json(res, mem_exp.spans())
+    let raw_spans: Vec<otel.SpanData> = []
+    for sd in mem_exp.spans() {
+        raw_spans.push(sd.clone())
+    }
+    let otlp_json = otel.encode_spans_json(res, raw_spans)
     let metrics_ts_ns = base_epoch_ns + eff_ticks * 1_000_000_000u64
     let otlp_metrics_bytes: u64 = match try encode_latency_metrics_otlp(res, hsnap, metrics_ts_ns) {
         .Ok(pb) => pb.len()
         .Err(_) => 0u64
+    }
+    if (try collect_multi_signal_export(res, move raw_spans, hsnap, metrics_ts_ns, "sim ${scenario.id_str()} complete")).ok() is .Some(ms_exp) {
+        let _ = ms_exp.traces().len()
+    }
+    provide { std.Log.Sim } {
+        for ev in events {
+            emit_gateway_audit_log("sim/${scenario.id_str()}", ev.backend, 503u16, ev.to is .Open)
+        }
     }
     let prom_text = reg.export_prometheus()
 

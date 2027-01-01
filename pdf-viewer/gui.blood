@@ -358,6 +358,11 @@ pub fn load_document(
         ""
     }
     let dossier = pdf_viewer.inspector.inspect_pdf_bytes(raw_bytes.view_of())
+    let outline_from_pure_pdf = false
+    if outline.len() == 0u64 && dossier.outlines.len() > 0u64 {
+        outline = pdf_viewer.inspector.outline_to_viewer_entries(dossier.outlines.view_of())
+        outline_from_pure_pdf = true
+    }
     let pdfa_rep = pdf_viewer.darkline.check_pdfa_standards(actual_path) catch {
         pdf_viewer.darkline.DarklineError.Status { .. }
         | pdf_viewer.darkline.DarklineError.InvalidPath { .. }
@@ -380,6 +385,7 @@ pub fn load_document(
     sess.state.current_page = 0u64
     sess.state.page_sizes = move sizes
     sess.state.outline = move outline
+    sess.state.outline_from_pure_pdf = outline_from_pure_pdf
     sess.state.darkline_page_text = move page0_text
     sess.state.dossier = move dossier
     sess.state.pdfa = move pdfa_rep
@@ -519,6 +525,7 @@ priv fn draw_matte_btn(
     v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: st }) { mut v =>
         if !disabled {
             v.on_click(move msg)
+            v.cursor(.Pointer)
         }
         v.text("${key}_lbl", label, txt_st)
     }
@@ -550,6 +557,7 @@ priv fn draw_tray_btn(
     v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: st }) { mut v =>
         if !disabled {
             v.on_click(move msg)
+            v.cursor(.Pointer)
         }
         v.text("${key}_t", label, txt_st)
     }
@@ -605,11 +613,18 @@ priv fn draw_toolbar(
                 pad: ui.Insets { left: 0.0, top: 0.0, right: 12.0, bottom: 0.0, specified: true }
             },
         ) { mut v =>
-            // Left cluster: 84pt macOS traffic-light safe inset + Thumbs + Open + Title
+            // Left cluster: dynamic macOS traffic-light safe inset (`Window.titlebar_insets()`, fallback 84pt on macOS Headless)
+            let left_inset = if s.titlebar_left > 0.0 {
+                s.titlebar_left + 12.0
+            } else if std.os.macos() {
+                pdf_viewer.model.TRAFFIC_LIGHT_INSET_PT
+            } else {
+                14.0
+            }
             v.row("tb_left", ui.Box { w: .Hug, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 v.rect(
                     "traffic_light_inset",
-                    ui.Box { w: .Fixed { pt: pdf_viewer.model.TRAFFIC_LIGHT_INSET_PT }, h: .Fixed { pt: 1.0 } },
+                    ui.Box { w: .Fixed { pt: left_inset }, h: .Fixed { pt: 1.0 } },
                 )
                 draw_matte_btn(mut v, p, "btn_thumbs", "Pages", s.show_thumbs, false, .ToggleThumbs)
                 draw_matte_btn(mut v, p, "btn_open", "Open", false, false, .RequestOpenFile)
@@ -783,6 +798,7 @@ priv fn draw_thumbs_sidebar(
                         ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: cst },
                     ) { mut v =>
                         v.on_click(.GoToPage { index: i })
+                        v.cursor(.Pointer)
                         if i < texs.thumb_texs.len() {
                             let tw_px = texs.thumb_ws[i]
                             let th_px = texs.thumb_hs[i]
@@ -873,6 +889,7 @@ priv fn draw_pdf_canvas(
                 if s.toast != "" {
                     v.row("toast_bar", ui.Box { w: .Hug, h: .Hug, style: toast_box_st }) { mut v =>
                         v.on_click(.DismissToast)
+                        v.cursor(.Pointer)
                         v.text("toast_txt", s.toast, toast_txt_st)
                     }
                 }
@@ -997,7 +1014,27 @@ priv fn draw_structure_tab(
         draw_kv_row(mut v, p, "kv_dl", "Darkline C ABI", "v${s.darkline_abi} (${s.page_count} pg)", true)
         let pdf_val = if d.ok { "PDF ${d.version_str} (${d.page_count} pg)" } else { "Error" }
         draw_kv_row(mut v, p, "kv_pkg", "Blood pkg/pdf", pdf_val, true)
+        draw_kv_row(mut v, p, "kv_out_x", "Outline Match", "DL ${s.outline.len()} · pkg/pdf ${d.outlines.len()}", true)
         draw_kv_row(mut v, p, "kv_tex", "Metal Raster", "${s.rendered_w_px}×${s.rendered_h_px} px", true)
+    }
+
+    // Card 1b: Pure-Blood pkg/pdf /Info Metadata (zero FFI)
+    if d.ok && (d.info.title.is_some() || d.info.author.is_some() || d.info.creator.is_some() || d.info.producer.is_some()) {
+        v.col("card_pdf_info", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }) { mut v =>
+            v.text("info_t", "PDF METADATA (PKG/PDF)", sec_hdr_st)
+            if d.info.title is .Some(t) {
+                draw_kv_row(mut v, p, "kv_it", "Title", truncate_label(t, 22u64), false)
+            }
+            if d.info.author is .Some(a) {
+                draw_kv_row(mut v, p, "kv_ia", "Author", truncate_label(a, 22u64), false)
+            }
+            if d.info.creator is .Some(c) {
+                draw_kv_row(mut v, p, "kv_ic", "Creator", truncate_label(c, 22u64), false)
+            }
+            if d.info.producer is .Some(pr) {
+                draw_kv_row(mut v, p, "kv_ip", "Producer", truncate_label(pr, 22u64), false)
+            }
+        }
     }
 
     // Card 2: pkg/pdf check_doc() Structural Summary
@@ -1024,6 +1061,11 @@ priv fn draw_structure_tab(
         draw_kv_row(mut v, p, "kv_dim", "Media Size", "${(pw + 0.5).to_i64()} × ${(ph + 0.5).to_i64()} pt", true)
         if s.current_page < d.pages.len() {
             let pi = d.pages[s.current_page]
+            if pi.has_page_box {
+                let bwi = (pi.box_width + 0.5).to_i64()
+                let bhi = (pi.box_height + 0.5).to_i64()
+                draw_kv_row(mut v, p, "kv_pbox", "pkg/pdf PageBox", "${bwi} × ${bhi} pt (${pi.box_rotate}°)", true)
+            }
             draw_kv_row(mut v, p, "kv_ref", "Page Object", "${pi.obj_num} ${pi.gen} R", true)
             draw_kv_row(mut v, p, "kv_rot", "Rotation", "${pi.rotation} deg", true)
             v.row("pg_flags", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
@@ -1227,7 +1269,14 @@ priv fn draw_outline_tab(
     })
 
     v.col("card_outline", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }) { mut v =>
-        v.text("out_hdr", "DOCUMENT OUTLINE (${s.outline.len()})", sec_hdr_st)
+        v.row("out_hdr_row", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("out_hdr", "DOCUMENT OUTLINE (${s.outline.len()})", sec_hdr_st)
+            if s.outline_from_pure_pdf {
+                draw_badge(mut v, p.accent_soft, p.accent, p.accent.with_alpha(0.5), "out_src", "pkg/pdf")
+            } else if s.dossier.outlines.len() == s.outline.len() && s.outline.len() > 0u64 {
+                draw_badge(mut v, p.ok_soft, p.ok, p.ok.with_alpha(0.5), "out_src", "SYNCED")
+            }
+        }
         if s.outline.len() == 0u64 {
             let empty_st = v.style(ui.Style {
                 font: pdf_viewer.theme.font_regular(11.0)
@@ -1259,6 +1308,7 @@ priv fn draw_outline_tab(
                 v.row("out_row_$i", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, style: row_st }) { mut v =>
                     if item.page >= 0i32 {
                         v.on_click(.GoToPage { index: item.page.to_u64() })
+                        v.cursor(.Pointer)
                     }
                     v.text("out_t_$i", truncate_label(item.title, 34u64), t_st)
                     let pg_str = if item.page >= 0i32 { "P${item.page + 1i32}" } else { "-" }
@@ -1884,12 +1934,14 @@ pub fn run_live(initial_path: str) -> u8 needs {
         return 2u8
     }
     defer sh.close()
+    let _ = sh.set_traffic_light_inset(.Some(ui.TrafficLightInset { start: 14.0, top: 14.0 }))
 
     let live = LiveAppState {
         sess: ViewerSession {}
         cache: GpuCache {}
         pending_msgs: []
     }
+    live.sess.state.titlebar_left = sh.titlebar_insets().left
     defer {
         release_gpu_cache(mut sh, mut live.cache)
         close_session(mut live.sess)
@@ -1931,8 +1983,10 @@ pub fn run_live(initial_path: str) -> u8 needs {
 
         sync_thumbnails(mut sh, live.sess, mut live.cache)
         sync_active_page(mut sh, mut live.sess, mut live.cache, eff_scale)
+        live.sess.state.titlebar_left = sh.titlebar_insets().left
         let texs = snapshot_textures(live.cache)
         let kind = scene.step_host_with(live.sess.state, mut sh) { st, mut v => draw_with_textures(st, texs, mut v) }
+        let _ = sh.set_cursor(scene.cursor())
         let active = scene.wants_frame()
         if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
             let _ = sh.present(mut scene, kind, active)

@@ -28,6 +28,8 @@ pub struct AudioParams {
     pub playing: bool = true
     pub bpm: u64 = 118u64
     pub swing_pct: u64 = 54u64
+    pub loop_start_step: u64 = 0u64
+    pub loop_end_step: u64 = 16u64
     pub cutoff_hz: u64 = 4200u64
     pub resonance_pct: u64 = 34u64
     pub reverb_pct: u64 = 38u64
@@ -88,6 +90,8 @@ pub fn params_from_state(
         playing: s.playing
         bpm: s.bpm
         swing_pct: s.swing_pct
+        loop_start_step: s.loop_start_step
+        loop_end_step: s.loop_end_step
         cutoff_hz: s.cutoff_hz
         resonance_pct: s.resonance_pct
         reverb_pct: s.reverb_pct
@@ -257,13 +261,24 @@ pub fn LiveSequencer.render_chunk(
     let sq_l: f64 = 0.0
     let sq_r: f64 = 0.0
 
+    let loop_lo = if p.loop_start_step <= 14 { p.loop_start_step } else { 0u64 }
+    let loop_hi = if p.loop_end_step <= 16 && p.loop_end_step >= loop_lo + 2 {
+        p.loop_end_step
+    } else {
+        16u64
+    }
+
     for _ in 0..frames {
         if seq.frames_to_next_step == 0u64 {
+            if seq.current_step < loop_lo || seq.current_step >= loop_hi {
+                seq.current_step = loop_lo
+            }
             let firing_step = seq.current_step
             trigger_step_params(mut seq.eng, p, firing_step)
             seq.frames_to_next_step = step_duration_frames(p.bpm, p.swing_pct, firing_step, seq.sample_rate)
             seq.last_meter.playhead = firing_step
-            seq.current_step = (firing_step + 1) % 16
+            let next_st = firing_step + 1
+            seq.current_step = if next_st >= loop_hi || next_st < loop_lo { loop_lo } else { next_st }
         }
         seq.frames_to_next_step -= 1u64
 

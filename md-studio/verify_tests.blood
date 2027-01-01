@@ -640,3 +640,117 @@ test "Source editor click-to-focus, click-to-place-caret, and live typing work e
     // 32pt crosses 28pt -> advances exactly 1 line with 4pt remainder.
     assert ls.state.source_scroll == 1u64
 }
+
+test "pure-Blood pkg/epub export round-trips cleanly through epub.Book.open" {
+    let sample = md_studio.samples.builtin_doc(0)
+    let parsed = md_studio.parser.parse_document(sample.content, .Light)
+    assert parsed.bib_entries.len() == 2u64
+
+    let rep_res: Result<md_studio.epub_export.EpubExportReport, str> = try {
+        .Ok(md_studio.epub_export.build_epub(parsed)?)
+    } catch {
+        e => .Err(std.text.show(e))
+    }
+    assert rep_res.is_ok()
+    let .Ok(rep) = move rep_res else { return }
+    assert rep.bytes.len() > 1024u64
+    assert rep.chapter_count >= 5u64
+
+    let opened_res: Result<bool, str> = try {
+        let book = epub.Book.open(rep.bytes.view_of())?
+        let meta = book.metadata()
+        let chapters = book.chapters()
+        assert meta.title == "Zero-Copy Systems & Variational Calculus"
+        assert meta.language == "en"
+        assert chapters.len() == rep.chapter_count
+        let saw_bib = false
+        for ch in chapters {
+            assert ch.bytes.len() > 64u64
+            let xhtml = std.text.from_utf8_lossy(ch.bytes.view_of())
+            assert xhtml.contains("http://www.w3.org/1999/xhtml")
+            if xhtml.contains("knuth1984texbook") && xhtml.contains("The TeXbook") {
+                saw_bib = true
+            }
+        }
+        .Ok(saw_bib)
+    } catch {
+        e => .Err(std.text.show(e))
+    }
+    assert opened_res is .Ok(true)
+}
+
+test "pure-Blood pkg/bibtex parser extracts embedded BibTeX bibliography entries and reports malformed input" {
+    let sample = md_studio.samples.builtin_doc(0)
+    let parsed = md_studio.parser.parse_document(sample.content, .Light)
+    assert parsed.bib_entries.len() == 2u64
+    assert parsed.bib_entries[0].key == "knuth1984texbook"
+    assert parsed.bib_entries[0].kind == "book"
+    assert parsed.bib_entries[0].author == "Donald E. Knuth"
+    assert parsed.bib_entries[0].title == "The TeXbook"
+    assert parsed.bib_entries[0].year == "1984"
+    assert parsed.bib_entries[0].venue == "Addison-Wesley"
+    assert parsed.bib_entries[1].key == "lanczos1970variational"
+    assert parsed.bib_entries[1].year == "1970"
+
+    let sample2 = md_studio.samples.builtin_doc(1)
+    let parsed2 = md_studio.parser.parse_document(sample2.content, .Light)
+    assert parsed2.bib_entries.len() == 1u64
+    assert parsed2.bib_entries[0].key == "ongaro2014raft"
+    assert parsed2.bib_entries[0].venue == "USENIX ATC"
+
+    let (bad_entries, bad_err) = md_studio.parser.parse_bibtex_block("@article{broken, author = {Unclosed")
+    assert bad_entries.len() == 0u64
+    assert !bad_err.is_empty()
+}
+
+test "v0.0.30 PointerCursor resolves .Pointer on toolbar, .Text on source editor, and .ResizeEW on split handle" {
+    let st = md_studio.state.initial_state()
+    let .Some((sdoc, owner)) = md_studio.gui.make_shared_editor(st.doc.to_str(), 1u64) else {
+        assert false
+        return
+    }
+    let ls = md_studio.gui.LiveStudio { state: move st, shared_doc: move sdoc, pane_owner: owner }
+    let scene = ui.Scene.new<md_studio.model.Msg>(1380.0, 860.0)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = scene.step_with(ls, mut sh, text, md_studio.gui.draw_live)
+
+    // 1. Toolbar EPUB button resolves to .Pointer.
+    let epub_btn_id = ui.key("window_stack")
+        .child("root")
+        .child("titlebar")
+        .child("tb_right")
+        .child("epub_btn")
+    let .Some(er) = scene.rect_of(epub_btn_id) else {
+        assert false
+        return
+    }
+    scene.input_with(mut ls, .Move { x: er.x + er.w * 0.5, y: er.y + er.h * 0.5 }, md_studio.gui.draw_live, on_live_test)
+    assert scene.cursor() is .Pointer
+
+    // 2. Source editor container resolves to .Text.
+    let src_id = ui.key("window_stack")
+        .child("root")
+        .child("workspace")
+        .child("source_pane")
+        .child("src_body")
+        .child("src_scroll")
+    let .Some(sr) = scene.rect_of(src_id) else {
+        assert false
+        return
+    }
+    scene.input_with(mut ls, .Move { x: sr.x + sr.w * 0.5, y: sr.y + sr.h * 0.5 }, md_studio.gui.draw_live, on_live_test)
+    assert scene.cursor() is .Text
+
+    // 3. Split handle resolves to .ResizeEW.
+    let split_id = ui.key("window_stack")
+        .child("root")
+        .child("workspace")
+        .child("split_handle")
+    let .Some(hr) = scene.rect_of(split_id) else {
+        assert false
+        return
+    }
+    scene.input_with(mut ls, .Move { x: hr.x + hr.w * 0.5, y: hr.y + hr.h * 0.5 }, md_studio.gui.draw_live, on_live_test)
+    assert scene.cursor() is .ResizeEW
+}

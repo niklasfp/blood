@@ -593,7 +593,7 @@ test "live HTTP/1.1 gateway handler enforces TinyLFU cache, rate limit 429, chao
     let status_r = dispatch_wire(mut gw, .Get, "/status")
     assert status_r.contains("HTTP/1.1 200 OK")
     assert status_r.contains(otel.USER_AGENT)
-    assert status_r.contains("OTel-OTLP-Exporter-blood/0.0.28")
+    assert status_r.contains("OTel-OTLP-Exporter-blood/0.0.30")
     assert status_r.contains("\"otel_resource_attrs\":4")
     assert status_r.contains("\"otel_histogram_buckets\":10")
 }
@@ -677,7 +677,7 @@ test "TLS 1.3 PEM validation helper and native AWS-LC tls.awslc.Live open_server
     }
 }
 
-test "OTel v0.0.28 Resource.standard().merge, HistogramDataPoint.from_cumulative, and USER_AGENT" {
+test "OTel v0.0.30 Resource.standard().merge, HistogramDataPoint.from_cumulative, and USER_AGENT" {
     // 1. Standard resource merged with service.name preserves SDK attributes.
     let res = chaos_gateway.sim.build_otel_resource()
     assert res.attributes.len() == 4u64
@@ -689,20 +689,20 @@ test "OTel v0.0.28 Resource.standard().merge, HistogramDataPoint.from_cumulative
         if attr.key == "service.name" && attr.value == .Str("chaos-gateway") { has_service = true }
         if attr.key == "telemetry.sdk.name" && attr.value == .Str("blood-otel") { has_sdk_name = true }
         if attr.key == "telemetry.sdk.language" && attr.value == .Str("blood") { has_sdk_lang = true }
-        if attr.key == "telemetry.sdk.version" && attr.value == .Str("0.0.28") { has_sdk_ver = true }
+        if attr.key == "telemetry.sdk.version" && attr.value == .Str("0.0.30") { has_sdk_ver = true }
     }
     assert has_service && has_sdk_name && has_sdk_lang && has_sdk_ver
-    assert chaos_gateway.sim.resource_sdk_version(res) == "0.0.28"
+    assert chaos_gateway.sim.resource_sdk_version(res) == "0.0.30"
 
-    // 2. USER_AGENT matches OTel-OTLP-Exporter-blood/0.0.28 and appears in SimSnapshot + CLI report.
-    assert otel.USER_AGENT == "OTel-OTLP-Exporter-blood/0.0.28"
+    // 2. USER_AGENT matches OTel-OTLP-Exporter-blood/0.0.30 and appears in SimSnapshot + CLI report.
+    assert otel.USER_AGENT == "OTel-OTLP-Exporter-blood/0.0.30"
     let snap = chaos_gateway.sim.run_simulation(.HealthySteady, 42u64, 16u64)
     assert snap.otel_user_agent == otel.USER_AGENT
-    assert snap.otel_sdk_version == "0.0.28"
+    assert snap.otel_sdk_version == "0.0.30"
     assert snap.otel_resource_attr_count == 4u64
     assert snap.otlp_metrics_bytes > 0u64
     let report = chaos_gateway.sim.format_cli_report(snap)
-    assert report.contains("OTel-OTLP-Exporter-blood/0.0.28")
+    assert report.contains("OTel-OTLP-Exporter-blood/0.0.30")
     assert report.contains("OTLP histogram proto")
 
     // 3. HistogramDataPoint.from_cumulative produces exact differenced buckets and encodes to OTLP protobuf.
@@ -718,6 +718,102 @@ test "OTel v0.0.28 Resource.standard().merge, HistogramDataPoint.from_cumulative
     assert dp.explicit_bounds == [5.0, 25.0, 100.0]
     let pb = chaos_gateway.sim.encode_latency_metrics_otlp(res, hsnap, 1_735_000_000_000_000_000u64)?
     assert pb.len() > 40u64
+}
+
+test "v0.0.29 std.Log.Sim and std.sim.Log capture structured gateway spans and events in memory" {
+    provide { std.Log.Sim } {
+        chaos_gateway.sim.emit_gateway_audit_log("GET /v1/catalog/featured", "us-east-edge", 200u16, false)
+        chaos_gateway.sim.emit_gateway_audit_log("POST /v1/checkout/quote", "us-east-edge", 503u16, true)
+
+        let events = std.sim.Log.events()
+        let spans = std.sim.Log.spans()
+        assert events.len() == 3u64
+        assert spans.len() == 2u64
+        assert events[0].msg == "gateway dispatched request"
+        assert events[2].msg == "circuit breaker opened"
+        assert events[2].level == .Warn
+        // Events inherit active span context deterministically.
+        assert events[2].ctx.is_some()
+        assert spans[0].msg == "gateway.request"
+
+        // Filter min level to Warn and confirm Info events are dropped while Warn passes.
+        std.sim.Log.clear()
+        assert std.sim.Log.len() == 0u64
+        std.sim.Log.set_min_level(.Some(.Warn))
+        chaos_gateway.sim.emit_gateway_audit_log("POST /v1/payments/auth", "us-west-core", 503u16, true)
+        let warn_events = std.sim.Log.events()
+        assert warn_events.len() == 1u64
+        assert warn_events[0].level == .Warn
+        let drained = std.sim.Log.drain()
+        assert drained.len() >= 1u64
+        assert std.sim.Log.len() == 0u64
+    }
+}
+
+test "v0.0.29 otel.Sampler.from_env and multi-signal otel.MemoryExporter" {
+    let .Some(tid) = std.log.TraceId.from_u64s(0x0102_0304_0506_0708u64, 0x090A_0B0C_0D0E_0F10u64) else {
+        assert false
+        return
+    }
+
+    // 1. Default unset env -> parentbased_always_on (root sampled).
+    provide { std.sys.Env.Empty } {
+        let s_def = chaos_gateway.sim.load_sampler_from_env()?
+        assert s_def.decide(.None, tid) == .RecordAndSample
+    }
+
+    // 2. OTEL_TRACES_SAMPLER=always_off -> Drop.
+    let env_off = std.sys.EnvMap.from([("OTEL_TRACES_SAMPLER", "always_off")])?
+    provide { std.sys.Env.Fixed(move env_off) } {
+        let s_off = chaos_gateway.sim.load_sampler_from_env()?
+        assert s_off.decide(.None, tid) == .Drop
+    }
+
+    // 3. OTEL_TRACES_SAMPLER=traceidratio + OTEL_TRACES_SAMPLER_ARG=1.0 -> RecordAndSample.
+    let env_ratio = std.sys.EnvMap.from([
+        ("OTEL_TRACES_SAMPLER", "traceidratio"),
+        ("OTEL_TRACES_SAMPLER_ARG", "1.0"),
+    ])?
+    provide { std.sys.Env.Fixed(move env_ratio) } {
+        let s_ratio = chaos_gateway.sim.load_sampler_from_env()?
+        assert s_ratio.decide(.None, tid) == .RecordAndSample
+    }
+
+    // 4. Invalid OTEL_TRACES_SAMPLER fails strictly with otel.Error.InvalidConfig.
+    let env_bad = std.sys.EnvMap.from([("OTEL_TRACES_SAMPLER", "bogus_sampler")])?
+    provide { std.sys.Env.Fixed(move env_bad) } {
+        let bad_res = try chaos_gateway.sim.load_sampler_from_env()
+        assert bad_res.is_err()
+    }
+
+    // 5. Multi-signal otel.MemoryExporter collects traces, metrics, and logs together.
+    let res = chaos_gateway.sim.build_otel_resource()
+    let tracer = otel.Tracer.seeded(otel.TracerConfig { scope: otel.Scope.new("chaos-gateway", "0.1.0") }, 99u64)
+    let sp = tracer.start_root("gateway.multi_signal", 1_735_000_000_000_000_000u64)
+    sp.set_status(.Ok)
+    let span_vec: Vec<otel.SpanData> = []
+    if sp.finish(1_735_000_000_012_000_000u64) is .Some(sd) {
+        span_vec.push(move sd)
+    }
+    let hsnap = metrics.HistogramSnapshot {
+        bounds: [5.0, 25.0, 100.0]
+        cumulative_counts: [4u64, 9u64, 10u64]
+        count: 10u64
+        sum: 128.0
+    }
+    let exp = chaos_gateway.sim.collect_multi_signal_export(
+        res,
+        move span_vec,
+        hsnap,
+        1_735_000_000_020_000_000u64,
+        "chaos-gateway multi-signal verification ok",
+    )?
+    assert exp.traces().len() == 1u64
+    assert exp.metrics().len() == 1u64
+    assert exp.logs().len() == 1u64
+    assert !exp.is_empty()
+    exp.clear()
+    assert exp.is_empty()
 }
 
 test "headless TUI renders all scenarios, Prometheus tab, Theme Studio, and Capability Audit" {

@@ -412,6 +412,7 @@ pub struct AppState {
     pub editor_pct: u64 = 34
     pub drag_sidebar_anchor: u64 = 28
     pub drag_editor_anchor: u64 = 34
+    pub titlebar_left: f32 = 0.0
     pub theme_mode: ThemeMode = .Dark
     pub accent: AccentPreset = .Indigo
     pub modal: Modal = .None

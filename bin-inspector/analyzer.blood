@@ -79,6 +79,198 @@ priv fn format_uuid(u: [u8; 16]) -> str {
     out.to_str() catch { std.Malformed { .. } => "00000000-0000-0000-0000-000000000000" }
 }
 
+/// Formats an arbitrary-length build ID byte slice as lowercase hex.
+pub fn format_hex_bytes(bs: [u8]) -> str {
+    if bs.len() == 0 { return "" }
+    let out = std.bytes.Bytes.with_capacity(bs.len() * 2)
+    for b in bs {
+        out.push_byte(hex_nibble(b >> 4))
+        out.push_byte(hex_nibble(b))
+    }
+    out.to_str() catch { std.Malformed { .. } => "00" }
+}
+
+/// Runs pure-Blood `binfmt.Symbols.parse` over a linked image slice to extract its Build ID,
+/// resolve entry/code symbols + DWARF source lines (`find`, `find_line`, `offset_to_vaddr`),
+/// and fall back gracefully with the extracted Build ID when the binary is stripped.
+pub fn enrich_with_binfmt_symbols(slice: [u8], mut report: bin_inspector.model.BinaryReport) {
+    let opts = binfmt.Symbols.Options { include_lines: true }
+    let parsed: Result<binfmt.Symbols, binfmt.Symbols.Error> = try {
+        Result.Ok(binfmt.Symbols.parse(slice, opts)?)
+    } catch {
+        binfmt.Symbols.Error.Stripped { build_id } => Result.Err(.Stripped { build_id: move build_id })
+        binfmt.Symbols.Error.UnknownFormat => Result.Err(.UnknownFormat)
+        binfmt.Symbols.Error.Malformed { at } => Result.Err(.Malformed { at })
+        binfmt.Symbols.Error.TooLarge { message } => Result.Err(.TooLarge { message: move message })
+    }
+
+    match move parsed {
+        .Ok(syms) => {
+            let bid = format_hex_bytes(syms.build_id())
+            if bid != "" {
+                report.build_id = bid.clone()
+            }
+
+            // Probe entry point or first defined code symbol with `find` & `find_line`.
+            let probe_va: u64 = report.entry_point
+            if probe_va == 0 || syms.find(probe_va) is .None {
+                for sym in report.symbols {
+                    if sym.is_defined && sym.addr > 0 && syms.find(sym.addr) is .Some(_) {
+                        probe_va = sym.addr
+                        break
+                    }
+                }
+            }
+
+            // Probe `offset_to_vaddr` against the first file-backed code section.
+            let mapped_probe = ""
+            for sec in report.sections {
+                if sec.is_exec && sec.file_offset > 0 && sec.size > 0 {
+                    if syms.offset_to_vaddr(sec.file_offset) is .Some(va) {
+                        mapped_probe = " · off->va ${format_hex(va, 9)}"
+                    }
+                    break
+                }
+            }
+
+            let summary = if probe_va > 0 {
+                if syms.find(probe_va) is .Some(hit) {
+                    let btag = match hit.bound {
+                        .Exact => "exact"
+                        .Inferred => "inferred"
+                    }
+                    let loc = if syms.find_line(probe_va) is .Some(lh) {
+                        " @ ${lh.path}:${lh.line}"
+                    } else {
+                        ""
+                    }
+                    "Symbols.parse ok · ${hit.name} ($btag, ${format_bytes(hit.size)})$loc$mapped_probe"
+                } else {
+                    "Symbols.parse ok$mapped_probe"
+                }
+            } else {
+                "Symbols.parse ok$mapped_probe"
+            }
+
+            // Enrich top defined symbols with DWARF line locations and exact/inferred bounds.
+            let enriched: u64 = 0
+            for i in 0..report.symbols.len() {
+                if enriched >= 256u64 { break }
+                let va = report.symbols[i].addr
+                if report.symbols[i].is_defined && va > 0 {
+                    if report.symbols[i].size == 0 {
+                        if syms.find(va) is .Some(h) {
+                            report.symbols[i].size = h.size
+                        }
+                    }
+                    if syms.find_line(va) is .Some(lh) {
+                        report.symbols[i].source_loc = "${lh.path}:${lh.line}"
+                    }
+                    enriched += 1
+                }
+            }
+
+            report.symbols_index_info = move summary
+        }
+        .Err(.Stripped { build_id }) => {
+            let bid = format_hex_bytes(build_id)
+            if bid != "" {
+                report.build_id = bid.clone()
+                report.symbols_index_info = "Stripped (0 named fns) · Build ID $bid"
+            } else {
+                report.symbols_index_info = "Stripped (0 named fns)"
+            }
+        }
+        .Err(.UnknownFormat) => {
+            report.symbols_index_info = "Symbols.parse: unsupported image format"
+        }
+        .Err(.Malformed { at }) => {
+            report.symbols_index_info = "Symbols.parse: malformed near ${format_hex(at, 4)}"
+        }
+        .Err(.TooLarge { message }) => {
+            report.symbols_index_info = "Symbols.parse: limit exceeded ($message)"
+        }
+    }
+}
+
+/// Inspects raw 60-byte `ar` member headers via `binfmt.parse_ar_header` and decodes GNU `//`
+/// long-name lengths via `binfmt.ar_gnu_name_len`.
+pub fn inspect_ar_member_headers(bytes: [u8], ar: binfmt.ArArchive) -> (str, Vec<str>) {
+    let strtab_off: u64 = 0
+    let strtab_sz: u64 = 0
+    let has_strtab = for m in ar.members {
+        if m.is_string_table {
+            strtab_off = m.data_offset
+            strtab_sz = m.size
+            break true
+        }
+    } else {
+        false
+    }
+
+    let tags: Vec<str> = Vec.with_capacity(ar.members.len())
+    let n_short: u64 = 0
+    let n_gnu: u64 = 0
+    let n_bsd: u64 = 0
+    let n_meta: u64 = 0
+
+    for m in ar.members {
+        let tag = if binfmt.span(bytes, m.header_offset, binfmt.AR_HEADER_BYTES) is .Some(hdr_bytes) {
+            if binfmt.parse_ar_header(hdr_bytes) is .Some(hdr) {
+                match hdr.name {
+                    .SymbolTable => {
+                        n_meta += 1
+                        "SYMTAB32"
+                    }
+                    .SymbolTable64 => {
+                        n_meta += 1
+                        "SYMTAB64"
+                    }
+                    .StringTable => {
+                        n_meta += 1
+                        "GNU //"
+                    }
+                    .GnuLong { offset } => {
+                        n_gnu += 1
+                        if has_strtab && offset < strtab_sz {
+                            let rem = strtab_sz - offset
+                            let take = std.num.min(rem, binfmt.AR_MAX_NAME_BYTES + 2)
+                            if binfmt.span(bytes, strtab_off + offset, take) is .Some(raw_name) {
+                                if binfmt.ar_gnu_name_len(raw_name) is .Some(nlen) {
+                                    "GNU /$offset (${nlen}B)"
+                                } else {
+                                    "GNU /$offset"
+                                }
+                            } else {
+                                "GNU /$offset"
+                            }
+                        } else {
+                            "GNU /$offset"
+                        }
+                    }
+                    .BsdInline { len } => {
+                        n_bsd += 1
+                        "BSD #1/$len"
+                    }
+                    .Short { start, end } => {
+                        n_short += 1
+                        "SHORT[${start}..${end}]"
+                    }
+                }
+            } else {
+                "RAW"
+            }
+        } else {
+            "RAW"
+        }
+        tags.push(move tag)
+    }
+
+    let kind_lbl = if ar.thin { "thin-ar" } else { "ar" }
+    let summary = "$kind_lbl · ${ar.members.len()} members (short=$n_short, gnu=$n_gnu, bsd=$n_bsd, meta=$n_meta)"
+    (move summary, move tags)
+}
+
 priv fn format_prot_macho(prot: u32) -> str {
     let r = if (prot & 1u32) != 0 { "r" } else { "-" }
     let w = if (prot & 2u32) != 0 { "w" } else { "-" }
@@ -664,7 +856,7 @@ priv fn analyze_macho64(
         raw_copy.push(b)
     }
 
-    bin_inspector.model.BinaryReport {
+    let report = bin_inspector.model.BinaryReport {
         path: path.clone()
         display_name: base_filename(path)
         format: .MachO64
@@ -691,6 +883,8 @@ priv fn analyze_macho64(
         dylibs: move dylibs
         raw_bytes: move raw_copy
     }
+    enrich_with_binfmt_symbols(slice, mut report)
+    move report
 }
 
 /// Parses ELF64 `.symtab` / `.dynsym` (24-byte `Elf64_Sym` entries).
@@ -944,7 +1138,7 @@ priv fn analyze_elf64(
         raw_copy.push(b)
     }
 
-    bin_inspector.model.BinaryReport {
+    let report = bin_inspector.model.BinaryReport {
         path: path.clone()
         display_name: base_filename(path)
         format: .Elf64
@@ -972,6 +1166,8 @@ priv fn analyze_elf64(
         dylibs: move dylibs
         raw_bytes: move raw_copy
     }
+    enrich_with_binfmt_symbols(bytes, mut report)
+    move report
 }
 
 /// Analyzes a parsed PE32+ image.
@@ -1056,7 +1252,7 @@ priv fn analyze_pe(
     let raw_copy: Vec<u8> = Vec.with_capacity(bytes.len())
     for b in bytes { raw_copy.push(b) }
 
-    bin_inspector.model.BinaryReport {
+    let report = bin_inspector.model.BinaryReport {
         path: path.clone()
         display_name: base_filename(path)
         format: .Pe64
@@ -1083,19 +1279,25 @@ priv fn analyze_pe(
         dylibs: move dylibs
         raw_bytes: move raw_copy
     }
+    enrich_with_binfmt_symbols(bytes, mut report)
+    move report
 }
 
-/// Analyzes a Unix `ar` static library archive.
+/// Analyzes a Unix `ar` static library archive using `binfmt.parse_ar`, `binfmt.parse_ar_header`,
+/// and `binfmt.ar_gnu_name_len`.
 priv fn analyze_ar(
     path: str,
     bytes: [u8],
     ar: binfmt.ArArchive,
 ) -> bin_inspector.model.BinaryReport {
+    let (ar_summary, member_tags) = inspect_ar_member_headers(bytes, ar)
     let sections: Vec<bin_inspector.model.SectionInfo> = []
     let segments: Vec<bin_inspector.model.SegmentInfo> = []
+    let dylibs: Vec<bin_inspector.model.DylibDep> = []
     let total_mapped: u64 = 0
     for i in 0..ar.members.len() {
         let m = ar.members[i].clone()
+        let hdr_tag = if i < member_tags.len() { member_tags[i].clone() } else { "RAW" }
         let kind: bin_inspector.model.SectionKind = if m.is_symbol_table {
             .Linkedit
         } else if m.is_string_table {
@@ -1108,7 +1310,7 @@ priv fn analyze_ar(
             id: i
             seg_name: "ARCHIVE"
             sec_name: m.name.clone()
-            full_name: m.name.clone()
+            full_name: "${m.name} [$hdr_tag]"
             addr: m.data_offset
             size: m.size
             file_offset: m.data_offset
@@ -1117,6 +1319,11 @@ priv fn analyze_ar(
             is_exec: false
             kind
             symbol_count: 0
+        })
+        dylibs.push(bin_inspector.model.DylibDep {
+            name: m.name.clone()
+            kind: move hdr_tag
+            version: format_bytes(m.size)
         })
     }
     segments.push(bin_inspector.model.SegmentInfo {
@@ -1129,7 +1336,7 @@ priv fn analyze_ar(
         section_count: ar.members.len()
         kind: .Linkedit
     })
-    let (gn, ge, g_acyc) = compute_topology_metrics(segments, sections, [])
+    let (gn, ge, g_acyc) = compute_topology_metrics(segments, sections, dylibs)
     let raw_copy: Vec<u8> = Vec.with_capacity(bytes.len())
     for b in bytes { raw_copy.push(b) }
 
@@ -1144,7 +1351,8 @@ priv fn analyze_ar(
         uuid: ""
         build_platform: "Unix AR (${ar.members.len()} members)"
         code_signed: false
-        code_sign_info: "Static Archive"
+        code_sign_info: ar_summary.clone()
+        ar_summary: move ar_summary
         load_cmd_count: ar.members.len()
         total_mapped_size: total_mapped
         graph_nodes: gn
@@ -1157,7 +1365,7 @@ priv fn analyze_ar(
         sections: move sections
         symbols: []
         dwarf_lines: []
-        dylibs: []
+        dylibs: move dylibs
         raw_bytes: move raw_copy
     }
 }
@@ -1379,6 +1587,8 @@ pub fn demo_report() -> bin_inspector.model.BinaryReport {
         build_platform: "macOS 15.0 (SDK 15.2)"
         code_signed: true
         code_sign_info: "Ad-Hoc Verified (848 pages · bin-inspector)"
+        build_id: "8f4e2a109c714b3da10e72f9c4e18b55"
+        symbols_index_info: "Symbols.parse ok · _main (inferred, 47.0 KB) @ bin-inspector/main.blood:82"
         load_cmd_count: 18
         total_mapped_size: 4026416
         graph_nodes: gn
@@ -1423,8 +1633,17 @@ pub fn format_cli_report(r: bin_inspector.model.BinaryReport) -> str {
     if r.uuid != "" {
         b.push_str("  UUID:        ${r.uuid}\n")
     }
+    if r.build_id != "" {
+        b.push_str("  Build ID:    ${r.build_id}\n")
+    }
     b.push_str("  Platform:    ${r.build_platform}\n")
     b.push_str("  Code Sign:   ${r.code_sign_info}\n")
+    if r.symbols_index_info != "" {
+        b.push_str("  Symbols Idx: ${r.symbols_index_info}\n")
+    }
+    if r.ar_summary != "" {
+        b.push_str("  Archive:     ${r.ar_summary}\n")
+    }
     if r.elf_dyn_exports_info != "" {
         b.push_str("  ELF Exports: ${r.elf_dyn_exports_info}\n")
     }

@@ -290,6 +290,7 @@ pub struct AppState {
     pub hud_open: bool = true
     pub hud_width_pct: u64 = 27
     pub drag_hud_anchor: u64 = 27
+    pub titlebar_left: f32 = 0.0
     pub dock_scroll: u64 = 0
 
     // Appearance & modals

@@ -782,3 +782,267 @@ test "headless TUI renders Memory Map, Symbols, Sections, DWARF & Deps, Fuzzy Ju
     let _ = app.draw { mut v => bin_inspector.tui.draw(mut ts, mut v) }
     assert app.contains("Theme & Accent Studio")
 }
+
+priv fn push_ar_header(mut out: Vec<u8>, name_field: str, size: u64) {
+    let name_bytes = std.bytes.of_str(name_field)
+    for i in 0u64..16u64 {
+        out.push(if i < name_bytes.len() { name_bytes[i] } else { ' ' })
+    }
+    // mtime (12), uid (6), gid (6), mode (8) = 32 bytes.
+    let meta = std.bytes.of_str("0           0     0     100644  ")
+    for b in meta { out.push(b) }
+    // decimal size field (10 bytes, space-padded).
+    let sz_str = "$size"
+    let sz_bytes = std.bytes.of_str(sz_str)
+    for i in 0u64..10u64 {
+        out.push(if i < sz_bytes.len() { sz_bytes[i] } else { ' ' })
+    }
+    // trailer "`\n".
+    out.push(96u8)
+    out.push(10u8)
+}
+
+priv fn push_ar_member(mut out: Vec<u8>, name_field: str, payload: [u8]) {
+    push_ar_header(mut out, name_field, payload.len())
+    for b in payload { out.push(b) }
+    if (payload.len() & 1u64) != 0u64 {
+        out.push(10u8)
+    }
+}
+
+priv fn build_synthetic_ar_archive() -> Vec<u8> {
+    let out: Vec<u8> = []
+    let magic = std.bytes.of_str("!<arch>\n")
+    for b in magic { out.push(b) }
+
+    // 1. GNU `//` extended-name string table with two long member names.
+    let strtab = std.bytes.of_str("very_long_blood_runtime_object.o/\nanother_long_symbol_unit.o/\n")
+    push_ar_member(mut out, "//", strtab)
+
+    // 2. Short inline member (`main.o/`).
+    let p_short = std.bytes.of_str("OBJ_SHORT")
+    push_ar_member(mut out, "main.o/", p_short)
+
+    // 3. GNU `/0` long name member pointing at offset 0 of `//`.
+    let p_gnu = std.bytes.of_str("OBJ_GNU_LONG_DATA")
+    push_ar_member(mut out, "/0", p_gnu)
+
+    // 4. BSD `#1/18` inline long name member.
+    let bsd_name = std.bytes.of_str("bsd_inline_unit.o\0")
+    let p_bsd: Vec<u8> = []
+    for b in bsd_name { p_bsd.push(b) }
+    let bsd_body = std.bytes.of_str("BSD_BODY")
+    for b in bsd_body { p_bsd.push(b) }
+    push_ar_member(mut out, "#1/18", p_bsd)
+
+    move out
+}
+
+test "v0.0.29 binfmt.parse_ar_header and binfmt.ar_gnu_name_len inspect static .a archives" {
+    // 1. Direct `parse_ar_header` & `ar_gnu_name_len` checks.
+    let h_short: Vec<u8> = []
+    push_ar_header(mut h_short, "alpha.o/", 42u64)
+    assert h_short.len() == binfmt.AR_HEADER_BYTES
+    let parsed_short = binfmt.parse_ar_header(h_short)
+    assert parsed_short is .Some(_)
+    if parsed_short is .Some(hdr) {
+        assert hdr.size == 42u64
+        assert hdr.name is .Short { start: 0u8, end: 7u8 }
+    }
+
+    let h_gnu: Vec<u8> = []
+    push_ar_header(mut h_gnu, "/34", 128u64)
+    let parsed_gnu = binfmt.parse_ar_header(h_gnu)
+    assert parsed_gnu == .Some(binfmt.ArHeader { name: .GnuLong { offset: 34u64 }, size: 128u64 })
+
+    let h_bsd: Vec<u8> = []
+    push_ar_header(mut h_bsd, "#1/18", 26u64)
+    let parsed_bsd = binfmt.parse_ar_header(h_bsd)
+    assert parsed_bsd == .Some(binfmt.ArHeader { name: .BsdInline { len: 18u64 }, size: 26u64 })
+
+    // `ar_gnu_name_len` strips trailing `/` before `\n`.
+    let gnu_raw = std.bytes.of_str("very_long_blood_runtime_object.o/\nnext.o/\n")
+    assert binfmt.ar_gnu_name_len(gnu_raw) == .Some(32u64)
+
+    // 2. Full `analyze_bytes` pipeline over synthetic `.a` archive surfaces member header encodings.
+    let ar_bytes = build_synthetic_ar_archive()
+    let rep = bin_inspector.analyzer.analyze_bytes("/tmp/libblood_demo.a", ar_bytes)
+    assert rep.format is .Archive
+    assert rep.file_type == "STATIC_AR"
+    assert rep.sections.len() == 4u64
+    assert rep.ar_summary.contains("short=1")
+    assert rep.ar_summary.contains("gnu=1")
+    assert rep.ar_summary.contains("bsd=1")
+    assert rep.ar_summary.contains("meta=1")
+
+    let cli = bin_inspector.analyzer.format_cli_report(rep)
+    assert cli.contains("Archive:")
+    assert cli.contains("very_long_blood_runtime_object.o")
+    assert cli.contains("GNU /0 (32B)")
+    assert cli.contains("BSD #1/18")
+}
+
+priv fn build_synthetic_elf64_with_symtab_and_build_id(include_func_sym: bool) -> Vec<u8> {
+    // Minimal 1024-byte ELF64 ET_DYN with:
+    //   - PT_LOAD covering [0..1024) @ vaddr 0x1000
+    //   - PT_NOTE covering [0x100..0x124) containing NT_GNU_BUILD_ID (type 3, 16-byte ID)
+    //   - Section headers @ 0x300: [0]=NULL, [1]=.text, [2]=.symtab, [3]=.strtab, [4]=.shstrtab
+    let buf: Vec<u8> = Vec.filled<u8>(1024u64, 0u8)
+
+    buf[0] = 0x7Fu8
+    buf[1] = 'E'
+    buf[2] = 'L'
+    buf[3] = 'F'
+    buf[4] = 2u8 // ELFCLASS64
+    buf[5] = 1u8 // ELFDATA2LSB
+    buf[6] = 1u8 // EV_CURRENT
+    write_u16_le(mut buf, 16u64, binfmt.ET_DYN)
+    write_u16_le(mut buf, 18u64, binfmt.EM_X86_64)
+    write_u32_le(mut buf, 20u64, 1u32)
+    write_u64_le(mut buf, 24u64, 0x1200u64) // e_entry
+    write_u64_le(mut buf, 32u64, 0x40u64)   // e_phoff
+    write_u64_le(mut buf, 40u64, 0x2C0u64)  // e_shoff (5 * 64 = 320 -> ends at 0x400)
+    write_u16_le(mut buf, 52u64, 64u16)
+    write_u16_le(mut buf, 54u64, 56u16)
+    write_u16_le(mut buf, 56u64, 2u16)      // e_phnum = 2
+    write_u16_le(mut buf, 58u64, 64u16)     // e_shentsize
+    write_u16_le(mut buf, 60u64, 5u16)      // e_shnum = 5
+    write_u16_le(mut buf, 62u64, 4u16)      // e_shstrndx = 4
+
+    // Phdr[0] @ 0x40: PT_LOAD file [0..0x400) -> vaddr [0x1000..0x1400)
+    write_u32_le(mut buf, 0x40u64, binfmt.PT_LOAD)
+    write_u32_le(mut buf, 0x44u64, 5u32) // PF_R | PF_X
+    write_u64_le(mut buf, 0x48u64, 0u64)
+    write_u64_le(mut buf, 0x50u64, 0x1000u64)
+    write_u64_le(mut buf, 0x58u64, 0x1000u64)
+    write_u64_le(mut buf, 0x60u64, 0x400u64)
+    write_u64_le(mut buf, 0x68u64, 0x400u64)
+    write_u64_le(mut buf, 0x70u64, 0x1000u64)
+
+    // Phdr[1] @ 0x78: PT_NOTE @ 0x100 len 36 (12 hdr + 4 "GNU\0" + 20-byte SHA-1 build ID)
+    write_u32_le(mut buf, 0x78u64, binfmt.PT_NOTE)
+    write_u32_le(mut buf, 0x7Cu64, 4u32)
+    write_u64_le(mut buf, 0x80u64, 0x100u64)
+    write_u64_le(mut buf, 0x88u64, 0x1100u64)
+    write_u64_le(mut buf, 0x90u64, 0x1100u64)
+    write_u64_le(mut buf, 0x98u64, 36u64)
+    write_u64_le(mut buf, 0xA0u64, 36u64)
+    write_u64_le(mut buf, 0xA8u64, 4u64)
+
+    // GNU Build ID Note @ 0x100: namesz=4, descsz=20, type=3 (NT_GNU_BUILD_ID), name="GNU\0"
+    write_u32_le(mut buf, 0x100u64, 4u32)
+    write_u32_le(mut buf, 0x104u64, 20u32)
+    write_u32_le(mut buf, 0x108u64, 3u32)
+    buf[0x10Cu64] = 'G'
+    buf[0x10Du64] = 'N'
+    buf[0x10Eu64] = 'U'
+    buf[0x10Fu64] = 0u8
+    for i in 0u64..20u64 {
+        buf[0x110u64 + i] = (0xA0u64 + i).to_u8()
+    }
+
+    // .text @ 0x200 (size 0x40, vaddr 0x1200)
+    buf[0x200u64] = 0xC3u8
+
+    // .strtab @ 0x240: "\0blood_entry\0"
+    let sym_str = std.bytes.of_str("\0blood_entry\0")
+    for i in 0u64..sym_str.len() { buf[0x240u64 + i] = sym_str[i] }
+
+    // .shstrtab @ 0x260: "\0.text\0.symtab\0.strtab\0.shstrtab\0"
+    let sh_str = std.bytes.of_str("\0.text\0.symtab\0.strtab\0.shstrtab\0")
+    for i in 0u64..sh_str.len() { buf[0x260u64 + i] = sh_str[i] }
+
+    // .symtab @ 0x180: 2 entries (48 bytes) when `include_func_sym`, else 1 null entry (24 bytes)
+    let symtab_sz: u64 = if include_func_sym { 48u64 } else { 24u64 }
+    if include_func_sym {
+        // sym[1] @ 0x198: st_name=1 ("blood_entry"), STB_GLOBAL|STT_FUNC (0x12), shndx=1, val=0x1200, size=0x28
+        write_u32_le(mut buf, 0x198u64, 1u32)
+        buf[0x19Cu64] = 0x12u8
+        buf[0x19Du64] = 0u8
+        write_u16_le(mut buf, 0x19Eu64, 1u16)
+        write_u64_le(mut buf, 0x1A0u64, 0x1200u64)
+        write_u64_le(mut buf, 0x1A8u64, 0x28u64)
+    }
+
+    // Section headers @ 0x2C0 (each 64 bytes):
+    // [1] .text (name=1, SHT_PROGBITS=1, SHF_ALLOC|SHF_EXECINSTR=6, addr=0x1200, off=0x200, size=0x40)
+    let s1 = 0x2C0u64 + 64u64
+    write_u32_le(mut buf, s1, 1u32)
+    write_u32_le(mut buf, s1 + 4u64, 1u32)
+    write_u64_le(mut buf, s1 + 8u64, 6u64)
+    write_u64_le(mut buf, s1 + 16u64, 0x1200u64)
+    write_u64_le(mut buf, s1 + 24u64, 0x200u64)
+    write_u64_le(mut buf, s1 + 32u64, 0x40u64)
+    write_u64_le(mut buf, s1 + 48u64, 16u64)
+
+    // [2] .symtab (name=7, SHT_SYMTAB=2, off=0x180, size=symtab_sz, link=3, entsize=24)
+    let s2 = 0x2C0u64 + 128u64
+    write_u32_le(mut buf, s2, 7u32)
+    write_u32_le(mut buf, s2 + 4u64, binfmt.SHT_SYMTAB)
+    write_u64_le(mut buf, s2 + 24u64, 0x180u64)
+    write_u64_le(mut buf, s2 + 32u64, symtab_sz)
+    write_u32_le(mut buf, s2 + 40u64, 3u32)
+    write_u64_le(mut buf, s2 + 48u64, 8u64)
+    write_u64_le(mut buf, s2 + 56u64, 24u64)
+
+    // [3] .strtab (name=15, SHT_STRTAB=3, off=0x240, size=sym_str.len())
+    let s3 = 0x2C0u64 + 192u64
+    write_u32_le(mut buf, s3, 15u32)
+    write_u32_le(mut buf, s3 + 4u64, 3u32)
+    write_u64_le(mut buf, s3 + 24u64, 0x240u64)
+    write_u64_le(mut buf, s3 + 32u64, sym_str.len())
+    write_u64_le(mut buf, s3 + 48u64, 1u64)
+
+    // [4] .shstrtab (name=23, SHT_STRTAB=3, off=0x260, size=sh_str.len())
+    let s4 = 0x2C0u64 + 256u64
+    write_u32_le(mut buf, s4, 23u32)
+    write_u32_le(mut buf, s4 + 4u64, 3u32)
+    write_u64_le(mut buf, s4 + 24u64, 0x260u64)
+    write_u64_le(mut buf, s4 + 32u64, sh_str.len())
+    write_u64_le(mut buf, s4 + 48u64, 1u64)
+
+    move buf
+}
+
+test "v0.0.29 binfmt.Symbols.parse resolves build_id, symbols, offset_to_vaddr, and stripped fallback" {
+    // 1. Unstripped ELF64 with function symbol + GNU Build ID.
+    let unstripped = build_synthetic_elf64_with_symtab_and_build_id(true)
+    let syms_res: Result<binfmt.Symbols, binfmt.Symbols.Error> = try {
+        Result.Ok(binfmt.Symbols.parse(unstripped, binfmt.Symbols.Options { include_lines: true })?)
+    } catch {
+        binfmt.Symbols.Error.Stripped { build_id } => Result.Err(.Stripped { build_id: move build_id })
+        binfmt.Symbols.Error.UnknownFormat => Result.Err(.UnknownFormat)
+        binfmt.Symbols.Error.Malformed { at } => Result.Err(.Malformed { at })
+        binfmt.Symbols.Error.TooLarge { message } => Result.Err(.TooLarge { message: move message })
+    }
+    assert syms_res.is_ok()
+    if syms_res is .Ok(syms) {
+        assert syms.build_id().len() == 20u64
+        assert bin_inspector.analyzer.format_hex_bytes(syms.build_id()).starts_with("a0a1a2a3")
+        assert syms.offset_to_vaddr(0x200u64) == .Some(0x1200u64)
+        let hit_opt = syms.find(0x1208u64)
+        assert hit_opt is .Some(_)
+        if hit_opt is .Some(hit) {
+            assert hit.name == "blood_entry"
+            assert hit.start == 0x1200u64
+            assert hit.size == 0x28u64
+            assert hit.bound is .Exact
+        }
+        assert syms.find_line(0x1208u64) is .None
+    }
+
+    let rep = bin_inspector.analyzer.analyze_bytes("/tmp/unstripped.so", unstripped)
+    assert rep.build_id.starts_with("a0a1a2a3")
+    assert rep.symbols_index_info.contains("Symbols.parse ok")
+    assert rep.symbols_index_info.contains("blood_entry")
+    let cli = bin_inspector.analyzer.format_cli_report(rep)
+    assert cli.contains("Build ID:")
+    assert cli.contains("Symbols Idx:")
+
+    // 2. Stripped ELF64 gracefully returns `Symbols.Error.Stripped { build_id }` and displays Build ID.
+    let stripped = build_synthetic_elf64_with_symtab_and_build_id(false)
+    let stripped_rep = bin_inspector.analyzer.analyze_bytes("/tmp/stripped.so", stripped)
+    assert stripped_rep.build_id.starts_with("a0a1a2a3")
+    assert stripped_rep.symbols_index_info.contains("Stripped (0 named fns)")
+    assert stripped_rep.symbols_index_info.contains("Build ID a0a1a2a3")
+}

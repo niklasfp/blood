@@ -402,7 +402,7 @@ priv struct BigNumDemo {
 }
 
 priv fn u256_to_hex_compact(x: uint.U256) -> str {
-    let raw = x.to_hex_bytes_lower()
+    let raw = x.to_hex_bytes()
     let start = 0u64
     while start < 63u64 && raw[start] == 48u8 {
         start += 1u64

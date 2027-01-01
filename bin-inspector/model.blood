@@ -261,6 +261,7 @@ pub struct SymbolInfo {
     pub kind: SymbolKind
     pub binding: str
     pub is_defined: bool
+    pub source_loc: str = ""
 }
 
 /// Decoded DWARF `.debug_line` source mapping entry.
@@ -333,6 +334,9 @@ pub struct BinaryReport {
     pub build_platform: str = ""
     pub code_signed: bool = false
     pub code_sign_info: str = "unsigned"
+    pub build_id: str = ""
+    pub symbols_index_info: str = ""
+    pub ar_summary: str = ""
     pub elf_dyn_exports_info: str = ""
     pub load_cmd_count: u64 = 0
     pub total_mapped_size: u64 = 0
@@ -396,6 +400,9 @@ pub struct AppState {
     // Toast feedback.
     pub toast_level: ToastLevel = .None
     pub toast_text: str = ""
+
+    // Native macOS titlebar left clearance in logical points (0.0 in Headless mode).
+    pub titlebar_left_inset: f32 = 0.0
 }
 
 /// Application messages dispatched from GUI, TUI, keyboard shortcuts, and loader effects.

@@ -256,6 +256,7 @@ priv fn draw_noc_tab(
         color: .Some(if active { p.text } else { p.muted })
     })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: tab_st }) { mut v =>
+        v.cursor(.Pointer)
         v.on_click(.SelectTab { tab })
         v.text("n", idx_lbl, num_st)
         v.text("l", label, lbl_st)
@@ -323,6 +324,7 @@ priv fn draw_scenario_chip(
     let fg = if active { p.on_accent } else { p.text }
     let lbl_st = v.style(ui.Style { font: if active { font_bold(11.0) } else { font_mono(10.5) }, color: .Some(fg) })
     v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: st }) { mut v =>
+        v.cursor(.Pointer)
         v.on_click(.SelectScenario { scenario: sc })
         v.text("lbl", sc.short_label(), lbl_st)
     }
@@ -544,6 +546,7 @@ priv fn draw_v_splitter(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalette, 
         inherit_hover: true
     })
     v.col(key, ui.Box { w: .Fixed { pt: 8.0 }, h: .Fill, align: .Center, justify: .Center, style: track_st }) { mut v =>
+        v.cursor(.ResizeEW)
         v.on_drag { ev =>
             match ev.kind {
                 .Start => .Some(.StartSidebarDrag)
@@ -631,6 +634,7 @@ priv fn draw_wallboard_tab(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalett
                 draw_scenario_chip(mut v, p, "sc_t", .ThunderingHerd, s.scenario is .ThunderingHerd)
                 let seed_st = noc_btn_style(mut v, p, p.panel_alt, p.hairline_strong)
                 v.row("reseed_btn", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: seed_st }) { mut v =>
+                    v.cursor(.Pointer)
                     v.on_click(.Reseed)
                     sf_icon(mut v, "sd_ic", "dice.fill", 11.0, p.accent)
                     v.text("sd_t", "seed ${s.seed}", mono_st)
@@ -657,6 +661,7 @@ priv fn draw_wallboard_tab(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalett
                         pad: ui.Insets.xy(4.0, 1.0)
                     })
                     v.row_ix(i, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: node_st }) { mut v =>
+                        v.cursor(.Pointer)
                         v.on_click(.SelectBackend { idx: i })
                         v.text("nm", ui.tokens.fit(bk.name, 13u64, .Right), mono_st)
                         v.row("st", ui.Box { w: .Hug, h: .Hug, style: badge_st }) { mut v =>
@@ -813,6 +818,7 @@ priv fn draw_wallboard_tab(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalett
                             })
                             let code_tx = v.style(ui.Style { font: font_bold(9.5), color: .Some(st_col) })
                             v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: row_st }) { mut v =>
+                                v.cursor(.Pointer)
                                 v.on_click(.SelectSpan { idx: i })
                                 v.row("lg", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                                     v.row("cp", ui.Box { w: .Hug, h: .Hug, style: code_st }) { mut v =>
@@ -863,6 +869,7 @@ priv fn draw_backends_tab(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalette
             let card_st = noc_panel_style(mut v, p, i == s.selected_backend)
             let ok_pct = chaos_gateway.gateway.fmt_pct_tenths(bk.ok_reqs, bk.total_reqs)
             v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }) { mut v =>
+                v.cursor(.Pointer)
                 v.on_click(.SelectBackend { idx: i })
                 v.row("h", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                     v.row("hl", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
@@ -913,6 +920,7 @@ priv fn draw_traces_tab(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalette, 
                         pad: ui.Insets.xy(9.0, 5.0)
                     })
                     v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: row_st }) { mut v =>
+                        v.cursor(.Pointer)
                         v.on_click(.SelectSpan { idx: i })
                         v.row("r1", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                             v.text("a", "[${sp.status_code}] ${sp.route}  ->  ${sp.backend}  (${sp.duration_ms}ms, retries=${sp.retries})", mono_st)
@@ -993,6 +1001,7 @@ priv fn draw_swatch_card(
     let dot_st = v.style(ui.Style { bg: .Some(c1), radius: 2.0 })
     let lbl_st = v.style(ui.Style { font: font_semibold(12.0), color: .Some(p.text) })
     v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: card_st }) { mut v =>
+        v.cursor(.Pointer)
         v.on_click(.SetAccent { accent: preset })
         v.rect("dot", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: dot_st })
         v.text("lbl", preset.label(), lbl_st)
@@ -1037,6 +1046,7 @@ priv fn draw_modal_overlay(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalett
                         ui.kit.segments(mut v, "mode_seg", m_labels, mode_idx, 150.0, p.kit_theme, { idx =>
                             .SetThemeMode { mode: if idx == 0u64 { .Dark } else { .Light } }
                         })
+                        v.cursor(.Pointer)
                     }
                     v.text("ths", "Choose a high-contrast NOC accent (press t / T / p anytime):", sub_st)
                     v.row("sw_r1", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
@@ -1054,6 +1064,7 @@ priv fn draw_modal_overlay(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalett
                     v.row("th_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
                         let done_st = v.style(ui.Style { bg: .Some(p.accent), radius: 3.0, pad: ui.Insets.xy(14.0, 6.0) })
                         v.row("th_done", ui.Box { w: .Hug, h: .Hug, style: done_st }) { mut v =>
+                            v.cursor(.Pointer)
                             v.on_click(.CloseModal)
                             v.text("dt", "DONE (ESC)", v.style(ui.Style { font: font_bold(11.0), color: .Some(p.on_accent) }))
                         }
@@ -1072,6 +1083,7 @@ priv fn draw_modal_overlay(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalett
                     v.row("cp_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
                         let done_st = v.style(ui.Style { bg: .Some(p.accent), radius: 3.0, pad: ui.Insets.xy(14.0, 6.0) })
                         v.row("cp_done", ui.Box { w: .Hug, h: .Hug, style: done_st }) { mut v =>
+                            v.cursor(.Pointer)
                             v.on_click(.CloseModal)
                             v.text("dt", "CLOSE (ESC)", v.style(ui.Style { font: font_bold(11.0), color: .Some(p.on_accent) }))
                         }
@@ -1092,6 +1104,7 @@ priv fn draw_modal_overlay(mut v: ui.View<chaos_gateway.model.Msg>, p: NocPalett
                     v.row("h_btns", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
                         let done_st = v.style(ui.Style { bg: .Some(p.accent), radius: 3.0, pad: ui.Insets.xy(14.0, 6.0) })
                         v.row("h_done", ui.Box { w: .Hug, h: .Hug, style: done_st }) { mut v =>
+                            v.cursor(.Pointer)
                             v.on_click(.CloseModal)
                             v.text("dt", "DONE", v.style(ui.Style { font: font_bold(11.0), color: .Some(p.on_accent) }))
                         }
@@ -1109,10 +1122,17 @@ pub fn draw(s: chaos_gateway.model.AppState, mut v: ui.View<chaos_gateway.model.
     let stormy = !(s.scenario is .HealthySteady)
     let root_st = v.style(ui.Style { bg: .Some(p.canvas) })
 
-    // Full-bleed edge-to-edge macOS unified titlebar with 84pt traffic-light safe inset.
+    // Full-bleed edge-to-edge macOS unified titlebar with native `titlebar_insets()` clearance (84pt fallback on macOS Headless).
+    let left_inset: f32 = if s.titlebar_left_inset > 0.0 {
+        s.titlebar_left_inset + 12.0
+    } else if std.os.macos() {
+        84.0
+    } else {
+        14.0
+    }
     let titlebar_st = v.style(ui.Style {
         bg: .Some(p.header_bg)
-        pad: ui.Insets { left: 84.0, top: 8.0, right: 12.0, bottom: 8.0 }
+        pad: ui.Insets { left: left_inset, top: 8.0, right: 12.0, bottom: 8.0 }
     })
     let body_st = v.style(ui.Style {
         pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 10.0 }
@@ -1137,6 +1157,7 @@ pub fn draw(s: chaos_gateway.model.AppState, mut v: ui.View<chaos_gateway.model.
                         align: .Center
                         style: v.style(ui.Style { bg: .Some(sc_bg), border_w: 1.0, border: .Some(sc_col.with_alpha(0.65)), radius: 3.0, pad: ui.Insets.xy(7.0, 2.5) })
                     }) { mut v =>
+                        v.cursor(.Pointer)
                         v.on_click(.CycleScenario)
                         v.text("sc_tx", if stormy { "ALERT: ${s.scenario.short_label()}" } else { "NOMINAL" }, v.style(ui.Style { font: font_bold(10.0), color: .Some(sc_col) }))
                     }
@@ -1154,18 +1175,21 @@ pub fn draw(s: chaos_gateway.model.AppState, mut v: ui.View<chaos_gateway.model.
                 v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     let caps_st = noc_btn_style(mut v, p, p.emerald_bg, p.emerald.with_alpha(0.55))
                     v.row("caps_btn", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: caps_st }) { mut v =>
+                        v.cursor(.Pointer)
                         v.on_click(.OpenCapsModal)
                         sf_icon(mut v, "cp_ic", "lock.shield.fill", 11.0, p.emerald)
                         v.text("cp_tx", "CAPS", v.style(ui.Style { font: font_bold(10.0), color: .Some(p.emerald) }))
                     }
                     let theme_st = noc_btn_style(mut v, p, p.panel_alt, p.accent.with_alpha(0.65))
                     v.row("theme_btn", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: theme_st }) { mut v =>
+                        v.cursor(.Pointer)
                         v.on_click(.OpenThemeModal)
                         v.rect("acc_dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { bg: .Some(p.accent), radius: 2.0 }) })
                         sf_icon(mut v, "th_sym", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 11.0, p.accent)
                     }
                     let help_st = noc_btn_style(mut v, p, p.panel_alt, p.hairline_strong)
                     v.row("help_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, style: help_st }) { mut v =>
+                        v.cursor(.Pointer)
                         v.on_click(.OpenHelpModal)
                         v.text("htx", "?", v.style(ui.Style { font: font_bold(10.5), color: .Some(p.muted) }))
                     }
@@ -1255,6 +1279,8 @@ pub fn run_gui(scenario: chaos_gateway.model.ScenarioId, seed: u64, ticks: u64) 
     let sh = ui.Window.open(1380.0, 860.0, "chaos-gateway — Blood SRE NOC Wallboard", ui.tokens.Theme.Dark, mode)
     if !sh.is_open() { return 2u8 }
     defer sh.close()
+    let _ = sh.set_traffic_light_inset(.Some(ui.TrafficLightInset { start: 14.0, top: 14.0 }))
+    state.titlebar_left_inset = sh.titlebar_insets().left
     let scene = ui.Scene.new<chaos_gateway.model.Msg>(1380.0, 860.0)
     let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
     let done = false
@@ -1263,6 +1289,7 @@ pub fn run_gui(scenario: chaos_gateway.model.ScenarioId, seed: u64, ticks: u64) 
         match move pump {
             .Done => break
             .Draw => {
+                state.titlebar_left_inset = sh.titlebar_insets().left
                 draw(state, mut scene.draft)
                 let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
                 drv = move next_d

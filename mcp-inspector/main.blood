@@ -133,7 +133,7 @@ pub fn parse_args(args: [str]) -> CliConfig {
 
 priv fn usage_text() -> str {
     """
-    mcp-inspector — Blood 0.0.28 Native GUI + TUI MCP 2026-07-28 Protocol Debugger & Conformance Lab
+    mcp-inspector — Blood 0.0.30 Native GUI + TUI MCP 2026-07-28 Protocol Debugger & Conformance Lab
 
     Usage:
       mcp-inspector [--gui]                                Launch native macOS Metal GPU GUI (default)

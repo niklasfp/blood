@@ -638,3 +638,121 @@ test "native ui.Alert confirmation descriptor and ui.EV_ALERT matching guard des
     assert pdf_viewer.gui.match_alert_event(.Some(aid), ev_other) is .None
     assert pdf_viewer.gui.match_alert_event(.None, ev_ok) is .None
 }
+
+test "pure-Blood pkg/pdf read_info, page_box, and read_outlines decode metadata, geometry, and bookmarks without FFI" {
+    let bytes = pdf_viewer.sample_pdf.generate_sample_pdf()
+    let meta_res: Result<pdf_viewer.inspector.PurePdfMetaReport, str> = try {
+        .Ok(pdf_viewer.inspector.inspect_pure_pdf_meta(bytes.view_of())?)
+    } catch {
+        e => .Err(pdf.format_pdf_error(e))
+    }
+    assert meta_res.is_ok()
+    let .Ok(meta) = move meta_res else { return }
+
+    // 1. /Info metadata decoded via pdf.read_info
+    assert meta.info.title == .Some("Blood + Darkline Native PDF Report")
+    assert meta.info.author == .Some("Blood v0.0.25")
+    assert meta.info.creator == .Some("pdf-viewer sample generator")
+
+    // 2. Oriented page box geometry decoded via pdf.page_box
+    assert meta.page_boxes.len() == 4u64
+    for i in 0u64..4u64 {
+        let .Some(pb) = meta.page_boxes[i] else { assert false; return }
+        assert pb.width > 611.0 && pb.width < 613.0
+        assert pb.height > 791.0 && pb.height < 793.0
+        assert pb.rotate == 0i64
+    }
+
+    // 3. /Outlines bookmarks decoded via pdf.read_outlines + fallback conversion
+    assert meta.outlines.len() == 4u64
+    assert meta.outlines[0u64].title == "1. Architecture Overview"
+    assert meta.outlines[0u64].depth == 0u64
+    assert meta.outlines[0u64].page == .Some(0u64)
+    assert meta.outlines[3u64].title == "4. Inspection & Formal Proof"
+    assert meta.outlines[3u64].page == .Some(3u64)
+
+    let fallback = pdf_viewer.inspector.outline_to_viewer_entries(meta.outlines.view_of())
+    assert fallback.len() == 4u64
+    assert fallback[0u64].page == 0i32
+    assert fallback[3u64].page == 3i32
+
+    // 4. Dossier bundles read_info, page_box, and read_outlines together
+    let dossier = pdf_viewer.inspector.inspect_pdf_bytes(bytes.view_of())
+    assert dossier.ok
+    assert dossier.info.title == .Some("Blood + Darkline Native PDF Report")
+    assert dossier.outlines.len() == 4u64
+    assert dossier.pages[0u64].has_page_box
+    assert dossier.pages[0u64].box_width > 611.0 && dossier.pages[0u64].box_height > 791.0
+    let cli_rep = pdf_viewer.inspector.format_cli_report("Sample", dossier)
+    assert cli_rep.contains("Title    : Blood + Darkline Native PDF Report")
+    assert cli_rep.contains("PageBox1 : 612x792 pt")
+    assert cli_rep.contains("Outlines : 4 bookmark(s)")
+}
+
+test "v0.0.30 PointerCursor resolves .Pointer on toolbar buttons, thumbnail cards, and outline rows" {
+    let bytes = pdf_viewer.sample_pdf.generate_sample_pdf()
+    let dossier = pdf_viewer.inspector.inspect_pdf_bytes(bytes.view_of())
+    let outline = pdf_viewer.inspector.outline_to_viewer_entries(dossier.outlines.view_of())
+    let state = pdf_viewer.model.AppState {
+        darkline_abi: 52u32
+        page_count: 4u64
+        page_sizes: Vec.filled(4u64, pdf_viewer.darkline.ReaderSize {})
+        dossier: move dossier
+        outline: move outline
+        inspector_tab: .Outline
+    }
+    let scene = ui.Scene.new<pdf_viewer.model.Msg>(1440.0, 900.0)
+    let sh = ui.FakeShell {}
+    let empty_texs = pdf_viewer.gui.DrawTextures {}
+    let _ = scene.step_with(state, mut sh, ui.OutlineText {}) { st, mut v =>
+        pdf_viewer.gui.draw_with_textures(st, empty_texs, mut v)
+    }
+
+    // 1. Toolbar Open button resolves to .Pointer
+    let open_id = ui.key("root")
+        .child("toolbar_wrap")
+        .child("toolbar_row")
+        .child("tb_left")
+        .child("btn_open")
+    let .Some(or) = scene.rect_of(open_id) else { assert false; return }
+    scene.input_with(
+        mut state,
+        .Move { x: or.x + or.w * 0.5, y: or.y + or.h * 0.5 },
+        { st, mut v => pdf_viewer.gui.draw_with_textures(st, empty_texs, mut v) },
+        pdf_viewer.gui.pure_on,
+    )
+    assert scene.cursor() is .Pointer
+
+    // 2. Sidebar thumbnail card resolves to .Pointer
+    let th_id = ui.key("root")
+        .child("workspace")
+        .child("thumbs_panel_wrap")
+        .child("thumbs_col")
+        .child("thumbs_scroll")
+        .child("th_card_0")
+    let .Some(tr) = scene.rect_of(th_id) else { assert false; return }
+    scene.input_with(
+        mut state,
+        .Move { x: tr.x + tr.w * 0.5, y: tr.y + tr.h * 0.5 },
+        { st, mut v => pdf_viewer.gui.draw_with_textures(st, empty_texs, mut v) },
+        pdf_viewer.gui.pure_on,
+    )
+    assert scene.cursor() is .Pointer
+
+    // 3. Outline bookmark row resolves to .Pointer
+    let out_id = ui.key("root")
+        .child("workspace")
+        .child("inspector_wrap")
+        .child("inspector_col")
+        .child("inspector_scroll")
+        .child("card_outline")
+        .child("out_row_0")
+    let .Some(br) = scene.rect_of(out_id) else { assert false; return }
+    scene.input_with(
+        mut state,
+        .Move { x: br.x + br.w * 0.5, y: br.y + br.h * 0.5 },
+        { st, mut v => pdf_viewer.gui.draw_with_textures(st, empty_texs, mut v) },
+        pdf_viewer.gui.pure_on,
+    )
+    assert scene.cursor() is .Pointer
+}

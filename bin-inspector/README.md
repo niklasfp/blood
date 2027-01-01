@@ -34,7 +34,8 @@ All 6 screenshots below were captured directly against **`bin-inspector`'s own c
 
 - **Pure-Blood binary & DWARF parsing (`pkg/binfmt`)**:
   - **Mach-O 64** (thin & Universal/Fat slice selection): parses `mach_header_64`, `LC_SEGMENT_64`, `section_64`, synthetic `__LINKEDIT` coverage, `LC_SYMTAB` `nlist_64` symbols with per-section address-sorted byte size estimation and exact file offsets, `LC_DYLD_EXPORTS_TRIE` fallback, `LC_LOAD_DYLIB` / weak / re-export dependencies, `LC_UUID`, `LC_BUILD_VERSION`, `LC_MAIN` entry point, embedded `__DWARF,__debug_line`, and real **SHA-256 ad-hoc Code Signature verification** (`binfmt.verify_adhoc`).
-  - **ELF 64**, **PE32+**, and **Unix `ar` archives**: parses program/section headers, `.symtab`/`.dynsym`, `DT_NEEDED`, `.debug_line`, PE sections & DLL imports, and archive members — with zero-panic safety on arbitrary corrupt or truncated bytes.
+  - **Unified symbol & DWARF index (`binfmt.Symbols.parse`)**: extracts Build IDs (`build_id()`), resolves function bounds & DWARF source lines (`find`, `find_line`, `offset_to_vaddr`), and falls back gracefully on stripped images (`Symbols.Error.Stripped { build_id }`) while surfacing the embedded Build ID in CLI, GUI, and TUI.
+  - **ELF 64**, **PE32+**, and **Unix `ar` static archives**: parses program/section headers, `.symtab`/`.dynsym`, `DT_NEEDED`, `DT_GNU_HASH` (`exports_dynamic_symbols`), `.debug_line`, PE sections & DLL imports, and `.a` archive member headers via `binfmt.parse_ar_header` & `binfmt.ar_gnu_name_len` (Short, GNU `//` long names, BSD `#1/<len>`, and symbol tables) — with zero-panic safety on arbitrary corrupt or truncated bytes.
   - **Containment topology DAG (`pkg/graph`)**: models `Binary -> Segment -> Section -> Dylib` edges in `graph.DiGraph` and verifies DAG acyclicity (`is_acyclic`).
   - **Built-in rich demo profile**: launching with zero arguments loads a realistic arm64 Mach-O profile with authentic arm64 opcodes, DWARF lines, and dylibs.
 - **Interactive Squarified Treemap (`treemap.blood`)**:
@@ -45,7 +46,7 @@ All 6 screenshots below were captured directly against **`bin-inspector`'s own c
 - **Synchronized Dark/Light & 6 Accent Presets**:
   - Instant Dark Obsidian / Light Porcelain toggle (`T`) and 6 live accents (`t` to cycle, `p` for Theme & Accent Studio): **Electric Indigo**, **Mint Emerald**, **Blood Crimson**, **Solar Amber**, **Arctic Cyan**, and **Neon Rose**.
 - **Two frontends + CLI inspector in one binary (`main.blood`)**:
-  - **GUI (`gui_app.blood`)**: Native macOS Metal GPU desktop window (`ui.SurfaceMode.Standard { unified_toolbar: true }` with `84pt` top-left macOS traffic-light safe inset), full-bleed Liquid-Glass titlebar, draggable horizontal & vertical splitters (`v.on_drag`), proportional vertical scrollbars on all virtualized panes, and headless Retina 2x PNG capture (`--screenshot`).
+  - **GUI (`gui_app.blood`)**: Native macOS Metal GPU desktop window (`ui.SurfaceMode.Standard { unified_toolbar: true }` with `sh.set_traffic_light_inset` + `sh.titlebar_insets()` dynamic macOS clearance and `ui.PointerCursor` `.Pointer`/`.ResizeNS`/`.ResizeEW` feedback), full-bleed Liquid-Glass titlebar, draggable horizontal & vertical splitters (`v.on_drag`), proportional vertical scrollbars on all virtualized panes, and headless Retina 2x PNG capture (`--screenshot`).
   - **TUI (`tui_app.blood`)**: Full-screen 24-bit truecolor terminal inspector with background async binary loader (`scope`/`fork` + `std.sync.Channel` + `terminal.WakeChannel`), Unicode Memory-Map & Bloaty bars, proportional vertical scrollbars, and headless 24-bit ANSI capture (`--tui-dump`).
   - **CLI (`--inspect BIN`)**: Prints a crisp structured binary & top-sections/top-symbols report to stdout in ~18 ms.
 - **Formal verification & property-based tests (`verify_tests.blood`)**:
@@ -53,35 +54,33 @@ All 6 screenshots below were captured directly against **`bin-inspector`'s own c
 
 ## Build Times, Memory Usage & Executable Size Report
 
-Measured on Apple Silicon (`macos-arm64`, Apple Clang, `blood` pre-alpha, release builds optimized by default):
+Measured on Apple Silicon (`macos-arm64`, Apple Clang, `blood 0.0.30`, release builds optimized by default):
 
 ### Toolchain & Test Loop Times
 
 | Command | Time | Result |
 |---|---|---|
-| `blood check` (warm) | **56.7 ms** | `ok: check` (full type, ownership & effect verification) |
-| `blood lint` | **56.0 ms** | `ok: 0 lint findings` across all modules |
-| `blood test` (all 10 tests, uncached `BLOOD_NO_VERDICT_CACHE=1`) | **5.17 s** | `passed=10 failed=0 skipped=0 refused=0` (BFS model check, Tarjan liveness, real reducer conformance, mutation gate, 550 PBT trials, zero-alloc budget, real macOS Mach-O inspection, headless GUI & TUI tests) |
+| `blood check` (warm) | **0.15 s** | `ok: check` (full type, ownership & effect verification) |
+| `blood lint` | **0.05 s** | `ok: 0 lint findings` across all modules |
+| `blood test` (all 13 tests, uncached `BLOOD_NO_VERDICT_CACHE=1`) | **2.88 s** | `passed=13 failed=0 skipped=0 refused=0` (BFS model check, Tarjan liveness, real reducer conformance, mutation gate, 550 PBT trials, zero-alloc budget, real macOS Mach-O inspection, ELF64 `DT_GNU_HASH`, `binfmt.Symbols.parse` + stripped Build ID, `binfmt.parse_ar_header`/`ar_gnu_name_len`, headless GUI & TUI tests) |
 
 ### Build Times & Executable Sizes
 
 | Target Entrypoint | Profile | Build Time | Executable Size | Contents |
 |---|---|---|---|---|
-| `bin_inspector.tui.main` | Release (`blood build`) | **7.48 s** | **1.63 MiB** (`1,704,583 B`) | 24-bit TUI + `binfmt` + `graph` + `fuzzy` + `terminal` |
-| `bin_inspector.gui.main` | Release (`blood build`) | **5.07 s** | **2.04 MiB** (`2,134,695 B`) | Metal GPU GUI + `binfmt` + `graph` + `fuzzy` |
-| `bin_inspector.main` | Release (`blood build`) | **3.73 s** | **2.96 MiB** (`3,098,776 B`) | **Unified Dual GUI + TUI + CLI** in one native binary |
-| `bin_inspector.main` | Dev (`blood build --dev`) | **2.10 s** | **6.64 MiB** (`6,964,536 B`) | Unoptimized `-O0` debug build |
+| `bin_inspector.main` | Release (`blood build --release`) | **0.13 s** (warm) | **2.96 MiB** (`3,101,346 B`) | **Unified Dual GUI + TUI + CLI** in one native binary |
+| `bin_inspector.main` | Dev (`blood build --dev`) | **2.52 s** | **6.76 MiB** (`7,093,630 B`) | Unoptimized `-O0` debug build |
 
 ### Runtime Latency & Memory Usage (`/usr/bin/time -l`, Release Binary)
 
 | Workload | Wall Time | Max RSS | Peak Memory Footprint |
 |---|---|---|---|
-| CLI `--help` startup | **175.4 ms** | **4.77 MiB** (`4,997,120 B`) | **1.73 MiB** (`1,818,984 B`) |
-| CLI `--inspect` (self-inspecting its own 2.96 MiB Mach-O binary + 751-page SHA-256 code-sig verify + DAG) | **17.6 ms** | **11.73 MiB** (`12,304,384 B`) | **8.14 MiB** (`8,536,424 B`) |
-| 2× 24-bit ANSI TUI frames (`--tui-dump`, 144×34 against own 2.96 MiB Mach-O binary) | **61.0 ms** | **13.08 MiB** (`13,713,408 B`) | **8.94 MiB** (`9,372,008 B`) |
-| 4× Retina 2x (`2760×1720`) Metal GPU PNG renders (`--screenshot` against own 2.96 MiB Mach-O binary) | **527.2 ms** | **92.16 MiB** (`96,632,832 B`) | **87.38 MiB** (`91,620,072 B`) |
+| CLI `--help` startup | **< 10 ms** | **4.59 MiB** (`4,816,896 B`) | **1.72 MiB** (`1,802,600 B`) |
+| CLI `--inspect` (self-inspecting its own 2.96 MiB Mach-O binary + 752-page SHA-256 code-sig verify + `binfmt.Symbols.parse` + DAG) | **< 10 ms** | **11.62 MiB** (`12,189,696 B`) | **8.31 MiB** (`8,716,648 B`) |
+| 2× 24-bit ANSI TUI frames (`--tui-dump`, 144×34 against own 2.96 MiB Mach-O binary) | **30 ms** | **12.80 MiB** (`13,418,496 B`) | **9.11 MiB** (`9,552,232 B`) |
+| 4× Retina 2x (`2760×1720`) Metal GPU PNG renders (`--screenshot` against own 2.96 MiB Mach-O binary) | **510 ms** | **88.31 MiB** (`92,602,368 B`) | **78.33 MiB** (`82,133,736 B`) |
 
-> **Note on GPU memory:** The headless Retina 2x Metal surface renders at `2760×1720` BGRA (~19 MiB per framebuffer + PNG encode buffer + Metal driver textures), whereas full Mach-O 64 parsing + 751-page SHA-256 signature verification + TUI rendering stays at **8.94 MiB peak memory footprint**.
+> **Note on GPU memory:** The headless Retina 2x Metal surface renders at `2760×1720` BGRA (~19 MiB per framebuffer + PNG encode buffer + Metal driver textures), whereas full Mach-O 64 parsing + 752-page SHA-256 signature verification + `binfmt.Symbols.parse` + TUI rendering stays at **9.11 MiB peak memory footprint**.
 
 ## Running
 

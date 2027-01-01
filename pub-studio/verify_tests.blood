@@ -1,0 +1,412 @@
+/// Comprehensive unit tests, `pkg/verify` formal model checking, headless UI/TUI tests,
+/// and `@budget(max_heap_allocs: 0)` allocation checks for Blood Pub Studio.
+namespace pub_studio.verify_tests
+
+// ============================================================================
+// 1. Deterministic EPUB 3 Round-Trip Tests (`pkg/epub`)
+// ============================================================================
+
+test "epub: deterministic encode and immediate Book.open round-trip" {
+    let st = pub_studio.publishing.initial_studio_state()
+    assert st.epub_snap.roundtrip_ok
+    assert st.epub_snap.byte_len > 1000u64
+    // 4 chapters + 1 auto-generated BibTeX Bibliography chapter = 5 spine chapters.
+    assert st.epub_snap.chapters.len() == 5u64
+    // nav + 5 chapters = 6 manifest items.
+    assert st.epub_snap.manifest.len() == 6u64
+    assert st.epub_snap.title == "Systems Engineering in Blood — A Field Manual"
+    assert st.epub_snap.creators.len() == 2u64
+    assert st.epub_snap.language == "en"
+
+    // Determinism: encoding twice produces byte-for-byte identical archives.
+    let second = pub_studio.publishing.compile_and_verify_epub(
+        st.project,
+        st.citations.view_of(),
+        1u64,
+        4u64,
+    )
+    assert second.roundtrip_ok
+    assert std.bytes.eq(st.epub_snap.bytes.view_of(), second.bytes.view_of())
+
+    // Opening exported bytes as an external EPUB reconstructs all 5 chapters.
+    let (ext_proj, ext_snap) = pub_studio.publishing.load_external_epub(st.epub_snap.bytes, "roundtrip.epub")?
+    assert ext_snap.roundtrip_ok
+    assert ext_proj.chapters.len() == 5u64
+    assert ext_proj.title == st.project.title
+}
+
+test "epub: chapter range filtering adjusts spine and manifest counts" {
+    let st = pub_studio.publishing.initial_studio_state()
+    let sub = pub_studio.publishing.compile_and_verify_epub(
+        st.project,
+        st.citations.view_of(),
+        2u64,
+        3u64,
+    )
+    assert sub.roundtrip_ok
+    // Chapters 2..=3 (2) + Bibliography (1) = 3 spine items.
+    assert sub.chapters.len() == 3u64
+    assert sub.byte_len < st.epub_snap.byte_len
+}
+
+// ============================================================================
+// 2. Flat-Arena HTML5 DOM Tests (`pkg/html`)
+// ============================================================================
+
+test "html: parse chapter XHTML into flat-arena Tree, structured blocks, and attrs" {
+    let st = pub_studio.publishing.initial_studio_state()
+    let dom = st.dom_snap
+    assert dom.ok
+    assert dom.node_count > 15u64
+    assert dom.body_node_id is .Some(_)
+    assert dom.doc_title.contains("Ownership")
+    assert dom.blocks.len() >= 8u64
+    assert dom.rows.len() >= 10u64
+
+    // Verify `<a href="...">` was extracted via `Tree.attr` into a `LinkItem` block.
+    let found_link = false
+    let found_quote = false
+    let found_code = false
+    for b in dom.blocks {
+        match b {
+            .LinkItem { href, .. } => {
+                if href.contains("github.com/anomalyco/blood") { found_link = true }
+            }
+            .Blockquote { text } => {
+                if text.contains("Determinism") { found_quote = true }
+            }
+            .CodeBlock { text } => {
+                if text.contains("std.bytes.Bytes") { found_code = true }
+            }
+            _ => {}
+        }
+    }
+    assert found_link
+    assert found_quote
+    assert found_code
+}
+
+// ============================================================================
+// 3. Streaming Validating XML Writer & Rollback Safety (`pkg/xml`)
+// ============================================================================
+
+test "xml: Writer emits valid OPF 3.0 and preserves state on error rollback" {
+    let st = pub_studio.publishing.initial_studio_state()
+    let opf = pub_studio.publishing.build_validated_opf_xml(st.project, 1u64, 4u64, true)?
+    assert opf.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+    assert opf.contains("<package")
+    assert opf.contains("version=\"3.0\"")
+    assert opf.contains("<dc:title>Systems Engineering in Blood — A Field Manual</dc:title>")
+    assert opf.contains("<itemref idref=\"ch5\"/>")
+
+    // Rollback-on-error safety: DuplicateAttr, InvalidName, InvalidComment leave buffer intact.
+    let rolled = pub_studio.publishing.xml_writer_rollback_check()?
+    assert rolled.contains("version=\"3.0\"")
+    assert !rolled.contains("9.9")
+    assert !rolled.contains("123-bad")
+    assert !rolled.contains("illegal")
+    assert rolled.contains("<dc:title>Rollback Verified</dc:title>")
+}
+
+// ============================================================================
+// 4. BibTeX Parsing & Citation Insertion (`pkg/bibtex`)
+// ============================================================================
+
+test "bibtex: parse sample bibliography via Entry.get and insert citation into chapter" {
+    let st = pub_studio.publishing.initial_studio_state()
+    assert st.bib_error == ""
+    assert st.citations.len() == 7u64
+    assert st.citations[0].key == "lindqvist2026"
+    assert st.citations[0].kind == "book"
+    assert st.citations[0].year == "2026"
+    assert st.citations[2].key == "plotkin2009"
+    assert st.citations[2].venue.contains("ESOP")
+
+    let before_words = st.project.chapters[0].word_count
+    let _ = pub_studio.publishing.insert_into_active_chapter(mut st, "<p>Extra cite [lamport2002].</p>")
+    assert st.project.chapters[0].xhtml.contains("[lamport2002]")
+    assert st.project.chapters[0].word_count > before_words
+    assert st.epub_snap.roundtrip_ok
+}
+
+// ============================================================================
+// 5. Pure-Blood PDF 1.7 Generator & Inspector (`pkg/pdf`, Zero FFI)
+// ============================================================================
+
+test "pdf: pure-Blood PDF 1.7 round-trips read_info, read_outlines, page_box, text, and Writer slice" {
+    let st = pub_studio.publishing.initial_studio_state()
+    let ps = st.pdf_snap
+    assert ps.ok
+    assert ps.version == "1.7"
+    // Title page + 4 chapter pages + 1 bibliography page = 6 pages.
+    assert ps.page_count == 6u64
+    assert ps.obj_count >= 20u64
+    assert ps.stream_count == 6u64
+
+    // Verify `pdf.read_info`
+    assert ps.info.title == .Some("Systems Engineering in Blood - A Field Manual")
+    assert ps.info.creator == .Some("Blood Pub Studio v0.1.0")
+    assert ps.info.producer is .Some(_)
+
+    // Verify `pdf.read_outlines`
+    assert ps.outlines.len() == 6u64
+    assert ps.outlines[0].title == "Title Page"
+    assert ps.outlines[0].page == .Some(0u64)
+    assert ps.outlines[1].page == .Some(1u64)
+
+    // Verify `pdf.page_box` (/CropBox [18 18 594 774] => 576 x 756 pt, rotate 0)
+    assert ps.page_boxes.len() == 6u64
+    assert ps.page_boxes[0].width == 576.0
+    assert ps.page_boxes[0].height == 756.0
+    assert ps.page_boxes[0].rotate == 0i64
+
+    // Verify `pdf.extract_all_text`
+    assert ps.extracted_text.contains("Ownership Without Garbage Collection")
+    assert ps.extracted_text.contains("Bibliography")
+
+    // Verify `pdf.Writer` + `append_doc_pages` range slice
+    assert ps.range_subset_pages == 4u64
+    assert ps.range_subset_bytes > 500u64
+}
+
+// ============================================================================
+// 6. Desktop UI `SharedDocument`, `NumberInput`, `range_slider` & `FakeShell`
+// ============================================================================
+
+test "ui: NumberInput step/commit/revert and range_slider clamping update studio state" {
+    let .Some(gs) = pub_studio.gui_app.make_gui_state(pub_studio.publishing.initial_studio_state(), 1u64) else {
+        std.test.fail_msg("failed creating GuiState")
+        return
+    }
+    assert gs.studio.typography.font_size_pt == 15.0
+
+    // Step +2 previews 17.0 while committed stays 15.0; Commit updates committed to 17.0.
+    pub_studio.gui_app.on_msg(mut gs, .FontSizeEvent(.Step(2i64)))
+    assert pub_studio.gui_app.effective_font_pt(gs) == 17.0
+    assert gs.studio.typography.font_size_pt == 15.0
+    pub_studio.gui_app.on_msg(mut gs, .FontSizeEvent(.Commit))
+    assert gs.studio.typography.font_size_pt == 17.0
+    assert gs.studio.pdf_snap.ok
+
+    // Step +3 previews 20.0, then Cancel reverts preview cleanly back to 17.0.
+    pub_studio.gui_app.on_msg(mut gs, .FontSizeEvent(.Step(3i64)))
+    assert pub_studio.gui_app.effective_font_pt(gs) == 20.0
+    pub_studio.gui_app.on_msg(mut gs, .FontSizeEvent(.Cancel))
+    assert pub_studio.gui_app.effective_font_pt(gs) == 17.0
+    assert gs.studio.typography.font_size_pt == 17.0
+
+    // Range slider narrows chapter range to 2..3 and recompiles EPUB + PDF
+    pub_studio.gui_app.on_msg(mut gs, .ExportRangeChanged { low: 2.0, high: 3.0 })
+    assert gs.studio.typography.export_start == 2u64
+    assert gs.studio.typography.export_end == 3u64
+    assert gs.studio.epub_snap.chapters.len() == 3u64
+    assert gs.studio.pdf_snap.page_count == 4u64
+}
+
+test "ui: headless FakeShell + ui.Tape drives tabs, SharedDocument editor, and rect_of" {
+    let .Some(gs) = pub_studio.gui_app.make_gui_state(pub_studio.publishing.initial_studio_state(), 1u64) else {
+        std.test.fail_msg("failed creating GuiState")
+        return
+    }
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let scene = ui.Scene.new<pub_studio.model.Msg>(1360.0, 860.0)
+
+    // First frame renders Reader tab cleanly
+    let _ = scene.step_with(gs, mut sh, text) { st, mut v => pub_studio.gui_app.draw(st, mut v) }
+    let ed_tab_id = ui.key("root").child("titlebar").child("tabs").child("tab_1")
+    let .Some(r_tab) = scene.rect_of(ed_tab_id) else {
+        std.test.fail_msg("expected Editor tab rect")
+        return
+    }
+    let cx = r_tab.x + (r_tab.w * 0.5)
+    let cy = r_tab.y + (r_tab.h * 0.5)
+
+    // Replay click on Editor tab via `ui.Tape`
+    let tape = ui.Tape { steps: [
+        .Move { x: cx, y: cy }
+        .Down { x: cx, y: cy }
+        .Up { x: cx, y: cy }
+        .Tick { now_ns: 650_000_000u64 }
+    ] }
+    let run = tape.run_with(
+        mut scene,
+        mut gs,
+        mut sh,
+        text,
+        { st, mut v => pub_studio.gui_app.draw(st, mut v) },
+        { mut st, move m, move cmds =>
+            pub_studio.gui_app.on_msg(mut st, move m)
+            cmds
+        },
+    )
+    assert run.kinds.len() == 4u64
+    assert gs.studio.tab == .Editor
+    assert gs.editor_doc.line_count() >= 10u64
+
+    // Verify PDF Inspector and Bibliography tabs also lay out cleanly under FakeShell
+    pub_studio.gui_app.on_msg(mut gs, .SelectTab(.Bibliography))
+    scene.invalidate()
+    let _ = scene.step_with(gs, mut sh, text) { st, mut v => pub_studio.gui_app.draw(st, mut v) }
+
+    pub_studio.gui_app.on_msg(mut gs, .SelectTab(.PdfInspector))
+    scene.invalidate()
+    let _ = scene.step_with(gs, mut sh, text) { st, mut v => pub_studio.gui_app.draw(st, mut v) }
+}
+
+// ============================================================================
+// 7. Headless TUI Render Test (`pkg/tui`)
+// ============================================================================
+
+test "tui: Runtime renders all 4 publishing tabs with structured content" {
+    let ts = pub_studio.tui_app.TuiState.from_studio(pub_studio.publishing.initial_studio_state())
+    let cfg = tui.RunConfig { title: "Pub Studio Test", mouse: false }
+    let caps = terminal.caps_for("xterm-256color", "truecolor", .Some("octant"), .Some("ghostty"))
+    let rt = tui.Runtime.new<pub_studio.tui_app.TuiMsg>(118u16, 34u16, ui.tokens.Theme.Dark, caps, cfg)
+
+    let tabs: [(pub_studio.model.WorkspaceTab, str)] = [
+        (.Reader, "Ownership Without Garbage Collection")
+        (.Editor, "OPF 3.0 XML")
+        (.Bibliography, "lindqvist2026")
+        (.PdfInspector, "PURE-BLOOD PDF 1.7 INSPECTOR")
+    ]
+    for t in tabs {
+        ts.studio.tab = t.0
+        let _ = rt.render(0u64) { mut v => pub_studio.tui_app.draw(mut ts, mut v) }
+        let frame = rt.capture_text()
+        assert frame.contains(t.1)
+    }
+}
+
+// ============================================================================
+// 8. Formal Model Checking (`pkg/verify` Exhaustive Exploration)
+// ============================================================================
+
+@derive(Eq, Hash, Copy, Show)
+priv struct StudioModelState {
+    pub tab: u64
+    pub chapter: u64
+    pub start_ch: u64
+    pub end_ch: u64
+    pub font_pt: u64
+    pub dark: bool
+}
+
+@derive(Eq, Copy, Show)
+priv enum StudioAction {
+    NextTab
+    NextChapter
+    NarrowStart
+    NarrowEnd
+    ResetRange
+    BumpFont
+    ShrinkFont
+    ToggleTheme
+}
+
+@derive(Copy)
+priv struct StudioModel {
+    pub chapter_count: u64
+}
+
+impl verify.Model<StudioModelState, StudioAction> for StudioModel {
+    fn init(_m: StudioModel, mut out: Vec<StudioModelState>) {
+        out.push(StudioModelState {
+            tab: 0u64
+            chapter: 0u64
+            start_ch: 1u64
+            end_ch: 4u64
+            font_pt: 15u64
+            dark: false
+        })
+    }
+
+    fn actions(_m: StudioModel, _s: StudioModelState, mut out: Vec<StudioAction>) {
+        out.push(.NextTab)
+        out.push(.NextChapter)
+        out.push(.NarrowStart)
+        out.push(.NarrowEnd)
+        out.push(.ResetRange)
+        out.push(.BumpFont)
+        out.push(.ShrinkFont)
+        out.push(.ToggleTheme)
+    }
+
+    fn step(m: StudioModel, s: StudioModelState, a: StudioAction) -> Option<StudioModelState> {
+        let next = s
+        match a {
+            .NextTab => { next.tab = (s.tab + 1u64) % 4u64 }
+            .NextChapter => { next.chapter = (s.chapter + 1u64) % m.chapter_count }
+            .NarrowStart => {
+                let (lo, hi) = pub_studio.model.normalize_chapter_range(s.start_ch + 1u64, s.end_ch, m.chapter_count)
+                next.start_ch = lo
+                next.end_ch = hi
+            }
+            .NarrowEnd => {
+                let new_e = if s.end_ch > 1u64 { s.end_ch - 1u64 } else { 1u64 }
+                let (lo, hi) = pub_studio.model.normalize_chapter_range(s.start_ch, new_e, m.chapter_count)
+                next.start_ch = lo
+                next.end_ch = hi
+            }
+            .ResetRange => {
+                next.start_ch = 1u64
+                next.end_ch = m.chapter_count
+            }
+            .BumpFont => {
+                let clamped = pub_studio.model.clamp_font_size((s.font_pt + 3u64).to_f64())
+                next.font_pt = clamped.to_u64()
+            }
+            .ShrinkFont => {
+                let raw = if s.font_pt >= 3u64 { (s.font_pt - 3u64).to_f64() } else { 8.0 }
+                let clamped = pub_studio.model.clamp_font_size(raw)
+                next.font_pt = clamped.to_u64()
+            }
+            .ToggleTheme => { next.dark = !s.dark }
+        }
+        .Some(next)
+    }
+
+    fn check(m: StudioModel, s: StudioModelState, mut broken: Vec<verify.FailureId>) {
+        if s.tab >= 4u64 { broken.push(verify.FailureId.invariant("check", .Custom("tab_bounds"))) }
+        if s.chapter >= m.chapter_count { broken.push(verify.FailureId.invariant("check", .Custom("chapter_bounds"))) }
+        if s.start_ch < 1u64 || s.start_ch > s.end_ch || s.end_ch > m.chapter_count {
+            broken.push(verify.FailureId.invariant("check", .Custom("export_range_invariant")))
+        }
+        if s.font_pt < 11u64 || s.font_pt > 24u64 {
+            broken.push(verify.FailureId.invariant("check", .Custom("font_size_invariant")))
+        }
+    }
+}
+
+test "verify: exhaustive state-space exploration proves typography and export-range invariants" {
+    let spec = verify.spec(StudioModel { chapter_count: 4u64 })
+    let space = spec.explore(verify.ExploreOptions {
+        name: "pub_studio_state_invariants"
+        max_states: .Some(5000u64)
+        deadlock: true
+    })
+    assert space.is_exhausted()
+    assert space.states_len() > 100u64
+}
+
+// ============================================================================
+// 9. Zero-Allocation Budget Tests (`@budget(max_heap_allocs: 0)`)
+// ============================================================================
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_hot_paths(sample_bytes: [u8]) -> u64 {
+    let f = pub_studio.model.clamp_font_size(99.0)
+    let lh = pub_studio.model.clamp_line_height(50.0)
+    let mg = pub_studio.model.clamp_margin(200.0)
+    let (lo, hi) = pub_studio.model.normalize_chapter_range(5u64, 2u64, 4u64)
+    let words = pub_studio.model.count_xhtml_words(sample_bytes)
+    let lines = pub_studio.model.count_lines_zero_alloc(sample_bytes)
+    f.to_u64() + lh.to_u64() + mg.to_u64() + lo + hi + words + lines
+}
+
+test "budget: zero heap allocations for clamping, range normalization, and XHTML scanning" {
+    let sample = std.bytes.of_str("<h1>Title</h1>\n<p>Zero allocation Blood scanner works.</p>")
+    let total = zero_alloc_hot_paths(sample.view_of())
+    // 24 + 120 + 96 + 2 + 4 + 6 + 2 = 254
+    assert total == 254u64
+}

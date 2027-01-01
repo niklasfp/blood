@@ -86,6 +86,7 @@ pub struct AppState {
     pub cwd: str
     pub win_w: f32
     pub win_h: f32
+    pub titlebar_left: f32 = 0.0
     pub lua_open: bool
     pub lua_input: str
     pub lua_log: Vec<LuaLogEntry>
@@ -597,12 +598,19 @@ priv fn sf_icon(mut v: ui.View<Msg>, key: str, symbol: str, size: f32, color: ui
 
 /// Compact minimal `32pt` full-bleed top titlebar (Ghostty/Zellij style, 84pt macOS traffic-light inset).
 priv fn draw_top_titlebar(mut v: ui.View<Msg>, p: term_mux.theme.MuxPalette, s: AppState) {
+    let left_inset = if s.titlebar_left > 0.0 {
+        s.titlebar_left + 12.0
+    } else if std.os.macos() {
+        84.0
+    } else {
+        14.0
+    }
     let bar_st = v.style(ui.Style {
         bg: .Some(p.bar_bg)
         border_w: 1.0
         border: .Some(p.divider)
         radius: 0.0
-        pad: ui.Insets { left: 84.0, top: 3.0, right: 12.0, bottom: 3.0 }
+        pad: ui.Insets { left: left_inset, top: 3.0, right: 12.0, bottom: 3.0 }
         clip_children: true
     })
     let brand_st = v.style(ui.Style { font: font_bold(12.0), color: .Some(p.text) })
@@ -679,6 +687,7 @@ priv fn draw_top_titlebar(mut v: ui.View<Msg>, p: term_mux.theme.MuxPalette, s: 
                 })
                 v.row_ix(pid, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: tab_st }) { mut v =>
                     v.on_click(.FocusPane { pane_id: pid })
+                    v.cursor(.Pointer)
                     v.text("ti_num", "${ti + 1u64}:", idx_txt)
                     v.text("ti_lbl", title, tab_txt)
                 }
@@ -717,28 +726,33 @@ priv fn draw_top_titlebar(mut v: ui.View<Msg>, p: term_mux.theme.MuxPalette, s: 
 
             v.row("btn_split_v", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: btn_st }) { mut v =>
                 v.on_click(.SplitV)
+                v.cursor(.Pointer)
                 sf_icon(mut v, "sv_ic", "rectangle.split.2x1", 11.5, p.text)
                 v.text("sv_t", "Split V", action_lbl)
             }
             v.row("btn_split_h", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: btn_st }) { mut v =>
                 v.on_click(.SplitH)
+                v.cursor(.Pointer)
                 sf_icon(mut v, "sh_ic", "rectangle.split.1x2", 11.5, p.text)
                 v.text("sh_t", "Split H", action_lbl)
             }
             let is_zoomed = s.tree.zoomed is .Some(_)
             v.row("btn_zoom", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: if is_zoomed { active_btn_st } else { btn_st } }) { mut v =>
                 v.on_click(.ToggleZoom)
+                v.cursor(.Pointer)
                 sf_icon(mut v, "zm_ic", if is_zoomed { "arrow.down.right.and.arrow.up.left" } else { "arrow.up.left.and.arrow.down.right" }, 11.0, if is_zoomed { p.accent } else { p.text })
                 v.text("zm_t", "Zoom", action_lbl)
             }
             v.row("btn_lua", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: if s.lua_open { active_btn_st } else { btn_st } }) { mut v =>
                 v.on_click(.ToggleLuaDrawer)
+                v.cursor(.Pointer)
                 sf_icon(mut v, "lu_ic", "chevron.left.forwardslash.chevron.right", 11.0, if s.lua_open { p.accent } else { p.cyan })
                 v.text("lu_t", "Lua 5.1", action_lbl)
             }
             let dot_st = v.style(ui.Style { bg: .Some(p.accent), corners: .Circle })
             v.row("btn_theme", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: if s.theme_modal { active_btn_st } else { btn_st } }) { mut v =>
                 v.on_click(.ToggleThemeModal)
+                v.cursor(.Pointer)
                 v.rect("th_dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot_st })
                 sf_icon(mut v, "th_ic", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 11.0, p.accent)
             }
@@ -838,6 +852,7 @@ priv fn draw_leaf_pane(
                         if pane_count > 1u64 {
                             v.row("pclose", ui.Box { w: .Hug, h: .Hug, align: .Center, style: close_st }) { mut v =>
                                 v.on_click(.ClosePane { pane_id })
+                                v.cursor(.Pointer)
                                 v.text("px", "×", close_txt)
                             }
                         }
@@ -851,6 +866,7 @@ priv fn draw_leaf_pane(
                 // Real GPU terminal renderer (`pkg/ui.terminal.view_pane`).
                 v.col("pbody", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                     v.on_click(.FocusPane { pane_id })
+                    v.cursor(.Text)
                     ui.terminal.view_pane(mp.pane, mut v)
                 }
             }
@@ -897,6 +913,7 @@ priv fn draw_split_node(
                     v.row_at("vsplit", id, ui.Box { w: w_sizing, h: h_sizing, gap: 0.0 }) { mut v =>
                         draw_split_node(mut v, p, s, first, w1, avail_h, .Fixed { pt: w1 }, .Fill)
                         v.col("vdiv", ui.Box { w: .Fixed { pt: DIVIDER_PT }, h: .Fill, align: .Center, justify: .Center, style: div_st }) { mut v =>
+                            v.cursor(.ResizeEW)
                             v.on_drag { ev =>
                                 if (ev.kind is .Move || ev.kind is .End) && start_w > 20.0 {
                                     let delta = ((ev.dx / start_w) * 10000.0).to_i32()
@@ -926,6 +943,7 @@ priv fn draw_split_node(
                     v.col_at("hsplit", id, ui.Box { w: w_sizing, h: h_sizing, gap: 0.0 }) { mut v =>
                         draw_split_node(mut v, p, s, first, avail_w, h1, .Fill, .Fixed { pt: h1 })
                         v.row("hdiv", ui.Box { w: .Fill, h: .Fixed { pt: DIVIDER_PT }, align: .Center, justify: .Center, style: div_st }) { mut v =>
+                            v.cursor(.ResizeNS)
                             v.on_drag { ev =>
                                 if (ev.kind is .Move || ev.kind is .End) && start_h > 20.0 {
                                     let delta = ((ev.dy / start_h) * 10000.0).to_i32()
@@ -1007,32 +1025,39 @@ priv fn draw_lua_drawer(mut v: ui.View<Msg>, p: term_mux.theme.MuxPalette, s: Ap
             v.row("ld_chips", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
                 v.row("ch_sv", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
                     v.on_click(.RunLuaPreset { script: "mux.split_v()" })
+                    v.cursor(.Pointer)
                     v.text("ch_sv_t", "mux.split_v()", chip_txt)
                 }
                 v.row("ch_sh", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
                     v.on_click(.RunLuaPreset { script: "mux.split_h()" })
+                    v.cursor(.Pointer)
                     v.text("ch_sh_t", "mux.split_h()", chip_txt)
                 }
                 v.row("ch_th", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
                     let next_mode = s.theme_mode.toggle().name()
                     v.on_click(.RunLuaPreset { script: "mux.theme('$next_mode')" })
+                    v.cursor(.Pointer)
                     v.text("ch_th_t", "mux.theme('$next_mode')", chip_txt)
                 }
                 v.row("ch_ac", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
                     let next_acc = s.accent.next().short_name()
                     v.on_click(.RunLuaPreset { script: "mux.accent('$next_acc')" })
+                    v.cursor(.Pointer)
                     v.text("ch_ac_t", "mux.accent('$next_acc')", chip_txt)
                 }
                 v.row("ch_in", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
                     v.on_click(.RunLuaPreset { script: "mux.info()" })
+                    v.cursor(.Pointer)
                     v.text("ch_in_t", "mux.info()", chip_txt)
                 }
                 v.row("ch_clr", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
                     v.on_click(.ClearLuaLog)
+                    v.cursor(.Pointer)
                     v.text("ch_clr_t", "Clear", v.style(ui.Style { font: font_medium(10.5), color: .Some(p.muted) }))
                 }
                 v.row("ch_x", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
                     v.on_click(.CloseOverlays)
+                    v.cursor(.Pointer)
                     v.text("ch_x_t", "Esc", v.style(ui.Style { font: font_medium(10.5), color: .Some(p.muted) }))
                 }
             }
@@ -1129,8 +1154,10 @@ priv fn draw_lua_drawer(mut v: ui.View<Msg>, p: term_mux.theme.MuxPalette, s: Ap
                 },
                 { move txt => .SetLuaInput { text: move txt } },
             )
+            v.cursor(.Text)
             v.row("ld_run", ui.Box { w: .Hug, h: .Hug, align: .Center, style: run_st }) { mut v =>
                 v.on_click(.RunLuaInput)
+                v.cursor(.Pointer)
                 v.text("ld_rt", "Run ↵", run_txt)
             }
         }
@@ -1201,6 +1228,7 @@ priv fn draw_bottom_status_strip(mut v: ui.View<Msg>, p: term_mux.theme.MuxPalet
         })
         v.row("bs_lua_btn", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: cmd_pill }) { mut v =>
             v.on_click(.OpenLuaDrawer)
+            v.cursor(.Pointer)
             v.text("bs_lc", ":", hint_key)
             v.text("bs_lt", "lua 5.1 command...", hint_lbl)
         }
@@ -1278,6 +1306,7 @@ priv fn draw_accent_swatch(
 
     v.row(key, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0, style: card_st }) { mut v =>
         v.on_click(.SetAccent { accent: preset })
+        v.cursor(.Pointer)
         v.row("sw_l", ui.Box { w: .Hug, h: .Hug, gap: 9.0, align: .Center }) { mut v =>
             v.rect("sw_d", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: dot_st })
             v.text("sw_n", preset.label(), lbl_st)
@@ -1346,10 +1375,12 @@ priv fn draw_theme_studio_modal(mut v: ui.View<Msg>, p: term_mux.theme.MuxPalett
                     let dark_on = s.theme_mode is .Dark
                     v.row("m_dark", ui.Box { w: .Hug, h: .Hug, style: if dark_on { mode_btn_active } else { mode_btn_idle } }) { mut v =>
                         v.on_click(.SetThemeMode { mode: .Dark })
+                        v.cursor(.Pointer)
                         v.text("md_t", "Dark", if dark_on { act_txt } else { idle_txt })
                     }
                     v.row("m_light", ui.Box { w: .Hug, h: .Hug, style: if !dark_on { mode_btn_active } else { mode_btn_idle } }) { mut v =>
                         v.on_click(.SetThemeMode { mode: .Light })
+                        v.cursor(.Pointer)
                         v.text("ml_t", "Light", if !dark_on { act_txt } else { idle_txt })
                     }
                 }
@@ -1371,6 +1402,7 @@ priv fn draw_theme_studio_modal(mut v: ui.View<Msg>, p: term_mux.theme.MuxPalett
                 v.text("th_lua", "Lua API: mux.theme('dark'|'light'), mux.accent('emerald')", v.style(ui.Style { font: font_mono(11.0), color: .Some(p.muted) }))
                 v.row("th_done", ui.Box { w: .Hug, h: .Hug, style: mode_btn_active }) { mut v =>
                     v.on_click(.CloseOverlays)
+                    v.cursor(.Pointer)
                     v.text("thd_t", "Done (Esc)", act_txt)
                 }
             }
@@ -1629,6 +1661,9 @@ pub fn run_gui(live_pty: bool, cwd: str) -> u8 needs {
     let sh = ui.Window.open(1380.0, 860.0, "term-mux", ui.tokens.Theme.Dark, mode)
     if !sh.is_open() { return 2u8 }
     defer sh.close()
+    if std.os.macos() {
+        let _ = sh.set_traffic_light_inset(.Some(ui.TrafficLightInset { start: 14.0, top: 14.0 }))
+    }
 
     let pty_tbl = term_mux.session.PtyTable.new()
     defer pty_tbl.close_all()
@@ -1646,6 +1681,7 @@ pub fn run_gui(live_pty: bool, cwd: str) -> u8 needs {
         build_demo_state(.Dark, .Indigo)
     }
 
+    state.titlebar_left = sh.titlebar_insets().left
     let _ = flush_effects(mut state, mut pty_tbl, mut lua_host, sh, 1_000_000u64)
     sync_pane_focus_flags(mut state, 1_000_000u64)
 
@@ -1667,6 +1703,7 @@ pub fn run_gui(live_pty: bool, cwd: str) -> u8 needs {
 
         // 2. Render frame if anything changed.
         if needs_draw {
+            state.titlebar_left = sh.titlebar_insets().left
             let kind = scene.step_host_with(state, mut sh, draw)
             let _ = sh.present(mut scene, kind, true)
             needs_draw = false

@@ -86,11 +86,11 @@ impl verify.Model<GalleryAbs, GalleryAct> for GalleryModel {
     fn step(m: GalleryModel, s: GalleryAbs, a: GalleryAct) -> Option<GalleryAbs> {
         match a {
             .NextStory => {
-                let next = if m.plant_story_oob_bug { s.story_ix + 1u8 } else { (s.story_ix + 1u8) % 31u8 }
+                let next = if m.plant_story_oob_bug { s.story_ix + 1u8 } else { (s.story_ix + 1u8) % 32u8 }
                 .Some(GalleryAbs { story_ix: next, ..s })
             }
             .PrevStory => {
-                let prev = if s.story_ix == 0u8 { 30u8 } else { s.story_ix - 1u8 }
+                let prev = if s.story_ix == 0u8 { 31u8 } else { s.story_ix - 1u8 }
                 .Some(GalleryAbs { story_ix: prev, ..s })
             }
             .CycleStageTab => .Some(GalleryAbs { tab_ix: (s.tab_ix + 1u8) % 5u8, ..s })
@@ -107,7 +107,7 @@ impl verify.Model<GalleryAbs, GalleryAct> for GalleryModel {
     }
 
     fn check(_m: GalleryModel, s: GalleryAbs, mut broken: Vec<verify.FailureId>) {
-        if s.story_ix >= 31u8 {
+        if s.story_ix >= 32u8 {
             broken.push(verify.FailureId.invariant("gallery", .Custom("story_ix_oob")))
         }
         if s.tab_ix >= 5u8 {
@@ -279,7 +279,7 @@ test "property: story indexing, knob clamping, and bounded toast queue hold unde
 @budget(max_heap_allocs: 0)
 priv fn zero_alloc_hot_path_check() -> bool {
     let all_ok = true
-    for i in 0u64..31u64 {
+    for i in 0u64..32u64 {
         let id = ui_gallery.state.story_by_index(i)
         if ui_gallery.state.story_index(id) != i {
             all_ok = false
@@ -318,6 +318,7 @@ test "CLI parse_args and fuzzy palette filtering" {
     assert ui_gallery.state.find_story_by_slug("pdf-zip") is .Some(.PkgPdfArchives)
     assert ui_gallery.state.find_story_by_slug("font") is .Some(.PkgFont)
     assert ui_gallery.state.find_story_by_slug("mcp") is .Some(.PkgMcp)
+    assert ui_gallery.state.find_story_by_slug("publishing") is .Some(.PkgPublishing)
 }
 
 test "GUI headless ui.Tape drives navigation, Live Twin capture, and theme toggle" {
@@ -402,7 +403,7 @@ test "ui.desktop.Host.Memory verifies native desktop notifications and dock badg
     }
 }
 
-test "all 13 pkg/* showcases render in GUI, TUI, and procedural RGBA rasterizers" {
+test "all 14 pkg/* showcases render in GUI, TUI, and procedural RGBA rasterizers" {
     // 1. Procedural Mermaid+SVG, Noise+Color, and WGSL Shader RGBA generators
     let (mmd_rgba, mw, mh) = ui_gallery.pkg_media.render_mermaid_rgba(0u64)
     assert mw > 0u64 && mh > 0u64 && mmd_rgba.len() == mw * mh * 4u64
@@ -411,27 +412,27 @@ test "all 13 pkg/* showcases render in GUI, TUI, and procedural RGBA rasterizers
     let (sh_rgba, sw, sh_h) = ui_gallery.pkg_audio_shader.render_shader_rgba(0u64, 1.5)
     assert sw > 0u64 && sh_h > 0u64 && sh_rgba.len() == sw * sh_h * 4u64
 
-    // 2. Headless GUI step across all 13 Packages stories
+    // 2. Headless GUI step across all 14 Packages stories
     let gs = ui_gallery.gui_app.GuiState.new()
     let scene = ui.Scene.new<ui_gallery.model.Msg>(1320.0, 840.0)
     let sh = ui.FakeShell {}
     let text = ui.OutlineText {}
-    let pkg_ids: [ui_gallery.model.StoryId; 13] = [
+    let pkg_ids: [ui_gallery.model.StoryId; 14] = [
         .PkgMarkdown, .PkgProcedural, .PkgTextTools, .PkgDataFormats, .PkgAlgorithms, .PkgLuaSqlite,
         .PkgTerminalPane, .PkgWebHtml, .PkgAudioShader, .PkgSecurityData, .PkgPdfArchives,
-        .PkgFont, .PkgMcp,
+        .PkgFont, .PkgMcp, .PkgPublishing,
     ]
-    for i in 0u64..13u64 {
+    for i in 0u64..14u64 {
         gs.app.story = pkg_ids[i]
         scene.invalidate()
         let _ = scene.step_outline_with(gs, mut sh, text) { st, mut v => ui_gallery.gui_app.draw(st, mut v) }
         assert scene.node_count() > 30u64
     }
 
-    // 3. Headless TUI draw across all 13 Packages stories
+    // 3. Headless TUI draw across all 14 Packages stories
     let ts = ui_gallery.tui_app.TuiState.new()
     let app = tui.TestApp.new<ui_gallery.model.Msg>(120u16, 36u16)
-    for i in 0u64..13u64 {
+    for i in 0u64..14u64 {
         ts.app.story = pkg_ids[i]
         let _ = app.draw { mut v => ui_gallery.tui_app.draw(mut ts, mut v) }
         assert app.contains("BLOOD GALLERY")
@@ -559,4 +560,97 @@ test "Blood 0.0.28 APIs: WheelEase, Parquet, image.crop/resample_region, ColorMa
     assert gs.app.knobs.desktop_result.contains("confirmed")
     ui_gallery.gui_app.handle_alert_event(mut gs, 8i32, ui.ALERT_CANCEL)
     assert gs.app.knobs.desktop_result.contains("cancelled")
+}
+
+test "Blood 0.0.30 Inputs: range_slider, NumberInput preview/commit/cancel, v.editor & PointerCursor" {
+    // 1. NumberInput state machine (preview, validation error, commit, cancel)
+    let gs = ui_gallery.gui_app.GuiState.new()
+    let cmds = ui.Cmds.new<ui_gallery.model.Msg>()
+    ui_gallery.gui_app.on_msg(mut gs, .NumberInputEv { ev: .Text("96.5 px") }, mut cmds)
+    assert gs.number_input.is_editing()
+    assert gs.number_input.error() is .None
+    assert gs.number_input.value(gs.app.knobs.num_val) == 96.5
+    ui_gallery.gui_app.on_msg(mut gs, .NumberInputEv { ev: .Commit }, mut cmds)
+    assert !gs.number_input.is_editing()
+    assert gs.app.knobs.num_val == 96.5
+    assert gs.app.knobs.num_commits == 1u64
+
+    // Invalid draft stays open with error, Cancel reverts cleanly
+    ui_gallery.gui_app.on_msg(mut gs, .NumberInputEv { ev: .Text("999") }, mut cmds)
+    assert gs.number_input.error() is .Some(.AboveMax)
+    ui_gallery.gui_app.on_msg(mut gs, .NumberInputEv { ev: .Cancel }, mut cmds)
+    assert !gs.number_input.is_editing()
+    assert gs.app.knobs.num_val == 96.5
+
+    // 2. range_slider clamping & min_gap enforcement via reducer
+    let _ = ui_gallery.state.reduce(mut gs.app, .SetRangeSlider { low: 0.30, high: 0.85 })
+    assert gs.app.knobs.range_low == 0.30 && gs.app.knobs.range_high == 0.85
+
+    // 3. Render Inputs & WindowChrome headlessly and verify v.editor + PointerCursor
+    assert gs.editor_doc is .Some(_) && gs.editor_owner is .Some(_)
+    if gs.editor_doc is .Some(doc) {
+        assert doc.line_count() == 3u64 && doc.rev() == 0u64 && doc.len() > 40u64
+    }
+    gs.app.story = .Inputs
+    let scene = ui.Scene.new<ui_gallery.model.Msg>(1320.0, 840.0)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = scene.step_outline_with(gs, mut sh, text) { st, mut v => ui_gallery.gui_app.draw(st, mut v) }
+    assert scene.node_count() > 50u64
+
+    gs.app.story = .WindowChrome
+    scene.invalidate()
+    let _ = scene.step_outline_with(gs, mut sh, text) { st, mut v => ui_gallery.gui_app.draw(st, mut v) }
+    assert scene.node_count() > 40u64
+    let hand_key = ui.key("root_stack").child("shell").child("workspace").child("main_pane").child("stage_scroll").child("st_win").child("wn_cursors").child("wcur_1")
+    if scene.rect_of(hand_key) is .Some(r) {
+        scene.input_with(
+            mut gs,
+            .Move { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 },
+            { st, mut v => ui_gallery.gui_app.draw(st, mut v) },
+            { mut st, move m, move c =>
+                let out = c
+                ui_gallery.gui_app.on_msg(mut st, move m, mut out)
+                out
+            },
+        )
+        assert scene.cursor() is .Pointer
+    }
+}
+
+test "Blood 0.0.29/0.0.30 PkgPublishing: epub, bibtex, s3.sigv4 (Unaudited), html.Tree, xml.Writer, pdf & std.Log.Sim" {
+    // 1. pkg/epub round-trip across both presets
+    for i in 0u64..2u64 {
+        let ep = ui_gallery.pkg_publishing.run_epub_demo(i)
+        assert ep.ok
+        assert ep.archive_bytes > 400u64
+        assert ep.chapters.len() == 3u64
+        assert ep.chapters[0].verified
+    }
+
+    // 2. pkg/bibtex parsing across both presets
+    for i in 0u64..2u64 {
+        let bib = ui_gallery.pkg_publishing.run_bibtex_demo(i)
+        assert bib.ok
+        assert bib.entries.len() == 3u64
+        assert bib.total_fields >= 12u64
+    }
+
+    // 3. pkg/s3/sigv4 + crypto.Unaudited deterministic signing & presign
+    for i in 0u64..2u64 {
+        let s3d = ui_gallery.pkg_publishing.run_sigv4_demo(i)
+        assert s3d.ok
+        assert s3d.auth_header.starts_with("AWS4-HMAC-SHA256 ")
+        assert s3d.presigned_url.contains("X-Amz-Signature=")
+    }
+
+    // 4. html.Tree, xml.Writer, pdf.read_info/outlines/page_box & std.Log.Sim filtering
+    let v_trace = ui_gallery.pkg_publishing.run_v29_core_demo(0u64)
+    let v_warn = ui_gallery.pkg_publishing.run_v29_core_demo(2u64)
+    assert v_trace.ok && v_warn.ok
+    assert v_trace.html_title == "Blood 0.0.30 Digest" && v_trace.html_nodes > 5u64
+    assert v_trace.xml_bytes > 80u64
+    assert v_trace.pdf_title == "Blood Publishing Spec" && v_trace.pdf_outlines == 2u64 && v_trace.pdf_box_text.contains("612x792")
+    assert v_trace.log_events == 3u64 && v_trace.log_spans == 1u64
+    assert v_warn.log_events == 1u64
 }

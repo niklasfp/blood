@@ -288,6 +288,7 @@ priv fn ide_primary_button(
     let lbl_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.on_accent) })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st }) { mut v =>
         v.on_click(move msg)
+        v.cursor(.Pointer)
         if symbol != "" {
             sf_icon(mut v, "ic", symbol, 11.0, p.on_accent)
         }
@@ -320,6 +321,7 @@ priv fn draw_v_splitter(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
         pressed_bg: .Some(p.accent)
     })
     v.col(key, ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: track_st }) { mut v =>
+        v.cursor(.ResizeEW)
         v.on_drag { ev =>
             match ev.kind {
                 .Start => .Some(.StartSidebarDrag)
@@ -346,6 +348,7 @@ priv fn draw_h_splitter(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
         pressed_bg: .Some(p.accent)
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 3.0 }, style: track_st }) { mut v =>
+        v.cursor(.ResizeNS)
         v.on_drag { ev =>
             match ev.kind {
                 .Start => .Some(.StartEditorDrag)
@@ -529,6 +532,7 @@ priv fn draw_query_sidebar(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalett
                 let ic_col = if tbl.kind == "view" { p.cyan } else { p.accent }
                 v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: r_st }) { mut v =>
                     v.on_click(.SelectTable { idx: i })
+                    v.cursor(.Pointer)
                     v.row("nm_g", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
                         sf_icon(mut v, "ic", ic, 12.0, ic_col)
                         v.text("nm", truncate_str(tbl.name, 22), name_st)
@@ -557,6 +561,7 @@ priv fn draw_query_sidebar(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalett
                 let cat_col = if pr.category == "Finance" { p.emerald } else if pr.category == "Ops" { p.amber } else { p.accent }
                 v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: r_st }) { mut v =>
                     v.on_click(.SelectPreset { idx: i })
+                    v.cursor(.Pointer)
                     v.text_box("pn", truncate_str(pr.name, 21), .Fill, .Hug, pre_st)
                     v.text("pc", pr.category, v.style(ui.Style { font: font_mono(9.5), color: .Some(cat_col) }))
                 }
@@ -620,6 +625,7 @@ priv fn draw_query_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s
                         let clr_st = ide_pill_style(mut v, p.canvas, p.divider_strong)
                         v.row("clr_btn", ui.Box { w: .Hug, h: .Hug, style: clr_st }) { mut v =>
                             v.on_click(.SetQuerySql { sql: "" })
+                            v.cursor(.Pointer)
                             v.text("ct", "Clear", muted_st)
                         }
                         ide_primary_button(mut v, p, "run_sql_btn", "play.fill", "Run SQL (⌘↵)", .RunActiveQuery)
@@ -636,6 +642,7 @@ priv fn draw_query_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s
                     clip_children: true
                 })
                 v.col("sql_code_surface", ui.Box { w: .Fill, h: .Fill, style: surface_st }) { mut v =>
+                    v.cursor(.Text)
                     v.scroll("sql_view", ui.Box { w: .Fill, h: .Fill, gap: 1.0 }) { mut v =>
                         if s.sql_lines.len() == 0 {
                             let placeholder_line = sql_workbench.model.HighlightedLine { line_no: 1, text: "" }
@@ -693,11 +700,13 @@ priv fn draw_query_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s
                         let btn_st = ide_pill_style(mut v, p.canvas, p.divider_strong)
                         v.row("pq_quick_btn", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: btn_st }) { mut v =>
                             v.on_click(.ExportParquet)
+                            v.cursor(.Pointer)
                             sf_icon(mut v, "pqi", "shippingbox.fill", 10.0, p.cyan)
                             v.text("pqt", "Parquet", muted_st)
                         }
                         v.row("exp_btn", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                             v.on_click(.SelectTab { tab: .Export })
+                            v.cursor(.Pointer)
                             v.text("et", "Export →", muted_st)
                         }
                     }
@@ -757,6 +766,7 @@ priv fn draw_query_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, s
                                 let rn_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(if is_sel { p.accent } else { p.muted }) })
                                 v.row_ix(ri, ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: row_st }) { mut v =>
                                     v.on_click(.SelectRow { idx: ri })
+                                    v.cursor(.Pointer)
                                     v.text_box("rn", "${ri + 1}", .Fixed { pt: 30.0 }, .Hug, rn_st)
                                     let row = s.result.rows[ri]
                                     for ci in col_start..col_end {
@@ -822,6 +832,7 @@ priv fn draw_schema_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
                         let r_st = list_row_style(mut v, p, sel)
                         v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: r_st }) { mut v =>
                             v.on_click(.SelectTable { idx: i })
+                            v.cursor(.Pointer)
                             v.col("tc", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
                                 v.text("tn", tbl.name, mono_st)
                                 v.text("tm", "${tbl.kind} · ${tbl.columns.len()} cols · ${tbl.row_count} rows", muted_st)
@@ -840,7 +851,9 @@ priv fn draw_schema_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
                     }
                     v.row("pqr", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
                         ui.kit.button(mut v, "pq_exp", "Export", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .ExportParquet)
+                        v.cursor(.Pointer)
                         ui.kit.button(mut v, "pq_open", "Inspect…", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenParquetModal)
+                        v.cursor(.Pointer)
                     }
                 }
                 ui.kit.divider_h(mut v, "pqdiv", p.kit_theme)
@@ -1277,9 +1290,11 @@ priv fn draw_export_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
                     }
                 })
                 v.field("exp_path_field", "export_query.csv", s.csv_export_path, ui.FieldSpec { style: field_st }, { move path => .SetExportPath { path: move path } })
+                v.cursor(.Text)
                 v.row("exp_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                     ide_primary_button(mut v, p, "write_csv_btn", "arrow.down.doc.fill", "Write CSV", .ExportCsvNow)
                     ui.kit.button(mut v, "imp_csv_btn", "Import CSV…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .OpenImportModal)
+                    v.cursor(.Pointer)
                 }
 
                 ui.kit.divider_h(mut v, "ediv_pq", p.kit_theme)
@@ -1298,9 +1313,11 @@ priv fn draw_export_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
                     .SetParquetCodec { codec: sql_workbench.model.ParquetCodec.from_index(idx) }
                 })
                 v.field("pq_path_field", "export_query.parquet", s.parquet_export_path, ui.FieldSpec { style: field_st }, { move path => .SetParquetExportPath { path: move path } })
+                v.cursor(.Text)
                 v.row("pq_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                     ide_primary_button(mut v, p, "write_pq_btn", "shippingbox.fill", "Export Parquet (x)", .ExportParquet)
                     ui.kit.button(mut v, "insp_pq_btn", "Inspect…", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .OpenParquetModal)
+                    v.cursor(.Pointer)
                 }
                 if s.last_parquet_bytes > 0 {
                     v.text("pq_sz", "Last Parquet write: ${s.last_parquet_bytes} bytes · auto-inspected →", cyan_mono_st)
@@ -1319,6 +1336,7 @@ priv fn draw_export_tab(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalette, 
                     }
                 }
                 v.field("sq_path_field", "snapshot.sqlite", s.sqlite_export_path, ui.FieldSpec { style: field_st }, { move path => .SetSqliteExportPath { path: move path } })
+                v.cursor(.Text)
                 v.row("sq_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                     ide_primary_button(mut v, p, "write_sq_btn", "externaldrive.fill", "Snapshot SQLite (s)", .ExportSqliteSnapshot)
                 }
@@ -1433,6 +1451,7 @@ priv fn draw_swatch_card(
 
     v.row(key, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0, style: card_st }) { mut v =>
         v.on_click(.SetAccent { accent: preset })
+        v.cursor(.Pointer)
         v.row("sw_l", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
             v.rect("dot", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: dot_st })
             v.text("name", preset.label(), lbl_st)
@@ -1485,6 +1504,7 @@ priv fn draw_modal_overlay(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalett
                         v.text("ft", "Quick Jump — Tables, Columns & SQL Presets", title_st)
                     }
                     v.field("fuzzy_field", "Type to fuzzy-filter...", s.fuzzy_query, ui.FieldSpec { style: field_st }, { move q => .FuzzyQueryChanged { query: move q } })
+                    v.cursor(.Text)
                     v.scroll("fuzzy_list", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
                         if s.fuzzy_results.len() == 0 {
                             v.text("f_none", "No matching tables, columns, or queries.", sub_st)
@@ -1502,6 +1522,7 @@ priv fn draw_modal_overlay(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalett
                                 }
                                 v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: r_st }) { mut v =>
                                     v.on_click(.FuzzySelect { idx: i })
+                                    v.cursor(.Pointer)
                                     ui.kit.badge(mut v, "fk", item.detail, tone, p.kit_theme)
                                     v.text_box("fl", item.label, .Fill, .Hug, lbl_st)
                                 }
@@ -1555,8 +1576,10 @@ priv fn draw_modal_overlay(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalett
                     }
                     v.text("is", "Enter the absolute path to a .csv or .tsv file:", sub_st)
                     v.field("imp_field", "/path/to/data.csv", s.import_csv_path, ui.FieldSpec { style: field_st }, { move path => .SetImportPath { path: move path } })
+                    v.cursor(.Text)
                     v.row("ib", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
                         ui.kit.button(mut v, "ic", "Cancel", ui.kit.ButtonStyle { kind: .Secondary }, p.kit_theme, .CloseModal)
+                        v.cursor(.Pointer)
                         ide_primary_button(mut v, p, "io", "arrow.down.doc.fill", "Import Table", .SubmitImportCsv)
                     }
                 }
@@ -1569,8 +1592,10 @@ priv fn draw_modal_overlay(mut v: ui.View<sql_workbench.model.Msg>, p: GuiPalett
                     }
                     v.text("ps", "Enter the absolute path to a .parquet file:", sub_st)
                     v.field("pq_field", "/path/to/dataset.parquet", s.parquet_input_path, ui.FieldSpec { style: field_st }, { move path => .SetParquetPath { path: move path } })
+                    v.cursor(.Text)
                     v.row("pb", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
                         ui.kit.button(mut v, "pc", "Cancel", ui.kit.ButtonStyle { kind: .Secondary }, p.kit_theme, .CloseModal)
+                        v.cursor(.Pointer)
                         ide_primary_button(mut v, p, "po", "magnifyingglass", "Decode Metadata", .SubmitInspectParquet)
                     }
                 }
@@ -1625,6 +1650,7 @@ priv fn draw_nav_tab(
     })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: tab_st }) { mut v =>
         v.on_click(.SelectTab { tab })
+        v.cursor(.Pointer)
         sf_icon(mut v, "ic", symbol, 12.0, ink)
         v.text("lbl", label, lbl_st)
     }
@@ -1634,9 +1660,16 @@ priv fn draw_nav_tab(
 pub fn draw(s: sql_workbench.model.AppState, mut v: ui.View<sql_workbench.model.Msg>) {
     let p = resolve_palette(s.theme_mode, s.accent)
     let root_st = v.style(ui.Style { bg: .Some(p.canvas) })
+    let left_inset = if s.titlebar_left > 0.0 {
+        s.titlebar_left + 12.0
+    } else if std.os.macos() {
+        84.0
+    } else {
+        14.0
+    }
     let titlebar_st = v.style(ui.Style {
         bg: .Some(p.titlebar_bg)
-        pad: ui.Insets { left: 84.0, top: 7.0, right: 12.0, bottom: 7.0 }
+        pad: ui.Insets { left: left_inset, top: 7.0, right: 12.0, bottom: 7.0 }
     })
     let rule_st = v.style(ui.Style { bg: .Some(p.divider_strong) })
     let brand_st = v.style(ui.Style { font: font_bold(13.0), color: .Some(p.text) })
@@ -1676,6 +1709,7 @@ pub fn draw(s: sql_workbench.model.AppState, mut v: ui.View<sql_workbench.model.
                     let jump_st = ide_pill_style(mut v, p.canvas, p.divider_strong)
                     v.row("find_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: jump_st }) { mut v =>
                         v.on_click(.OpenFuzzyModal)
+                        v.cursor(.Pointer)
                         sf_icon(mut v, "find_ic", "magnifyingglass", 11.0, p.accent)
                         v.text("find_lbl", "⌘P Jump", v.style(ui.Style { font: font_medium(11.0), color: .Some(p.text) }))
                     }
@@ -1683,10 +1717,12 @@ pub fn draw(s: sql_workbench.model.AppState, mut v: ui.View<sql_workbench.model.
                     let dot_st = v.style(ui.Style { bg: .Some(p.accent), corners: .Circle })
                     v.row("theme_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: theme_st }) { mut v =>
                         v.on_click(.OpenThemeModal)
+                        v.cursor(.Pointer)
                         v.rect("acc_dot", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: dot_st })
                         sf_icon(mut v, "th_sym", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 11.0, p.accent)
                     }
                     ui.kit.button(mut v, "help_btn", "?", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenHelpModal)
+                    v.cursor(.Pointer)
                 }
             }
 
@@ -1827,6 +1863,10 @@ pub fn run_gui(start_path: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys
     let sh = ui.Window.open(1380.0, 860.0, title, ui.tokens.Theme.Dark, mode)
     if !sh.is_open() { return 2u8 }
     defer sh.close()
+    if std.os.macos() {
+        let _ = sh.set_traffic_light_inset(.Some(ui.TrafficLightInset { start: 14.0, top: 14.0 }))
+    }
+    state.titlebar_left = sh.titlebar_insets().left
     if sh.has_cap(ui.CAP_GLASS) {
         let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
     }
@@ -1838,6 +1878,7 @@ pub fn run_gui(start_path: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys
         match move pump {
             .Done => break
             .Draw => {
+                state.titlebar_left = sh.titlebar_insets().left
                 draw(state, mut scene.draft)
                 let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
                 drv = move next_d

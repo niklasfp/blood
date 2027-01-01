@@ -488,13 +488,70 @@ test "mcp_skills_manifest_sha256_verification" {
 test "mcp_http_dual_era_origin_and_with_session" {
     let wire: Vec<mcp_inspector.model.WireEntry> = []
     let exs = mcp_inspector.engine.run_http_server_probes(mut wire)
-    assert exs.len() == 4u64
+    assert exs.len() == 5u64
     assert exs[0].status == 200u16
     assert exs[1].status == 200u16
     assert exs[1].resp_body.contains("63")
     assert exs[2].status == 403u16
     assert exs[3].status == 200u16
     assert exs[3].session_id == "sess_dual_2025_01"
+    // v0.0.29: 2025-era initialize advertises `capabilities.resources.subscribe: true`
+    assert exs[3].resp_body.contains("\"subscribe\": true")
+    // v0.0.29: close_session removes legacy session so follow-up request returns 404
+    assert exs[4].status == 404u16
+    assert exs[4].label.contains("1->0")
+}
+
+test "v0.0.29_awslc_ecdsa_p256_and_rsa2048_sign_verify_probe" {
+    provide { crypto.awslc.Sys } {
+        let wire: Vec<mcp_inspector.model.WireEntry> = []
+        let audit = mcp_inspector.engine.run_awslc_asymmetric_probe(mut wire)
+        assert audit.p256_verified_ok
+        assert audit.p256_tamper_rejected
+        assert audit.p256_sig_bytes == 64u64
+        assert audit.p256_pubkey_bytes == 65u64
+        assert audit.rsa_modulus_bits == 2048u64
+        assert audit.rsa_pss_verified_ok
+        assert audit.rsa_pkcs1_verified_ok
+        assert audit.rsa_tamper_rejected
+        assert audit.rsa_sig_bytes == 256u64
+        assert audit.pre_alpha_notice.contains("unaudited")
+        assert wire.len() == 1u64
+    }
+}
+
+test "v0.0.29_legacy_resources_subscribe_and_http_close_session_lifecycle" {
+    let cat = mcp_inspector.engine.build_catalog()?
+    let scfg = mcp.http.Server.Config {
+        session: mcp_inspector.engine.build_session_config()
+        origin: .LoopbackOnly
+        require_standard_headers: .Strict
+        era: .Dual
+    }
+    let srv = mcp.http.Server.new(move scfg, move cat)?
+    let init_hdrs: Vec<mcp.http.Header> = [
+        mcp.http.Header { name: "Host", value: "127.0.0.1:8787" },
+        mcp.http.Header { name: "Origin", value: "http://127.0.0.1:3000" },
+        mcp.http.Header { name: "Content-Type", value: "application/json" },
+        mcp.http.Header { name: "Accept", value: "application/json, text/event-stream" },
+    ]
+    let init_body = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"sub-test\",\"version\":\"1.0\"}}}")
+    let out = srv.handle(mcp.http.Request { method: .Post, headers: move init_hdrs, body: move init_body }, 100u64, .Some("sess_close_test"))?
+    assert out.response.status == 200u16
+    assert srv.session_count() == 1u64
+    if out.response.body is .Json { bytes } {
+        let txt = std.text.from_utf8_slice(bytes.view_of())?
+        assert txt.contains("\"subscribe\":true")
+    } else {
+        assert false
+    }
+
+    // Close the legacy session explicitly via `mcp.http.Server.close_session`.
+    let closed = srv.close_session("sess_close_test")
+    assert closed.len() == 0u64
+    assert srv.session_count() == 0u64
+    // Closing again is a safe no-op returning empty Vec.
+    assert srv.close_session("sess_close_test").len() == 0u64
 }
 
 test "tls_awslc_client_hello_and_server_config_validate" {

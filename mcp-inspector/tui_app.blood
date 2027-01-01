@@ -284,6 +284,8 @@ priv fn draw_tab_4(s: mcp_inspector.model.AppState, p: TuiPalette, mut v: tui.Vi
             v.text("Webhook ID: ${wh.webhook_id} @ ${wh.timestamp_secs}s", tui.TextOptions { width: .Fill, foreground: p.text, background: p.surface })
             v.text("Signature:  ${clip_str(wh.signature, 62u64)}", tui.TextOptions { width: .Fill, foreground: p.amber, background: p.surface })
             v.text("Checks:     valid=${wh.verified_ok} · rotation=${wh.rotation_verified_ok} · tamper_blocked=${wh.tamper_rejected} · expired_blocked=${wh.expired_rejected}", tui.TextOptions { width: .Fill, foreground: p.emerald, background: p.surface })
+            v.text("P-256:      verify=${s.asym_crypto.p256_verified_ok} · tamper_blocked=${s.asym_crypto.p256_tamper_rejected} (${s.asym_crypto.p256_sig_bytes}B sig)", tui.TextOptions { width: .Fill, foreground: p.emerald, background: p.surface })
+            v.text("RSA-${s.asym_crypto.rsa_modulus_bits}:   PSS=${s.asym_crypto.rsa_pss_verified_ok} · PKCS1=${s.asym_crypto.rsa_pkcs1_verified_ok} · tamper_blocked=${s.asym_crypto.rsa_tamper_rejected} [unaudited pre-alpha]", tui.TextOptions { width: .Fill, foreground: p.amber, background: p.surface })
             v.text("Deduper:    unique=${wh.deduper_unique} · blocked_dups=${wh.deduper_dups_blocked}", tui.TextOptions { width: .Fill, foreground: p.cyan, background: p.surface })
             v.text("Heartbeat:  granted=${wh.heartbeat_granted} · interval=${wh.heartbeat_interval_ms}ms · dead=${wh.heartbeat_dead}", tui.TextOptions { width: .Fill, foreground: p.violet, background: p.surface })
             v.text("", tui.TextOptions { width: .Fill, background: p.surface })
