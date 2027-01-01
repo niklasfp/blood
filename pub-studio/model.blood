@@ -331,6 +331,8 @@ pub enum Msg {
     RecompileAll
     ExportEpub
     ExportPdf
+    RevealLastExport
+    DismissToast
     OpenExternalEpub
     OpenExternalPdf
     Quit

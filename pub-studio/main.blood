@@ -258,6 +258,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         if mode == "tui" {
             return pub_studio.tui_app.run_tui(move studio)
         }
-        pub_studio.gui_app.run_desktop(move studio)
+        provide { ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+            pub_studio.gui_app.run_desktop(move studio)
+        }
     }
 }

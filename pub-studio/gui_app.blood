@@ -16,7 +16,10 @@ pub struct GuiState {
     pub titlebar_left_inset: f32 = 84.0
     pub pending_export_epub: bool = false
     pub pending_export_pdf: bool = false
+    pub pending_reveal_export: bool = false
     pub last_export_path: str = ""
+    pub toast_text: str = ""
+    pub toast_is_err: bool = false
 }
 
 pub fn font_input_spec() -> ui.kit.NumberInput.Spec {
@@ -219,6 +222,15 @@ pub fn on_msg(mut gs: GuiState, move msg: pub_studio.model.Msg) {
         }
         .ExportPdf => {
             gs.pending_export_pdf = true
+        }
+        .RevealLastExport => {
+            if gs.last_export_path != "" {
+                gs.pending_reveal_export = true
+            }
+        }
+        .DismissToast => {
+            gs.toast_text = ""
+            gs.toast_is_err = false
         }
         .OpenExternalEpub => {
             gs.studio.status_line = "Pass a path via CLI: pub-studio <book.epub> or --inspect <book.epub>"
@@ -1163,7 +1175,51 @@ pub fn draw(gs: GuiState, mut v: ui.View<pub_studio.model.Msg>) {
         draw_titlebar(mut v, gs, p)
         v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             draw_sidebar(mut v, gs, p)
-            v.col("stage", ui.Box { style: stage_st, w: .Fill, h: .Fill }) { mut v =>
+            v.col("stage", ui.Box { style: stage_st, w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+                if gs.toast_text != "" {
+                    let t_bg = if gs.toast_is_err { p.accent_soft } else { p.ok_soft }
+                    let t_fg = if gs.toast_is_err { p.warn } else { p.ok }
+                    let toast_st = v.style(ui.Style {
+                        bg: .Some(t_bg)
+                        border: .Some(t_fg)
+                        border_w: 1.0
+                        radius: 8.0
+                        pad: ui.Insets.xy(12.0, 8.0)
+                    })
+                    let toast_lbl_st = v.style(ui.Style {
+                        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+                        color: .Some(t_fg)
+                    })
+                    let tbtn_st = v.style(ui.Style {
+                        bg: .Some(p.paper)
+                        hover_bg: .Some(p.hover_bg)
+                        border: .Some(p.border)
+                        border_w: 1.0
+                        radius: 6.0
+                        pad: ui.Insets.xy(9.0, 4.0)
+                    })
+                    let tbtn_lbl = v.style(ui.Style {
+                        font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD)
+                        color: .Some(p.ink)
+                    })
+                    v.row("export_toast", ui.Box { style: toast_st, w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0 }) { mut v =>
+                        v.text("toast_msg", gs.toast_text, toast_lbl_st)
+                        v.row("toast_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            if !gs.toast_is_err && gs.last_export_path != "" {
+                                v.row("reveal_btn", ui.Box { style: tbtn_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                                    v.cursor(.Pointer)
+                                    v.on_click(.RevealLastExport)
+                                    v.text("lbl", "Reveal in Finder", tbtn_lbl)
+                                }
+                            }
+                            v.row("dismiss_btn", ui.Box { style: tbtn_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                                v.cursor(.Pointer)
+                                v.on_click(.DismissToast)
+                                v.text("lbl", "Dismiss", tbtn_lbl)
+                            }
+                        }
+                    }
+                }
                 match gs.studio.tab {
                     .Reader => draw_reader_tab(mut v, gs, p)
                     .Editor => draw_editor_tab(mut v, gs, p)
@@ -1176,42 +1232,98 @@ pub fn draw(gs: GuiState, mut v: ui.View<pub_studio.model.Msg>) {
     }
 }
 
-/// Handles pending file exports triggered by GUI toolbar buttons.
-priv fn flush_pending_exports(mut gs: GuiState) needs { std.sys.Fs } {
+/// Handles pending file exports & Finder reveal triggered by GUI toolbar buttons via native `ui.desktop.Host`.
+priv fn flush_pending_exports(mut gs: GuiState) needs { std.sys.Fs, ui.desktop.Host } {
     if gs.pending_export_epub {
         gs.pending_export_epub = false
-        let out_path = "/tmp/pub-studio-export.epub"
-        let err_msg = try {
-            std.sys.Fs.write(out_path, gs.studio.epub_snap.bytes)?
-            ""
-        } catch { e => std.text.show(e) }
-        if err_msg == "" {
-            gs.studio.export_count += 1u64
-            gs.last_export_path = out_path.clone()
-            gs.studio.status_line = "Exported verified EPUB 3 (${gs.studio.epub_snap.byte_len} B) -> ${out_path}"
-        } else {
-            gs.studio.status_line = "Failed writing EPUB: ${err_msg}"
+        let save_opts = ui.desktop.SaveFileOptions {
+            title: .Some("Export Verified EPUB 3")
+            prompt: .Some("Export EPUB")
+            default_name: .Some("blood-field-manual.epub")
+            allowed_extensions: ["epub"]
+        }
+        let chosen_res = try ui.desktop.save_file(save_opts)
+        match chosen_res {
+            .Ok(.Some(out_path)) => {
+                let err_msg = try {
+                    std.sys.Fs.write(out_path, gs.studio.epub_snap.bytes)?
+                    ""
+                } catch { e => std.text.show(e) }
+                if err_msg == "" {
+                    gs.studio.export_count += 1u64
+                    gs.last_export_path = out_path.clone()
+                    let msg = "Exported verified EPUB 3 (${gs.studio.epub_snap.byte_len} B) -> ${out_path}"
+                    gs.studio.status_line = msg.clone()
+                    gs.toast_text = move msg
+                    gs.toast_is_err = false
+                } else {
+                    let msg = "Failed writing EPUB: ${err_msg}"
+                    gs.studio.status_line = msg.clone()
+                    gs.toast_text = move msg
+                    gs.toast_is_err = true
+                }
+            }
+            .Ok(.None) => {
+                gs.studio.status_line = "EPUB export canceled"
+            }
+            .Err(e) => {
+                let msg = "Save dialog unavailable (${e}); export via --export-epub <path>"
+                gs.studio.status_line = msg.clone()
+                gs.toast_text = move msg
+                gs.toast_is_err = true
+            }
         }
     }
     if gs.pending_export_pdf {
         gs.pending_export_pdf = false
-        let out_path = "/tmp/pub-studio-export.pdf"
-        let err_msg = try {
-            std.sys.Fs.write(out_path, gs.studio.pdf_snap.bytes)?
-            ""
-        } catch { e => std.text.show(e) }
-        if err_msg == "" {
-            gs.studio.export_count += 1u64
-            gs.last_export_path = out_path.clone()
-            gs.studio.status_line = "Exported pure-Blood PDF 1.7 (${gs.studio.pdf_snap.byte_len} B) -> ${out_path}"
-        } else {
-            gs.studio.status_line = "Failed writing PDF: ${err_msg}"
+        let save_opts = ui.desktop.SaveFileOptions {
+            title: .Some("Export Pure-Blood PDF 1.7")
+            prompt: .Some("Export PDF")
+            default_name: .Some("blood-field-manual.pdf")
+            allowed_extensions: ["pdf"]
+        }
+        let chosen_res = try ui.desktop.save_file(save_opts)
+        match chosen_res {
+            .Ok(.Some(out_path)) => {
+                let err_msg = try {
+                    std.sys.Fs.write(out_path, gs.studio.pdf_snap.bytes)?
+                    ""
+                } catch { e => std.text.show(e) }
+                if err_msg == "" {
+                    gs.studio.export_count += 1u64
+                    gs.last_export_path = out_path.clone()
+                    let msg = "Exported pure-Blood PDF 1.7 (${gs.studio.pdf_snap.byte_len} B, ${gs.studio.pdf_snap.page_count} pages) -> ${out_path}"
+                    gs.studio.status_line = msg.clone()
+                    gs.toast_text = move msg
+                    gs.toast_is_err = false
+                } else {
+                    let msg = "Failed writing PDF: ${err_msg}"
+                    gs.studio.status_line = msg.clone()
+                    gs.toast_text = move msg
+                    gs.toast_is_err = true
+                }
+            }
+            .Ok(.None) => {
+                gs.studio.status_line = "PDF export canceled"
+            }
+            .Err(e) => {
+                let msg = "Save dialog unavailable (${e}); export via --export-pdf <path>"
+                gs.studio.status_line = msg.clone()
+                gs.toast_text = move msg
+                gs.toast_is_err = true
+            }
+        }
+    }
+    if gs.pending_reveal_export {
+        gs.pending_reveal_export = false
+        if gs.last_export_path != "" {
+            let _ = try ui.desktop.reveal_file(gs.last_export_path)
         }
     }
 }
 
 /// Launches the live native desktop `pkg/ui` window.
-pub fn run_desktop(move studio: pub_studio.model.StudioState) -> u8 needs { ui.WindowHost, std.sys.Fs } {
+pub fn run_desktop(move studio: pub_studio.model.StudioState) -> u8 needs { ui.WindowHost, std.sys.Fs, ui.desktop.Host } {
     let .Some(gs) = make_gui_state(move studio, 1u64) else { return 2u8 }
     let sh = ui.Window.open(
         1360.0,
@@ -1258,7 +1370,7 @@ pub fn run_desktop(move studio: pub_studio.model.StudioState) -> u8 needs { ui.W
             let _ = sh.set_theme(pub_studio.gui_theme.to_ui_theme(prev_theme))
             scene.invalidate()
         }
-        if gs.pending_export_epub || gs.pending_export_pdf {
+        if gs.pending_export_epub || gs.pending_export_pdf || gs.pending_reveal_export {
             flush_pending_exports(mut gs)
             scene.invalidate()
         }
