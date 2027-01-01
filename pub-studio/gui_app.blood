@@ -1226,7 +1226,7 @@ pub fn run_desktop(move studio: pub_studio.model.StudioState) -> u8 needs { ui.W
     // Native macOS traffic-light placement + dynamic titlebar clearance (84pt fallback).
     let _ = sh.set_traffic_light_inset(.Some(ui.TrafficLightInset { start: 14.0, top: 14.0 }))
     let insets = sh.titlebar_insets()
-    gs.titlebar_left_inset = if insets.left >= 60.0 { insets.left } else { 84.0 }
+    gs.titlebar_left_inset = if insets.left > 0.0 { insets.left + 16.0 } else if std.os.macos() { 88.0 } else { 14.0 }
 
     let scene = ui.Scene.new<pub_studio.model.Msg>(1360.0, 860.0)
     let ev: Vec<ui.engine.HostEvent> = Vec.filled(64u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 })
@@ -1260,6 +1260,12 @@ pub fn run_desktop(move studio: pub_studio.model.StudioState) -> u8 needs { ui.W
         }
         if gs.pending_export_epub || gs.pending_export_pdf {
             flush_pending_exports(mut gs)
+            scene.invalidate()
+        }
+        let live_insets = sh.titlebar_insets()
+        let next_left: f32 = if live_insets.left > 0.0 { live_insets.left + 16.0 } else { 14.0 }
+        if next_left != gs.titlebar_left_inset {
+            gs.titlebar_left_inset = next_left
             scene.invalidate()
         }
         let kind = scene.step_host_with(gs, mut sh) { st, mut v => draw(st, mut v) }
@@ -1350,7 +1356,7 @@ pub fn capture_scene_png(
 
     let _ = sh.set_traffic_light_inset(.Some(ui.TrafficLightInset { start: 14.0, top: 14.0 }))
     let insets = sh.titlebar_insets()
-    gs.titlebar_left_inset = if insets.left >= 60.0 { insets.left } else { 84.0 }
+    gs.titlebar_left_inset = if insets.left > 0.0 { insets.left + 16.0 } else if std.os.macos() { 88.0 } else { 14.0 }
 
     let scene = ui.Scene.new<pub_studio.model.Msg>(w, h)
     scene.invalidate()
