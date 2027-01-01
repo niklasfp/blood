@@ -384,15 +384,28 @@ priv fn draw_left_pane(
                     v.span("Sig: ${ui.tokens.fit(s.report.code_sign_info, 44, .Right)}  ", tui.Style { foreground: if s.report.code_signed { p.green } else { p.amber }, background: p.raised, bold: true })
                     v.span("Graph ${s.report.graph_nodes}V/${s.report.graph_edges}E", tui.Style { foreground: p.muted, background: p.raised })
                 }
+                if s.report.symbols_index_info != "" || s.report.build_id != "" || s.report.ar_summary != "" {
+                    let meta_line = if s.report.ar_summary != "" {
+                        "AR: ${s.report.ar_summary}"
+                    } else if s.report.symbols_index_info != "" {
+                        ui.tokens.fit(s.report.symbols_index_info, 62, .Right)
+                    } else {
+                        "BuildID: ${s.report.build_id}"
+                    }
+                    v.rich(tui.TextOptions { width: .Fill, background: p.surface }) { mut v =>
+                        v.span(meta_line, tui.Style { foreground: p.cyan, background: p.surface })
+                    }
+                }
                 let has_dw = s.report.dwarf_lines.len() > 0
                 let total = if has_dw { s.report.dwarf_lines.len() } else { s.report.dylibs.len() }
-                let (start, end) = window_bounds(total, s.dwarf_sel, vis_rows - 1)
+                let row_cap = if s.report.symbols_index_info != "" || s.report.build_id != "" || s.report.ar_summary != "" { vis_rows - 2 } else { vis_rows - 1 }
+                let (start, end) = window_bounds(total, s.dwarf_sel, row_cap)
                 if total == 0 {
                     v.text("No embedded DWARF lines or dynamic libraries.", tui.TextOptions { foreground: p.muted, background: p.surface })
                 } else {
-                    for row_i in 0..(vis_rows - 1) {
+                    for row_i in 0..row_cap {
                         let i = start + row_i
-                        let (sb_g, sb_hi) = scrollbar_glyph(row_i, vis_rows - 1, total, start)
+                        let (sb_g, sb_hi) = scrollbar_glyph(row_i, row_cap, total, start)
                         if i >= end { continue }
                         let is_sel = i == s.dwarf_sel
                         let rbg = if is_sel { p.selected } else { p.surface }

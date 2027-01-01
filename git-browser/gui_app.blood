@@ -355,6 +355,7 @@ priv fn glass_action_button(
     v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: st }) { mut v =>
         if !disabled {
             v.on_click(move msg)
+            v.cursor(.Pointer)
         }
         v.text("lbl", label, lbl_st)
     }
@@ -404,6 +405,7 @@ priv fn draw_v_splitter(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, ke
         animate: true
     })
     v.col(key, ui.Box { w: .Fixed { pt: 10.0 }, h: .Fill, align: .Center, justify: .Center, style: track_st }) { mut v =>
+        v.cursor(.ResizeEW)
         v.on_drag { ev =>
             match ev.kind {
                 .Start => .Some(.StartSidebarDrag)
@@ -441,6 +443,7 @@ priv fn draw_h_splitter(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, ke
         animate: true
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 10.0 }, align: .Center, justify: .Center, style: track_st }) { mut v =>
+        v.cursor(.ResizeNS)
         v.on_drag { ev =>
             match ev.kind {
                 .Start => .Some(.StartStatusSplitDrag)
@@ -713,11 +716,13 @@ priv fn draw_gui_scrollbar(
         if top_h >= 4.0 {
             v.row("sb_up", ui.Box { w: .Fill, h: .Fixed { pt: top_h }, style: spacer_st }) { mut v =>
                 v.on_click(on_up.clone())
+                v.cursor(.Pointer)
             }
         }
         v.rect("sb_thumb", ui.Box { w: .Fixed { pt: 5.0 }, h: .Fixed { pt: thumb_h }, style: thumb_st })
         v.row("sb_dn", ui.Box { w: .Fill, h: .Fill, style: spacer_st }) { mut v =>
             v.on_click(on_down.clone())
+            v.cursor(.Pointer)
         }
     }
 }
@@ -999,6 +1004,7 @@ priv fn draw_diff_pane(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, s: 
                     let all_st = list_row_style(mut v, p, all_active)
                     v.row("cf_all", ui.Box { w: .Hug, h: .Hug, align: .Center, style: all_st }) { mut v =>
                         v.on_click(.SelectCommitFile { path: "" })
+                        v.cursor(.Pointer)
                         v.text("cf_all_t", "All files", mono_dim_st)
                     }
                 }
@@ -1011,6 +1017,7 @@ priv fn draw_diff_pane(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, s: 
                         let code_st = v.style(ui.Style { font: font_bold(11.0), color: .Some(code_col) })
                         v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: r_st }) { mut v =>
                             v.on_click(.SelectCommitFile { path: cf.path.clone() })
+                            v.cursor(.Pointer)
                             v.text_box("cf_c", cf.kind_code, .Fixed { pt: 16.0 }, .Hug, code_st)
                             v.text("cf_p", ui.tokens.fit(cf.path, 86, .Middle), file_row_txt)
                         }
@@ -1080,6 +1087,7 @@ priv fn draw_status_tab(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, s:
                         v.text("u_title", "Unstaged (${s.snapshot.unstaged.len()})", hdr_st)
                     }
                     ui.kit.button(mut v, "stage_all_btn", "Stage All", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, disabled: s.snapshot.unstaged.len() == 0 }, p.kit_theme, .StageAll)
+                    v.cursor(.Pointer)
                 }
                 ui.kit.divider_h(mut v, "u_div", p.kit_theme)
                 v.scroll("u_list", ui.Box {
@@ -1100,6 +1108,7 @@ priv fn draw_status_tab(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, s:
                             let r_st = list_row_style(mut v, p, is_sel)
                             v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: r_st }) { mut v =>
                                 v.on_click(.SelectStatusItem { pane: .Unstaged, idx: i })
+                                v.cursor(.Pointer)
                                 v.row("lbl", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                                     sf_icon(mut v, "st_ic", status_symbol(row.code), 14.0, status_color(p, row.code))
                                     v.text("path", row.path, path_st)
@@ -1178,12 +1187,14 @@ priv fn draw_status_tab(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, s:
                             let r_st = list_row_style(mut v, p, is_sel)
                             v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: r_st }) { mut v =>
                                 v.on_click(.SelectStatusItem { pane: .Staged, idx: i })
+                                v.cursor(.Pointer)
                                 v.row("lbl", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                                     sf_icon(mut v, "stg_ic", "checkmark.circle.fill", 14.0, p.emerald)
                                     v.text("path", row.path, path_st)
                                 }
                                 if is_sel {
                                     ui.kit.button(mut v, "unstg", "Unstage", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .UnstageSelected)
+                                    v.cursor(.Pointer)
                                 }
                             }
                         }
@@ -1221,7 +1232,9 @@ priv fn draw_log_tab(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, s: gi
                     }
                     if s.snapshot.commits.len() > 36 {
                         ui.kit.button(mut v, "pg_up", "↑", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .PageUp)
+                        v.cursor(.Pointer)
                         ui.kit.button(mut v, "pg_dn", "↓", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .PageDown)
+                        v.cursor(.Pointer)
                     }
                 }
             }
@@ -1244,6 +1257,7 @@ priv fn draw_log_tab(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, s: gi
                         let r_st = list_row_style(mut v, p, is_sel)
                         v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: r_st }) { mut v =>
                             v.on_click(.SelectLogItem { idx: i })
+                            v.cursor(.Pointer)
                             draw_commit_graph_cell(mut v, p, "g", c, is_sel, is_head)
                             v.col("info", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                                 let clean_sum = ui.tokens.fit(c.summary, 58, .Right)
@@ -1326,6 +1340,7 @@ priv fn draw_branches_tab(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, 
                     let name_st = v.style(ui.Style { font: font_medium(12.5), color: .Some(name_col) })
                     v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 6.0, style: r_st }) { mut v =>
                         v.on_click(.SelectBranchItem { idx: i })
+                        v.cursor(.Pointer)
                         v.row("b_lbl", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
                             sf_icon(mut v, "bi", sym, 13.0, name_col)
                             v.text("bn", b.short_name, name_st)
@@ -1337,6 +1352,7 @@ priv fn draw_branches_tab(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, 
                             v.text("bsha", b.short_hex, sha_st)
                             if is_sel && !b.is_head {
                                 ui.kit.button(mut v, "co", "Checkout", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .CheckoutSelectedBranch)
+                                v.cursor(.Pointer)
                             }
                         }
                     }
@@ -1384,6 +1400,7 @@ priv fn draw_files_tab(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette, s: 
                     let fcol = if is_code { p.cyan } else { p.muted }
                     v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: r_st }) { mut v =>
                         v.on_click(.SelectFileItem { idx: i })
+                        v.cursor(.Pointer)
                         sf_icon(mut v, "fi", fic, 13.0, fcol)
                         v.text("fp", fpath, path_st)
                     }
@@ -1466,6 +1483,7 @@ priv fn draw_swatch_card(
 
     v.row(key, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0, style: card_st }) { mut v =>
         v.on_click(.SetAccent { accent: preset })
+        v.cursor(.Pointer)
         v.row("sw_l", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
             v.rect("dot", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: dot_st })
             v.text("name", preset.label(), lbl_st)
@@ -1536,8 +1554,10 @@ priv fn draw_modal_overlay(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette,
                     }
                     v.text("cs", "Write a clear summary for this commit:", sub_st)
                     v.field("commit_field", "Commit message", s.input_text, ui.FieldSpec { style: field_st }, { move txt => .SetInputText { text: move txt } })
+                    v.cursor(.Text)
                     v.row("c_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
                         ui.kit.button(mut v, "c_cancel", "Cancel", ui.kit.ButtonStyle { kind: .Secondary }, p.kit_theme, .CloseModal)
+                        v.cursor(.Pointer)
                         glass_action_button(mut v, p, "c_ok", "Commit", p.accent, p.accent_alt, p.border_glow, false, .SubmitModal)
                     }
                 }
@@ -1550,8 +1570,10 @@ priv fn draw_modal_overlay(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette,
                     }
                     v.text("bs", "New branch name (e.g. feature/liquid-glass):", sub_st)
                     v.field("branch_field", "Branch name", s.input_text, ui.FieldSpec { style: field_st }, { move txt => .SetInputText { text: move txt } })
+                    v.cursor(.Text)
                     v.row("b_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
                         ui.kit.button(mut v, "b_cancel", "Cancel", ui.kit.ButtonStyle { kind: .Secondary }, p.kit_theme, .CloseModal)
+                        v.cursor(.Pointer)
                         glass_action_button(mut v, p, "b_ok", "Create Branch", p.accent, p.accent_alt, p.border_glow, false, .SubmitModal)
                     }
                 }
@@ -1563,6 +1585,7 @@ priv fn draw_modal_overlay(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette,
                         v.text("ft", "Quick Jump — Files, Branches & Commits", title_st)
                     }
                     v.field("fuzzy_field", "Type to fuzzy-filter...", s.fuzzy_query, ui.FieldSpec { style: field_st }, { move q => .FuzzyQueryChanged { query: move q } })
+                    v.cursor(.Text)
                     v.scroll("fuzzy_list", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
                         if s.fuzzy_results.len() == 0 {
                             v.text("f_none", "No matching items.", sub_st)
@@ -1580,6 +1603,7 @@ priv fn draw_modal_overlay(mut v: ui.View<git_browser.model.Msg>, p: GuiPalette,
                                 }
                                 v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: r_st }) { mut v =>
                                     v.on_click(.FuzzySelect { idx: i })
+                                    v.cursor(.Pointer)
                                     ui.kit.badge(mut v, "fk", item.detail, tone, p.kit_theme)
                                     v.text_box("fl", item.label, .Fill, .Hug, lbl_st)
                                 }
@@ -1719,6 +1743,7 @@ priv fn draw_nav_tab(
     })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: tab_st }) { mut v =>
         v.on_click(.SelectTab { tab })
+        v.cursor(.Pointer)
         sf_icon(mut v, "ic", symbol, 13.5, ink)
         v.text("lbl", label, lbl_st)
     }
@@ -1731,13 +1756,20 @@ pub fn draw(s: git_browser.model.AppState, mut v: ui.View<git_browser.model.Msg>
         gradient: .Some(ui.Gradient { from: p.bg_top, to: p.bg_bot, vertical: true })
         pad: ui.Insets.zero()
     })
+    let left_inset = if s.titlebar_left > 0.0 {
+        s.titlebar_left + 12.0
+    } else if std.os.macos() {
+        84.0
+    } else {
+        14.0
+    }
     let bar_st = v.style(ui.Style {
         bg: .Some(p.glass_bar)
         border_w: 1.0
         border: .Some(p.border)
         radius: 0.0
         glass: .Surface
-        pad: ui.Insets { left: 84.0, top: 10.0, right: 16.0, bottom: 10.0 }
+        pad: ui.Insets { left: left_inset, top: 10.0, right: 16.0, bottom: 10.0 }
         shadow_blur: 14.0
         shadow_dy: 4.0
         shadow_alpha: if p.is_light { 0.08 } else { 0.24 }
@@ -1793,6 +1825,7 @@ pub fn draw(s: git_browser.model.AppState, mut v: ui.View<git_browser.model.Msg>
                     let jump_lbl = v.style(ui.Style { font: font_medium(12.0), color: .Some(p.text) })
                     v.row("find_pill", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: jump_st }) { mut v =>
                         v.on_click(.OpenFuzzyModal)
+                        v.cursor(.Pointer)
                         sf_icon(mut v, "find_ic", "magnifyingglass", 12.5, p.accent)
                         v.text("find_lbl", "⌘P Jump", jump_lbl)
                     }
@@ -1803,12 +1836,16 @@ pub fn draw(s: git_browser.model.AppState, mut v: ui.View<git_browser.model.Msg>
                     })
                     v.row("theme_pill", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: theme_st }) { mut v =>
                         v.on_click(.OpenThemeModal)
+                        v.cursor(.Pointer)
                         v.rect("acc_dot", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: dot_st })
                         sf_icon(mut v, "th_sym", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 12.0, p.accent)
                     }
                     ui.kit.button(mut v, "stash_btn", "Stash", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .StashPush)
+                    v.cursor(.Pointer)
                     ui.kit.button(mut v, "refresh_btn", "Refresh", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .Refresh)
+                    v.cursor(.Pointer)
                     ui.kit.button(mut v, "help_btn", "?", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenHelpModal)
+                    v.cursor(.Pointer)
                 }
             }
 
@@ -1988,6 +2025,10 @@ pub fn run_gui(start_path: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys
         let sh = ui.Window.open(1380.0, 860.0, title, ui.tokens.Theme.Dark, mode)
         if !sh.is_open() { return 2u8 }
         defer sh.close()
+        if std.os.macos() {
+            let _ = sh.set_traffic_light_inset(.Some(ui.TrafficLightInset { start: 14.0, top: 14.0 }))
+        }
+        state.titlebar_left = sh.titlebar_insets().left
         if sh.has_cap(ui.CAP_GLASS) {
             let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
         }
@@ -2019,6 +2060,7 @@ pub fn run_gui(start_path: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys
                 }
             }
 
+            state.titlebar_left = sh.titlebar_insets().left
             let kind = scene.step_host_with(state, mut sh, draw)
             let active = scene.wants_frame()
             if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {

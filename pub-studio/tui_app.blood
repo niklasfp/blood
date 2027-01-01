@@ -1,0 +1,422 @@
+/// Dual-mode Terminal UI (`--tui`) and headless TUI snapshot generator (`--tui-snap DIR`).
+namespace pub_studio.tui_app
+
+/// Portable message enum for `tui.Runtime` and `tui.run`.
+@derive(Eq, Show, Copy)
+pub enum TuiMsg {
+    SelectTab(u64)
+    SelectChapter(u64)
+    PrevChapter
+    NextChapter
+    ToggleTheme
+    NarrowRange
+    ExpandRange
+    Quit
+}
+
+/// TUI-specific color palette mapped from `ThemeMode`.
+@derive(Copy)
+priv struct TuiPalette {
+    pub bg: ui.tokens.PackedColor
+    pub surface: ui.tokens.PackedColor
+    pub raised: ui.tokens.PackedColor
+    pub border: ui.tokens.PackedColor
+    pub text: ui.tokens.PackedColor
+    pub muted: ui.tokens.PackedColor
+    pub accent: ui.tokens.PackedColor
+    pub on_accent: ui.tokens.PackedColor
+    pub ok: ui.tokens.PackedColor
+    pub warn: ui.tokens.PackedColor
+}
+
+priv fn tui_palette(mode: pub_studio.model.ThemeMode) -> TuiPalette {
+    match mode {
+        .Light => TuiPalette {
+            bg: ui.tokens.PackedColor.rgb(245u8, 242u8, 235u8)
+            surface: ui.tokens.PackedColor.rgb(252u8, 250u8, 245u8)
+            raised: ui.tokens.PackedColor.rgb(236u8, 231u8, 221u8)
+            border: ui.tokens.PackedColor.rgb(188u8, 180u8, 166u8)
+            text: ui.tokens.PackedColor.rgb(28u8, 26u8, 23u8)
+            muted: ui.tokens.PackedColor.rgb(112u8, 105u8, 95u8)
+            accent: ui.tokens.PackedColor.rgb(148u8, 56u8, 38u8)
+            on_accent: ui.tokens.PackedColor.rgb(255u8, 253u8, 250u8)
+            ok: ui.tokens.PackedColor.rgb(34u8, 118u8, 72u8)
+            warn: ui.tokens.PackedColor.rgb(168u8, 106u8, 20u8)
+        }
+        .Dark => TuiPalette {
+            bg: ui.tokens.PackedColor.rgb(17u8, 18u8, 22u8)
+            surface: ui.tokens.PackedColor.rgb(24u8, 26u8, 32u8)
+            raised: ui.tokens.PackedColor.rgb(34u8, 37u8, 46u8)
+            border: ui.tokens.PackedColor.rgb(70u8, 76u8, 92u8)
+            text: ui.tokens.PackedColor.rgb(236u8, 233u8, 226u8)
+            muted: ui.tokens.PackedColor.rgb(138u8, 142u8, 156u8)
+            accent: ui.tokens.PackedColor.rgb(224u8, 132u8, 86u8)
+            on_accent: ui.tokens.PackedColor.rgb(20u8, 16u8, 14u8)
+            ok: ui.tokens.PackedColor.rgb(86u8, 196u8, 132u8)
+            warn: ui.tokens.PackedColor.rgb(230u8, 174u8, 78u8)
+        }
+    }
+}
+
+/// TUI wrapper holding `StudioState` and measured frame telemetry.
+pub struct TuiState {
+    pub studio: pub_studio.model.StudioState
+    pub last_nodes: u64 = 0u64
+    pub last_bytes: u64 = 0u64
+}
+
+pub fn TuiState.from_studio(move studio: pub_studio.model.StudioState) -> TuiState {
+    TuiState { studio: studio }
+}
+
+priv fn draw_header(mut v: tui.View<TuiMsg>, s: pub_studio.model.StudioState, p: TuiPalette) {
+    v.row(tui.Box {
+        width: .Fill
+        height: .Fixed { cells: 1u16 }
+        background: p.raised
+        padding: tui.Insets.x(1u8)
+        justify: .SpaceBetween
+    }) { mut v =>
+        v.rich(tui.TextOptions {}) { mut v =>
+            v.span("PUB STUDIO ", tui.Style { foreground: p.accent, bold: true })
+            v.span("› ${pub_studio.publishing.truncate_str(s.project.title, 34u64)} ", tui.Style { foreground: p.text, bold: true })
+            let badge = if s.epub_snap.roundtrip_ok { "[EPUB 3 OK]" } else { "[EPUB ERR]" }
+            v.span(badge, tui.Style { foreground: if s.epub_snap.roundtrip_ok { p.ok } else { p.warn }, bold: true })
+        }
+        v.row(tui.Box { gap: 1u8 }) { mut v =>
+            let tabs: [(u64, str)] = [(0u64, "1:Reader"), (1u64, "2:DOM/XML"), (2u64, "3:BibTeX"), (3u64, "4:PDF")]
+            for tb in tabs {
+                let on = s.tab.index() == tb.0
+                v.button("tab_${tb.0}", tb.1, .SelectTab(tb.0), tui.ButtonOptions {
+                    foreground: if on { p.on_accent } else { p.text }
+                    background: if on { p.accent } else { p.surface }
+                    bold: on
+                })
+            }
+            v.button("th_btn", "[t:${s.theme.short_name()}]", .ToggleTheme, tui.ButtonOptions {
+                foreground: p.muted
+                background: p.surface
+            })
+        }
+    }
+}
+
+priv fn draw_sidebar(mut v: tui.View<TuiMsg>, s: pub_studio.model.StudioState, p: TuiPalette) {
+    v.col(tui.Box {
+        width: .Fixed { cells: 28u16 }
+        height: .Fill
+        border: .Rounded
+        border_color: p.border
+        background: p.surface
+        padding: tui.Insets.x(1u8)
+        gap: 0u8
+    }) { mut v =>
+        v.text("CHAPTERS (${s.project.chapters.len()})", tui.TextOptions { foreground: p.accent, bold: true })
+        for i in 0u64..s.project.chapters.len() {
+            let ch = s.project.chapters[i]
+            let on = i == s.active_chapter
+            let prefix = if on { "▸ " } else { "  " }
+            let label = "$prefix${pub_studio.publishing.truncate_str(ch.title, 21u64)}"
+            v.button("ch_${i}", label, .SelectChapter(i), tui.ButtonOptions {
+                foreground: if on { p.on_accent } else { p.text }
+                background: if on { p.accent } else { p.surface }
+                bold: on
+            })
+        }
+        v.divider(tui.DividerOptions { foreground: p.border })
+        v.text("EXPORT & TYPOGRAPHY", tui.TextOptions { foreground: p.accent, bold: true })
+        v.text("Range:  Ch ${s.typography.export_start}..${s.typography.export_end}", tui.TextOptions { foreground: p.text })
+        v.text("Font:   ${s.typography.font_size_pt.to_u64()} pt · ${s.typography.line_height_pct.to_u64()}%", tui.TextOptions { foreground: p.muted })
+        v.text("Margin: ${s.typography.page_margin_pt.to_u64()} pt", tui.TextOptions { foreground: p.muted })
+        v.divider(tui.DividerOptions { foreground: p.border })
+        v.text("VERIFIED CONTAINERS", tui.TextOptions { foreground: p.ok, bold: true })
+        v.text("EPUB: ${s.epub_snap.byte_len} B (${s.epub_snap.chapters.len()} ch)", tui.TextOptions { foreground: p.text })
+        v.text("DOM:  ${s.dom_snap.node_count} nodes", tui.TextOptions { foreground: p.muted })
+        v.text("Bib:  ${s.citations.len()} entries", tui.TextOptions { foreground: p.muted })
+        v.text("PDF:  v${s.pdf_snap.version} · ${s.pdf_snap.page_count}p · ${s.pdf_snap.byte_len} B", tui.TextOptions { foreground: p.text })
+        v.text("Slice: ${s.pdf_snap.range_spec} (${s.pdf_snap.range_subset_bytes} B)", tui.TextOptions { foreground: p.muted })
+    }
+}
+
+priv fn draw_reader_pane(mut v: tui.View<TuiMsg>, s: pub_studio.model.StudioState, p: TuiPalette) {
+    let ch_title = if s.active_chapter < s.project.chapters.len() {
+        s.project.chapters[s.active_chapter].title.clone()
+    } else {
+        "No Chapter"
+    }
+    v.text("READER (pkg/html flat-arena Tree -> structured typography) · ${ch_title}", tui.TextOptions { foreground: p.accent, bold: true })
+    v.divider(tui.DividerOptions { foreground: p.border })
+    for blk in s.dom_snap.blocks {
+        match blk {
+            .Heading { level, text } => {
+                let prefix = if level == 1u8 { "# " } else { "## " }
+                v.text("${prefix}${text}", tui.TextOptions { foreground: p.accent, bold: true, wrap: true })
+            }
+            .Paragraph { text } => {
+                v.text(text, tui.TextOptions { foreground: p.text, wrap: true })
+            }
+            .Blockquote { text } => {
+                v.text("  ┃ ${text}", tui.TextOptions { foreground: p.muted, italic: true, wrap: true })
+            }
+            .ListItem { text } => {
+                v.text("  • ${text}", tui.TextOptions { foreground: p.text, wrap: true })
+            }
+            .CodeBlock { text } => {
+                for ln in text.lines() {
+                    v.text("    ${ln}", tui.TextOptions { foreground: p.ok, background: p.raised })
+                }
+            }
+            .LinkItem { label, href } => {
+                v.text("  ↗ ${label} (${href})", tui.TextOptions { foreground: p.warn })
+            }
+        }
+    }
+}
+
+priv fn draw_dom_xml_pane(mut v: tui.View<TuiMsg>, s: pub_studio.model.StudioState, p: TuiPalette) {
+    v.text("HTML DOM TREE (${s.dom_snap.node_count} nodes) & VALIDATED OPF 3.0 XML (xml.Writer)", tui.TextOptions { foreground: p.accent, bold: true })
+    v.divider(tui.DividerOptions { foreground: p.border })
+    v.row(tui.Box { width: .Fill, height: .Fill, gap: 1u8 }) { mut v =>
+        v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+            v.text("FLAT-ARENA DOM (html.parse)", tui.TextOptions { foreground: p.ok, bold: true })
+            let shown = 0u64
+            for r in s.dom_snap.rows {
+                if shown >= 18u64 { break }
+                let pad = ""
+                for _ in 0u64..r.depth { pad.push("  ") }
+                let detail = if r.text_preview != "" {
+                    "\"${pub_studio.publishing.truncate_str(r.text_preview, 24u64)}\""
+                } else {
+                    pub_studio.publishing.truncate_str(r.attr_summary, 24u64)
+                }
+                v.text("${pad}${r.tag} ${detail}", tui.TextOptions { foreground: if r.kind_label == "ELM" { p.text } else { p.muted } })
+                shown += 1u64
+            }
+        }
+        v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+            v.text("OPF 3.0 XML (xml.Writer)", tui.TextOptions { foreground: p.warn, bold: true })
+            let lno = 1u64
+            for ln in s.epub_snap.opf_xml.lines() {
+                if lno > 18u64 { break }
+                v.text("${lno} ${pub_studio.publishing.truncate_str(ln, 44u64)}", tui.TextOptions { foreground: p.text })
+                lno += 1u64
+            }
+        }
+    }
+}
+
+priv fn draw_bib_pane(mut v: tui.View<TuiMsg>, s: pub_studio.model.StudioState, p: TuiPalette) {
+    v.text("BIBTEX BIBLIOGRAPHY (pkg/bibtex · ${s.citations.len()} entries)", tui.TextOptions { foreground: p.accent, bold: true })
+    v.divider(tui.DividerOptions { foreground: p.border })
+    for c in s.citations {
+        v.rich(tui.TextOptions {}) { mut v =>
+            v.span("[${c.key}] ", tui.Style { foreground: p.accent, bold: true })
+            v.span("@${c.kind} ", tui.Style { foreground: p.ok })
+            v.span("(${c.year}) ", tui.Style { foreground: p.warn })
+            v.span(pub_studio.publishing.truncate_str(c.title, 54u64), tui.Style { foreground: p.text, bold: true })
+        }
+        v.text("    ${c.author} · ${c.venue} · DOI ${c.doi}", tui.TextOptions { foreground: p.muted })
+    }
+}
+
+priv fn draw_pdf_pane(mut v: tui.View<TuiMsg>, s: pub_studio.model.StudioState, p: TuiPalette) {
+    let ps = s.pdf_snap
+    v.text("PURE-BLOOD PDF 1.7 INSPECTOR (pkg/pdf · Zero FFI)", tui.TextOptions { foreground: p.accent, bold: true })
+    v.divider(tui.DividerOptions { foreground: p.border })
+    v.text("Source: ${ps.source_label} · PDF ${ps.version} · ${ps.page_count} pages · ${ps.obj_count} objs · ${ps.byte_len} B", tui.TextOptions { foreground: p.ok, bold: true })
+    v.text("Range Slice (${ps.range_spec}): ${ps.range_subset_pages} pages · ${ps.range_subset_bytes} B via pdf.Writer", tui.TextOptions { foreground: p.muted })
+    v.divider(tui.DividerOptions { foreground: p.border })
+    v.text("/Info Metadata (pdf.read_info):", tui.TextOptions { foreground: p.accent, bold: true })
+    let t_str = match ps.info.title { .Some(x) => x.clone(), .None => "(none)" }
+    let a_str = match ps.info.author { .Some(x) => x.clone(), .None => "(none)" }
+    let pr_str = match ps.info.producer { .Some(x) => x.clone(), .None => "(none)" }
+    v.text("  Title:    ${t_str}", tui.TextOptions { foreground: p.text })
+    v.text("  Author:   ${a_str}", tui.TextOptions { foreground: p.text })
+    v.text("  Producer: ${pr_str}", tui.TextOptions { foreground: p.muted })
+    v.divider(tui.DividerOptions { foreground: p.border })
+    v.row(tui.Box { width: .Fill, height: .Fill, gap: 2u8 }) { mut v =>
+        v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+            v.text("/Outlines (${ps.outlines.len()} bookmarks)", tui.TextOptions { foreground: p.accent, bold: true })
+            for ol in ps.outlines {
+                let pg = match ol.page { .Some(n) => "p.${n + 1u64}", .None => "-" }
+                v.text("  • ${pub_studio.publishing.truncate_str(ol.title, 30u64)} [${pg}]", tui.TextOptions { foreground: p.text })
+            }
+        }
+        v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+            v.text("Page Boxes (pdf.page_box)", tui.TextOptions { foreground: p.accent, bold: true })
+            for i in 0u64..ps.page_boxes.len() {
+                let b = ps.page_boxes[i]
+                v.text("  Page ${i + 1u64}: ${b.width.to_u64()}x${b.height.to_u64()} pt (rot ${b.rotate} deg)", tui.TextOptions { foreground: p.text })
+            }
+        }
+    }
+}
+
+pub fn draw(mut ts: TuiState, mut v: tui.View<TuiMsg>) {
+    let s = ts.studio
+    let p = tui_palette(s.theme)
+    v.col(tui.Box { width: .Fill, height: .Fill, background: p.bg }) { mut v =>
+        draw_header(mut v, s, p)
+        v.row(tui.Box { width: .Fill, height: .Fill, gap: 1u8 }) { mut v =>
+            draw_sidebar(mut v, s, p)
+            v.col(tui.Box {
+                width: .Fill
+                height: .Fill
+                border: .Rounded
+                border_color: p.border
+                background: p.surface
+                padding: tui.Insets.x(1u8)
+            }) { mut v =>
+                match s.tab {
+                    .Reader => draw_reader_pane(mut v, s, p)
+                    .Editor => draw_dom_xml_pane(mut v, s, p)
+                    .Bibliography => draw_bib_pane(mut v, s, p)
+                    .PdfInspector => draw_pdf_pane(mut v, s, p)
+                }
+            }
+        }
+        v.row(tui.Box {
+            width: .Fill
+            height: .Fixed { cells: 1u16 }
+            background: p.raised
+            padding: tui.Insets.x(1u8)
+            justify: .SpaceBetween
+        }) { mut v =>
+            v.text(s.status_line, tui.TextOptions { foreground: p.muted })
+            v.text("1-4:tabs  j/k:chapter  [/]:range  t:theme  q:quit", tui.TextOptions { foreground: p.accent })
+        }
+    }
+}
+
+priv fn apply_tui_msg(mut ts: TuiState, move msg: TuiMsg) -> tui.Action {
+    match msg {
+        .SelectTab(ix) => {
+            ts.studio.tab = pub_studio.model.WorkspaceTab.from_index(ix)
+            .None
+        }
+        .SelectChapter(ix) => {
+            if ix < ts.studio.project.chapters.len() {
+                ts.studio.active_chapter = ix
+                ts.studio.dom_snap = pub_studio.publishing.parse_chapter_dom(ts.studio.project.chapters[ix].xhtml)
+            }
+            .None
+        }
+        .PrevChapter => {
+            if ts.studio.active_chapter > 0u64 {
+                ts.studio.active_chapter -= 1u64
+                let ix = ts.studio.active_chapter
+                ts.studio.dom_snap = pub_studio.publishing.parse_chapter_dom(ts.studio.project.chapters[ix].xhtml)
+            }
+            .None
+        }
+        .NextChapter => {
+            if ts.studio.active_chapter + 1u64 < ts.studio.project.chapters.len() {
+                ts.studio.active_chapter += 1u64
+                let ix = ts.studio.active_chapter
+                ts.studio.dom_snap = pub_studio.publishing.parse_chapter_dom(ts.studio.project.chapters[ix].xhtml)
+            }
+            .None
+        }
+        .ToggleTheme => {
+            ts.studio.theme = ts.studio.theme.toggle()
+            .None
+        }
+        .NarrowRange => {
+            if ts.studio.typography.export_end > ts.studio.typography.export_start {
+                ts.studio.typography.export_end -= 1u64
+                pub_studio.publishing.recompile_studio(mut ts.studio)
+            }
+            .None
+        }
+        .ExpandRange => {
+            if ts.studio.typography.export_end < ts.studio.project.chapters.len() {
+                ts.studio.typography.export_end += 1u64
+                pub_studio.publishing.recompile_studio(mut ts.studio)
+            }
+            .None
+        }
+        .Quit => .Quit
+    }
+}
+
+priv fn handle_event(ev: terminal.Event) -> Option<TuiMsg> {
+    if ev is .Key { code, kind, .. } {
+        if kind == terminal.KEY_RELEASE { return .None }
+        if code == 113u32 || code == 81u32 || code == terminal.KEY_ESCAPE { return .Some(.Quit) }
+        if code == 49u32 { return .Some(.SelectTab(0u64)) }
+        if code == 50u32 { return .Some(.SelectTab(1u64)) }
+        if code == 51u32 { return .Some(.SelectTab(2u64)) }
+        if code == 52u32 { return .Some(.SelectTab(3u64)) }
+        if code == 106u32 || code == terminal.KEY_DOWN { return .Some(.NextChapter) }
+        if code == 107u32 || code == terminal.KEY_UP { return .Some(.PrevChapter) }
+        if code == 116u32 || code == 84u32 { return .Some(.ToggleTheme) }
+        if code == 91u32 { return .Some(.NarrowRange) }
+        if code == 93u32 { return .Some(.ExpandRange) }
+    }
+    .None
+}
+
+/// Interactive terminal UI (`--tui`).
+pub fn run_tui(move studio: pub_studio.model.StudioState) -> u8 needs {
+    std.sys.Env,
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    terminal.TermWakeSys,
+    std.os.Libc,
+    std.os.ExitCleanup,
+} {
+    let config = tui.RunConfig { title: "Blood Pub Studio (TUI)", mouse: true }
+    let rt = tui.Runtime.new<TuiMsg>(120u16, 36u16, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+    let wake = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let rx_ch = std.sync.Channel.new<TuiMsg>(32u64)
+    defer std.sync.Channel.release(move rx_ch)
+
+    let ts = TuiState.from_studio(move studio)
+    let code = tui.run(
+        mut rt,
+        mut ts,
+        config,
+        wake,
+        rx_ch,
+        { mut st, mut v => draw(mut st, mut v) },
+        { mut st, move msg => apply_tui_msg(mut st, move msg) },
+        { mut st, ev, _ =>
+            if handle_event(ev) is .Some(m) {
+                apply_tui_msg(mut st, move m)
+            } else {
+                tui.Action.None
+            }
+        },
+    )
+    if code == 0 { 0u8 } else { 1u8 }
+}
+
+/// Headless TUI snapshot generator (`--tui-snap DIR`) capturing 4 real rendered TUI frames.
+pub fn render_tui_snapshots(out_dir: str) -> u8 needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(out_dir)?
+    let ts = TuiState.from_studio(pub_studio.publishing.initial_studio_state())
+    let cfg = tui.RunConfig { title: "Blood Pub Studio (TUI)", mouse: false }
+    let caps = terminal.caps_for("xterm-256color", "truecolor", .Some("octant"), .Some("ghostty"))
+    let rt = tui.Runtime.new<TuiMsg>(118u16, 34u16, ui.tokens.Theme.Dark, caps, cfg)
+
+    let scenes: [(str, pub_studio.model.WorkspaceTab, pub_studio.model.ThemeMode, u64)] = [
+        ("tui_01_reader_light.txt", .Reader, .Light, 0u64)
+        ("tui_02_dom_xml_dark.txt", .Editor, .Dark, 0u64)
+        ("tui_03_bibliography_dark.txt", .Bibliography, .Dark, 1u64)
+        ("tui_04_pdf_inspector_dark.txt", .PdfInspector, .Dark, 2u64)
+    ]
+    for sc in scenes {
+        ts.studio.tab = sc.1
+        ts.studio.theme = sc.2
+        ts.studio.active_chapter = sc.3
+        ts.studio.dom_snap = pub_studio.publishing.parse_chapter_dom(ts.studio.project.chapters[sc.3].xhtml)
+        let bytes = rt.render(0u64) { mut v => draw(mut ts, mut v) }
+        ts.last_nodes = rt.node_count()
+        ts.last_bytes = bytes
+        let text = rt.capture_text()
+        let path = std.path.join(out_dir, sc.0)
+        std.sys.write_text(path, text)?
+    }
+    0u8
+}

@@ -346,6 +346,7 @@ pub fn draw_pill(
         color: .Some(if active { p.on_accent } else { p.text_secondary })
     })
     v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: st }) { mut v =>
+        v.cursor(.Pointer)
         v.on_click(move msg)
         v.text("${key}_t", label, txt_st)
     }

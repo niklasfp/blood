@@ -177,9 +177,10 @@ pub fn reduce(
         .ResignWebhook => {
             let next_seq = s.webhook_audit.sign_count + 1u64
             let (ev_cat, wh) = mcp_inspector.engine.run_events_and_awslc_audit(next_seq, mut s.wire_log)
+            s.asym_crypto = mcp_inspector.engine.run_awslc_asymmetric_probe(mut s.wire_log)
             s.events_catalog = move ev_cat
-            s.toast_ok = wh.verified_ok && wh.tamper_rejected
-            s.toast_text = "AWS-LC signed ${wh.webhook_id} (verified=${wh.verified_ok}, tamper_blocked=${wh.tamper_rejected})"
+            s.toast_ok = wh.verified_ok && wh.tamper_rejected && s.asym_crypto.p256_verified_ok && s.asym_crypto.rsa_pss_verified_ok
+            s.toast_text = "AWS-LC HMAC + P-256 + RSA-${s.asym_crypto.rsa_modulus_bits} verified (tamper_blocked=${wh.tamper_rejected && s.asym_crypto.p256_tamper_rejected})"
             s.webhook_audit = move wh
             if s.wire_log.len() > 0u64 {
                 s.selected_wire = s.wire_log.len() - 1u64

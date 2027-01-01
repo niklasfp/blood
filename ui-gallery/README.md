@@ -1,8 +1,8 @@
 # Blood UI + TUI Gallery (`ui-gallery`)
 
-A standalone **Hybrid GUI & TUI Control, Layout, Theme & Renderer Gallery** built in [Blood](https://github.com/anomalyco/blood) (`0.0.28`), combining three design philosophies in one single-binary package:
+A standalone **Hybrid GUI & TUI Control, Layout, Theme & Renderer Gallery** built in [Blood](https://github.com/anomalyco/blood) (`0.0.30`), combining three design philosophies in one single-binary package:
 
-- **Atlas** (WinUI 3 Gallery lineage): Categorized 31-story catalog sidebar (Overview, Controls, System & Renderers, and `pkg/*` Packages), full-bleed macOS unified toolbar (`unified_toolbar: true`, `84pt` left traffic-light safe inset with live `84pt` overlay guide), live per-story **Property Inspector**, syntax-colored Blood API **Code** view (`pkg/syntax`), interaction **States** matrix, and live zero-alloc **WCAG 2.1 Contrast** audit (`ui.tokens.contrast_ratio`).
+- **Atlas** (WinUI 3 Gallery lineage): Categorized 32-story catalog sidebar (Overview, Controls, System & Renderers, and `pkg/*` Packages), full-bleed macOS unified toolbar (`unified_toolbar: true`, `set_traffic_light_inset` + `titlebar_insets()` with `84pt` Headless fallback and live overlay guide), live per-story **Property Inspector**, syntax-colored Blood API **Code** view (`pkg/syntax`), interaction **States** matrix, and live zero-alloc **WCAG 2.1 Contrast** audit (`ui.tokens.contrast_ratio`).
 - **Bench** (egui Widget Gallery lineage): Live **Specimen Wall** overview page where global Environment & Renderer dials (`Dark` / `Light` / `Neutral` / `Hi-Con`, 6 accents, `ui.Glass` `Flat` / `Surface` / `Pill`, `GlassRim` prism/glow/sheen, `CornerShape`, `Shadow`, `MotionPref`, `Clock` speed `0x..2x`, `Vibrancy`, `RTL`) transform every widget simultaneously, plus a **4-way `ColorDepth` Degradation Ladder** (`Truecolor` / `256-Color` / `ANSI-16` / `Mono`) in the TUI.
 - **Duet** (GPUI Storybook + Textual lineage): Live **Twin (GPU + TUI)** stage mode that runs the real off-screen `pkg/tui` + `pkg/terminal` runtime (`tui.Runtime.render_with_canvas`) and renders its actual cell grid—quantized through the selected `ColorDepth` and `Glyphs` (`Octant` / `Block` / `Ascii`)—directly inside the native Metal GPU window alongside its GPU counterpart, plus `⌘K` / `/` fuzzy command palette jump (`pkg/fuzzy`).
 
@@ -29,11 +29,13 @@ A standalone **Hybrid GUI & TUI Control, Layout, Theme & Renderer Gallery** buil
 ### 6. GPU Vector Canvas (`ui.canvas.Ctx` Tris, Rings, Arcs, Pulse & Waveforms)
 ![GPU Vector Canvas Graphics](assets/07_canvas_graphics.png)
 
-### 7. Frosted `⌘K` Fuzzy Command Palette & Native `pkg/ui/desktop` Host
+### 7. Frosted `⌘K` Fuzzy Command Palette, `Inputs` (`range_slider` + `NumberInput` + `v.editor`) & `Window & Desktop` (`PointerCursor` + `TitlebarInsets`)
 ![Command Palette Fuzzy Jump](assets/08_command_palette.png)
-![Window SurfaceModes and Native Desktop Host](assets/10_window_desktop.png)
+![Inputs with RangeSlider, NumberInput Scrub & Unified Editor](assets/24_inputs_range_number_editor.png)
+![Window SurfaceModes, PointerCursors & Native Desktop Host](assets/25_window_chrome_cursors.png)
 
-### 8. Blood `pkg/*` & `0.0.28` Interactive Showcases (13 Stories Covering 58/128 First-Party Packages)
+### 8. Blood `pkg/*` & `0.0.28`–`0.0.30` Interactive Showcases (14 Stories Covering 62/131 First-Party Packages)
+![Publishing & SigV4: EPUB 3, BibTeX, S3 SigV4, html.Tree, xml.Writer, PDF & std.Log.Sim](assets/26_pkg_publishing_sigv4.png)
 ![Motion Springs & Discrete Wheel Easing](assets/21_motion_wheel_ease.png)
 ![Pure-Blood TrueType Font Parser & OutlineSink](assets/22_pkg_font_truetype.png)
 ![MCP 2026-07-28 Protocol & OAuth 2.1 Discovery](assets/23_pkg_mcp_oauth.png)
@@ -75,13 +77,13 @@ A standalone **Hybrid GUI & TUI Control, Layout, Theme & Renderer Gallery** buil
 
 ---
 
-## What It Tests & Showcases (31 Interactive Stories)
+## What It Tests & Showcases (32 Interactive Stories)
 
 - **Overview:** `Specimen Wall` (12 live interactive tiles + global Glass/Accent/Clock dials + TUI 4-depth ladder)
-- **Controls (`pkg/ui/kit` & `pkg/tui/kit`):**
+- **Controls (`pkg/ui/kit` 27/27 & `pkg/tui/kit` 4/4):**
   - `Buttons` (`kit.button`, `kit.icon_button`, `tui.View.button` across `Primary`/`Secondary`/`Ghost`/`Danger` × `Sm`/`Md`/`Lg`)
   - `Toggles & Choices` (`kit.switch`, `kit.switch_compact`, tri-state `kit.checkbox`, `kit.radio_group`, `kit.segments`)
-  - `Inputs & Sliders` (`kit.slider`, `v.field`, native `v.platform_field_with_hint`, multiline `ui.SharedDocument` `v.editor_in_styled`, `tui.input_box`)
+  - `Inputs & Sliders` (`kit.slider`, dual-handle **`kit.range_slider`**, **`kit.NumberInput`** with **`number_field`** + **`number_scrub`** preview/commit/cancel, `v.field`, native `v.platform_field_with_hint`, unified **`v.editor`** + **`SharedDocument.apply_change`** with live rev/line/byte/undo badges, `tui.input_box`)
   - `Menus & Popovers` (`kit.select`, structured `kit.menu_with` + `kit.menu`, `kit.popover` with `PopoverSide`, plus `0.0.26` native **`ui.View.on_right_click`** context surface & `describe_label`)
   - `Tabs & Accordions` (`kit.tabs` `Underline`/`Pill`, `kit.accordion` `Single`/`Multiple`, `tui.kit.tabs`)
   - `Display & Media` (all 6 `BadgeTone`s, `kit.kbd`, `kit.avatar_initials`/`avatar_image`, SF `v.system_symbol` weights `0..3`, uploaded GPU RGBA `v.image`)
@@ -96,8 +98,9 @@ A standalone **Hybrid GUI & TUI Control, Layout, Theme & Renderer Gallery** buil
   - `Renderer & Glass` (`ui.Glass` `Flat`/`Surface`/`Pill`, `GlassRim` prism/glow/sheen, `vibrancy`, `frost`, `Gradient`, all 5 `CornerShape`s, `shadow_blur`, `scale`/`rotation`/`opacity`)
   - `Canvas & Subcell` (`ui.canvas.Ctx` vertex-colored tris, rings, arcs, pulse, harmonic wave + `terminal.put_octant`/`put_eighth_v`/ASCII subcell plots)
   - `Terminal & Borders` (all 9 `tui.Border` styles + 4-way `std.sys.ColorDepth` degradation ladder + `Glyphs` + `0.0.26` **`tui.View.link_span`** OSC 8 clickable hyperlinks)
-  - `Window & Desktop` (`SurfaceMode` overview, `84pt` macOS traffic-light safe-inset visualizer, `ui.ALL_HOST_CAPS` (19 caps incl. `HostCap.QuadFrost`), native `pkg/ui/desktop` Open/Save dialogs, Dock badge & OS notifications, `0.0.27` **`ui.Window.show_alert` (`ui.Alert`)** native confirmation sheets, live GPU & TUI counters)
-- **Packages (`pkg/*` — 13 Live Showcases, 58/128 First-Party Packages Covered):**
+  - `Window & Desktop` (`SurfaceMode` overview, native **`set_traffic_light_inset`** + **`titlebar_insets()`** with `84pt` Headless fallback, interactive **`ui.View.cursor(ui.PointerCursor)`** showcase for all 5 cursor variants, `ui.ALL_HOST_CAPS` (19 caps incl. `HostCap.QuadFrost`), native `pkg/ui/desktop` Open/Save dialogs, Dock badge & OS notifications, `ui.Window.show_alert` (`ui.Alert`) native confirmation sheets, live GPU & TUI counters)
+- **Packages (`pkg/*` — 14 Live Showcases, 62/131 First-Party Packages Covered):**
+  - `Publishing & SigV4` (`0.0.29`–`0.0.30` **`pkg/epub`** EPUB 3 encode/open round-trip, **`pkg/bibtex`** citation parser, **`pkg/s3/sigv4`** + **`pkg/crypto`** `crypto.Unaudited` pure-Blood AWS SigV4 signing & presign URLs — explicitly labeled pre-alpha/unaudited, **`pkg/html`** flat-arena `html.Tree` DOM parse, **`pkg/xml`** streaming `xml.Writer`, **`pkg/pdf`** `read_info`/`read_outlines`/`page_box` inspection, and **`std.Log.Sim` / `std.sim.Log`** in-memory span & event capture)
   - `TrueType Font` (`0.0.27` **`pkg/text/font`**: pure-Blood 10-table SFNT checksum verifier, parsed face/line metrics, and `OutlineSink` quadratic Bézier glyph renderer)
   - `MCP 2026-07-28 & OAuth` (`0.0.27`–`0.0.28` **`pkg/mcp`, `mcp.client`, `mcp.testing`, `mcp.oauth`**: sans-I/O client/server handshake, `tools/list` + `tools/call` transcript, RFC 9728 Protected Resource Metadata candidates & PKCE S256)
   - `Markdown & Diagrams` (`pkg/md` GFM event stream + ANSI, `pkg/mermaid` + `pkg/svg` live 2x GPU rasterization, `pkg/math.tex` Knuth TeX layout)
@@ -130,7 +133,7 @@ blood run --release -- --tui
 blood run --release -- --story system/glass
 blood run --release -- --tui --story system/terminal
 
-# Headless Retina 2x GPU visual audit (20 PNGs) & TUI snapshots (8 frames)
+# Headless Retina 2x GPU visual audit (26 PNGs) & TUI snapshots (11 frames)
 blood run --release -- --list-scenes
 blood run --release -- --audit /tmp/ui-gallery-audit
 blood run --release -- --tui-snap /tmp/ui-gallery-tui
@@ -152,7 +155,7 @@ blood check && blood lint && blood test && blood build --release
 `ui-gallery` includes built-in release & API drift detection that **always notifies and asks before upgrading** (never auto-updates the toolchain or lockfile):
 
 - **In-app button & CLI (`--check-updates`):** Runs read-only `blood update --check` (with optional desktop notification via `pkg/ui/desktop` inside **Window & Desktop**).
-- **Coverage report (`--coverage`):** Lists all 29 stories, every `ui.kit` (25/25) and `tui.kit` (4/4) module, and all covered `pkg/*` packages.
+- **Coverage report (`--coverage`):** Lists all 32 stories, every `ui.kit` (27/27) and `tui.kit` (4/4) module, and all 62 covered `pkg/*` packages.
 - **Sync & drift script ([`scripts/sync_blood.sh`](scripts/sync_blood.sh)):**
   - `./scripts/sync_blood.sh --check` — checks installed vs. latest Blood version and compares `ui.kit` / `tui.kit` / `pkg/*` registries against `ui-gallery` (`0` drift = up to date; exits `2` when an update or API drift is detected).
   - `./scripts/sync_blood.sh --check --notify` — same read-only check plus native macOS (`osascript`) / Linux (`notify-send`) notification when an update or new widget/package is available.
@@ -162,29 +165,31 @@ blood check && blood lint && blood test && blood build --release
 
 ---
 
-## Formal Verification & Automated Tests (`13/13` Passing)
+## Formal Verification & Automated Tests (`15/15` Passing)
 
-- **BFS Model Checking (`pkg/verify`):** Exhaustive exploration over `1,000+` reachable gallery FSM states checking safety invariants (`story_ix < 29`, `tab_ix < 5`, `toasts_len <= 4`) and deadlock freedom.
+- **BFS Model Checking (`pkg/verify`):** Exhaustive exploration over `1,000+` reachable gallery FSM states checking safety invariants (`story_ix < 32`, `tab_ix < 5`, `toasts_len <= 4`) and deadlock freedom.
 - **Tarjan SCC Temporal Liveness:** Proves every open modal (`CommandPalette`, `DemoDialog`, etc.) eventually returns to `ModalClosed` under weak fairness.
 - **Real-Reducer Conformance:** Replays verified transitions directly against `ui_gallery.state.reduce`.
 - **Fail-First Mutation Gate:** Confirms the formal model catches a planted `story_ix` out-of-bounds bug.
 - **Property-Based Testing (`verify.property`):** 120 randomized action sequences proving story index round-tripping, knob clamping, and bounded toast queue capacity.
-- **Zero-Alloc Proof (`@budget(max_heap_allocs: 0)`):** Verifies zero heap allocations for all 29 story indices and WCAG 2.1 `ui.tokens.contrast_ratio`.
-- **Headless GUI `ui.Tape`, TUI `TestApp`, `ui.desktop.Host.Memory` & `pkg/*` Integration Tests:** Drives `ui.Scene` + `FakeShell` + `OutlineText` + Live Twin off-screen capture, verifies all 11 `pkg/*` showcases in both GUI & TUI plus procedural Mermaid/Noise/WGSL RGBA rasterization, and verifies native desktop notifications & dock badges headlessly.
-- **Blood `0.0.26` Feature Suite:** Verifies `ui.ALL_HOST_CAPS` (`19` caps incl. `HostCap.QuadFrost`), `pkg/brotli` q6 round-trip, `pkg/image` `Image16` + TGA-RLE + 16-bit Deflate TIFF round-trip, `ui.View.on_right_click` Menus target, and `tui.View.link_span` OSC 8 rendering.
+- **Zero-Alloc Proof (`@budget(max_heap_allocs: 0)`):** Verifies zero heap allocations for all 32 story indices and WCAG 2.1 `ui.tokens.contrast_ratio`.
+- **Headless GUI `ui.Tape`, TUI `TestApp`, `ui.desktop.Host.Memory` & `pkg/*` Integration Tests:** Drives `ui.Scene` + `FakeShell` + `OutlineText` + Live Twin off-screen capture, verifies all 14 `pkg/*` showcases in both GUI & TUI plus procedural Mermaid/Noise/WGSL RGBA rasterization, and verifies native desktop notifications & dock badges headlessly.
+- **Blood `0.0.29` / `0.0.30` Feature Suite:** Verifies `ui.kit.NumberInput` preview/validation/commit/cancel, `ui.kit.range_slider` clamping, unified `v.editor` + `SharedDocument`, `ui.View.cursor(ui.PointerCursor)` hit-testing, `pkg/epub` round-trip, `pkg/bibtex` parsing, `pkg/s3/sigv4` + `crypto.Unaudited` signing & presigning, `html.Tree`, `xml.Writer`, `pdf.read_info`/`read_outlines`/`page_box`, and `std.Log.Sim` level filtering.
 
 ---
 
 ## Build Times, Memory Usage & Executable Size Report
 
-Measured on Apple Silicon (`macos-arm64`, `blood 0.0.28`, 62 verified dependencies, 31 stories, 58/128 packages):
+Measured on Apple Silicon (`macos-arm64`, `blood 0.0.30`, 67 verified dependencies, 32 stories, 62/131 first-party packages, 0 kit drift):
 
 | Metric | Measured Result |
 |---|---|
-| `blood check` | `ok: check` |
-| `blood lint` | **0 lint findings** |
-| `blood test` (all 13 tests incl. BFS + SCC + conformance + `ui.Tape` + `TestApp` + `ui.desktop` + all 13 `pkg/*` + `0.0.27`/`0.0.28` suite) | **13/13 passed** |
-| `blood build --release` | **21.93 s** (ThinLTO across 62 verified deps) |
-| **Release Executable Size** (`--release`, dual Metal GUI + TUI + `ui.desktop` + 58 first-party `pkg/*` libs) | **13.94 MiB** (`14,619,759 bytes`) |
-| **23× Retina 2x Headless GPU Audit** (`--audit`, `/usr/bin/time -l`) | **113.95 MiB** peak RSS |
-| **10× Headless TUI Snapshots** (`--tui-snap`, `/usr/bin/time -l`) | **13.80 MiB** peak RSS |
+| `blood check` | `ok: check` (**0.27 s**) |
+| `blood lint` | **0 lint findings** (**0.19 s**) |
+| `blood test` (all 15 tests incl. BFS + SCC + conformance + `ui.Tape` + `TestApp` + `ui.desktop` + all 14 `pkg/*` + `0.0.29`/`0.0.30` suite) | **15/15 passed** (**11.14 s**) |
+| `blood build --release` | **0.62 s** (warm store cache) |
+| `blood build --dev` | **8.49 s** |
+| **Release Executable Size** (`--release`, dual Metal GUI + TUI + `ui.desktop` + 62 first-party `pkg/*` libs) | **13.21 MiB** (`13,856,239 bytes`) |
+| **Dev Executable Size** (`--dev`) | **29.78 MiB** (`31,230,251 bytes`) |
+| **26× Retina 2x Headless GPU Audit** (`--audit`, `/usr/bin/time -l`) | **112.30 MiB** peak RSS (**18.35 s**) |
+| **11× Headless TUI Snapshots** (`--tui-snap`, `/usr/bin/time -l`) | **12.28 MiB** peak RSS (**0.10 s**) |

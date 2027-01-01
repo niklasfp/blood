@@ -1,6 +1,6 @@
 namespace ui_gallery.state
 
-/// Returns the ordered catalog of all 31 gallery stories (shared by GUI, TUI, and fuzzy palette).
+/// Returns the ordered catalog of all 32 gallery stories (shared by GUI, TUI, and fuzzy palette).
 pub fn all_stories() -> Vec<ui_gallery.model.StoryMeta> {
     [
         ui_gallery.model.StoryMeta {
@@ -42,10 +42,10 @@ pub fn all_stories() -> Vec<ui_gallery.model.StoryMeta> {
             title: "Inputs & Sliders"
             category: .Controls
             api_tag: "ui.kit · tui"
-            summary: "Text fields, multiline SharedDocument editor, snapped sliders, and tui.text_input."
+            summary: "Text fields, multiline SharedDocument editor, range_slider, NumberInput scrub, and tui.text_input."
             has_gui: true
             has_tui: true
-            keywords: "field text input editor slider range scrub multiline"
+            keywords: "field text input editor slider range_slider number_input number_field number_scrub multiline"
         }
         ui_gallery.model.StoryMeta {
             id: .Menus
@@ -344,6 +344,17 @@ pub fn all_stories() -> Vec<ui_gallery.model.StoryMeta> {
             has_tui: true
             keywords: "mcp model context protocol client server oauth pkce discovery jsonrpc tools"
         }
+        ui_gallery.model.StoryMeta {
+            id: .PkgPublishing
+            slug: "pkg/publishing"
+            title: "Publishing & SigV4"
+            category: .Packages
+            api_tag: "epub · bibtex · s3 · log"
+            summary: "Live EPUB 3 round-trip, BibTeX parser, pure-Blood S3 SigV4 (unaudited), html.Tree, xml.Writer, pdf info/outlines, and std.Log.Sim."
+            has_gui: true
+            has_tui: true
+            keywords: "epub ebook bibtex citation s3 sigv4 aws crypto unaudited html tree dom xml writer pdf outlines log sim"
+        }
     ]
 }
 
@@ -375,7 +386,7 @@ pub fn find_story_by_slug(slug: str) -> Option<ui_gallery.model.StoryId> {
     .None
 }
 
-/// Returns the index (`0..31`) of a `StoryId`.
+/// Returns the index (`0..32`) of a `StoryId`.
 @budget(max_heap_allocs: 0)
 pub fn story_index(id: ui_gallery.model.StoryId) -> u64 {
     match id {
@@ -410,13 +421,14 @@ pub fn story_index(id: ui_gallery.model.StoryId) -> u64 {
         .PkgPdfArchives => 28u64
         .PkgFont => 29u64
         .PkgMcp => 30u64
+        .PkgPublishing => 31u64
     }
 }
 
-/// Converts an index (`0..31`) back to `StoryId` (wrapping modulo 31).
+/// Converts an index (`0..32`) back to `StoryId` (wrapping modulo 32).
 @budget(max_heap_allocs: 0)
 pub fn story_by_index(ix: u64) -> ui_gallery.model.StoryId {
-    match ix % 31u64 {
+    match ix % 32u64 {
         0u64 => .OverviewWall
         1u64 => .Buttons
         2u64 => .Toggles
@@ -447,7 +459,8 @@ pub fn story_by_index(ix: u64) -> ui_gallery.model.StoryId {
         27u64 => .PkgSecurityData
         28u64 => .PkgPdfArchives
         29u64 => .PkgFont
-        _ => .PkgMcp
+        30u64 => .PkgMcp
+        _ => .PkgPublishing
     }
 }
 
@@ -489,7 +502,7 @@ pub fn initial_state() -> ui_gallery.model.AppState {
         id: 1u64
         tone: 1u64
         title: "Metal + TUI Engine Ready"
-        detail: "31 interactive stories · Live Twin enabled"
+        detail: "32 interactive stories · Live Twin enabled"
     })
     s.toasts.push(ui_gallery.model.GalleryToast {
         id: 2u64
@@ -574,11 +587,10 @@ ui.kit.segments(mut v, "seg", ["Stage", "States", "Twin"], ${s.knobs.segment_cho
 """
         }
         .Inputs => """
-ui.kit.slider(mut v, "sl", "Value", ${s.knobs.slider_val}, ui.kit.SliderSpec {
-    min: 0.0, max: 1.0, step: ${s.knobs.slider_step}, width: 220.0, disabled: ${if s.knobs.slider_disabled { "true" } else { "false" }}
-}, ${th}) { val => Msg.SetSliderVal { val } }
-v.field("fld", "Package", "${s.knobs.field_text}", ui.FieldSpec {}, { txt => Msg.SetFieldText { text: txt } })
-// TUI: tui.text_input_themed(mut v, "fld", mut input_state, "Type here...")
+ui.kit.slider(mut v, "sl", "Gain", ${s.knobs.slider_val}, ui.kit.SliderSpec { min: 0.0, max: 1.0, step: ${s.knobs.slider_step}, width: 220.0 }, ${th}) { val => Msg.SetSliderVal { val } }
+ui.kit.range_slider(mut v, "rng", "Band", ${s.knobs.range_low}, ${s.knobs.range_high}, ui.kit.RangeSliderSpec { min: 0.0, max: 1.0, step: 0.05, min_gap: 0.1, width: 220.0 }, ${th}) { low, high => Msg.SetRangeSlider { low, high } }
+ui.kit.number_field(mut v, "num", "Spacing", num_state, ${s.knobs.num_val}, nspec, fspec) { move ev => Msg.NumberInputEv { ev: move ev } }
+v.editor("ed_hero", "Blood Source Editor", doc, owner, ui.EditorSpec { w: .Fill, h: .Fixed { pt: 108.0 }, style: ed_st }) { move ch => Msg.EditorChanged { change: move ch } }
 """
         .Menus => """
 ui.kit.select(mut v, "sel", "Choose backend", ["Metal", "Vulkan", "D3D12", "Terminal"], .Some(${s.knobs.select_choice}u64), ${if s.knobs.select_open { "true" } else { "false" }}, ${th}, Msg.ToggleSelectOpen) { ix => Msg.PickSelect { idx: ix } }
@@ -593,7 +605,7 @@ ui.kit.accordion(mut v, "acc0", "Section 1", ${if s.knobs.acc_open_0 { "true" } 
 """
         }
         .Display => """
-ui.kit.badge(mut v, "bdg", "v0.0.28", ui.kit.BadgeTone.Accent, ${th})
+ui.kit.badge(mut v, "bdg", "v0.0.30", ui.kit.BadgeTone.Accent, ${th})
 ui.kit.kbd(mut v, "kbd", "⌘K", ${th})
 ui.kit.avatar_initials(mut v, "av", "BL", ${s.knobs.avatar_size.to_i64()}.0, accent, on_accent, ui.kit.AvatarShape.${if s.knobs.avatar_rounded { "Rounded" } else { "Circle" }})
 v.system_symbol("sym", "sparkles", 24.0, 18.0, ${s.knobs.symbol_weight}u8, ui.IconTint.StyleInk)
@@ -677,12 +689,12 @@ let caps = terminal.Caps {
 v.box(tui.Box { border: tui.Border.${s.env.tui_border.name()}, padding: tui.Insets.all(1u8) }) { mut v => ... }
 """
         .WindowChrome => """
-let sh = ui.Window.open(1280.0, 820.0, "Blood UI Gallery", ${th}, ui.SurfaceMode.Standard {
+let sh = ui.Window.open(1320.0, 840.0, "Blood UI Gallery", ${th}, ui.SurfaceMode.Standard {
     unified_toolbar: true, tabbed: false, min_w_pt: 960.0, min_h_pt: 620.0
 })
-// Native window-attached alert sheet (v0.0.28):
-let id = sh.show_alert(ui.Alert { title: "Confirm", confirm: "OK", cancel: .Some("Cancel"), style: .Informational })
-// Delivered via HostEvent { kind: ui.EV_ALERT, a: id.raw(), b: ui.ALERT_CONFIRM | ui.ALERT_CANCEL }
+let _ = sh.set_traffic_light_inset(.Some(ui.TrafficLightInset { start: 14.0, top: 14.0 }))
+let insets = sh.titlebar_insets() // { top, left, right }
+v.cursor(ui.PointerCursor.Pointer) // Default | Pointer | Text | ResizeEW | ResizeNS
 """
         .PkgMarkdown => """
 // pkg/md + pkg/mermaid + pkg/svg + pkg/math.tex
@@ -752,17 +764,25 @@ let _ = pair.client.start()?
 let _ = pair.pump()
 let cands = mcp.oauth.protected_resource_metadata_candidates(url)?
 """
+        .PkgPublishing => """
+// pkg/epub + pkg/bibtex + pkg/s3/sigv4 (crypto.Unaudited) + html.Tree + xml.Writer + std.Log.Sim
+let bytes = epub.encode(meta, chapters)?
+let book = epub.Book.open(bytes.view_of())?
+let entries = bibtex.parse(bib_src)?
+provide { crypto.Unaudited } { let hdrs = s3.sigv4.sign(creds, scope, input)? }
+provide { std.Log.Sim } { std.Log.info("signed", []); let n = std.sim.Log.len() }
+"""
     }
 }
 
 /// Machine-readable coverage inventory printed by `--coverage` for automated Blood drift checks (`scripts/sync_blood.sh`).
 pub fn coverage_report() -> str {
     """
-    blood_version: 0.0.28
-    stories_count: 31
-    ui_kit_covered: accordion,avatar,badge,button,card,checkbox,controls,dialog,divider,drawer,feedback,menu,popover,progress,radio,rolling_number,segments_choice,select,skeleton,slider,surface,switch,tabs,toast,tooltip
+    blood_version: 0.0.30
+    stories_count: 32
+    ui_kit_covered: accordion,avatar,badge,button,card,checkbox,controls,dialog,divider,drawer,edit,feedback,menu,number,popover,progress,radio,rolling_number,segments_choice,select,skeleton,slider,surface,switch,tabs,toast,tooltip
     tui_kit_covered: chrome,dialog,feedback,table
-    packages_covered: ansi,audio,bitmap,brotli,bsqlite,cache,cbor,color,csv,decimal,diff,fuzzy,graph,html,image,jsonrpc,kmeans,lua,lz4,materials,math.tex,mcp,mcp.client,mcp.oauth,mcp.testing,md,merkle,mermaid,motion,msgpack,noise,parquet,pdf,ratelimit,rational,regex,semver,shader,sketch,svg,syntax,terminal,text.font,timeline,toml,trie,tui,ui,ui.authority,ui.desktop,ui.doc,ui.tokens,uint,verify,vt,xml,yaml,zip
+    packages_covered: ansi,audio,bibtex,bitmap,brotli,bsqlite,cache,cbor,color,crypto,csv,decimal,diff,epub,fuzzy,graph,html,image,jsonrpc,kmeans,lua,lz4,materials,math.tex,mcp,mcp.client,mcp.oauth,mcp.testing,md,merkle,mermaid,motion,msgpack,noise,parquet,pdf,ratelimit,rational,regex,s3.sigv4,semver,shader,sketch,svg,syntax,terminal,text.font,timeline,toml,trie,tui,ui,ui.authority,ui.desktop,ui.doc,ui.tokens,uint,verify,vt,xml,yaml,zip
     """
 }
 
@@ -786,7 +806,7 @@ pub fn reduce(mut s: ui_gallery.model.AppState, move msg: ui_gallery.model.Msg) 
             true
         }
         .NextStory => {
-            let next_ix = (story_index(s.story) + 1u64) % 31u64
+            let next_ix = (story_index(s.story) + 1u64) % 32u64
             s.story = story_by_index(next_ix)
             let m = story_meta(s.story)
             s.status_line = "${m.title} (${m.slug})"
@@ -794,7 +814,7 @@ pub fn reduce(mut s: ui_gallery.model.AppState, move msg: ui_gallery.model.Msg) 
         }
         .PrevStory => {
             let cur = story_index(s.story)
-            let prev_ix = if cur == 0u64 { 30u64 } else { cur - 1u64 }
+            let prev_ix = if cur == 0u64 { 31u64 } else { cur - 1u64 }
             s.story = story_by_index(prev_ix)
             let m = story_meta(s.story)
             s.status_line = "${m.title} (${m.slug})"
@@ -1107,6 +1127,22 @@ pub fn reduce(mut s: ui_gallery.model.AppState, move msg: ui_gallery.model.Msg) 
             s.knobs.slider_disabled = !s.knobs.slider_disabled
             true
         }
+        .SetRangeSlider { low, high } => {
+            let lo = clamp_f32(low, 0.0, 0.9)
+            let hi = clamp_f32(high, lo + 0.1, 1.0)
+            s.knobs.range_low = lo
+            s.knobs.range_high = hi
+            true
+        }
+        .NumberInputEv { .. } | .EditorChanged { .. } => false
+        .StepNumberVal { delta } => {
+            let raw = s.knobs.num_val + delta
+            let clamped = if raw < 0.0 { 0.0 } else if raw > 240.0 { 240.0 } else { raw }
+            s.knobs.num_val = clamped
+            s.knobs.num_commits += 1u64
+            s.knobs.num_status = "${clamped} px (stepped #${s.knobs.num_commits})"
+            true
+        }
         .SetFieldText { text } => {
             s.knobs.field_text = move text
             true
@@ -1370,7 +1406,7 @@ pub fn reduce(mut s: ui_gallery.model.AppState, move msg: ui_gallery.model.Msg) 
         .DesktopOpenFile | .DesktopSaveFile | .DesktopNotify | .DesktopShowAlert | .CheckBloodUpdate => true
         .DesktopToggleDockBadge => {
             s.knobs.dock_badge_on = !s.knobs.dock_badge_on
-            s.knobs.desktop_result = if s.knobs.dock_badge_on { "Dock badge set to '31'" } else { "Dock badge cleared" }
+            s.knobs.desktop_result = if s.knobs.dock_badge_on { "Dock badge set to '32'" } else { "Dock badge cleared" }
             true
         }
         .SetDesktopResult { text } => {
@@ -1537,6 +1573,22 @@ pub fn reduce(mut s: ui_gallery.model.AppState, move msg: ui_gallery.model.Msg) 
         }
         .SetMcpOauth { idx } => {
             s.knobs.mcp_oauth_idx = idx % 3u64
+            true
+        }
+        .SetEpubPreset { idx } => {
+            s.knobs.epub_preset = idx % 2u64
+            true
+        }
+        .SetBibPreset { idx } => {
+            s.knobs.bib_preset = idx % 2u64
+            true
+        }
+        .SetSigv4Preset { idx } => {
+            s.knobs.sigv4_preset = idx % 2u64
+            true
+        }
+        .SetPubLogLevel { level } => {
+            s.knobs.pub_log_level = level % 3u64
             true
         }
         .ResetDefaults => {

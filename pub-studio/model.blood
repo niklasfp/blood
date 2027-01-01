@@ -1,0 +1,339 @@
+/// Core state, typography settings, parsed publishing snapshots, and messages for Pub Studio.
+namespace pub_studio.model
+
+/// Dual editorial visual theme.
+@derive(Eq, Show, Hash, Copy)
+pub enum ThemeMode {
+    Light
+    Dark
+}
+
+pub fn ThemeMode.name(m: ThemeMode) -> str {
+    match m {
+        .Light => "Editorial Light"
+        .Dark => "Obsidian Dark"
+    }
+}
+
+pub fn ThemeMode.short_name(m: ThemeMode) -> str {
+    match m {
+        .Light => "Light"
+        .Dark => "Dark"
+    }
+}
+
+pub fn ThemeMode.toggle(m: ThemeMode) -> ThemeMode {
+    match m {
+        .Light => .Dark
+        .Dark => .Light
+    }
+}
+
+/// Active primary workspace view.
+@derive(Eq, Show, Hash, Copy)
+pub enum WorkspaceTab {
+    Reader
+    Editor
+    Bibliography
+    PdfInspector
+}
+
+pub fn WorkspaceTab.index(t: WorkspaceTab) -> u64 {
+    match t {
+        .Reader => 0u64
+        .Editor => 1u64
+        .Bibliography => 2u64
+        .PdfInspector => 3u64
+    }
+}
+
+pub fn WorkspaceTab.from_index(ix: u64) -> WorkspaceTab {
+    match ix {
+        0u64 => .Reader
+        1u64 => .Editor
+        2u64 => .Bibliography
+        _ => .PdfInspector
+    }
+}
+
+pub fn WorkspaceTab.title(t: WorkspaceTab) -> str {
+    match t {
+        .Reader => "Reader"
+        .Editor => "Editor"
+        .Bibliography => "BibTeX & XML"
+        .PdfInspector => "PDF Inspector"
+    }
+}
+
+/// Authored chapter inside the studio project.
+@derive(Eq, Show)
+pub struct AuthorChapter {
+    pub id: str
+    pub title: str
+    pub subtitle: str
+    pub slug: str
+    pub xhtml: str
+    pub word_count: u64 = 0u64
+}
+
+/// Book metadata and authored chapters + BibTeX database.
+pub struct BookProject {
+    pub source_label: str
+    pub identifier: str
+    pub title: str
+    pub subtitle: str
+    pub language: str
+    pub creators: Vec<str>
+    pub publisher: str
+    pub date: str
+    pub description: str
+    pub chapters: Vec<AuthorChapter>
+    pub bibtex_src: str
+}
+
+/// One parsed BibTeX entry formatted for searchable citation cards.
+@derive(Eq, Show)
+pub struct CitationCard {
+    pub key: str
+    pub kind: str
+    pub author: str
+    pub title: str
+    pub year: str
+    pub venue: str
+    pub doi: str
+    pub note: str
+}
+
+/// One verified OPF manifest item from `epub.Book.manifest`.
+@derive(Eq, Show)
+pub struct ManifestSummary {
+    pub id: str
+    pub href: str
+    pub media_type: str
+    pub path: str
+    pub properties: str
+}
+
+/// One verified spine chapter from `epub.Book.chapters`.
+@derive(Eq, Show)
+pub struct ChapterSummary {
+    pub id: str
+    pub path: str
+    pub media_type: str
+    pub byte_len: u64
+}
+
+/// Compiled EPUB 3 archive + immediate `epub.Book.open` round-trip verification snapshot.
+pub struct EpubSnapshot {
+    pub bytes: Vec<u8>
+    pub byte_len: u64
+    pub package_path: str
+    pub title: str
+    pub identifier: str
+    pub language: str
+    pub creators: Vec<str>
+    pub publisher: str
+    pub date: str
+    pub manifest: Vec<ManifestSummary>
+    pub chapters: Vec<ChapterSummary>
+    pub opf_xml: str
+    pub opf_line_count: u64 = 0u64
+    pub xml_rollback_verified: bool = false
+    pub roundtrip_ok: bool
+    pub error_msg: str
+}
+
+/// Structured typography block extracted from `html.Tree` (`html.parse`).
+@derive(Eq, Show)
+pub enum DomBlock {
+    Heading { pub level: u8, pub text: str }
+    Paragraph { pub text: str }
+    Blockquote { pub text: str }
+    ListItem { pub text: str }
+    CodeBlock { pub text: str }
+    LinkItem { pub label: str, pub href: str }
+}
+
+/// One row in the live flat-arena `html.Tree` DOM inspector.
+@derive(Eq, Show)
+pub struct DomNodeRow {
+    pub id: u64
+    pub depth: u64
+    pub kind_label: str
+    pub tag: str
+    pub attr_summary: str
+    pub text_preview: str
+}
+
+/// Parsed `html.Tree` snapshot for the currently selected chapter.
+pub struct DomSnapshot {
+    pub node_count: u64
+    pub body_node_id: Option<u64>
+    pub doc_title: str
+    pub blocks: Vec<DomBlock>
+    pub rows: Vec<DomNodeRow>
+    pub ok: bool
+    pub error_msg: str
+}
+
+/// Pure-Blood `pkg/pdf` generated preview + immediate `read_info`/`read_outlines`/`page_box` snapshot.
+pub struct PdfSnapshot {
+    pub bytes: Vec<u8>
+    pub source_label: str
+    pub byte_len: u64
+    pub version: str
+    pub page_count: u64
+    pub obj_count: u64
+    pub stream_count: u64
+    pub info: pdf.Info
+    pub outlines: Vec<pdf.OutlineItem>
+    pub page_boxes: Vec<pdf.PageBox>
+    pub extracted_text: str
+    pub range_spec: str
+    pub range_subset_pages: u64
+    pub range_subset_bytes: u64
+    pub ok: bool
+    pub error_msg: str
+}
+
+/// Live typography & export range controls driven by `NumberInput` and `range_slider`.
+@derive(Copy, Eq, Show)
+pub struct TypographySettings {
+    pub font_size_pt: f64 = 15.0
+    pub line_height_pct: f64 = 155.0
+    pub page_margin_pt: f64 = 48.0
+    pub export_start: u64 = 1u64
+    pub export_end: u64 = 4u64
+}
+
+pub const MIN_FONT_PT: f64 = 11.0
+pub const MAX_FONT_PT: f64 = 24.0
+pub const MIN_LINE_PCT: f64 = 120.0
+pub const MAX_LINE_PCT: f64 = 210.0
+pub const MIN_MARGIN_PT: f64 = 24.0
+pub const MAX_MARGIN_PT: f64 = 96.0
+
+/// Clamps body font size into `[11.0, 24.0]` without heap allocation.
+@budget(max_heap_allocs: 0)
+pub fn clamp_font_size(pt: f64) -> f64
+    ensures { r => r >= MIN_FONT_PT && r <= MAX_FONT_PT }
+{
+    if !std.f64.is_finite(pt) { return 15.0 }
+    if pt < MIN_FONT_PT { MIN_FONT_PT }
+    else if pt > MAX_FONT_PT { MAX_FONT_PT }
+    else { pt }
+}
+
+/// Clamps line height percentage into `[120.0, 210.0]` without heap allocation.
+@budget(max_heap_allocs: 0)
+pub fn clamp_line_height(pct: f64) -> f64
+    ensures { r => r >= MIN_LINE_PCT && r <= MAX_LINE_PCT }
+{
+    if !std.f64.is_finite(pct) { return 155.0 }
+    if pct < MIN_LINE_PCT { MIN_LINE_PCT }
+    else if pct > MAX_LINE_PCT { MAX_LINE_PCT }
+    else { pct }
+}
+
+/// Clamps page margin into `[24.0, 96.0]` without heap allocation.
+@budget(max_heap_allocs: 0)
+pub fn clamp_margin(pt: f64) -> f64
+    ensures { r => r >= MIN_MARGIN_PT && r <= MAX_MARGIN_PT }
+{
+    if !std.f64.is_finite(pt) { return 48.0 }
+    if pt < MIN_MARGIN_PT { MIN_MARGIN_PT }
+    else if pt > MAX_MARGIN_PT { MAX_MARGIN_PT }
+    else { pt }
+}
+
+/// Normalizes a 1-based chapter export range `[start, end]` against `count` chapters.
+@budget(max_heap_allocs: 0)
+pub fn normalize_chapter_range(start: u64, end: u64, count: u64) -> (u64, u64)
+    requires count >= 1u64
+    ensures { r => r.0 >= 1u64 && r.0 <= r.1 && r.1 <= count }
+{
+    let s0 = if start < 1u64 { 1u64 } else if start > count { count } else { start }
+    let e0 = if end < 1u64 { 1u64 } else if end > count { count } else { end }
+    if s0 <= e0 { (s0, e0) } else { (e0, s0) }
+}
+
+/// Counts words in an XHTML byte slice skipping `<...>` tags, with zero heap allocations.
+@budget(max_heap_allocs: 0)
+pub fn count_xhtml_words(bytes: [u8]) -> u64 {
+    let in_tag = false
+    let in_word = false
+    let words = 0u64
+    for b in bytes {
+        if b == 60u8 { // '<'
+            in_tag = true
+            in_word = false
+        } else if b == 62u8 { // '>'
+            in_tag = false
+        } else if !in_tag {
+            let is_space = b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+            if is_space {
+                in_word = false
+            } else if !in_word {
+                in_word = true
+                words += 1u64
+            }
+        }
+    }
+    words
+}
+
+/// Counts lines in a UTF-8 byte slice with zero heap allocations.
+@budget(max_heap_allocs: 0)
+pub fn count_lines_zero_alloc(bytes: [u8]) -> u64 {
+    if bytes.len() == 0u64 { return 0u64 }
+    let lines = 1u64
+    for b in bytes {
+        if b == 10u8 { lines += 1u64 }
+    }
+    lines
+}
+
+/// Complete application state shared across GUI, TUI, and CLI pipelines.
+pub struct StudioState {
+    pub theme: ThemeMode = .Light
+    pub tab: WorkspaceTab = .Reader
+    pub active_chapter: u64 = 0u64
+    pub typography: TypographySettings = TypographySettings {}
+    pub project: BookProject
+    pub citations: Vec<CitationCard>
+    pub bib_query: str = ""
+    pub bib_error: str = ""
+    pub epub_snap: EpubSnapshot
+    pub dom_snap: DomSnapshot
+    pub pdf_snap: PdfSnapshot
+    pub status_line: str = "Ready · EPUB 3 & PDF 1.7 verified"
+    pub export_count: u64 = 0u64
+    pub edit_count: u64 = 0u64
+    pub show_dom_drawer: bool = true
+    pub should_quit: bool = false
+}
+
+/// UI interaction messages dispatched by both GUI and TUI views.
+pub enum Msg {
+    SelectTab(WorkspaceTab)
+    SelectChapter(u64)
+    ToggleTheme
+    SetTheme(ThemeMode)
+    ToggleDomDrawer
+    EditorChanged(ui.EditorChange)
+    FontSizeEvent(ui.kit.NumberInput.Event)
+    LineHeightEvent(ui.kit.NumberInput.Event)
+    MarginEvent(ui.kit.NumberInput.Event)
+    ExportRangeChanged { pub low: f32, pub high: f32 }
+    BibSearchChanged(str)
+    InsertCitation(str)
+    InsertSnippet(str)
+    RecompileAll
+    ExportEpub
+    ExportPdf
+    RevealLastExport
+    DismissToast
+    OpenExternalEpub
+    OpenExternalPdf
+    Quit
+}

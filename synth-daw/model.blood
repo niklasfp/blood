@@ -14,6 +14,7 @@ pub const MAX_RESONANCE: u64 = 92u64
 pub const MAX_REVERB: u64 = 80u64
 pub const MIN_SPLIT_PCT: u64 = 42u64
 pub const MAX_SPLIT_PCT: u64 = 68u64
+pub const MIN_LOOP_STEPS: u64 = 2u64
 
 /// Theme polarity shared identically across GUI and TUI frontends.
 @derive(Copy, Eq, Hash, Show)
@@ -258,9 +259,15 @@ pub struct AppState {
     pub preset: PresetId = .SynthwaveDrive
     pub playing: bool = true
     pub playhead: u64 = 4u64
+    pub loop_start_step: u64 = 0u64
+    pub loop_end_step: u64 = 16u64
     pub bpm: u64 = 118u64
+    pub bpm_committed: u64 = 118u64
+    pub bpm_input: ui.kit.NumberInput = ui.kit.NumberInput.new()
     pub swing_pct: u64 = 54u64
     pub cutoff_hz: u64 = 4200u64
+    pub cutoff_committed: u64 = 4200u64
+    pub cutoff_input: ui.kit.NumberInput = ui.kit.NumberInput.new()
     pub resonance_pct: u64 = 34u64
     pub reverb_pct: u64 = 38u64
     pub drive_pct: u64 = 24u64
@@ -280,6 +287,7 @@ pub struct AppState {
     pub last_export_path: str = ""
     pub split_pct: u64 = 56u64
     pub drag_split_anchor: u64 = 56u64
+    pub titlebar_left: f32 = 0.0
     pub toast_level: ToastLevel = .None
     pub toast_text: str = ""
     pub audio_active: bool = false
@@ -293,6 +301,7 @@ pub enum Msg {
     StepForward
     StepBackward
     JumpPlayhead { step: u64 }
+    SetLoopRange { start: u64, end: u64 }
     LoadPreset { preset: PresetId }
     NextPreset
     ClearTrack { track: u64 }
@@ -307,8 +316,12 @@ pub enum Msg {
     ToggleSelectedSolo
     AdjustTrackGain { track: u64, delta: i64 }
     NudgeBpm { delta: i64 }
+    SetBpm { bpm: u64 }
+    BpmInputEvent { ev: ui.kit.NumberInput.Event }
     NudgeSwing { delta: i64 }
     NudgeCutoff { delta: i64 }
+    SetCutoff { cutoff_hz: u64 }
+    CutoffInputEvent { ev: ui.kit.NumberInput.Event }
     NudgeResonance { delta: i64 }
     NudgeReverb { delta: i64 }
     NudgeDrive { delta: i64 }

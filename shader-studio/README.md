@@ -22,7 +22,7 @@ A standalone native Metal GPU **Live WGSL Shader, OpenPBR 3D Material & Procedur
 ## Architecture & Highlights
 
 - **Viewport-First Liquid-Glass Studio (`gui_app.blood`)**:
-  - Full-bleed native macOS Liquid-Glass top titlebar (`ui.SurfaceMode.Standard { unified_toolbar: true }` with an `84pt` left traffic-light inset) housing mode switchers (`WGSL Shader` | `OpenPBR 3D` | `Noise Field`), Play/Pause transport (`Space`) + live `t` readout, Live WGSL Editor toggle (`e`), Inspector HUD toggle (`i`), PNG Export (`x`), and Theme Studio (`p`).
+  - Full-bleed native macOS Liquid-Glass top titlebar (`ui.SurfaceMode.Standard { unified_toolbar: true }` with native `Window.set_traffic_light_inset` + `Window.titlebar_insets()` dynamic safe inset) and semantic `ui.View.cursor` pointer shapes (`.Pointer`, `.Text`, `.ResizeEW`), housing mode switchers (`WGSL Shader` | `OpenPBR 3D` | `Noise Field`), Play/Pause transport (`Space`) + live `t` readout, Live WGSL Editor toggle (`e`), Inspector HUD toggle (`i`), PNG Export (`x`), and Theme Studio (`p`).
   - **Giant Hero Live Viewport** backed by live GPU texture uploads (`Window.replace_image` + `v.image_styled`), surrounded by non-overlapping translucent Liquid-Glass floating drawers:
     - **Left Live WGSL Code Editor Drawer**: real-time editable WGSL source via `v.on_input` + active-line `v.field`, syntax coloring, proportional vertical scrollbar, one-click snippet/error test buttons, and instant `shader.load_source` recompilation with inline `✓ Compiled · N params` or red `Line N: <error>` diagnostics.
     - **Right Collapsible & Resizable HUD Drawer**: draggable vertical Liquid-Glass splitter (`22%..42%`), live **24-bin RGB Histogram scope** on `v.canvas_static`, interactive `ui.kit.slider` controls, 5 3D `.cube` LUT filter chips, ACES toggle, and OpenPBR physical channel telemetry bars.
@@ -37,30 +37,30 @@ A standalone native Metal GPU **Live WGSL Shader, OpenPBR 3D Material & Procedur
 
 ## Build Times, Memory Usage & Executable Size Report
 
-Measured on Apple Silicon (`macos-arm64`, `blood 0.0.23`):
+Measured on Apple Silicon (`macos-arm64`, `blood 0.0.30 (#76630ce8)`):
 
 ### Toolchain & Test Loop Times
 
 | Command | Wall Time | Result |
 |---|---|---|
-| `blood check` (warm) | **92.2 ms** | `ok: check` |
-| `blood lint` | **69.4 ms** | `ok: 0 lint findings` |
-| `blood test` (all 10 tests, uncached `BLOOD_NO_VERDICT_CACHE=1`) | **4.47 s** | **10 / 10 passed**, 0 failed |
+| `blood check` (warm) | **189 ms** | `ok: check` |
+| `blood lint` | **107 ms** | `ok: 0 lint findings` |
+| `blood test` (all 12 tests, uncached `BLOOD_NO_VERDICT_CACHE=1`) | **13.85 s** | **12 / 12 passed**, 0 failed |
 
 ### Build Times & Executable Sizes
 
 | Target | Profile | Build Time | Executable Size |
 |---|---|---|---|
-| `shader_studio.main` | Release (`blood build`) | **3.21 s** | **2.29 MiB** (`2,400,190 B`) |
-| `shader_studio.main` | Dev (`blood build --dev`) | **1.82 s** | **8.55 MiB** (`8,960,414 B`) |
+| `shader_studio.main` | Release (`blood build --release`) | **25.87 s** | **2.45 MiB** (`2,567,918 B`) |
+| `shader_studio.main` | Dev (`blood build --dev`) | **2.42 s** | **9.58 MiB** (`10,048,718 B`) |
 
 ### Runtime Latency & Memory Usage (`/usr/bin/time -l`, Release Binary)
 
 | Workload | Wall Time | Max RSS | Peak Memory Footprint |
 |---|---|---|---|
-| CLI `--help` startup | **0.17 s** | **4.70 MiB** (`4,931,584 B`) | **1.72 MiB** (`1,802,600 B`) |
-| `--export` (`960×560` Brushed Brass OpenPBR 3D + Teal & Orange 3D LUT + PNG encode) | **0.35 s** | **13.41 MiB** (`14,057,472 B`) | **9.73 MiB** (`10,207,616 B`) |
-| `--screenshot` (5× Retina 2x `2760×1720` Metal GPU screenshots: 2× WGSL + 2× `1020×600` OpenPBR + 1× `1020×600` Noise) | **23.57 s** | **97.78 MiB** (`102,531,072 B`) | **91.34 MiB** (`95,781,608 B`) |
+| CLI `--help` startup | **0.15 s** | **4.56 MiB** (`4,784,128 B`) | **1.70 MiB** (`1,786,216 B`) |
+| `--export` (`960×560` Brushed Brass OpenPBR 3D + Teal & Orange 3D LUT + PNG encode) | **0.30 s** | **12.16 MiB** (`12,746,752 B`) | **8.80 MiB** (`9,224,576 B`) |
+| `--screenshot` (5× Retina 2x `2760×1720` Metal GPU screenshots: 2× WGSL + 2× `1020×600` OpenPBR + 1× `1020×600` Noise) | **20.67 s** | **91.92 MiB** (`96,387,072 B`) | **81.13 MiB** (`85,066,472 B`) |
 
 > **Note:** In `--screenshot`, the two WGSL frames run through `pkg/shader`'s CPU reference interpreter (`680×400` per frame) and Metal renders 5× Retina 2x `2760×1720` offscreen surfaces (~19 MiB framebuffer + PNG buffers), accounting for most of the wall time and GPU surface footprint. Real-time interactive viewport playback runs smoothly at `480×280`.
 

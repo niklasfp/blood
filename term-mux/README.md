@@ -36,7 +36,7 @@ A standalone **scriptable terminal multiplexer & live PTY workbench** built in [
     - `mux.theme("dark"|"light")`, `mux.accent("indigo"|"emerald"|"crimson"|"amber"|"cyan"|"rose")`
     - `mux.pane_count()`, `mux.rename_pane(title)`, `mux.send_text(str)`, `mux.info()`, `mux.clear()`, `mux.help()`
 - **Edge-to-Edge Ghostty / Zellij GPU Chrome (`gui_app.blood`)**:
-  - Native macOS `ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: 1080.0, min_h_pt: 680.0 }` with a minimal `32pt` full-bleed top titlebar (`84pt` left traffic-light inset) and compact `28pt` bottom Zellij-style status & Lua command strip.
+  - Native macOS `ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: 1080.0, min_h_pt: 680.0 }` with a minimal `32pt` full-bleed top titlebar (`Window.set_traffic_light_inset` + `Window.titlebar_insets()` dynamic safe inset), semantic `ui.View.cursor` pointer shapes (`.Pointer`, `.Text`, `.ResizeEW`, `.ResizeNS`), and compact `28pt` bottom Zellij-style status & Lua command strip.
   - Zero-padding edge-to-edge terminal grid with razor-thin `1px` active focus borders, draggable splitters (`v.on_drag`), collapsible Lua 5.1 Console Drawer (`v.field` + proportional vertical scrollbar), and live Dark/Light + 6-accent Theme Studio.
 - **Formal Verification & Testing (`verify_tests.blood`)**:
   - Exhaustive BFS state-space model checking (`Spec.explore`) with deadlock freedom.
@@ -48,30 +48,30 @@ A standalone **scriptable terminal multiplexer & live PTY workbench** built in [
 
 ## Build Times, Memory Usage & Executable Size Report
 
-Measured on Apple Silicon (`macos-arm64`, Apple Clang 21, `blood`, release builds optimized by default):
+Measured on Apple Silicon (`macos-arm64`, Apple Clang 21, `blood 0.0.30 (#76630ce8)`, release builds optimized by default):
 
 ### Toolchain & Test Loop Times
 
 | Command | Time | Result |
 |---|---|---|
-| `blood check` (warm) | **0.47 s** | `ok: check` |
-| `blood lint` | **0.92 s** | `ok: 0 lint findings` |
-| `blood test` (all 8 tests, uncached `BLOOD_NO_VERDICT_CACHE=1`) | **5.57 s** | `8 passed, 0 failed` (BFS + Tarjan liveness + conformance + mutation gate + 250-trial PBT + zero-alloc + VT24 + Lua 5.1 sandbox + live PTY + `FakeShell`) |
+| `blood check` (warm) | **325 ms** | `ok: check` |
+| `blood lint` | **177 ms** | `ok: 0 lint findings` |
+| `blood test` (all 8 tests, uncached `BLOOD_NO_VERDICT_CACHE=1`) | **13.22 s** | `8 passed, 0 failed` (BFS + Tarjan liveness + conformance + mutation gate + 250-trial PBT + zero-alloc + VT24 + Lua 5.1 sandbox + live PTY + `FakeShell`) |
 
 ### Build Times & Executable Sizes
 
 | Target Entrypoint | Profile | Build Time | Executable Size | Contents |
 |---|---|---|---|---|
-| `term_mux.main` | Release (`blood build`) | **2.79 s** | **3.62 MiB** (`3,794,653 B`) | Native Metal GPU `pkg/ui` + `pkg/ui.terminal` + `pkg/vt` + `pkg/pty` + embedded `pkg/lua` 5.1 |
-| `term_mux.main` | Dev (`blood build --dev`) | **2.48 s** | **10.93 MiB** (`11,462,489 B`) | Unoptimized `-O0` debug build |
+| `term_mux.main` | Release (`blood build --release`) | **36.16 s** | **3.19 MiB** (`3,347,753 B`) | Native Metal GPU `pkg/ui` + `pkg/ui.terminal` + `pkg/vt` + `pkg/pty` + embedded `pkg/lua` 5.1 |
+| `term_mux.main` | Dev (`blood build --dev`) | **3.43 s** | **11.47 MiB** (`12,032,105 B`) | Unoptimized `-O0` debug build |
 
 ### Runtime Latency & Memory Usage (`/usr/bin/time -l`, Release Binary)
 
 | Workload | Wall Time | Max RSS | Peak Memory Footprint |
 |---|---|---|---|
-| CLI `--help` startup | **0.18 s** | **4.88 MiB** (`5,111,808 B`) | **1.73 MiB** (`1,818,984 B`) |
-| Headless `--lua SCRIPT` (Lua 5.1 VM + `SplitTree` + 4 panes) | **0.01 s** | **6.69 MiB** (`7,012,352 B`) | **2.17 MiB** (`2,277,760 B`) |
-| 4× Retina 2x (`2760×1720`) Metal GPU PNG renders (`--screenshot`) | **0.35 s** | **91.09 MiB** (`95,518,720 B`) | **87.20 MiB** (`91,439,824 B`) |
+| CLI `--help` startup | **0.15 s** | **4.61 MiB** (`4,833,280 B`) | **1.73 MiB** (`1,818,984 B`) |
+| Headless `--lua SCRIPT` (Lua 5.1 VM + `SplitTree` + 4 panes) | **< 10 ms** | **5.89 MiB** (`6,176,768 B`) | **2.13 MiB** (`2,228,608 B`) |
+| 4× Retina 2x (`2760×1720`) Metal GPU PNG renders (`--screenshot`) | **0.36 s** | **91.92 MiB** (`96,387,072 B`) | **82.83 MiB** (`86,852,328 B`) |
 
 > **Note on GPU memory:** Each Retina 2x Metal offscreen framebuffer is `2760×1720` BGRA (~19 MiB plus PNG encode scratch and Metal driver textures), while headless CPU+Lua execution uses only **2.17 MiB** peak footprint.
 

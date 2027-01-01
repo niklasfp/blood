@@ -351,6 +351,7 @@ pub struct AppState {
     pub toast_text: str = ""
     pub toast_ok: bool = true
     pub should_quit: bool = false
+    pub titlebar_left_inset: f32 = 0.0
 }
 
 @derive(Copy, Eq, Show)

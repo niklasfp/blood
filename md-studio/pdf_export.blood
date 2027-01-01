@@ -927,6 +927,32 @@ pub fn build_vector_pdf(doc: md_studio.model.ParsedDocument) -> PdfExportReport 
                 }
                 pb.cursor_y = y - 12.0
             }
+            .BibBlock { entries, error, .. } => {
+                pb.ensure_space(28.0)
+                if !error.is_empty() && entries.len() == 0 {
+                    push_rgb_fill(mut pb.cur, 0.72, 0.18, 0.18)
+                    push_text_at(mut pb.cur, "F4", 9.0, MARGIN_X, pb.cursor_y - 12.0, ui.tokens.fit(error, 76, .Right))
+                    pb.cursor_y -= 20.0
+                } else {
+                    for ent in entries {
+                        let line = "[${ent.key}] ${ent.author}. ${ent.title}"
+                        if !ent.venue.is_empty() { line.push(", ${ent.venue}") }
+                        if !ent.year.is_empty() { line.push(" (${ent.year})") }
+                        let wrapped = if fm_opt is .Some(fm) {
+                            wrap_lines_measured(fm, line, 9.8, CONTENT_W - 12.0)
+                        } else {
+                            wrap_lines(line, 74)
+                        }
+                        for wln in wrapped {
+                            pb.ensure_space(15.0)
+                            pb.cursor_y -= 14.0
+                            push_rgb_fill(mut pb.cur, 0.18, 0.16, 0.14)
+                            push_text_at(mut pb.cur, "F1", 9.8, MARGIN_X + 8.0, pb.cursor_y, wln)
+                        }
+                        pb.cursor_y -= 4.0
+                    }
+                }
+            }
             .Rule => {
                 pb.ensure_space(16.0)
                 push_rgb_stroke(mut pb.cur, 0.78, 0.74, 0.68)

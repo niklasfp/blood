@@ -473,11 +473,59 @@ priv fn parse_table_block(
     }
 }
 
-/// Parses a complete Markdown + LaTeX + Mermaid document using `pkg/md`, `pkg/math.tex`,
-/// `pkg/mermaid`, and `pkg/syntax`.
+/// Parses a fenced `bibtex` / `bib` code block using pure-Blood `pkg/bibtex` (`caps: []`).
+pub fn parse_bibtex_block(raw: str) -> (Vec<md_studio.model.BibEntry>, str) {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return ([], "")
+    }
+    try {
+        let parsed = bibtex.parse(trimmed)?
+        let out: Vec<md_studio.model.BibEntry> = Vec.with_capacity(parsed.len())
+        for ent in parsed {
+            let author = match ent.get("author") {
+                .Some(v) => v.to_owned().trim()
+                .None => ""
+            }
+            let title = match ent.get("title") {
+                .Some(v) => v.to_owned().trim()
+                .None => ""
+            }
+            let year = match ent.get("year") {
+                .Some(v) => v.to_owned().trim()
+                .None => ""
+            }
+            let venue = match ent.get("journal") {
+                .Some(v) => v.to_owned().trim()
+                .None => match ent.get("booktitle") {
+                    .Some(v) => v.to_owned().trim()
+                    .None => match ent.get("publisher") {
+                        .Some(v) => v.to_owned().trim()
+                        .None => ""
+                    }
+                }
+            }
+            out.push(md_studio.model.BibEntry {
+                key: ent.key.clone()
+                kind: ent.kind.clone()
+                author: move author
+                title: move title
+                year: move year
+                venue: move venue
+            })
+        }
+        (move out, "")
+    } catch {
+        e => ([], "BibTeX parse error: ${std.text.show(e)}")
+    }
+}
+
+/// Parses a complete Markdown + LaTeX + Mermaid + BibTeX document using `pkg/md`, `pkg/math.tex`,
+/// `pkg/mermaid`, `pkg/syntax`, and `pkg/bibtex`.
 pub fn parse_document(src: str, mode: md_studio.model.ThemeMode) -> md_studio.model.ParsedDocument {
     let blocks: Vec<md_studio.model.DocBlock> = []
     let toc: Vec<md_studio.model.TocEntry> = []
+    let bib_entries: Vec<md_studio.model.BibEntry> = []
     let title = ""
     let math_count: u64 = 0
     let mermaid_count: u64 = 0
@@ -586,6 +634,12 @@ pub fn parse_document(src: str, mode: md_studio.model.ThemeMode) -> md_studio.mo
                         let laid = typeset_math(body, true, 18.0)
                         math_count += 1
                         blocks.push(.MathBlock { source: body.trim(), layout: move laid })
+                    } else if lang == "bibtex" || lang == "bib" {
+                        let (entries, err) = parse_bibtex_block(body)
+                        for ent in entries {
+                            bib_entries.push(ent.clone())
+                        }
+                        blocks.push(.BibBlock { raw: move body, entries: move entries, error: move err })
                     } else {
                         let lines = highlight_code_block(lang, body)
                         code_block_count += 1
@@ -610,6 +664,7 @@ pub fn parse_document(src: str, mode: md_studio.model.ThemeMode) -> md_studio.mo
         title: move title
         blocks: move blocks
         toc: move toc
+        bib_entries: move bib_entries
         word_count: count_words(src)
         line_count: count_lines(src)
         math_count

@@ -141,6 +141,8 @@ pub struct AppState {
     pub render_us: u64 = 0u64
     pub win_w_pt: f32 = 1440.0
     pub win_h_pt: f32 = 900.0
+    pub titlebar_left: f32 = 0.0
+    pub outline_from_pure_pdf: bool = false
     pub toast: str = ""
     pub render_rev: u64 = 0u64
 }

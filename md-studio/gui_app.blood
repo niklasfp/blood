@@ -826,6 +826,56 @@ priv fn draw_doc_block(
         .Table { table } => {
             draw_table_block(mut v, p, "b_$idx", table)
         }
+        .BibBlock { entries, error, .. } => {
+            let frame_st = v.style(ui.Style {
+                bg: .Some(p.math_bg)
+                border_w: 1.0
+                border: .Some(p.hairline)
+                radius: 6.0
+                pad: ui.Insets.xy(14.0, 11.0)
+                clip_children: true
+            })
+            let tag_st = v.style(ui.Style { font: font_mono(9.5), color: .Some(p.muted) })
+            let key_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.accent) })
+            let title_st = v.style(ui.Style { font: font_serif_bold(12.5), color: .Some(p.ink) })
+            let meta_st = v.style(ui.Style { font: font_sans(11.5), color: .Some(p.ink_soft) })
+            let err_st = v.style(ui.Style { font: font_mono(11.0), color: .Some(p.err) })
+
+            v.col("b_$idx", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: frame_st }) { mut v =>
+                v.row("bh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
+                    v.text("bl", "Bibliography · pkg/bibtex", tag_st)
+                    v.text("bc", "${entries.len()} citations", tag_st)
+                }
+                v.rect("bsep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
+                if !error.is_empty() && entries.len() == 0 {
+                    v.text("berr", error, err_st)
+                } else {
+                    for ei in 0..entries.len() {
+                        let ent = entries[ei].clone()
+                        v.col("be_$ei", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                            let year_part = if !ent.year.is_empty() { " · ${ent.year}" } else { "" }
+                            v.row("bk", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                v.text("k", "[${ent.key}]", key_st)
+                                v.text("kd", "@${ent.kind}${year_part}", tag_st)
+                            }
+                            if !ent.title.is_empty() {
+                                v.text("bt", ui.tokens.fit(ent.title, 72, .Right), title_st)
+                            }
+                            let byline = if !ent.author.is_empty() && !ent.venue.is_empty() {
+                                "${ent.author} — ${ent.venue}"
+                            } else if !ent.author.is_empty() {
+                                ent.author.clone()
+                            } else {
+                                ent.venue.clone()
+                            }
+                            if !byline.is_empty() {
+                                v.text("ba", ui.tokens.fit(byline, 76, .Right), meta_st)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         .Rule => {
             let pad_st = v.style(ui.Style { pad: ui.Insets.xy(0.0, 8.0) })
             v.col("b_$idx", ui.Box { w: .Fill, h: .Hug, style: pad_st }) { mut v =>
@@ -872,6 +922,7 @@ priv fn draw_outline_rail(
                 })
                 v.row_ix(di, ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: row_st }) { mut v =>
                     v.on_click(.SelectBuiltin { idx: di })
+                    v.cursor(.Pointer)
                     sf_icon(mut v, "ic", "doc.text", 11.0, if active { p.accent } else { p.muted })
                     v.text("nm", ui.tokens.fit(fname, 21, .Right), lbl_st)
                 }
@@ -917,6 +968,7 @@ priv fn draw_outline_rail(
                     })
                     v.row_ix(ti, ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: row_st }) { mut v =>
                         v.on_click(.SelectToc { idx: ti })
+                        v.cursor(.Pointer)
                         if is_sel {
                             v.rect("bar", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 12.0 }, style: v.style(ui.Style { bg: .Some(p.accent), corners: .Capsule }) })
                         }
@@ -926,11 +978,32 @@ priv fn draw_outline_rail(
             }
         }
 
+        // Parsed BibTeX Bibliography Inspector (`pkg/bibtex`, `caps: []`).
+        if s.parsed.bib_entries.len() > 0 {
+            v.rect("bib_sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
+            v.text("bib_hdr", "REFERENCES (${s.parsed.bib_entries.len()})", sec_lbl_st)
+            let bib_key_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.accent) })
+            let bib_ttl_st = v.style(ui.Style { font: font_sans(10.5), color: .Some(p.ink_soft) })
+            v.col("bib_list", ui.Box { w: .Fill, h: .Hug, gap: 5.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                let blim = if s.parsed.bib_entries.len() > 4 { 4 } else { s.parsed.bib_entries.len() }
+                for bi in 0..blim {
+                    let ent = s.parsed.bib_entries[bi].clone()
+                    let yr = if !ent.year.is_empty() { " (${ent.year})" } else { "" }
+                    v.col("br_$bi", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                        v.text("bk", ui.tokens.fit("[${ent.key}]${yr}", 26, .Right), bib_key_st)
+                        let desc = if !ent.title.is_empty() { ent.title } else { ent.author }
+                        v.text("bt", ui.tokens.fit(desc, 26, .Right), bib_ttl_st)
+                    }
+                }
+            }
+        }
+
         // Quiet editorial colophon at bottom of rail.
         v.rect("col_sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(p.hairline) }) })
         v.col("colophon", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
             v.text("c1", "${s.parsed.word_count} words · ${s.parsed.line_count} lines", meta_st)
-            v.text("c2", "${s.parsed.math_count} TeX · ${s.parsed.mermaid_count} Mermaid · ${s.parsed.code_block_count} code", meta_st)
+            let bib_part = if s.parsed.bib_entries.len() > 0 { " · ${s.parsed.bib_entries.len()} refs" } else { "" }
+            v.text("c2", "${s.parsed.math_count} TeX · ${s.parsed.mermaid_count} Mermaid${bib_part}", meta_st)
             if s.watch_active {
                 let w_st = v.style(ui.Style { font: font_mono(10.0), color: .Some(p.ok) })
                 v.text("c3", "● Watch active (reloads: ${s.watch_reloads})", w_st)
@@ -1167,7 +1240,13 @@ priv fn draw_source_pane(
                                 }
                                 .Char { ch: 'a' } => .Send(.EditorOp { op: .SelectAll })
                                 .Char { ch: 's' } => .Send(.SaveFile)
-                                .Char { ch: 'e' } => .Send(.ExportPdf)
+                                .Char { ch: 'e' } => {
+                                    if ev.mods.shift {
+                                        .Send(.ExportEpub)
+                                    } else {
+                                        .Send(.ExportPdf)
+                                    }
+                                }
                                 _ => .Pass
                             }
                         } else {
@@ -1191,6 +1270,7 @@ priv fn draw_source_pane(
                     _ => .Pass
                 }
             }
+            v.cursor(.Text)
             draw_v_scrollbar(mut v, p, "src_sb", total_lines, vis_rows, start_line, track_h, false)
         }
     }
@@ -1298,6 +1378,7 @@ priv fn draw_split_handle(
                 _ => .None
             }
         }
+        v.cursor(.ResizeEW)
         v.rect("grip", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 48.0 }, style: bar_st })
     }
 }
@@ -1329,6 +1410,7 @@ priv fn draw_accent_swatch(
 
     v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: card_st }) { mut v =>
         v.on_click(.SetAccent { accent: preset })
+        v.cursor(.Pointer)
         v.rect("dot", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: dot_st })
         v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
             v.text("nm", preset.label(), name_st)
@@ -1404,6 +1486,7 @@ priv fn draw_modal(mut v: ui.View<md_studio.model.Msg>, p: EditorialPalette, s: 
                         v.text("hint", "Shortcuts: T toggles Paper/Ink · t cycles accent · p opens Studio", sub_st)
                         v.row("done_btn", ui.Box { w: .Hug, h: .Hug, style: done_st }) { mut v =>
                             v.on_click(.CloseModal)
+                            v.cursor(.Pointer)
                             v.text("dl", "Done", done_lbl)
                         }
                     }
@@ -1417,6 +1500,7 @@ priv fn draw_modal(mut v: ui.View<md_studio.model.Msg>, p: EditorialPalette, s: 
                     v.text("h1", "Click Source  Focus multiline editor (Esc to unfocus)", mono_st)
                     v.text("h2", "⌘Z / ⇧⌘Z     Undo / Redo inside live Markdown buffer", mono_st)
                     v.text("h3", "⌘S / ⌘E      Save watched .md file / Export vector PDF", mono_st)
+                    v.text("h3b", "⇧⌘E          Export pure-Blood EPUB 3 archive (pkg/epub)", mono_st)
                     v.text("h4", "1 / 2 / 3     Switch built-in showcase essays", mono_st)
                     v.text("h5", "v / o         Cycle Split·Preview·Source / Toggle Outline", mono_st)
                     v.text("h6", "j / k / ↑ / ↓ Scroll preview blocks (or mouse wheel)", mono_st)
@@ -1425,6 +1509,7 @@ priv fn draw_modal(mut v: ui.View<md_studio.model.Msg>, p: EditorialPalette, s: 
                     v.row("hf", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
                         v.row("h_done", ui.Box { w: .Hug, h: .Hug, style: done_st }) { mut v =>
                             v.on_click(.CloseModal)
+                            v.cursor(.Pointer)
                             v.text("dl", "Close", done_lbl)
                         }
                     }
@@ -1440,6 +1525,7 @@ pub fn draw_with_editor(
     s: md_studio.model.AppState,
     shared_doc: ui.SharedDocument,
     pane_owner: ui.authority.Owner,
+    titlebar_left: f32,
     mut v: ui.View<md_studio.model.Msg>,
 ) {
     let p = resolve_palette(s.theme_mode, s.accent)
@@ -1447,11 +1533,18 @@ pub fn draw_with_editor(
         bg: .Some(p.canvas_bg)
         pad: ui.Insets.zero()
     })
-    // Full-bleed macOS unified toolbar with mandatory 84pt left traffic-light safe inset.
+    // Full-bleed macOS unified toolbar driven dynamically by `Window.titlebar_insets()` (with 84pt macOS Headless fallback).
+    let left_inset = if titlebar_left > 0.0 {
+        titlebar_left + 12.0
+    } else if std.os.macos() {
+        84.0
+    } else {
+        14.0
+    }
     let bar_st = v.style(ui.Style {
         bg: .Some(p.bar_bg)
         radius: 0.0
-        pad: ui.Insets { left: 84.0, top: 10.0, right: 16.0, bottom: 10.0 }
+        pad: ui.Insets { left: left_inset, top: 10.0, right: 16.0, bottom: 10.0 }
         clip_children: true
     })
     let body_st = v.style(ui.Style {
@@ -1464,6 +1557,14 @@ pub fn draw_with_editor(
         hover_bg: .Some(p.hover_bg)
         radius: 5.0
         pad: ui.Insets.xy(8.0, 4.5)
+    })
+    let epub_btn_st = v.style(ui.Style {
+        bg: .Some(p.rail_bg)
+        hover_bg: .Some(p.hover_bg)
+        border_w: 1.0
+        border: .Some(p.hairline)
+        radius: 5.0
+        pad: ui.Insets.xy(9.0, 4.0)
     })
     let quiet_lbl = v.style(ui.Style { font: font_medium(11.5), color: .Some(p.ink_soft) })
     let export_st = v.style(ui.Style {
@@ -1487,11 +1588,12 @@ pub fn draw_with_editor(
 
     v.stack("window_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_st }) { mut v =>
-            // Full-bleed quiet editorial top titlebar (84pt left inset for macOS traffic lights).
+            // Full-bleed quiet editorial top titlebar with dynamic macOS traffic-light clearance.
             v.row("titlebar", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0, style: bar_st }) { mut v =>
                 v.row("tb_left", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                     v.row("outline_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, style: quiet_btn }) { mut v =>
                         v.on_click(.ToggleOutline)
+                        v.cursor(.Pointer)
                         sf_icon(mut v, "ol_ic", "sidebar.left", 13.5, if s.show_outline { p.accent } else { p.muted })
                     }
                     v.text("app_brand", "md-studio", brand_st)
@@ -1526,6 +1628,7 @@ pub fn draw_with_editor(
                         })
                         v.row("vm_$mi", ui.Box { w: .Hug, h: .Hug, align: .Center, style: item_st }) { mut v =>
                             v.on_click(.SetViewMode { mode: m })
+                            v.cursor(.Pointer)
                             v.text("vl", m.label(), m_lbl)
                         }
                     }
@@ -1536,17 +1639,26 @@ pub fn draw_with_editor(
                     let sw_dot = v.style(ui.Style { bg: .Some(p.accent), corners: .Circle })
                     v.row("theme_btn", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: quiet_btn }) { mut v =>
                         v.on_click(.OpenThemeModal)
+                        v.cursor(.Pointer)
                         v.rect("dot", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: sw_dot })
                         sf_icon(mut v, "tm", if p.is_light { "sun.max" } else { "moon" }, 12.0, p.ink_soft)
                         v.text("tl", ui.tokens.fit(s.accent.label(), 14, .Right), quiet_lbl)
                     }
+                    v.row("epub_btn", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: epub_btn_st }) { mut v =>
+                        v.on_click(.ExportEpub)
+                        v.cursor(.Pointer)
+                        sf_icon(mut v, "ep_ic", "book.closed", 11.5, p.ink_soft)
+                        v.text("ep_l", "EPUB 3", quiet_lbl)
+                    }
                     v.row("export_btn", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: export_st }) { mut v =>
                         v.on_click(.ExportPdf)
+                        v.cursor(.Pointer)
                         sf_icon(mut v, "ex_ic", "arrow.down.doc", 11.5, p.on_accent)
                         v.text("ex_l", "Export PDF", export_lbl)
                     }
                     v.row("help_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, style: quiet_btn }) { mut v =>
                         v.on_click(.OpenHelpModal)
+                        v.cursor(.Pointer)
                         v.text("hl", "?", quiet_lbl)
                     }
                 }
@@ -1599,8 +1711,10 @@ pub fn draw_with_editor(
     // Keyboard shortcuts (non-intrusive when the live source editor holds focus).
     let no_mod = ui.Mods {}
     let cmd_mod = ui.Mods { cmd: true }
+    let cmd_shift_mod = ui.Mods { cmd: true, shift: true }
     v.key(ui.KeyIn.Escape, no_mod, if !(s.modal is .None) { .CloseModal } else if s.editor_focused { .EditorFocusChanged { focused: false } } else { .DismissToast })
     v.key(ui.KeyIn.Char { ch: 'e' }, cmd_mod, .ExportPdf)
+    v.key(ui.KeyIn.Char { ch: 'e' }, cmd_shift_mod, .ExportEpub)
     v.key(ui.KeyIn.Char { ch: 's' }, cmd_mod, .SaveFile)
     if s.modal is .None && !s.editor_focused {
         v.key(ui.KeyIn.Char { ch: '1' }, no_mod, .SelectBuiltin { idx: 0 })
@@ -1625,11 +1739,12 @@ pub fn draw_with_editor(
     }
 }
 
-/// Container bundling `AppState` with its live `ui.SharedDocument` and mounted pane owner.
+/// Container bundling `AppState` with its live `ui.SharedDocument`, mounted pane owner, and live titlebar inset.
 pub struct LiveStudio {
     pub state: md_studio.model.AppState
     pub shared_doc: ui.SharedDocument
     pub pane_owner: ui.authority.Owner
+    pub titlebar_left: f32 = 0.0
 }
 
 /// Builds a fresh `SharedDocument` + mounted pane owner for `window_id` (`1u64` for default `Scene`).
@@ -1717,7 +1832,7 @@ pub fn sync_shared_editor(mut ls: LiveStudio, window_id: u64) {
 }
 
 pub fn draw_live(ls: LiveStudio, mut v: ui.View<md_studio.model.Msg>) {
-    draw_with_editor(ls.state, ls.shared_doc, ls.pane_owner, mut v)
+    draw_with_editor(ls.state, ls.shared_doc, ls.pane_owner, ls.titlebar_left, mut v)
 }
 
 priv fn register_editorial_fonts(mut sh: ui.Window) needs { ui.WindowHost } {
@@ -1762,6 +1877,36 @@ priv fn apply_live_effects(
                     }
                     .Err(reason) => {
                         let _ = md_studio.state.reduce(mut ls.state, .PdfExportFailed { reason: move reason })
+                    }
+                }
+            }
+            .ExportEpub { out_path } => {
+                let epub_res: Result<md_studio.epub_export.EpubExportReport, str> = try {
+                    .Ok(md_studio.epub_export.build_epub(ls.state.parsed)?)
+                } catch {
+                    e => .Err(std.text.show(e))
+                }
+                match move epub_res {
+                    .Ok(rep) => {
+                        let n_bytes = rep.bytes.len()
+                        let written = try {
+                            std.sys.Fs.write(out_path, rep.bytes)?
+                            true
+                        } catch {
+                            std.sys.IoError { .. } => false
+                        }
+                        if written {
+                            let _ = md_studio.state.reduce(mut ls.state, .EpubExportDone {
+                                path: out_path
+                                chapters: rep.chapter_count
+                                bytes: n_bytes
+                            })
+                        } else {
+                            let _ = md_studio.state.reduce(mut ls.state, .EpubExportFailed { reason: "filesystem write error" })
+                        }
+                    }
+                    .Err(reason) => {
+                        let _ = md_studio.state.reduce(mut ls.state, .EpubExportFailed { reason: move reason })
                     }
                 }
             }
@@ -1834,6 +1979,8 @@ pub fn run_gui(file_path: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.
     if !sh.is_open() { return 2u8 }
     defer sh.close()
     register_editorial_fonts(mut sh)
+    let _ = sh.set_traffic_light_inset(.Some(ui.TrafficLightInset { start: 14.0, top: 14.0 }))
+    ls.titlebar_left = sh.titlebar_insets().left
 
     let scene = ui.Scene.new<md_studio.model.Msg>(1380.0, 860.0)
     // Schedule non-blocking `pkg/watch` polling when watching a live file on disk.
@@ -1850,6 +1997,7 @@ pub fn run_gui(file_path: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.
         match move pump {
             .Done => break
             .Draw => {
+                ls.titlebar_left = sh.titlebar_insets().left
                 draw_live(ls, mut scene.draft)
                 let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
                 drv = move next_d

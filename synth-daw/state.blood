@@ -65,6 +65,48 @@ pub fn clamp_split_pct(pct: u64) -> u64
     }
 }
 
+/// Clamps the sequencer loop region `[start, end)` strictly to `0 <= start < end <= 16` with `end - start >= 2`.
+pub fn clamp_loop_range(start: u64, end: u64) -> (u64, u64)
+    ensures { r => r.0 < r.1 && r.1 <= synth_daw.model.NUM_STEPS && (r.1 - r.0) >= synth_daw.model.MIN_LOOP_STEPS }
+{
+    let hi = if end > synth_daw.model.NUM_STEPS {
+        synth_daw.model.NUM_STEPS
+    } else if end < synth_daw.model.MIN_LOOP_STEPS {
+        synth_daw.model.MIN_LOOP_STEPS
+    } else {
+        end
+    }
+    let max_lo = hi - synth_daw.model.MIN_LOOP_STEPS
+    let lo = if start > max_lo { max_lo } else { start }
+    (lo, hi)
+}
+
+/// Numeric input specification for the scrubbable/editable BPM field (`60..200 BPM`).
+pub fn bpm_number_spec() -> ui.kit.NumberInput.Spec {
+    ui.kit.NumberInput.Spec {
+        min: .Some(60.0)
+        max: .Some(200.0)
+        step: 1.0
+        decimals: 0u8
+        unit: "BPM"
+        scrub_per_point: .Some(0.5)
+        disabled: false
+    }
+}
+
+/// Numeric input specification for the scrubbable/editable Master Filter Cutoff field (`180..14000 Hz`).
+pub fn cutoff_number_spec() -> ui.kit.NumberInput.Spec {
+    ui.kit.NumberInput.Spec {
+        min: .Some(180.0)
+        max: .Some(14000.0)
+        step: 50.0
+        decimals: 0u8
+        unit: "Hz"
+        scrub_per_point: .Some(25.0)
+        disabled: false
+    }
+}
+
 priv fn build_synthwave_tracks() -> [synth_daw.model.TrackState; 8] {
     [
         // 0: Kick (four-on-the-floor driving pulse)
@@ -328,6 +370,12 @@ pub fn apply_preset_only(mut s: synth_daw.model.AppState, preset: synth_daw.mode
             s.tracks = build_ambient_glass_tracks()
         }
     }
+    s.loop_start_step = 0u64
+    s.loop_end_step = synth_daw.model.NUM_STEPS
+    s.bpm_committed = s.bpm
+    let _ = s.bpm_input.reconcile(.Some(s.bpm_committed.to_f64()))
+    s.cutoff_committed = s.cutoff_hz
+    let _ = s.cutoff_input.reconcile(.Some(s.cutoff_committed.to_f64()))
 }
 
 /// Creates the initial state loaded with `Synthwave Drive` and live DSP telemetry.
@@ -358,15 +406,36 @@ pub fn reduce_with_opts(
             s.playing = !s.playing
         }
         .StepForward => {
-            s.playhead = (s.playhead + 1) % synth_daw.model.NUM_STEPS
+            let (lo, hi) = clamp_loop_range(s.loop_start_step, s.loop_end_step)
+            let span = hi - lo
+            if s.playhead < lo || s.playhead >= hi {
+                s.playhead = lo
+            } else {
+                s.playhead = lo + ((s.playhead - lo + 1) % span)
+            }
             dirty_dsp = true
         }
         .StepBackward => {
-            s.playhead = (s.playhead + synth_daw.model.NUM_STEPS - 1) % synth_daw.model.NUM_STEPS
+            let (lo, hi) = clamp_loop_range(s.loop_start_step, s.loop_end_step)
+            let span = hi - lo
+            if s.playhead < lo || s.playhead >= hi {
+                s.playhead = hi - 1
+            } else {
+                s.playhead = lo + ((s.playhead - lo + span - 1) % span)
+            }
             dirty_dsp = true
         }
         .JumpPlayhead { step } => {
             s.playhead = step % synth_daw.model.NUM_STEPS
+            dirty_dsp = true
+        }
+        .SetLoopRange { start, end } => {
+            let (lo, hi) = clamp_loop_range(start, end)
+            s.loop_start_step = lo
+            s.loop_end_step = hi
+            if s.playhead < lo || s.playhead >= hi {
+                s.playhead = lo
+            }
             dirty_dsp = true
         }
         .LoadPreset { preset } => {
@@ -451,7 +520,37 @@ pub fn reduce_with_opts(
         }
         .NudgeBpm { delta } => {
             s.bpm = clamp_bpm(s.bpm.to_i64() + delta)
+            s.bpm_committed = s.bpm
+            let _ = s.bpm_input.reconcile(.Some(s.bpm_committed.to_f64()))
             dirty_dsp = true
+        }
+        .SetBpm { bpm } => {
+            s.bpm = clamp_bpm(bpm.to_i64())
+            s.bpm_committed = s.bpm
+            let _ = s.bpm_input.reconcile(.Some(s.bpm_committed.to_f64()))
+            dirty_dsp = true
+        }
+        .BpmInputEvent { ev } => {
+            let ch = s.bpm_input.apply(move ev, s.bpm_committed.to_f64(), bpm_number_spec())
+            match ch {
+                .Preview(v) => {
+                    s.bpm = clamp_bpm((v + 0.5).to_i64())
+                    dirty_dsp = true
+                }
+                .Commit { after, .. } => {
+                    let next = clamp_bpm((after + 0.5).to_i64())
+                    s.bpm = next
+                    s.bpm_committed = next
+                    dirty_dsp = true
+                }
+                .Revert(before) => {
+                    let prev = clamp_bpm((before + 0.5).to_i64())
+                    s.bpm = prev
+                    s.bpm_committed = prev
+                    dirty_dsp = true
+                }
+                .Unchanged => {}
+            }
         }
         .NudgeSwing { delta } => {
             s.swing_pct = clamp_swing(s.swing_pct.to_i64() + delta)
@@ -459,7 +558,37 @@ pub fn reduce_with_opts(
         }
         .NudgeCutoff { delta } => {
             s.cutoff_hz = clamp_cutoff(s.cutoff_hz.to_i64() + delta)
+            s.cutoff_committed = s.cutoff_hz
+            let _ = s.cutoff_input.reconcile(.Some(s.cutoff_committed.to_f64()))
             dirty_dsp = true
+        }
+        .SetCutoff { cutoff_hz } => {
+            s.cutoff_hz = clamp_cutoff(cutoff_hz.to_i64())
+            s.cutoff_committed = s.cutoff_hz
+            let _ = s.cutoff_input.reconcile(.Some(s.cutoff_committed.to_f64()))
+            dirty_dsp = true
+        }
+        .CutoffInputEvent { ev } => {
+            let ch = s.cutoff_input.apply(move ev, s.cutoff_committed.to_f64(), cutoff_number_spec())
+            match ch {
+                .Preview(v) => {
+                    s.cutoff_hz = clamp_cutoff((v + 0.5).to_i64())
+                    dirty_dsp = true
+                }
+                .Commit { after, .. } => {
+                    let next = clamp_cutoff((after + 0.5).to_i64())
+                    s.cutoff_hz = next
+                    s.cutoff_committed = next
+                    dirty_dsp = true
+                }
+                .Revert(before) => {
+                    let prev = clamp_cutoff((before + 0.5).to_i64())
+                    s.cutoff_hz = prev
+                    s.cutoff_committed = prev
+                    dirty_dsp = true
+                }
+                .Unchanged => {}
+            }
         }
         .NudgeResonance { delta } => {
             s.resonance_pct = clamp_pct(s.resonance_pct.to_i64() + delta, synth_daw.model.MAX_RESONANCE)

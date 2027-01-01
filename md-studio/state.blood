@@ -531,6 +531,26 @@ pub fn default_pdf_path(s: md_studio.model.AppState) -> str {
     "/tmp/${stem}.pdf"
 }
 
+/// Derives a clean default EPUB 3 output path for the active document.
+pub fn default_epub_path(s: md_studio.model.AppState) -> str {
+    if !s.file_path.is_empty() {
+        if s.file_path.ends_with(".md") && s.file_path.len() > 3 {
+            let base: view str = s.file_path[0..(s.file_path.len() - 3)]
+            return "${base}.epub"
+        }
+        return "${s.file_path}.epub"
+    }
+    let stem = if s.doc_name.ends_with(".md") && s.doc_name.len() > 3 {
+        let b: view str = s.doc_name[0..(s.doc_name.len() - 3)]
+        b.to_owned()
+    } else if !s.doc_name.is_empty() {
+        s.doc_name.clone()
+    } else {
+        "md-studio-export"
+    }
+    "/tmp/${stem}.epub"
+}
+
 /// Pure Elm/TEA reducer transforming `AppState` and emitting explicit `AppEffect`s.
 pub fn reduce(mut s: md_studio.model.AppState, move msg: md_studio.model.Msg) -> Vec<md_studio.model.AppEffect> {
     let effs: Vec<md_studio.model.AppEffect> = []
@@ -735,6 +755,21 @@ pub fn reduce(mut s: md_studio.model.AppState, move msg: md_studio.model.Msg) ->
         .PdfExportFailed { reason } => {
             s.toast_level = .Error
             s.toast_text = "PDF export failed: ${reason}"
+        }
+        .ExportEpub => {
+            let out_path = default_epub_path(s)
+            effs.push(.ExportEpub { out_path })
+        }
+        .EpubExportDone { path, chapters, bytes } => {
+            s.epub_exports += 1
+            s.last_epub_path = path.clone()
+            s.toast_level = .Success
+            let kb = (bytes + 512) / 1024
+            s.toast_text = "Published ${chapters}-ch EPUB 3 (${kb} KB) → ${path}"
+        }
+        .EpubExportFailed { reason } => {
+            s.toast_level = .Error
+            s.toast_text = "EPUB export failed: ${reason}"
         }
         .PollWatch => {}
         .DismissToast => {

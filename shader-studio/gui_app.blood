@@ -266,6 +266,7 @@ priv fn draw_toolbar_pill(
     })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st }) { mut v =>
         v.on_click(move msg)
+        v.cursor(.Pointer)
         sf_icon(mut v, "ic", symbol, 12.0, ic_col)
         v.text("lbl", label, txt_st)
     }
@@ -295,6 +296,13 @@ priv fn draw_studio_emblem(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalett
 /// Full-bleed macOS Liquid-Glass top titlebar with 84pt left traffic-light inset.
 priv fn draw_titlebar(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, ctx: GuiContext) {
     let s = ctx.state
+    let left_inset = if s.titlebar_left > 0.0 {
+        s.titlebar_left + 12.0
+    } else if std.os.macos() {
+        84.0
+    } else {
+        14.0
+    }
     let bar_st = v.style(ui.Style {
         bg: .Some(p.glass_bar)
         border_w: 1.0
@@ -310,7 +318,7 @@ priv fn draw_titlebar(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, ct
             corner: 0.0
             wash: 0.02
         })
-        pad: ui.Insets { left: 84.0, top: 9.0, right: 16.0, bottom: 9.0 }
+        pad: ui.Insets { left: left_inset, top: 9.0, right: 16.0, bottom: 9.0 }
     })
     let title_st = v.style(ui.Style { font: font_bold(13.0), color: .Some(p.text) })
     let sub_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
@@ -333,6 +341,7 @@ priv fn draw_titlebar(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, ct
             let play_txt = v.style(ui.Style { font: font_mono(11.0), color: .Some(if s.playing { p.emerald } else { p.text }) })
             v.row("play_pill", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: play_st }) { mut v =>
                 v.on_click(.TogglePlay)
+                v.cursor(.Pointer)
                 sf_icon(mut v, "pl_ic", if s.playing { "pause.fill" } else { "play.fill" }, 11.0, if s.playing { p.emerald } else { p.accent })
                 v.text("pl_t", "t=${fmt_f2(s.time_s)}s", play_txt)
             }
@@ -365,10 +374,12 @@ priv fn draw_titlebar(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, ct
             })
             v.row("theme_pill", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: theme_st }) { mut v =>
                 v.on_click(.OpenThemeModal)
+                v.cursor(.Pointer)
                 v.rect("acc_dot", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: dot_st })
                 sf_icon(mut v, "th_ic", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 12.0, p.accent)
             }
             ui.kit.button(mut v, "help_btn", "?", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenHelpModal)
+            v.cursor(.Pointer)
         }
     }
 }
@@ -402,6 +413,7 @@ priv fn draw_hud_splitter(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette
         animate: true
     })
     v.col("hud_v_split", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fill, align: .Center, justify: .Center, style: track_st }) { mut v =>
+        v.cursor(.ResizeEW)
         v.on_drag { ev =>
             match ev.kind {
                 .Start => .Some(.StartHudDrag)
@@ -629,6 +641,7 @@ priv fn draw_right_hud(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, c
                     v.row("seed_row", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                         v.text("sd_l", "Seed #${s.noise_params.seed}", muted_st)
                         ui.kit.button(mut v, "sd_btn", "Shuffle Seed", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .NextNoiseSeed)
+                        v.cursor(.Pointer)
                     }
                 }
             }
@@ -646,6 +659,7 @@ priv fn draw_right_hud(mut v: ui.View<shader_studio.model.Msg>, p: GuiPalette, c
                 let aces_t = v.style(ui.Style { font: font_bold(10.0), color: .Some(if s.grade.aces { p.emerald } else { p.muted }) })
                 v.row("aces_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, style: aces_st }) { mut v =>
                     v.on_click(.ToggleAces)
+                    v.cursor(.Pointer)
                     v.text("at", if s.grade.aces { "ACES ON" } else { "ACES OFF" }, aces_t)
                 }
             }
@@ -706,6 +720,7 @@ priv fn draw_lut_chip(
     })
     v.row(key, ui.Box { w: .Fill, h: .Hug, justify: .Center, align: .Center, style: st }) { mut v =>
         v.on_click(.SelectLut { lut })
+        v.cursor(.Pointer)
         v.text("t", ui.tokens.fit(lut.label(), 13, .Right), txt_st)
     }
 }
@@ -766,6 +781,7 @@ priv fn draw_wgsl_editor_drawer(mut v: ui.View<shader_studio.model.Msg>, p: GuiP
                     }
                 }
                 ui.kit.button(mut v, "ed_cls", "×", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .ToggleWgslEditor)
+                v.cursor(.Pointer)
             }
         }
 
@@ -788,9 +804,13 @@ priv fn draw_wgsl_editor_drawer(mut v: ui.View<shader_studio.model.Msg>, p: GuiP
         // Quick Live-Compile Action Chips
         v.row("ed_actions", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             ui.kit.button(mut v, "sn_glow", "+Glow", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .EditorApplySnippet { kind: 0u8 })
+            v.cursor(.Pointer)
             ui.kit.button(mut v, "sn_inv", "Invert", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, p.kit_theme, .EditorApplySnippet { kind: 1u8 })
+            v.cursor(.Pointer)
             ui.kit.button(mut v, "sn_err", "Test Error", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .EditorApplySnippet { kind: 2u8 })
+            v.cursor(.Pointer)
             ui.kit.button(mut v, "sn_rst", "Reset", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .EditorResetCurrent)
+            v.cursor(.Pointer)
         }
 
         // Interactive Multiline Code Surface + Sleek Proportional Scrollbar
@@ -831,6 +851,7 @@ priv fn draw_wgsl_editor_drawer(mut v: ui.View<shader_studio.model.Msg>, p: GuiP
                     }
                     v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: row_st }) { mut v =>
                         v.on_click(.EditorSelectLine { line: i })
+                        v.cursor(.Text)
                         v.text_box("ln", pad_line_no(i + 1), .Fixed { pt: 22.0 }, .Hug, line_no_st)
                         v.text("tx", shown, code_txt_st)
                     }
@@ -898,6 +919,7 @@ priv fn draw_wgsl_editor_drawer(mut v: ui.View<shader_studio.model.Msg>, p: GuiP
             v.field("wgsl_line_field", "Edit active WGSL line...", active_text, ui.FieldSpec { style: field_st }, { move txt =>
                 .EditorReplaceLine { line: active_ln, text: move txt }
             })
+            v.cursor(.Text)
         }
     }
 }
@@ -930,6 +952,7 @@ priv fn draw_bottom_filmstrip(mut v: ui.View<shader_studio.model.Msg>, p: GuiPal
                 }
                 .OpenPbr => {
                     ui.kit.button(mut v, "dk_prev", "‹", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .ScrollDock { delta: -3 })
+                    v.cursor(.Pointer)
                     let start = if s.dock_scroll > 14 { 14 } else { s.dock_scroll }
                     let end = if start + 6 < ctx.materials.len() { start + 6 } else { ctx.materials.len() }
                     for i in start..end {
@@ -961,6 +984,7 @@ priv fn draw_bottom_filmstrip(mut v: ui.View<shader_studio.model.Msg>, p: GuiPal
                         )
                     }
                     ui.kit.button(mut v, "dk_next", "›", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .ScrollDock { delta: 3 })
+                    v.cursor(.Pointer)
                 }
                 .Noise => {
                     for i in 0..shader_studio.noise_engine.NOISE_COUNT {
@@ -1064,6 +1088,7 @@ priv fn draw_swatch_card(
 
     v.row(key, ui.Box { w: .Fixed { pt: 146.0 }, h: .Hug, gap: 7.0, align: .Center, style: card_st }) { mut v =>
         v.on_click(move msg)
+        v.cursor(.Pointer)
         v.rect("orb", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, style: orb_st })
         v.col("tx", ui.Box { w: .Fill, h: .Hug, gap: 1.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             v.text("n", ui.tokens.fit(title, 13, .Right), lbl_st)
@@ -1230,6 +1255,7 @@ priv fn draw_mode_choice(
     let s_st = v.style(ui.Style { font: font_sans(11.0), color: .Some(p.muted) })
     v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: st }) { mut v =>
         v.on_click(move msg)
+        v.cursor(.Pointer)
         sf_icon(mut v, "ic", copy.symbol, 18.0, p.accent)
         v.col("tx", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
             v.text("t", copy.title, t_st)
@@ -1273,6 +1299,7 @@ priv fn draw_accent_choice(
     let t_st = v.style(ui.Style { font: font_semibold(11.5), color: .Some(p.text) })
     v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center, style: st }) { mut v =>
         v.on_click(.SetAccent { accent: preset })
+        v.cursor(.Pointer)
         v.rect("dot", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: dot_st })
         v.text("lbl", ui.tokens.fit(preset.label(), 15, .Right), t_st)
     }
@@ -1509,6 +1536,10 @@ pub fn run_gui() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Clock } {
     let sh = ui.Window.open(1380.0, 860.0, "Shader Studio — WGSL · OpenPBR · Noise", ui.tokens.Theme.Dark, mode)
     if !sh.is_open() { return 2u8 }
     defer sh.close()
+    if std.os.macos() {
+        let _ = sh.set_traffic_light_inset(.Some(ui.TrafficLightInset { start: 14.0, top: 14.0 }))
+    }
+    ctx.state.titlebar_left = sh.titlebar_insets().left
     if sh.has_cap(ui.CAP_GLASS) {
         let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
     }
@@ -1523,6 +1554,7 @@ pub fn run_gui() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Clock } {
         match move pump {
             .Done => break
             .Draw => {
+                ctx.state.titlebar_left = sh.titlebar_insets().left
                 draw(ctx, mut scene.draft)
                 let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
                 drv = move next_d

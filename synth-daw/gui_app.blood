@@ -230,6 +230,7 @@ priv fn hardware_key_button(
     let lbl_st = v.style(ui.Style { font: font_bold(11.5), color: .Some(p.on_accent) })
     v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: st }) { mut v =>
         v.on_click(move msg)
+        v.cursor(.Pointer)
         v.text("lbl", label, lbl_st)
     }
 }
@@ -300,6 +301,7 @@ priv fn draw_h_splitter(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, s: s
         animate: true
     })
     v.row("studio_h_split", ui.Box { w: .Fill, h: .Fixed { pt: 10.0 }, align: .Center, justify: .Center, style: track_st }) { mut v =>
+        v.cursor(.ResizeNS)
         v.on_drag { ev =>
             match ev.kind {
                 .Start => .Some(.StartSplitDrag)
@@ -363,6 +365,7 @@ priv fn draw_bank_key(
     })
     v.col(key, ui.Box { w: .Hug, h: .Hug, gap: 2.5, align: .Center, style: st }) { mut v =>
         v.on_click(.LoadPreset { preset })
+        v.cursor(.Pointer)
         v.rect("led", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 2.5 }, style: led_st })
         v.row("txt", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
             v.text("n", bank_num, num_st)
@@ -615,11 +618,131 @@ priv fn draw_rotary_knob(
         v.row("kctl", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 4.0 }) { mut v =>
             v.row("dec", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                 v.on_click(move dec_msg)
+                v.cursor(.Pointer)
                 v.text("t", "−", btn_txt)
             }
             v.text("val", val_text, val_st)
             v.row("inc", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                 v.on_click(move inc_msg)
+                v.cursor(.Pointer)
+                v.text("t", "+", btn_txt)
+            }
+        }
+    }
+}
+
+/// Renders the Master Filter Cutoff rotary knob upgraded with `ui.kit.NumberInput` (`number_scrub` + `number_field`).
+priv fn draw_cutoff_rotary_knob(
+    mut v: ui.View<synth_daw.model.Msg>,
+    p: GuiPalette,
+    s: synth_daw.model.AppState,
+    frac: f32,
+) {
+    let clamped = audio.clamp_f32(frac, 0.0, 1.0)
+    let led_col = p.accent
+    let well_st = v.style(ui.Style {
+        bg: .Some(p.knob_well)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 10.0
+        corners: .Squircle
+        pad: ui.Insets.xy(8.0, 6.0)
+    })
+    let scrub_st = v.style(ui.Style {
+        bg: .Some(p.accent.with_alpha(if p.is_light { 0.12 } else { 0.16 }))
+        hover_bg: .Some(p.accent.with_alpha(0.28))
+        border_w: 1.0
+        border: .Some(p.accent.with_alpha(0.40))
+        radius: 5.0
+        pad: ui.Insets.xy(6.0, 1.5)
+    })
+    let lbl_st = v.style(ui.Style { font: font_bold(9.5), color: .Some(if p.is_light { p.text } else { p.accent }) })
+    let unit_st = v.style(ui.Style { font: font_mono(9.5), color: .Some(p.muted) })
+    let btn_st = v.style(ui.Style {
+        bg: .Some(p.glass_pill)
+        hover_bg: .Some(p.pad_hover)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 5.0
+        pad: ui.Insets.xy(5.5, 1.5)
+    })
+    let btn_txt = v.style(ui.Style { font: font_bold(11.0), color: .Some(p.text) })
+    let field_st = v.style(ui.Style {
+        bg: .Some(p.oled_bg)
+        border_w: 1.0
+        border: .Some(p.oled_border)
+        radius: 5.0
+        color: .Some(p.accent)
+        font: font_mono(10.5)
+        pad: ui.Insets.xy(4.0, 2.0)
+    })
+    let spec = synth_daw.state.cutoff_number_spec()
+
+    let track_c = p.knob_track
+    let cap_c = p.knob_cap
+    let rim_c = p.border
+    let ptr_c = if p.is_light { p.text } else { p.on_accent }
+
+    v.col("k_cut", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .SpaceBetween, style: well_st }) { mut v =>
+        // Drag-to-scrub header handle (`ui.kit.number_scrub` + `.ResizeEW`).
+        v.row("k_cut_scrub", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: scrub_st }) { mut v =>
+            v.cursor(.ResizeEW)
+            ui.kit.number_scrub(mut v, s.cutoff_input, spec) { move ev => .CutoffInputEvent { ev: move ev } }
+            v.text("kl", "CUTOFF", lbl_st)
+            sf_icon(mut v, "sc_ic", "arrow.left.and.right", 9.0, if p.is_light { p.text } else { p.accent })
+        }
+        v.canvas("knob_cv", ui.Size { w: 48.0, h: 48.0 }) { mut c, _ =>
+            let ctr = ui.canvas.Pt.new(24.0, 24.0)
+            let start_rad: f32 = 2.3561945
+            let sweep_rad: f32 = 4.7123890
+            let val_rad = start_rad + (if clamped < 0.02 { 0.02 } else { clamped }) * sweep_rad
+            c.arc(ctr, 20.0, start_rad, start_rad + sweep_rad, ui.canvas.StrokeStyle {
+                width: 3.2
+                ink: track_c
+            })
+            c.arc(ctr, 20.0, start_rad, val_rad, ui.canvas.StrokeStyle {
+                width: 3.6
+                ink: led_col
+            })
+            c.ring(ctr, 13.5, 0.0, 6.283185, 1.0, ui.canvas.StrokeStyle {
+                width: 11.0
+                ink: cap_c
+            })
+            c.arc(ctr, 14.2, 0.0, 6.283185, ui.canvas.StrokeStyle {
+                width: 1.2
+                ink: rim_c
+            })
+            let turns = 0.375 + clamped * 0.75
+            let dx = audio.fast_sin01(audio.wrap01(turns + 0.25))
+            let dy = audio.fast_sin01(audio.wrap01(turns))
+            c.line(
+                ui.canvas.Pt.new(24.0 + dx * 4.5, 24.0 + dy * 4.5),
+                ui.canvas.Pt.new(24.0 + dx * 13.0, 24.0 + dy * 13.0),
+                ui.canvas.StrokeStyle { width: 2.4, ink: ptr_c },
+            )
+        }
+        v.row("kctl", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 3.0 }) { mut v =>
+            v.row("dec", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                v.on_click(.NudgeCutoff { delta: -350 })
+                v.cursor(.Pointer)
+                v.text("t", "−", btn_txt)
+            }
+            v.row("cut_val_grp", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                ui.kit.number_field(
+                    mut v,
+                    "cutoff_num",
+                    "Master Filter Cutoff Hz",
+                    s.cutoff_input,
+                    s.cutoff_committed.to_f64(),
+                    spec,
+                    ui.FieldSpec { w: .Fixed { pt: 52.0 }, h: .Fixed { pt: 21.0 }, style: field_st },
+                ) { move ev => .CutoffInputEvent { ev: move ev } }
+                v.cursor(.Text)
+                v.text("hz", "Hz", unit_st)
+            }
+            v.row("inc", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                v.on_click(.NudgeCutoff { delta: 350 })
+                v.cursor(.Pointer)
                 v.text("t", "+", btn_txt)
             }
         }
@@ -648,7 +771,7 @@ priv fn draw_rotary_console(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, 
 
         // 2x2 Tactile Hardware Rotary Encoder Grid.
         v.row("knob_r1", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-            draw_rotary_knob(mut v, p, "k_cut", "CUTOFF", "${s.cutoff_hz}Hz", cut_frac, p.accent, .NudgeCutoff { delta: -350 }, .NudgeCutoff { delta: 350 })
+            draw_cutoff_rotary_knob(mut v, p, s, cut_frac)
             draw_rotary_knob(mut v, p, "k_res", "RESONANCE", "${s.resonance_pct}%", res_frac, p.pink, .NudgeResonance { delta: -6 }, .NudgeResonance { delta: 6 })
         }
         v.row("knob_r2", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
@@ -695,11 +818,71 @@ priv fn draw_sequencer_deck(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, 
     let card_st = hardware_panel_style(mut v, p, true)
     let hdr_st = v.style(ui.Style { font: font_bold(11.5), color: .Some(p.text) })
     let sub_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.muted) })
+    let loop_val_st = v.style(ui.Style { font: font_mono(10.5), color: .Some(p.accent) })
+    let loop_bar_st = v.style(ui.Style {
+        bg: .Some(p.trough_bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 8.0
+        corners: .Squircle
+        pad: ui.Insets.xy(10.0, 2.0)
+    })
+    let loop_reset_st = v.style(ui.Style {
+        bg: .Some(p.glass_pill)
+        hover_bg: .Some(p.pad_hover)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 5.0
+        pad: ui.Insets.xy(6.0, 2.0)
+    })
+    let loop_reset_txt = v.style(ui.Style { font: font_mono(9.5), color: .Some(p.text) })
     let any_solo = synth_daw.state.any_track_solo(s)
+    let (loop_lo, loop_hi) = synth_daw.state.clamp_loop_range(s.loop_start_step, s.loop_end_step)
+    let loop_len = loop_hi - loop_lo
 
-    v.col("seq_card", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: card_st }) { mut v =>
+    v.col("seq_card", ui.Box { w: .Fill, h: .Fill, gap: 5.0, style: card_st }) { mut v =>
+        // Interactive Loop Region Strip (`ui.kit.range_slider`, steps 0..16, min_gap: 2).
+        v.row("loop_bar", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, justify: .SpaceBetween, align: .Center, gap: 10.0, style: loop_bar_st }) { mut v =>
+            v.row("loop_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                sf_icon(mut v, "lp_ic", "repeat", 12.5, p.accent)
+                v.text("lp_t", "LOOP REGION", hdr_st)
+                v.text("lp_v", "STEPS ${step_label(loop_lo)}–${step_label(loop_hi - 1)} ($loop_len/16)", loop_val_st)
+            }
+            v.row("loop_r", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                ui.kit.range_slider(
+                    mut v,
+                    "loop_range",
+                    "Loop Region",
+                    loop_lo.to_f32(),
+                    loop_hi.to_f32(),
+                    ui.kit.RangeSliderSpec {
+                        min: 0.0
+                        max: 16.0
+                        step: 1.0
+                        min_gap: 2.0
+                        width: 240.0
+                        disabled: false
+                    },
+                    p.kit_theme,
+                ) { lo, hi =>
+                    .SetLoopRange {
+                        start: (lo + 0.5).to_u64()
+                        end: (hi + 0.5).to_u64()
+                    }
+                }
+                v.cursor(.Pointer)
+                if loop_lo != 0u64 || loop_hi != 16u64 {
+                    v.row("lp_reset", ui.Box { w: .Hug, h: .Hug, align: .Center, style: loop_reset_st }) { mut v =>
+                        v.on_click(.SetLoopRange { start: 0u64, end: 16u64 })
+                        v.cursor(.Pointer)
+                        v.text("rt", "FULL", loop_reset_txt)
+                    }
+                }
+            }
+        }
+
         // Roland-style Beat-Group Color Rail & Playhead Step Counter Header.
-        v.row("seq_hdr_row", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 6.0, align: .Center }) { mut v =>
+        v.row("seq_hdr_row", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, gap: 6.0, align: .Center }) { mut v =>
             v.row("tr_col_hdr", ui.Box { w: .Fixed { pt: 288.0 }, h: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                 v.row("tr_ttl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     sf_icon(mut v, "sq_ic", "square.grid.4x3.fill", 13.0, p.accent)
@@ -709,6 +892,7 @@ priv fn draw_sequencer_deck(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, 
             }
             v.row("step_nums", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
                 for st in 0..16u64 {
+                    let in_loop = st >= loop_lo && st < loop_hi
                     let is_play = st == s.playhead
                     let is_beat = (st % 4) == 0
                     let bank_c = beat_bank_color(p, st)
@@ -721,15 +905,19 @@ priv fn draw_sequencer_deck(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, 
                         })
                     } else if is_beat {
                         v.style(ui.Style {
-                            bg: .Some(bank_c.with_alpha(if p.is_light { 0.18 } else { 0.20 }))
+                            bg: .Some(bank_c.with_alpha(if in_loop { if p.is_light { 0.18 } else { 0.20 } } else { 0.06 }))
                             border_w: 1.0
-                            border: .Some(bank_c.with_alpha(0.45))
+                            border: .Some(bank_c.with_alpha(if in_loop { 0.45 } else { 0.15 }))
                             radius: 6.0
                             corners: .Squircle
                             pad: ui.Insets.xy(2.0, 1.5)
+                            opacity: if in_loop { 1.0 } else { 0.45 }
                         })
                     } else {
-                        v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+                        v.style(ui.Style {
+                            bg: .Some(ui.Color.clear())
+                            opacity: if in_loop { 1.0 } else { 0.40 }
+                        })
                     }
                     let txt_st = v.style(ui.Style {
                         font: if is_play || is_beat { font_bold(10.5) } else { font_mono(10.0) }
@@ -737,6 +925,7 @@ priv fn draw_sequencer_deck(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, 
                     })
                     v.row("sh_$st", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: pill_st }) { mut v =>
                         v.on_click(.JumpPlayhead { step: st })
+                        v.cursor(.Pointer)
                         v.text("n", step_label(st), txt_st)
                     }
                     if st == 3 || st == 7 || st == 11 {
@@ -797,6 +986,7 @@ priv fn draw_sequencer_deck(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, 
                     let m_txt = v.style(ui.Style { font: font_bold(10.0), color: .Some(if muted { p.on_accent } else { p.muted }) })
                     v.row("m_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, style: m_st }) { mut v =>
                         v.on_click(.ToggleMute { track: ti })
+                        v.cursor(.Pointer)
                         v.text("ml", "M", m_txt)
                     }
 
@@ -811,6 +1001,7 @@ priv fn draw_sequencer_deck(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, 
                     let s_txt = v.style(ui.Style { font: font_bold(10.0), color: .Some(if solo { p.on_accent } else { p.muted }) })
                     v.row("s_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, style: s_st }) { mut v =>
                         v.on_click(.ToggleSolo { track: ti })
+                        v.cursor(.Pointer)
                         v.text("sl", "S", s_txt)
                     }
 
@@ -844,9 +1035,11 @@ priv fn draw_sequencer_deck(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, 
                 v.row("pads", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
                     for st in 0..16u64 {
                         let on = steps[st]
+                        let in_loop = st >= loop_lo && st < loop_hi
                         let is_play = st == s.playhead
                         let is_cur = is_sel_track && st == s.selected_step
                         let is_beat = (st % 4) == 0
+                        let pad_alpha: f32 = if in_loop { 1.0 } else { 0.42 }
                         let pad_st = if on {
                             let bdr = if is_play {
                                 p.on_accent
@@ -867,6 +1060,7 @@ priv fn draw_sequencer_deck(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, 
                                 radius: 6.5
                                 corners: .Squircle
                                 pad: ui.Insets { top: 4.5, right: 0.0, bottom: 0.0, left: 0.0 }
+                                opacity: pad_alpha
                                 shadow_blur: if is_play { 14.0 } else { 6.0 }
                                 shadow_dy: 2.0
                                 shadow_alpha: if p.is_light { 0.16 } else if is_play { 0.45 } else { 0.30 }
@@ -895,11 +1089,13 @@ priv fn draw_sequencer_deck(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, 
                                 radius: 6.5
                                 corners: .Squircle
                                 pad: ui.Insets { top: 4.5, right: 0.0, bottom: 0.0, left: 0.0 }
+                                opacity: pad_alpha
                                 animate: true
                             })
                         }
                         v.col("p_$st", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Start, style: pad_st }) { mut v =>
                             v.on_click(.ToggleStep { track: ti, step: st })
+                            v.cursor(.Pointer)
                             // Elektron / TR-8S top silicone keycap LED slit.
                             let slit_col = if on {
                                 p.on_accent.with_alpha(if is_play { 0.98 } else { 0.65 })
@@ -968,6 +1164,7 @@ priv fn draw_swatch_card(
 
     v.row(key, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0, style: card_st }) { mut v =>
         v.on_click(.SetAccent { accent: preset })
+        v.cursor(.Pointer)
         v.row("sw_l", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
             v.rect("dot", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: dot_st })
             v.text("name", preset.label(), lbl_st)
@@ -1072,8 +1269,10 @@ priv fn draw_modal_overlay(mut v: ui.View<synth_daw.model.Msg>, p: GuiPalette, s
                     }
                     v.text("es", "Renders 2 seamless bars at 48,000 Hz · 16-bit Stereo via pure-Blood DSP + RFC 9639 FLAC:", sub_st)
                     v.field("exp_field", "Output .flac path", s.export_path, ui.FieldSpec { style: field_st }, { move txt => .SetExportPath { path: move txt } })
+                    v.cursor(.Text)
                     v.row("e_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
                         ui.kit.button(mut v, "e_cancel", "Cancel", ui.kit.ButtonStyle { kind: .Secondary }, p.kit_theme, .CloseModal)
+                        v.cursor(.Pointer)
                         hardware_key_button(
                             mut v,
                             p,
@@ -1123,13 +1322,20 @@ pub fn draw(s: synth_daw.model.AppState, mut v: ui.View<synth_daw.model.Msg>) {
         gradient: .Some(ui.Gradient { from: p.chassis_top, to: p.chassis_bot, vertical: true })
         pad: ui.Insets.zero()
     })
-    // Full-bleed macOS unified hardware titlebar with 84pt left traffic-light safe inset.
+    // Full-bleed macOS unified hardware titlebar with dynamic traffic-light safe inset.
+    let left_inset = if s.titlebar_left > 0.0 {
+        s.titlebar_left + 12.0
+    } else if std.os.macos() {
+        84.0
+    } else {
+        14.0
+    }
     let bar_st = v.style(ui.Style {
         bg: .Some(p.bezel_bg)
         border_w: 1.0
         border: .Some(p.bezel_border)
         radius: 0.0
-        pad: ui.Insets { left: 84.0, top: 10.0, right: 16.0, bottom: 10.0 }
+        pad: ui.Insets { left: left_inset, top: 10.0, right: 16.0, bottom: 10.0 }
     })
     let body_st = v.style(ui.Style {
         pad: ui.Insets { left: 14.0, top: 10.0, right: 14.0, bottom: 14.0 }
@@ -1197,6 +1403,7 @@ pub fn draw(s: synth_daw.model.AppState, mut v: ui.View<synth_daw.model.Msg>) {
 
                     v.row("step_ctl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: lcd_st }) { mut v =>
                         v.on_click(.StepForward)
+                        v.cursor(.Pointer)
                         v.text("sl", "STEP", lcd_lbl)
                         v.text("sv", "${step_label(s.playhead)}/16", lcd_val)
                     }
@@ -1217,19 +1424,48 @@ pub fn draw(s: synth_daw.model.AppState, mut v: ui.View<synth_daw.model.Msg>) {
                     draw_bank_key(mut v, p, "pr_am", "03", .AmbientGlass, s.preset is .AmbientGlass)
                 }
 
-                // Right: Hardware Tempo Control + Swing + Export FLAC + Theme Key + Help.
+                // Right: Scrubbable BPM (`ui.kit.NumberInput`) + Swing + Export FLAC + Theme Key + Help.
+                let bpm_spec = synth_daw.state.bpm_number_spec()
+                let bpm_scrub_st = v.style(ui.Style {
+                    bg: .Some(p.accent.with_alpha(0.14))
+                    hover_bg: .Some(p.accent.with_alpha(0.28))
+                    radius: 4.0
+                    pad: ui.Insets.xy(4.5, 2.0)
+                })
+                let bpm_field_st = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear())
+                    border_w: 0.0
+                    color: .Some(p.accent)
+                    font: font_mono(12.0)
+                    pad: ui.Insets.xy(2.0, 1.0)
+                })
                 v.row("right_grp", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
                     v.row("bpm_grp", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
                         v.row("bpm_dec", ui.Box { w: .Hug, h: .Hug, style: micro_btn }) { mut v =>
                             v.on_click(.NudgeBpm { delta: -4 })
+                            v.cursor(.Pointer)
                             v.text("t", "−", micro_txt)
                         }
-                        v.row("bpm_lcd", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: lcd_st }) { mut v =>
-                            v.text("bl", "BPM", lcd_lbl)
-                            v.text("bv", "${s.bpm}", lcd_val)
+                        v.row("bpm_lcd", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: lcd_st }) { mut v =>
+                            v.row("bpm_scrub", ui.Box { w: .Hug, h: .Hug, align: .Center, style: bpm_scrub_st }) { mut v =>
+                                v.cursor(.ResizeEW)
+                                ui.kit.number_scrub(mut v, s.bpm_input, bpm_spec) { move ev => .BpmInputEvent { ev: move ev } }
+                                v.text("bl", "BPM", lcd_lbl)
+                            }
+                            ui.kit.number_field(
+                                mut v,
+                                "bpm_num",
+                                "Tempo BPM",
+                                s.bpm_input,
+                                s.bpm_committed.to_f64(),
+                                bpm_spec,
+                                ui.FieldSpec { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 20.0 }, style: bpm_field_st },
+                            ) { move ev => .BpmInputEvent { ev: move ev } }
+                            v.cursor(.Text)
                         }
                         v.row("bpm_inc", ui.Box { w: .Hug, h: .Hug, style: micro_btn }) { mut v =>
                             v.on_click(.NudgeBpm { delta: 4 })
+                            v.cursor(.Pointer)
                             v.text("t", "+", micro_txt)
                         }
                     }
@@ -1245,6 +1481,7 @@ pub fn draw(s: synth_daw.model.AppState, mut v: ui.View<synth_daw.model.Msg>) {
                     })
                     v.row("sw_pill", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: sw_st }) { mut v =>
                         v.on_click(.NudgeSwing { delta: 2 })
+                        v.cursor(.Pointer)
                         v.text("wl", "SWG", metric_lbl)
                         v.text("wv", "${s.swing_pct}%", metric_val)
                     }
@@ -1275,10 +1512,12 @@ pub fn draw(s: synth_daw.model.AppState, mut v: ui.View<synth_daw.model.Msg>) {
                     })
                     v.row("theme_pill", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: theme_st }) { mut v =>
                         v.on_click(.OpenThemeModal)
+                        v.cursor(.Pointer)
                         v.rect("acc_dot", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: dot_st })
                         sf_icon(mut v, "th_sym", if p.is_light { "sun.max.fill" } else { "moon.stars.fill" }, 12.0, p.accent)
                     }
                     ui.kit.button(mut v, "help_btn", "?", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, p.kit_theme, .OpenHelpModal)
+                    v.cursor(.Pointer)
                 }
             }
 
@@ -1443,6 +1682,10 @@ pub fn run_gui() -> u8 needs {
     let sh = ui.Window.open(1420.0, 880.0, "SYNTH-DAW MK-I — Blood Metal GPU Synth & Sequencer", ui.tokens.Theme.Dark, mode)
     if !sh.is_open() { return 2u8 }
     defer sh.close()
+    if std.os.macos() {
+        let _ = sh.set_traffic_light_inset(.Some(ui.TrafficLightInset { start: 14.0, top: 14.0 }))
+    }
+    state.titlebar_left = sh.titlebar_insets().left
     if sh.has_cap(ui.CAP_GLASS) {
         let _ = sh.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 0.0))
     }
@@ -1486,6 +1729,7 @@ pub fn run_gui() -> u8 needs {
             match move pump {
                 .Done => break
                 .Draw => {
+                    state.titlebar_left = sh.titlebar_insets().left
                     let frame = std.sync.Shared.with_mutex(meters_shared) { mut m => m.clone() }
                     if frame.seq != last_meter_seq {
                         last_meter_seq = frame.seq
@@ -1557,9 +1801,10 @@ pub fn render_screenshots(out_dir: str) -> u8 needs { ui.WindowHost } {
     let _ = synth_daw.state.reduce(mut s, .JumpPlayhead { step: 4 })
     let ok1 = capture_view_png(mut sh, s, std.path.join(out_dir, "gui-sequencer-dark.png"))
 
-    // 2. Dark Anodized Hardware + Blood Crimson — Acid Techno (Step 08 active, high resonance).
+    // 2. Dark Anodized Hardware + Blood Crimson — Acid Techno (Step 08 active, 8-step loop 04..12, high resonance).
     let _ = synth_daw.state.reduce(mut s, .LoadPreset { preset: .AcidTechno })
     let _ = synth_daw.state.reduce(mut s, .SetAccent { accent: .Crimson })
+    let _ = synth_daw.state.reduce(mut s, .SetLoopRange { start: 4u64, end: 12u64 })
     let _ = synth_daw.state.reduce(mut s, .JumpPlayhead { step: 8 })
     let _ = synth_daw.state.reduce(mut s, .DismissToast)
     let ok2 = capture_view_png(mut sh, s, std.path.join(out_dir, "gui-crimson-acid.png"))

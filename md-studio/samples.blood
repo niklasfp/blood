@@ -84,7 +84,25 @@ pub fn clamp_split_pct(pct: u64) -> u64
 - [x] Real multiline `ui.SharedDocument` source editor with live preview
 - [x] Native Knuth-style TeX box layout for fractions, integrals, and roots
 - [x] Vector Mermaid flowcharts, sequence diagrams, and state machines
-- [x] Multi-page vector PDF 1.7 publisher verified by `pkg/pdf`
+- [x] Multi-page vector PDF 1.7 & EPUB 3 publisher verified by `pkg/pdf` and `pkg/epub`
+
+## 5. References
+
+```bibtex
+@book{knuth1984texbook,
+  author = {Donald E. Knuth},
+  title = {The TeXbook},
+  publisher = {Addison-Wesley},
+  year = {1984}
+}
+
+@book{lanczos1970variational,
+  author = {Cornelius Lanczos},
+  title = {The Variational Principles of Mechanics},
+  publisher = {University of Toronto Press},
+  year = {1970}
+}
+```
 """
     md_studio.model.BuiltinDoc {
         id: 0
@@ -163,6 +181,17 @@ impl verify.Model<NodeState, Action> for RaftSpec {
 | 3 nodes | 1 crash | 2 | 66.7% |
 | 5 nodes | 2 crashes | 3 | 60.0% |
 | 7 nodes | 3 crashes | 4 | 57.1% |
+
+## 6. References
+
+```bibtex
+@inproceedings{ongaro2014raft,
+  author = {Diego Ongaro and John Ousterhout},
+  title = {In Search of an Understandable Consensus Algorithm},
+  booktitle = {USENIX ATC},
+  year = {2014}
+}
+```
 """
     md_studio.model.BuiltinDoc {
         id: 1

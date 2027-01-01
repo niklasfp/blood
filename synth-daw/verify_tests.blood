@@ -593,3 +593,83 @@ test "Blood 0.0.28 HybridDrumRack bandlimited step > 1 resampling and choke grou
     }
     assert mix_pk > 0.02
 }
+
+test "loop region range_slider messages clamp bounds, wrap step navigation, and constrain LiveSequencer playback" {
+    let s = synth_daw.state.initial_state_fast()
+    assert s.loop_start_step == 0u64 && s.loop_end_step == 16u64
+
+    // Narrow loop region to steps 4..10; playhead snaps inside [4, 10).
+    let _ = synth_daw.state.reduce_with_opts(mut s, .JumpPlayhead { step: 1u64 }, false)
+    let _ = synth_daw.state.reduce_with_opts(mut s, .SetLoopRange { start: 4u64, end: 10u64 }, false)
+    assert s.loop_start_step == 4u64 && s.loop_end_step == 10u64
+    assert s.playhead == 4u64
+
+    // StepBackward from start wraps to 9; StepForward wraps back to 4.
+    let _ = synth_daw.state.reduce_with_opts(mut s, .StepBackward, false)
+    assert s.playhead == 9u64
+    let _ = synth_daw.state.reduce_with_opts(mut s, .StepForward, false)
+    assert s.playhead == 4u64
+
+    // Degenerate/out-of-bounds loop ranges enforce min_gap >= 2 and end <= 16.
+    let _ = synth_daw.state.reduce_with_opts(mut s, .SetLoopRange { start: 15u64, end: 15u64 }, false)
+    assert s.loop_start_step == 13u64 && s.loop_end_step == 15u64
+    let _ = synth_daw.state.reduce_with_opts(mut s, .SetLoopRange { start: 8u64, end: 99u64 }, false)
+    assert s.loop_start_step == 8u64 && s.loop_end_step == 16u64
+
+    // LiveSequencer strictly loops inside [loop_start_step, loop_end_step).
+    let _ = synth_daw.state.reduce_with_opts(mut s, .SetLoopRange { start: 4u64, end: 8u64 }, false)
+    s.bpm = 200u64
+    s.playing = true
+    let p = synth_daw.audio_engine.params_from_state(s, 1u64, 0u64, 4u64)
+    let seq = synth_daw.audio_engine.LiveSequencer.new(p, audio.SR)
+    let pcm: Vec<f32> = Vec.with_capacity<f32>(1024u64)
+    let saw_wrap = false
+    let prev_ph = 4u64
+    for _ in 0..80u64 {
+        let _ = seq.render_chunk(p, 512u64, true, mut pcm)
+        let ph = seq.last_meter.playhead
+        assert ph >= 4u64 && ph < 8u64
+        if ph < prev_ph { saw_wrap = true }
+        prev_ph = ph
+    }
+    assert saw_wrap
+}
+
+test "NumberInput BPM & Master Filter Cutoff support live scrub preview, commit, cancel revert, and text input" {
+    let s = synth_daw.state.initial_state_fast()
+    assert s.bpm == 118u64 && s.bpm_committed == 118u64
+    assert s.cutoff_hz == 4200u64 && s.cutoff_committed == 4200u64
+
+    // BPM scrub preview -> live BPM updates while committed baseline stays at 118, then Cancel reverts!
+    let _ = synth_daw.state.reduce_with_opts(mut s, .BpmInputEvent { ev: .Scrub { kind: .Start, dx: 0.0 } }, false)
+    let _ = synth_daw.state.reduce_with_opts(mut s, .BpmInputEvent { ev: .Scrub { kind: .Move, dx: 40.0 } }, false)
+    assert s.bpm == 138u64 && s.bpm_committed == 118u64
+    let _ = synth_daw.state.reduce_with_opts(mut s, .BpmInputEvent { ev: .Cancel }, false)
+    assert s.bpm == 118u64 && s.bpm_committed == 118u64
+
+    // BPM text draft + Commit clamps to [60, 200] and commits baseline.
+    let _ = synth_daw.state.reduce_with_opts(mut s, .BpmInputEvent { ev: .Text("144 BPM") }, false)
+    assert s.bpm == 144u64 && s.bpm_committed == 118u64
+    let _ = synth_daw.state.reduce_with_opts(mut s, .BpmInputEvent { ev: .Commit }, false)
+    assert s.bpm == 144u64 && s.bpm_committed == 144u64
+
+    // Direct SetBpm clamps bounds cleanly.
+    let _ = synth_daw.state.reduce_with_opts(mut s, .SetBpm { bpm: 999u64 }, false)
+    assert s.bpm == 200u64 && s.bpm_committed == 200u64
+
+    // Cutoff scrub preview -> End commits new Hz; Step + Cancel reverts cleanly.
+    let _ = synth_daw.state.reduce_with_opts(mut s, .CutoffInputEvent { ev: .Scrub { kind: .Start, dx: 0.0 } }, false)
+    let _ = synth_daw.state.reduce_with_opts(mut s, .CutoffInputEvent { ev: .Scrub { kind: .Move, dx: -40.0 } }, false)
+    assert s.cutoff_hz == 3200u64 && s.cutoff_committed == 4200u64
+    let _ = synth_daw.state.reduce_with_opts(mut s, .CutoffInputEvent { ev: .Scrub { kind: .End, dx: -40.0 } }, false)
+    assert s.cutoff_hz == 3200u64 && s.cutoff_committed == 3200u64
+
+    let _ = synth_daw.state.reduce_with_opts(mut s, .CutoffInputEvent { ev: .Step(4i64) }, false)
+    assert s.cutoff_hz == 3400u64 && s.cutoff_committed == 3200u64
+    let _ = synth_daw.state.reduce_with_opts(mut s, .CutoffInputEvent { ev: .Cancel }, false)
+    assert s.cutoff_hz == 3200u64 && s.cutoff_committed == 3200u64
+
+    // Direct SetCutoff clamps bounds cleanly.
+    let _ = synth_daw.state.reduce_with_opts(mut s, .SetCutoff { cutoff_hz: 50u64 }, false)
+    assert s.cutoff_hz == 180u64 && s.cutoff_committed == 180u64
+}

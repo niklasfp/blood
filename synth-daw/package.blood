@@ -4,12 +4,10 @@ Package {
     entry: "synth_daw.main"
     ffi: Ffi {
         symbols: ["synth_audio_*"]
-        common: Link {
-            c_sources: ["native/coreaudio_out.c"]
-        }
-        macos: Link {
-            frameworks: ["AudioToolbox"]
-        }
+        links: [
+            Link { c_sources: ["native/coreaudio_out.c"] }
+            Link { target: "macos", frameworks: ["AudioToolbox"] }
+        ]
     }
     deps: [
         Dep { name: "audio", source: .Blood, caps: [.Fs] }

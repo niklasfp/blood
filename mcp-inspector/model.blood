@@ -257,6 +257,22 @@ pub struct WebhookAudit {
     pub sign_count: u64
 }
 
+/// Live `v0.0.29` AWS-LC ECDSA P-256 & RSA-2048 signing/verification probe (`crypto.p256` / `crypto.rsa`).
+/// Unaudited pre-alpha cryptography — for protocol lab / testing only, not production security.
+@derive(Eq, Show)
+pub struct AsymCryptoAudit {
+    pub p256_verified_ok: bool
+    pub p256_tamper_rejected: bool
+    pub p256_sig_bytes: u64
+    pub p256_pubkey_bytes: u64
+    pub rsa_pss_verified_ok: bool
+    pub rsa_pkcs1_verified_ok: bool
+    pub rsa_tamper_rejected: bool
+    pub rsa_sig_bytes: u64
+    pub rsa_modulus_bits: u64
+    pub pre_alpha_notice: str
+}
+
 /// Snapshot of a verified `mcp.skills.Skill`.
 @derive(Eq, Show)
 pub struct SkillView {
@@ -426,6 +442,18 @@ pub struct AppState {
         heartbeat_dead: false
         sign_count: 0u64
     }
+    pub asym_crypto: AsymCryptoAudit = AsymCryptoAudit {
+        p256_verified_ok: false
+        p256_tamper_rejected: false
+        p256_sig_bytes: 0u64
+        p256_pubkey_bytes: 0u64
+        rsa_pss_verified_ok: false
+        rsa_pkcs1_verified_ok: false
+        rsa_tamper_rejected: false
+        rsa_sig_bytes: 0u64
+        rsa_modulus_bits: 0u64
+        pre_alpha_notice: "Pre-alpha unaudited crypto (not for production security)"
+    }
     pub skills: Vec<SkillView> = []
     pub selected_skill: u64 = 0u64
 
@@ -466,6 +494,9 @@ pub struct AppState {
     pub toast_ok: bool = true
     pub pending_reset_alert: bool = false
     pub should_quit: bool = false
+
+    // Native macOS titlebar left clearance in tenths of a logical point (0 in Headless mode).
+    pub titlebar_left_inset_x10: u64 = 0u64
 }
 
 /// Elm/TEA messages for all GUI and TUI interactions.

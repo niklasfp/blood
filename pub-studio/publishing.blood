@@ -1,0 +1,1335 @@
+/// Digital publishing engine: `pkg/epub`, `pkg/bibtex`, `pkg/html`, `pkg/xml`, and pure-Blood `pkg/pdf`.
+namespace pub_studio.publishing
+
+/// Built-in rich multi-chapter sample book with structured XHTML and scholarly BibTeX references.
+pub fn sample_project() -> pub_studio.model.BookProject {
+    let ch1 = """
+<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+<head><title>Chapter 1: Ownership Without Garbage Collection</title></head>
+<body>
+<h1>Chapter 1: Ownership Without Garbage Collection</h1>
+<p>Blood models every heap allocation with unique ownership and zero hidden reference counting. A <code>Vec&lt;T&gt;</code> or <code>str</code> is a flat 24-byte triple of pointer, length, and capacity, with inline storage for short strings up to 23 bytes [lindqvist2026].</p>
+<blockquote>Determinism is not an afterthought you bolt onto a runtime; it is a property of every byte allocation and ownership transfer [bloodspec2026].</blockquote>
+<h2>Three Parameter Modes</h2>
+<ul>
+<li><code>bare</code> borrows read-only views with zero copying and zero atomic contention.</li>
+<li><code>mut</code> grants exclusive mutation so aliasing bugs are ruled out before codegen.</li>
+<li><code>move</code> transfers linear ownership cleanly across scopes and channels.</li>
+</ul>
+<p>See the <a href="https://github.com/anomalyco/blood">Blood Language Specification</a> for complete ABI layout details and arena allocation rules.</p>
+<pre><code>let buf = std.bytes.Bytes.with_capacity(4096u64)
+buf.push_str("Deterministic publishing pipeline")
+let raw = std.bytes.Bytes.into_vec(move buf)</code></pre>
+</body>
+</html>
+"""
+
+    let ch2 = """
+<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+<head><title>Chapter 2: Algebraic Effects &amp; Capability Discipline</title></head>
+<body>
+<h1>Chapter 2: Algebraic Effects &amp; Capability Discipline</h1>
+<p>Instead of ambient global I/O, Blood tracks every external effect in function signatures using <code>needs { ... }</code> and <code>fails { ... }</code> clauses [plotkin2009]. Pure parsing libraries such as <code>pkg/epub</code>, <code>pkg/bibtex</code>, <code>pkg/html</code>, <code>pkg/xml</code>, and <code>pkg/pdf</code> declare <code>caps: []</code>.</p>
+<blockquote>Capability safety turns third-party parsers into mathematical functions: byte slice in, verified data structure out [leijen2017].</blockquote>
+<h2>Composable Test Harnesses</h2>
+<ul>
+<li>Swap <code>std.sys.Fs</code> with <code>std.sys.MemFs</code> inside <code>provide { ... }</code> blocks.</li>
+<li>Replace wall clocks with deterministic <code>std.sys.Clock.Fixed</code> for reproducible timestamps.</li>
+<li>Audit zero-FFI parsers statically through <code>package.blood</code> dependency declarations.</li>
+</ul>
+<p>Read the <a href="https://blood-lang.dev/guides/effects">Effects &amp; Capabilities Guide</a> for layer composition patterns.</p>
+<pre><code>pub fn compile_chapter(src: [u8]) -> html.Tree fails { html.ParseError } {
+    html.parse(src)
+}</code></pre>
+</body>
+</html>
+"""
+
+    let ch3 = """
+<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+<head><title>Chapter 3: Zero-FFI Publishing Pipelines</title></head>
+<body>
+<h1>Chapter 3: Zero-FFI Publishing Pipelines</h1>
+<p>Modern publishing toolchains routinely shell out to sprawling C and JavaScript stacks. Blood v0.0.30 unifies EPUB 3 packaging, flat-arena HTML5 DOM parsing, streaming validating XML serialization, BibTeX ingestion, and PDF 1.7 inspection in pure safe Blood [epub3spec].</p>
+<blockquote>A single binary can author XHTML, emit a deterministic EPUB 3 container, typeset a PDF 1.7 book, and verify every xref and outline entry in milliseconds [pdf17iso].</blockquote>
+<h2>Pipeline Stages</h2>
+<ul>
+<li><code>xml.Writer</code> validates element names, attributes, and nesting with rollback-on-error safety.</li>
+<li><code>epub.encode</code> emits deterministic ZIP + OPF 3.0 containers verified via <code>epub.Book.open</code>.</li>
+<li><code>html.parse</code> builds a flat-arena <code>html.Tree</code> for structured GUI and TUI typography.</li>
+<li><code>pkg/pdf</code> parses <code>/Info</code>, <code>/Outlines</code>, and oriented <code>/CropBox</code> geometry with zero FFI.</li>
+</ul>
+<p>Reference standards: <a href="https://www.w3.org/TR/epub-33/">W3C EPUB 3.3</a> and <a href="https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf">ISO 32000-1 PDF 1.7</a>.</p>
+</body>
+</html>
+"""
+
+    let ch4 = """
+<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+<head><title>Chapter 4: Formal Verification &amp; Allocation Budgets</title></head>
+<body>
+<h1>Chapter 4: Formal Verification &amp; Allocation Budgets</h1>
+<p>Beyond unit tests, Blood integrates formal state-space exploration via <code>pkg/verify</code>, inline <code>requires</code>/<code>ensures</code> contracts, and hard <code>@budget(max_heap_allocs: 0)</code> enforcement directly into <code>blood test</code> [lamport2002].</p>
+<blockquote>Exhaustive exploration over small models catches range-clamping and state-transition defects that random sampling misses [lindqvist2026].</blockquote>
+<h2>Verification Layers in Pub Studio</h2>
+<ul>
+<li>Contract-verified typography bounds and 1-based chapter export ranges.</li>
+<li>Zero-allocation word counting, line counting, and parameter clamping.</li>
+<li><code>verify.Spec.explore</code> checking every reachable combination of tabs, chapters, and export bounds.</li>
+</ul>
+<pre><code>@budget(max_heap_allocs: 0)
+pub fn normalize_chapter_range(start: u64, end: u64, count: u64) -> (u64, u64)
+    requires count >= 1u64
+    ensures { r => r.0 >= 1u64 && r.0 <= r.1 && r.1 <= count }</code></pre>
+</body>
+</html>
+"""
+
+    let bib = """
+@book{lindqvist2026,
+  author = {Ada Lindqvist and Henrik Solberg},
+  title = {Systems Engineering in Blood: Deterministic Ownership and Pure Pipelines},
+  publisher = {Nordic Systems Press},
+  year = {2026},
+  doi = {10.5555/blood.2026.001},
+  note = {Core field manual covering Blood 0.0.30 architecture}
+}
+
+@techreport{bloodspec2026,
+  author = {Blood Language Working Group},
+  title = {Blood 0.0.30 Language and Standard Library Specification},
+  institution = {Anomaly Systems},
+  year = {2026},
+  doi = {10.5555/blood.spec.0030},
+  note = {Zero-RC ownership, algebraic effects, and pure publishing packages}
+}
+
+@inproceedings{plotkin2009,
+  author = {Gordon D. Plotkin and Matija Pretnar},
+  title = {Handlers of Algebraic Effects},
+  booktitle = {European Symposium on Programming (ESOP)},
+  year = {2009},
+  doi = {10.1007/978-3-642-00590-9_7},
+  note = {Foundational semantics for scoped effect handlers}
+}
+
+@article{leijen2017,
+  author = {Daan Leijen},
+  title = {Type Directed Compilation of Row-Typed Algebraic Effects},
+  journal = {ACM SIGPLAN Notices (POPL)},
+  year = {2017},
+  doi = {10.1145/3093333.3009872},
+  note = {Zero-overhead compilation strategies for effect systems}
+}
+
+@misc{epub3spec,
+  author = {W3C Publishing Maintenance Working Group},
+  title = {EPUB 3.3 Core Media Types, Open Container Format, and Package Documents},
+  howpublished = {W3C Recommendation},
+  year = {2023},
+  doi = {10.5555/w3c.epub33},
+  note = {OPF 3.0 manifest, spine, and XHTML content document rules}
+}
+
+@misc{pdf17iso,
+  author = {ISO/TC 171/SC 2},
+  title = {Document Management — Portable Document Format — Part 1: PDF 1.7 (ISO 32000-1)},
+  howpublished = {International Organization for Standardization},
+  year = {2008},
+  doi = {10.5555/iso.32000.1},
+  note = {Classic xref tables, /Info metadata, /Outlines, and /CropBox geometry}
+}
+
+@book{lamport2002,
+  author = {Leslie Lamport},
+  title = {Specifying Systems: The TLA+ Language and Tools for Hardware and Software Engineers},
+  publisher = {Addison-Wesley},
+  year = {2002},
+  doi = {10.5555/579617},
+  note = {State-space model checking for reactive systems}
+}
+"""
+
+    let chapters: Vec<pub_studio.model.AuthorChapter> = [
+        pub_studio.model.AuthorChapter {
+            id: "ch1"
+            title: "1. Ownership Without GC"
+            subtitle: "Zero-RC 24B buffers, inline str, and parameter modes"
+            slug: "ch1-ownership"
+            xhtml: ch1.clone()
+            word_count: pub_studio.model.count_xhtml_words(std.bytes.of_str(ch1).view_of())
+        }
+        pub_studio.model.AuthorChapter {
+            id: "ch2"
+            title: "2. Algebraic Effects"
+            subtitle: "Capability discipline, caps: [], and scoped layers"
+            slug: "ch2-effects"
+            xhtml: ch2.clone()
+            word_count: pub_studio.model.count_xhtml_words(std.bytes.of_str(ch2).view_of())
+        }
+        pub_studio.model.AuthorChapter {
+            id: "ch3"
+            title: "3. Zero-FFI Publishing"
+            subtitle: "EPUB 3, flat-arena HTML, validating XML, and PDF 1.7"
+            slug: "ch3-publishing"
+            xhtml: ch3.clone()
+            word_count: pub_studio.model.count_xhtml_words(std.bytes.of_str(ch3).view_of())
+        }
+        pub_studio.model.AuthorChapter {
+            id: "ch4"
+            title: "4. Formal Verification"
+            subtitle: "pkg/verify exploration, contracts, and @budget(0)"
+            slug: "ch4-verification"
+            xhtml: ch4.clone()
+            word_count: pub_studio.model.count_xhtml_words(std.bytes.of_str(ch4).view_of())
+        }
+    ]
+
+    pub_studio.model.BookProject {
+        source_label: "Built-in Sample Manuscript"
+        identifier: "urn:uuid:b100d030-2026-4pub-8std-000000000030"
+        title: "Systems Engineering in Blood — A Field Manual"
+        subtitle: "Deterministic Ownership, Pure Publishing Pipelines & Formal Verification"
+        language: "en"
+        creators: ["Ada Lindqvist", "Henrik Solberg"]
+        publisher: "Nordic Systems Press"
+        date: "2026-06-15"
+        description: "A practical systems engineering manual demonstrating Blood v0.0.30's pure digital publishing stack (pkg/epub, pkg/html, pkg/xml, pkg/bibtex, pkg/pdf) with desktop GUI and terminal TUI studio workflows."
+        chapters: chapters
+        bibtex_src: bib
+    }
+}
+
+/// Parses BibTeX source via `bibtex.parse` and extracts citation cards via `Entry.get`.
+pub fn parse_citations(src: str) -> (Vec<pub_studio.model.CitationCard>, str) {
+    let cards: Vec<pub_studio.model.CitationCard> = []
+    let entries = bibtex.parse(src) catch { e =>
+        return (cards, "BibTeX error: ${std.text.show(e)}")
+    }
+    for entry in entries {
+        let author = match entry.get("author") { .Some(v) => v.to_owned(), .None => "Unknown Author" }
+        let title = match entry.get("title") { .Some(v) => v.to_owned(), .None => "(Untitled)" }
+        let year = match entry.get("year") { .Some(v) => v.to_owned(), .None => "n.d." }
+        let venue = match entry.get("journal") {
+            .Some(v) => v.to_owned()
+            .None => match entry.get("booktitle") {
+                .Some(v) => v.to_owned()
+                .None => match entry.get("publisher") {
+                    .Some(v) => v.to_owned()
+                    .None => match entry.get("institution") {
+                        .Some(v) => v.to_owned()
+                        .None => match entry.get("howpublished") {
+                            .Some(v) => v.to_owned()
+                            .None => ""
+                        }
+                    }
+                }
+            }
+        }
+        let doi = match entry.get("doi") { .Some(v) => v.to_owned(), .None => "" }
+        let note = match entry.get("note") { .Some(v) => v.to_owned(), .None => "" }
+        cards.push(pub_studio.model.CitationCard {
+            key: entry.key.clone()
+            kind: entry.kind.clone()
+            author: author
+            title: title
+            year: year
+            venue: venue
+            doi: doi
+            note: note
+        })
+    }
+    (cards, "")
+}
+
+/// Generates a validated Bibliography XHTML chapter using streaming `xml.Writer`.
+pub fn build_bibliography_xhtml(cards: [pub_studio.model.CitationCard]) -> str fails { xml.Writer.Error } {
+    let w = xml.Writer.new(xml.Writer.Options { indent: .Spaces(2u8) })
+    w.declaration()?
+    w.element("html") { mut w =>
+        w.attr("xmlns", "http://www.w3.org/1999/xhtml")?
+        w.attr("xml:lang", "en")?
+        w.element("head") { mut w =>
+            w.text_element("title", "Bibliography")?
+        }?
+        w.element("body") { mut w =>
+            w.text_element("h1", "Bibliography")?
+            w.text_element("p", "Auto-generated from parsed BibTeX entries via pkg/bibtex and validated with xml.Writer.")?
+            w.element("ul") { mut w =>
+                for c in cards {
+                    w.element("li") { mut w =>
+                        w.attr("id", "ref-${c.key}")?
+                        w.text("[${c.key}] ${c.author} (${c.year}). ${c.title}.")?
+                        if c.venue != "" {
+                            w.text(" ${c.venue}.")?
+                        }
+                        if c.doi != "" {
+                            w.text(" DOI: ${c.doi}")?
+                        }
+                    }?
+                }
+            }?
+        }?
+    }?
+    w.finish()?
+}
+
+/// Generates a pretty-printed, spec-compliant OPF 3.0 package document using `xml.Writer`.
+pub fn build_validated_opf_xml(
+    project: pub_studio.model.BookProject,
+    start_ch: u64,
+    end_ch: u64,
+    include_bib: bool,
+) -> str fails { xml.Writer.Error } {
+    let w = xml.Writer.new(xml.Writer.Options { indent: .Spaces(2u8) })
+    w.declaration()?
+    w.element("package") { mut w =>
+        w.attr("xmlns", "http://www.idpf.org/2007/opf")?
+        w.attr("version", "3.0")?
+        w.attr("unique-identifier", "pub-id")?
+        w.element("metadata") { mut w =>
+            w.attr("xmlns:dc", "http://purl.org/dc/elements/1.1/")?
+            w.element("dc:identifier") { mut w =>
+                w.attr("id", "pub-id")?
+                w.text(project.identifier)?
+            }?
+            w.text_element("dc:title", project.title)?
+            w.text_element("dc:language", project.language)?
+            for creator in project.creators {
+                w.text_element("dc:creator", creator)?
+            }
+            if project.publisher != "" {
+                w.text_element("dc:publisher", project.publisher)?
+            }
+            if project.date != "" {
+                w.text_element("dc:date", project.date)?
+            }
+            if project.description != "" {
+                w.text_element("dc:description", project.description)?
+            }
+        }?
+        w.element("manifest") { mut w =>
+            w.empty_element("item", [
+                ("id", "nav")
+                ("href", "nav.xhtml")
+                ("media-type", "application/xhtml+xml")
+                ("properties", "nav")
+            ])?
+            let idx = 1u64
+            for i in (start_ch - 1u64)..end_ch {
+                if i < project.chapters.len() {
+                    let item_id = "ch${idx}"
+                    let href = "chapter${idx}.xhtml"
+                    w.empty_element("item", [
+                        ("id", item_id)
+                        ("href", href)
+                        ("media-type", "application/xhtml+xml")
+                    ])?
+                    idx += 1u64
+                }
+            }
+            if include_bib {
+                w.empty_element("item", [
+                    ("id", "ch${idx}")
+                    ("href", "chapter${idx}.xhtml")
+                    ("media-type", "application/xhtml+xml")
+                ])?
+            }
+        }?
+        w.element("spine") { mut w =>
+            let idx = 1u64
+            for i in (start_ch - 1u64)..end_ch {
+                if i < project.chapters.len() {
+                    w.empty_element("itemref", [("idref", "ch${idx}")])?
+                    idx += 1u64
+                }
+            }
+            if include_bib {
+                w.empty_element("itemref", [("idref", "ch${idx}")])?
+            }
+        }?
+    }?
+    w.finish()?
+}
+
+/// Demonstrates `xml.Writer` rollback-on-error safety: failed writes leave writer state untouched.
+pub fn xml_writer_rollback_check() -> str fails { xml.Writer.Error } {
+    let w = xml.Writer.new(xml.Writer.Options { indent: .Compact })
+    w.declaration()?
+    w.begin_element("metadata")?
+    w.attr("version", "3.0")?
+    let len_before = w.len()
+    let depth_before = w.depth()
+
+    // 1. Duplicate attribute must fail and roll back cleanly.
+    let dup_err = try w.attr("version", "9.9")
+    if dup_err.is_ok() { fail .DuplicateAttr }
+    if w.len() != len_before || w.depth() != depth_before {
+        fail .UnexpectedState
+    }
+
+    // 2. Invalid element name must fail and roll back cleanly.
+    let bad_name = try w.begin_element("123-bad")
+    if bad_name.is_ok() { fail .InvalidName }
+    if w.len() != len_before || w.depth() != depth_before {
+        fail .UnexpectedState
+    }
+
+    // 3. Invalid comment (`--`) must fail and roll back cleanly.
+    let bad_comment = try w.comment("illegal -- comment")
+    if bad_comment.is_ok() { fail .InvalidComment }
+    if w.len() != len_before || w.depth() != depth_before {
+        fail .UnexpectedState
+    }
+
+    // Subsequent valid writes succeed and finish cleanly.
+    w.text_element("dc:title", "Rollback Verified")?
+    w.end_element()?
+    w.finish()?
+}
+
+/// Builds an `epub.Metadata` from `BookProject`.
+pub fn project_to_epub_metadata(p: pub_studio.model.BookProject) -> epub.Metadata {
+    epub.Metadata {
+        identifier: p.identifier.clone()
+        title: p.title.clone()
+        language: p.language.clone()
+        creators: p.creators.clone()
+        publisher: p.publisher.clone()
+        date: p.date.clone()
+        description: p.description.clone()
+    }
+}
+
+/// Compiles selected chapters + BibTeX bibliography into an EPUB 3 archive via `epub.encode`,
+/// then immediately re-opens it via `epub.Book.open` to verify full round-trip integrity.
+pub fn compile_and_verify_epub(
+    project: pub_studio.model.BookProject,
+    citations: [pub_studio.model.CitationCard],
+    start_ch: u64,
+    end_ch: u64,
+) -> pub_studio.model.EpubSnapshot {
+    let ch_count = project.chapters.len()
+    let (s_ch, e_ch) = if ch_count > 0u64 {
+        pub_studio.model.normalize_chapter_range(start_ch, end_ch, ch_count)
+    } else {
+        (1u64, 1u64)
+    }
+    let include_bib = citations.len() > 0u64
+
+    let opf_xml = build_validated_opf_xml(project, s_ch, e_ch, include_bib) catch { e =>
+        "<!-- xml.Writer error: ${std.text.show(e)} -->"
+    }
+
+    // Keep owned title/xhtml backing buffers alive for the duration of `epub.encode`.
+    let titles: Vec<str> = []
+    let xhtml_bufs: Vec<Vec<u8>> = []
+    for i in (s_ch - 1u64)..e_ch {
+        if i < ch_count {
+            titles.push(project.chapters[i].title.clone())
+            xhtml_bufs.push(std.bytes.of_str(project.chapters[i].xhtml))
+        }
+    }
+    if include_bib {
+        let bib_xhtml = build_bibliography_xhtml(citations) catch { e =>
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><body><h1>Bibliography</h1><p>${std.text.show(e)}</p></body></html>"
+        }
+        titles.push("Bibliography")
+        xhtml_bufs.push(std.bytes.of_str(bib_xhtml))
+    }
+
+    let inputs: Vec<epub.Chapter.Input> = []
+    for i in 0u64..titles.len() {
+        if titles.get_view(i) is .Some(t_view) && xhtml_bufs.get_view(i) is .Some(x_buf) {
+            let x_view: [u8] = x_buf.view_of()
+            inputs.push(epub.Chapter.Input { title: t_view, xhtml: x_view })
+        }
+    }
+
+    let meta = project_to_epub_metadata(project)
+    let encoded = epub.encode(meta, inputs.view_of()) catch { e =>
+        return pub_studio.model.EpubSnapshot {
+            bytes: []
+            byte_len: 0u64
+            package_path: ""
+            title: project.title.clone()
+            identifier: project.identifier.clone()
+            language: project.language.clone()
+            creators: project.creators.clone()
+            publisher: project.publisher.clone()
+            date: project.date.clone()
+            manifest: []
+            chapters: []
+            opf_xml: opf_xml
+            roundtrip_ok: false
+            error_msg: "epub.encode failed: ${std.text.show(e)}"
+        }
+    }
+
+    verify_epub_bytes(encoded, opf_xml)
+}
+
+/// Opens EPUB bytes via `epub.Book.open` and returns a verified `EpubSnapshot`.
+pub fn verify_epub_bytes(bytes: Vec<u8>, opf_xml: str) -> pub_studio.model.EpubSnapshot {
+    let total_len = bytes.len()
+    let book = epub.Book.open(bytes.view_of()) catch { e =>
+        return pub_studio.model.EpubSnapshot {
+            bytes: bytes.clone()
+            byte_len: total_len
+            package_path: ""
+            title: ""
+            identifier: ""
+            language: ""
+            creators: []
+            publisher: ""
+            date: ""
+            manifest: []
+            chapters: []
+            opf_xml: opf_xml.clone()
+            roundtrip_ok: false
+            error_msg: "epub.Book.open failed: ${std.text.show(e)}"
+        }
+    }
+
+    let bm = book.metadata()
+    let pkg_path = book.package_path().to_owned()
+    let manifest_out: Vec<pub_studio.model.ManifestSummary> = []
+    for item in book.manifest() {
+        manifest_out.push(pub_studio.model.ManifestSummary {
+            id: item.id.clone()
+            href: item.href.clone()
+            media_type: item.media_type.clone()
+            path: item.path.clone()
+            properties: item.properties.clone()
+        })
+    }
+    let chap_out: Vec<pub_studio.model.ChapterSummary> = []
+    for ch in book.chapters() {
+        chap_out.push(pub_studio.model.ChapterSummary {
+            id: ch.id.clone()
+            path: ch.path.clone()
+            media_type: ch.media_type.clone()
+            byte_len: ch.bytes.len()
+        })
+    }
+
+    // If caller passed empty opf_xml (external EPUB), read the actual OPF resource from the archive.
+    let final_opf = if opf_xml != "" {
+        opf_xml.clone()
+    } else {
+        let raw_opf = book.read_resource(pkg_path) catch { e => std.bytes.of_str("<!-- read_resource: ${std.text.show(e)} -->") }
+        std.text.from_utf8_slice(raw_opf.view_of()) catch { std.Malformed { .. } => "(non-UTF-8 OPF)" }
+    }
+    let opf_lines = pub_studio.model.count_lines_zero_alloc(std.bytes.of_str(final_opf).view_of())
+    let rb_ok = (try xml_writer_rollback_check()).is_ok()
+
+    pub_studio.model.EpubSnapshot {
+        bytes: bytes.clone()
+        byte_len: total_len
+        package_path: pkg_path
+        title: bm.title.clone()
+        identifier: bm.identifier.clone()
+        language: bm.language.clone()
+        creators: bm.creators.clone()
+        publisher: bm.publisher.clone()
+        date: bm.date.clone()
+        manifest: manifest_out
+        chapters: chap_out
+        opf_xml: final_opf
+        opf_line_count: opf_lines
+        xml_rollback_verified: rb_ok
+        roundtrip_ok: true
+        error_msg: ""
+    }
+}
+
+/// Opens an external `.epub` binary via `epub.Book.open` and converts it into an editable `BookProject`.
+pub fn load_external_epub(bytes: Vec<u8>, source_label: str) -> (pub_studio.model.BookProject, pub_studio.model.EpubSnapshot) fails { epub.Error } {
+    let book = epub.Book.open(bytes.view_of())?
+    let bm = book.metadata()
+    let chapters: Vec<pub_studio.model.AuthorChapter> = []
+    let idx = 1u64
+    for ch in book.chapters() {
+        let xhtml_text = std.text.from_utf8_slice(ch.bytes.view_of()) catch { std.Malformed { .. } => "<!-- non-UTF-8 chapter -->" }
+        let title = extract_chapter_title(ch.bytes.view_of(), "Chapter ${idx}")
+        chapters.push(pub_studio.model.AuthorChapter {
+            id: ch.id.clone()
+            title: title
+            subtitle: ch.path.clone()
+            slug: "ext-${idx}"
+            xhtml: xhtml_text
+            word_count: pub_studio.model.count_xhtml_words(ch.bytes.view_of())
+        })
+        idx += 1u64
+    }
+    let project = pub_studio.model.BookProject {
+        source_label: source_label.clone()
+        identifier: bm.identifier.clone()
+        title: bm.title.clone()
+        subtitle: "Opened from external EPUB container"
+        language: bm.language.clone()
+        creators: bm.creators.clone()
+        publisher: bm.publisher.clone()
+        date: bm.date.clone()
+        description: bm.description.clone()
+        chapters: chapters
+        bibtex_src: ""
+    }
+    let snap = verify_epub_bytes(bytes, "")
+    (project, snap)
+}
+
+/// Extracts a human title from `<title>` or `<h1>` via `html.parse` + `Tree.find_first`.
+priv fn extract_chapter_title(bytes: [u8], fallback: str) -> str {
+    let tree = html.parse(bytes) catch { e => {
+        let _ = std.text.show(e)
+        return fallback.clone()
+    } }
+    if tree.find_first(0u64, "h1") is .Some(h1_id) {
+        let t = collapse_ws(tree.text_content(h1_id))
+        if t != "" { return t }
+    }
+    if tree.title() is .Some(t_view) {
+        let t = collapse_ws(t_view.to_owned())
+        if t != "" { return t }
+    }
+    fallback.clone()
+}
+
+/// Collapses runs of ASCII whitespace into single spaces and trims ends.
+pub fn collapse_ws(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let prev_space = true
+    for b in std.bytes.of_str(s).view_of() {
+        let ws = b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+        if ws {
+            if !prev_space {
+                out.push_byte(32u8)
+                prev_space = true
+            }
+        } else {
+            out.push_byte(b)
+            prev_space = false
+        }
+    }
+    let res = out.to_str() catch { std.Malformed { .. } => s.clone() }
+    res.trim()
+}
+
+/// Recursively collects flat-arena DOM inspector rows (bounded to 80 rows for crisp UI display).
+priv fn collect_dom_rows(tree: html.Tree, id: u64, depth: u64, mut rows: Vec<pub_studio.model.DomNodeRow>) {
+    if rows.len() >= 80u64 { return }
+    let nodes = tree.nodes()
+    if id >= nodes.len() { return }
+    let n = nodes[id]
+    match n.kind {
+        .Document => {
+            rows.push(pub_studio.model.DomNodeRow {
+                id: id
+                depth: depth
+                kind_label: "DOC"
+                tag: "#document"
+                attr_summary: ""
+                text_preview: ""
+            })
+        }
+        .Element => {
+            let attr_s = ""
+            if tree.attr(id, "href") is .Some(hv) {
+                attr_s.push("href=\"$hv\"")
+            }
+            if tree.attr(id, "id") is .Some(iv) {
+                if attr_s != "" { attr_s.push(" ") }
+                attr_s.push("id=\"$iv\"")
+            }
+            if tree.attr(id, "class") is .Some(cv) {
+                if attr_s != "" { attr_s.push(" ") }
+                attr_s.push("class=\"$cv\"")
+            }
+            if attr_s == "" && n.attrs.len() > 0u64 {
+                attr_s.push("${n.attrs[0].name}=\"${n.attrs[0].value}\"")
+            }
+            rows.push(pub_studio.model.DomNodeRow {
+                id: id
+                depth: depth
+                kind_label: "ELM"
+                tag: "<${n.tag}>"
+                attr_summary: attr_s
+                text_preview: ""
+            })
+        }
+        .Text => {
+            let preview = collapse_ws(n.text)
+            if preview == "" { return }
+            let clipped = truncate_str(preview, 56u64)
+            rows.push(pub_studio.model.DomNodeRow {
+                id: id
+                depth: depth
+                kind_label: "TXT"
+                tag: "#text"
+                attr_summary: ""
+                text_preview: clipped
+            })
+        }
+    }
+    for cid in tree.children(id) {
+        collect_dom_rows(tree, cid, depth + 1u64, mut rows)
+    }
+}
+
+/// Recursively extracts structured editorial `DomBlock`s from a parsed `html.Tree`.
+priv fn collect_dom_blocks(tree: html.Tree, id: u64, mut blocks: Vec<pub_studio.model.DomBlock>) {
+    let nodes = tree.nodes()
+    if id >= nodes.len() { return }
+    let n = nodes[id]
+    if n.kind is .Element {
+        let tag = n.tag
+        if tag == "h1" {
+            let txt = collapse_ws(tree.text_content(id))
+            if txt != "" { blocks.push(.Heading { level: 1u8, text: txt }) }
+            return
+        } else if tag == "h2" {
+            let txt = collapse_ws(tree.text_content(id))
+            if txt != "" { blocks.push(.Heading { level: 2u8, text: txt }) }
+            return
+        } else if tag == "h3" || tag == "h4" {
+            let txt = collapse_ws(tree.text_content(id))
+            if txt != "" { blocks.push(.Heading { level: 3u8, text: txt }) }
+            return
+        } else if tag == "blockquote" {
+            let txt = collapse_ws(tree.text_content(id))
+            if txt != "" { blocks.push(.Blockquote { text: txt }) }
+            return
+        } else if tag == "pre" {
+            let txt = tree.text_content(id).trim()
+            if txt != "" { blocks.push(.CodeBlock { text: txt }) }
+            return
+        } else if tag == "li" {
+            let txt = collapse_ws(tree.text_content(id))
+            if txt != "" { blocks.push(.ListItem { text: txt }) }
+            return
+        } else if tag == "p" {
+            let txt = collapse_ws(tree.text_content(id))
+            if txt != "" { blocks.push(.Paragraph { text: txt }) }
+            // Also surface any `<a href="...">` inside this paragraph as a structured link chip.
+            for cid in tree.children(id) {
+                if cid < nodes.len() && nodes[cid].kind is .Element && nodes[cid].tag == "a" {
+                    if tree.attr(cid, "href") is .Some(href_v) {
+                        let lbl = collapse_ws(tree.text_content(cid))
+                        let href_s = href_v.to_owned()
+                        blocks.push(.LinkItem {
+                            label: if lbl != "" { lbl } else { href_s.clone() }
+                            href: href_s
+                        })
+                    }
+                }
+            }
+            return
+        }
+    }
+    for cid in tree.children(id) {
+        collect_dom_blocks(tree, cid, mut blocks)
+    }
+}
+
+/// Parses chapter XHTML bytes with `html.parse` into structured typography blocks + flat-arena DOM rows.
+pub fn parse_chapter_dom(xhtml: str) -> pub_studio.model.DomSnapshot {
+    let raw = std.bytes.of_str(xhtml)
+    let tree = html.parse(raw.view_of()) catch { e =>
+        return pub_studio.model.DomSnapshot {
+            node_count: 0u64
+            body_node_id: .None
+            doc_title: ""
+            blocks: []
+            rows: []
+            ok: false
+            error_msg: "html.parse failed: ${std.text.show(e)}"
+        }
+    }
+
+    let body_id = tree.find_first(0u64, "body")
+    let doc_title = match tree.title() {
+        .Some(t) => collapse_ws(t.to_owned())
+        .None => ""
+    }
+    let blocks: Vec<pub_studio.model.DomBlock> = []
+    let start_id = body_id ?? 0u64
+    collect_dom_blocks(tree, start_id, mut blocks)
+
+    let rows: Vec<pub_studio.model.DomNodeRow> = []
+    collect_dom_rows(tree, 0u64, 0u64, mut rows)
+
+    pub_studio.model.DomSnapshot {
+        node_count: tree.nodes().len()
+        body_node_id: body_id
+        doc_title: doc_title
+        blocks: blocks
+        rows: rows
+        ok: true
+        error_msg: ""
+    }
+}
+
+/// Truncates UTF-8 string safely at a character boundary to at most `max_bytes`.
+pub fn truncate_str(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes { return s.clone() }
+    let cut = s.floor_char_boundary(if max_bytes > 3u64 { max_bytes - 3u64 } else { max_bytes })
+    let out = s[0u64..cut].clone()
+    out.push("...")
+    out
+}
+
+/// Escapes string for PDF literal string `(...)`, normalizing common Unicode punctuation to clean ASCII.
+priv fn pdf_escape_text(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 8u64)
+    for ch in s.chars() {
+        if ch == 40u32 || ch == 41u32 || ch == 92u32 { // '(', ')', '\'
+            out.push_byte(92u8)
+            out.push_byte(ch.to_u8())
+        } else if ch >= 32u32 && ch <= 126u32 {
+            out.push_byte(ch.to_u8())
+        } else if ch == 9u32 || ch == 10u32 || ch == 13u32 {
+            out.push_byte(32u8)
+        } else if ch == 0x2014u32 || ch == 0x2013u32 { // em-dash, en-dash
+            out.push_byte(45u8)
+        } else if ch == 0x2018u32 || ch == 0x2019u32 { // curly single quotes
+            out.push_byte(39u8)
+        } else if ch == 0x201Cu32 || ch == 0x201Du32 { // curly double quotes
+            out.push_byte(34u8)
+        } else {
+            out.push_byte(32u8)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => "(ascii)" }
+}
+
+/// Word-wraps an ASCII-safe text paragraph to `max_chars` columns.
+priv fn wrap_lines(text: str, max_chars: u64) -> Vec<str> {
+    let limit = if max_chars < 20u64 { 20u64 } else { max_chars }
+    let words = text.split(" ")
+    let lines: Vec<str> = []
+    let cur = ""
+    for w in words {
+        let word = w.trim()
+        if word == "" { continue }
+        if cur == "" {
+            cur = word
+        } else if cur.len() + 1u64 + word.len() <= limit {
+            cur.push(" ")
+            cur.push(word)
+        } else {
+            lines.push(cur)
+            cur = word
+        }
+    }
+    if cur != "" { lines.push(cur) }
+    if lines.len() == 0u64 { lines.push("") }
+    lines
+}
+
+/// Generates a clean, standards-compliant multi-page PDF 1.7 book in pure Blood (zero FFI!)
+/// complete with `/Info`, hierarchical `/Outlines` with `/Dest` page targets, `/MediaBox`,
+/// `/CropBox`, base-14 Type1 fonts, and byte-exact `xref` table.
+pub fn build_book_pdf(
+    project: pub_studio.model.BookProject,
+    citations: [pub_studio.model.CitationCard],
+    typo: pub_studio.model.TypographySettings,
+) -> Vec<u8> {
+    let ch_count = project.chapters.len()
+    let (s_ch, e_ch) = if ch_count > 0u64 {
+        pub_studio.model.normalize_chapter_range(typo.export_start, typo.export_end, ch_count)
+    } else {
+        (1u64, 1u64)
+    }
+
+    let font_pt = pub_studio.model.clamp_font_size(typo.font_size_pt)
+    let lh_pct = pub_studio.model.clamp_line_height(typo.line_height_pct)
+    let margin_pt = pub_studio.model.clamp_margin(typo.page_margin_pt)
+    let leading_pt = font_pt * (lh_pct / 100.0)
+    let text_w_pt = 612.0 - (margin_pt * 2.0)
+    let chars_per_line = (text_w_pt / (font_pt * 0.54)).to_u64()
+
+    // Collect page content streams + outline labels (title, 0-based page index).
+    let page_streams: Vec<str> = []
+    let outline_entries: Vec<(str, u64)> = []
+
+    // Page 0: Cover / Title Page
+    let cover = std.bytes.Bytes.new()
+    let creators_str = std.text.join(project.creators, ", ")
+    cover.push_str("BT\n")
+    cover.push_str("/F2 22 Tf\n")
+    cover.push_str("${margin_pt.to_u64()} 640 Td\n")
+    cover.push_str("(${pdf_escape_text(truncate_str(project.title, 58u64))}) Tj\n")
+    cover.push_str("/F3 13 Tf\n")
+    cover.push_str("0 -32 Td\n")
+    cover.push_str("(${pdf_escape_text(truncate_str(project.subtitle, 76u64))}) Tj\n")
+    cover.push_str("/F1 12 Tf\n")
+    cover.push_str("0 -48 Td\n")
+    cover.push_str("(Authors: ${pdf_escape_text(creators_str)}) Tj\n")
+    cover.push_str("0 -22 Td\n")
+    cover.push_str("(Publisher: ${pdf_escape_text(project.publisher)}  |  Date: ${pdf_escape_text(project.date)}) Tj\n")
+    cover.push_str("0 -22 Td\n")
+    cover.push_str("(Identifier: ${pdf_escape_text(project.identifier)}) Tj\n")
+    cover.push_str("0 -36 Td\n")
+    cover.push_str("/F4 10 Tf\n")
+    cover.push_str("(Generated in pure Blood v0.0.30 | Zero FFI | Font ${font_pt.to_u64()}pt | Leading ${lh_pct.to_u64()}% | Margin ${margin_pt.to_u64()}pt) Tj\n")
+    cover.push_str("ET\n")
+    outline_entries.push(("Title Page", 0u64))
+    page_streams.push(cover.to_str() catch { std.Malformed { .. } => "BT ET\n" })
+
+    // Chapter pages
+    for idx in (s_ch - 1u64)..e_ch {
+        if idx >= ch_count { continue }
+        let ch = project.chapters[idx]
+        let dom = parse_chapter_dom(ch.xhtml)
+        let page_ix = page_streams.len()
+        outline_entries.push((ch.title.clone(), page_ix))
+
+        let stream = std.bytes.Bytes.new()
+        let y_cursor: f64 = 792.0 - margin_pt - 18.0
+        stream.push_str("BT\n")
+        stream.push_str("/F4 9 Tf\n")
+        stream.push_str("${margin_pt.to_u64()} 756 Td\n")
+        stream.push_str("(${pdf_escape_text(truncate_str(project.title, 64u64))}  /  ${pdf_escape_text(ch.title)}) Tj\n")
+        stream.push_str("ET\n")
+
+        for blk in dom.blocks {
+            if y_cursor < margin_pt + 28.0 { break }
+            match blk {
+                .Heading { level, text } => {
+                    let h_pt = if level == 1u8 { font_pt + 5.0 } else { font_pt + 2.0 }
+                    let lines = wrap_lines(text, if chars_per_line > 10u64 { chars_per_line - 8u64 } else { 32u64 })
+                    for ln in lines {
+                        if y_cursor < margin_pt + 24.0 { break }
+                        stream.push_str("BT /F2 ${h_pt.to_u64()} Tf ${margin_pt.to_u64()} ${y_cursor.to_u64()} Td (${pdf_escape_text(ln)}) Tj ET\n")
+                        y_cursor = y_cursor - (h_pt * 1.35)
+                    }
+                    y_cursor = y_cursor - 6.0
+                }
+                .Paragraph { text } => {
+                    let lines = wrap_lines(text, chars_per_line)
+                    for ln in lines {
+                        if y_cursor < margin_pt + 24.0 { break }
+                        stream.push_str("BT /F1 ${font_pt.to_u64()} Tf ${margin_pt.to_u64()} ${y_cursor.to_u64()} Td (${pdf_escape_text(ln)}) Tj ET\n")
+                        y_cursor = y_cursor - leading_pt
+                    }
+                    y_cursor = y_cursor - 6.0
+                }
+                .Blockquote { text } => {
+                    let lines = wrap_lines(text, if chars_per_line > 6u64 { chars_per_line - 6u64 } else { 28u64 })
+                    let indent = margin_pt + 18.0
+                    for ln in lines {
+                        if y_cursor < margin_pt + 24.0 { break }
+                        stream.push_str("BT /F3 ${font_pt.to_u64()} Tf ${indent.to_u64()} ${y_cursor.to_u64()} Td (${pdf_escape_text(ln)}) Tj ET\n")
+                        y_cursor = y_cursor - leading_pt
+                    }
+                    y_cursor = y_cursor - 6.0
+                }
+                .ListItem { text } => {
+                    let lines = wrap_lines("* $text", if chars_per_line > 4u64 { chars_per_line - 4u64 } else { 30u64 })
+                    let indent = margin_pt + 12.0
+                    for ln in lines {
+                        if y_cursor < margin_pt + 24.0 { break }
+                        stream.push_str("BT /F1 ${font_pt.to_u64()} Tf ${indent.to_u64()} ${y_cursor.to_u64()} Td (${pdf_escape_text(ln)}) Tj ET\n")
+                        y_cursor = y_cursor - leading_pt
+                    }
+                }
+                .CodeBlock { text } => {
+                    let code_pt = if font_pt > 3.0 { font_pt - 2.0 } else { 9.0 }
+                    let indent = margin_pt + 10.0
+                    for raw_ln in text.lines() {
+                        if y_cursor < margin_pt + 24.0 { break }
+                        stream.push_str("BT /F4 ${code_pt.to_u64()} Tf ${indent.to_u64()} ${y_cursor.to_u64()} Td (${pdf_escape_text(raw_ln)}) Tj ET\n")
+                        y_cursor = y_cursor - (code_pt * 1.35)
+                    }
+                    y_cursor = y_cursor - 6.0
+                }
+                .LinkItem { .. } => {}
+            }
+        }
+        page_streams.push(stream.to_str() catch { std.Malformed { .. } => "BT ET\n" })
+    }
+
+    // Bibliography Page (if citations exist)
+    if citations.len() > 0u64 {
+        let bib_ix = page_streams.len()
+        outline_entries.push(("Bibliography (${citations.len()} refs)", bib_ix))
+        let bs = std.bytes.Bytes.new()
+        let y_b: f64 = 792.0 - margin_pt - 18.0
+        bs.push_str("BT /F2 18 Tf ${margin_pt.to_u64()} ${y_b.to_u64()} Td (Bibliography) Tj ET\n")
+        y_b = y_b - 30.0
+        for c in citations {
+            if y_b < margin_pt + 28.0 { break }
+            let entry_txt = "[${c.key}] ${c.author} (${c.year}). ${c.title}. ${c.venue}"
+            let lines = wrap_lines(entry_txt, chars_per_line + 8u64)
+            for ln in lines {
+                if y_b < margin_pt + 24.0 { break }
+                bs.push_str("BT /F1 11 Tf ${margin_pt.to_u64()} ${y_b.to_u64()} Td (${pdf_escape_text(ln)}) Tj ET\n")
+                y_b = y_b - 15.0
+            }
+            y_b = y_b - 6.0
+        }
+        page_streams.push(bs.to_str() catch { std.Malformed { .. } => "BT ET\n" })
+    }
+
+    // Assemble PDF objects:
+    // 1: Catalog
+    // 2: Pages
+    // 3..6: Fonts F1..F4
+    // 7: Info
+    // 8: Outlines root
+    // 9..(9 + n_pages - 1): Page objects
+    // (9 + n_pages)..(9 + 2*n_pages - 1): Content stream objects
+    // (9 + 2*n_pages)..(9 + 2*n_pages + n_outlines - 1): Outline item objects
+    let n_pages = page_streams.len()
+    let n_outlines = outline_entries.len()
+    let first_page_obj = 9u64
+    let first_stream_obj = first_page_obj + n_pages
+    let first_outline_obj = first_stream_obj + n_pages
+    let total_objs = first_outline_obj + n_outlines - 1u64
+
+    let kids = std.bytes.Bytes.new()
+    for i in 0u64..n_pages {
+        if i > 0u64 { kids.push_str(" ") }
+        kids.push_str("${first_page_obj + i} 0 R")
+    }
+    let kids_str = kids.to_str() catch { std.Malformed { .. } => "9 0 R" }
+
+    let out = std.bytes.Bytes.with_capacity(8192u64)
+    out.push_str("%PDF-1.7\n%")
+    out.push_bytes([0xE2u8, 0xE3u8, 0xCFu8, 0xD3u8, 10u8])
+    let offsets: Vec<u64> = []
+
+    // Obj 1: Catalog
+    offsets.push(out.len())
+    out.push_str("1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Outlines 8 0 R >>\nendobj\n")
+
+    // Obj 2: Pages
+    offsets.push(out.len())
+    out.push_str("2 0 obj\n<< /Type /Pages /Count ${n_pages} /MediaBox [0 0 612 792] /Kids [${kids_str}] >>\nendobj\n")
+
+    // Obj 3..6: Type1 Base-14 Fonts
+    offsets.push(out.len())
+    out.push_str("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+    offsets.push(out.len())
+    out.push_str("4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n")
+    offsets.push(out.len())
+    out.push_str("5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >>\nendobj\n")
+    offsets.push(out.len())
+    out.push_str("6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n")
+
+    // Obj 7: Info
+    offsets.push(out.len())
+    let author_info = std.text.join(project.creators, ", ")
+    out.push_str("7 0 obj\n<< /Title (${pdf_escape_text(project.title)}) /Author (${pdf_escape_text(author_info)}) /Subject (${pdf_escape_text(project.subtitle)}) /Creator (Blood Pub Studio v0.1.0) /Producer (Blood v0.0.30 pure-Blood PDF 1.7 engine) >>\nendobj\n")
+
+    // Obj 8: Outlines root
+    offsets.push(out.len())
+    if n_outlines > 0u64 {
+        let last_ol = first_outline_obj + n_outlines - 1u64
+        out.push_str("8 0 obj\n<< /Type /Outlines /First ${first_outline_obj} 0 R /Last ${last_ol} 0 R /Count ${n_outlines} >>\nendobj\n")
+    } else {
+        out.push_str("8 0 obj\n<< /Type /Outlines /Count 0 >>\nendobj\n")
+    }
+
+    // Page objects
+    for i in 0u64..n_pages {
+        offsets.push(out.len())
+        let pobj = first_page_obj + i
+        let sobj = first_stream_obj + i
+        out.push_str("${pobj} 0 obj\n<< /Type /Page /Parent 2 0 R /CropBox [18 18 594 774] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> /Contents ${sobj} 0 R >>\nendobj\n")
+    }
+
+    // Stream objects
+    for i in 0u64..n_pages {
+        offsets.push(out.len())
+        let sobj = first_stream_obj + i
+        let content = page_streams[i]
+        out.push_str("${sobj} 0 obj\n<< /Length ${content.len()} >>\nstream\n${content}endstream\nendobj\n")
+    }
+
+    // Outline item objects
+    for i in 0u64..n_outlines {
+        offsets.push(out.len())
+        let oobj = first_outline_obj + i
+        let entry = outline_entries[i]
+        let target_page_obj = first_page_obj + entry.1
+        out.push_str("${oobj} 0 obj\n<< /Title (${pdf_escape_text(entry.0)}) /Parent 8 0 R /Dest [${target_page_obj} 0 R /Fit]")
+        if i > 0u64 {
+            out.push_str(" /Prev ${oobj - 1u64} 0 R")
+        }
+        if i + 1u64 < n_outlines {
+            out.push_str(" /Next ${oobj + 1u64} 0 R")
+        }
+        out.push_str(" >>\nendobj\n")
+    }
+
+    // Classic xref table
+    let xref_pos = out.len()
+    out.push_str("xref\n0 ${total_objs + 1u64}\n")
+    out.push_str("0000000000 65535 f \n")
+    for off in offsets {
+        out.push_str("${pad_xref_offset(off)} 00000 n \n")
+    }
+    out.push_str("trailer\n<< /Size ${total_objs + 1u64} /Root 1 0 R /Info 7 0 R >>\n")
+    out.push_str("startxref\n${xref_pos}\n%%EOF\n")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Zero-pads a PDF xref byte offset to 10 ASCII digits.
+priv fn pad_xref_offset(n: u64) -> str {
+    let s = std.text.show(n)
+    let out = ""
+    if s.len() < 10u64 {
+        for _ in 0u64..(10u64 - s.len()) {
+            out.push("0")
+        }
+    }
+    out.push(s)
+    out
+}
+
+/// Inspects any PDF byte buffer using pure-Blood `pkg/pdf`:
+/// `parse_doc`, `check_doc`, `collect_pages`, `read_info`, `read_outlines`, `page_box`,
+/// `extract_all_text`, plus `pdf.Writer` + `append_doc_pages` range-slice verification!
+pub fn inspect_pdf_bytes(
+    bytes: Vec<u8>,
+    source_label: str,
+    slice_start: u64,
+    slice_end: u64,
+) -> pub_studio.model.PdfSnapshot {
+    let total_len = bytes.len()
+    let data = bytes.view_of()
+
+    let doc = pdf.parse_doc(data) catch { e =>
+        return pub_studio.model.PdfSnapshot {
+            bytes: bytes.clone()
+            source_label: source_label.clone()
+            byte_len: total_len
+            version: "?"
+            page_count: 0u64
+            obj_count: 0u64
+            stream_count: 0u64
+            info: pdf.Info {}
+            outlines: []
+            page_boxes: []
+            extracted_text: ""
+            range_spec: ""
+            range_subset_pages: 0u64
+            range_subset_bytes: 0u64
+            ok: false
+            error_msg: "pdf.parse_doc failed: ${pdf.format_pdf_error(e)}"
+        }
+    }
+
+    let summary = pdf.check_doc(data, mut doc) catch { e =>
+        return pub_studio.model.PdfSnapshot {
+            bytes: bytes.clone()
+            source_label: source_label.clone()
+            byte_len: total_len
+            version: "?"
+            page_count: 0u64
+            obj_count: 0u64
+            stream_count: 0u64
+            info: pdf.Info {}
+            outlines: []
+            page_boxes: []
+            extracted_text: ""
+            range_spec: ""
+            range_subset_pages: 0u64
+            range_subset_bytes: 0u64
+            ok: false
+            error_msg: "pdf.check_doc failed: ${pdf.format_pdf_error(e)}"
+        }
+    }
+
+    let warn_notes = ""
+    let pages = pdf.collect_pages(data, mut doc) catch { e => {
+        warn_notes.push("collect_pages: ${pdf.format_pdf_error(e)}; ")
+        []
+    } }
+    let info = pdf.read_info(data, mut doc) catch { e => {
+        warn_notes.push("read_info: ${pdf.format_pdf_error(e)}; ")
+        pdf.Info {}
+    } }
+    let outlines = pdf.read_outlines(data, mut doc, pages.view_of()) catch { e => {
+        warn_notes.push("read_outlines: ${pdf.format_pdf_error(e)}; ")
+        []
+    } }
+
+    let boxes: Vec<pdf.PageBox> = []
+    for pg in pages {
+        let maybe_box = pdf.page_box(data, mut doc, pg) catch { e => {
+            warn_notes.push("page_box: ${pdf.format_pdf_error(e)}; ")
+            .None
+        } }
+        if maybe_box is .Some(b) {
+            boxes.push(b)
+        }
+    }
+
+    let text_buf = std.bytes.Bytes.new()
+    let text_ok = try {
+        pdf.extract_all_text(data, mut doc, pages.view_of(), mut text_buf)?
+        true
+    } catch { e => {
+        warn_notes.push("extract_text: ${pdf.format_pdf_error(e)}; ")
+        false
+    } }
+    let extracted = if text_ok {
+        text_buf.to_str() catch { std.Malformed { .. } => "(non-UTF-8 raw text)" }
+    } else {
+        "(text extraction skipped)"
+    }
+
+    // Demonstrate pure-Blood `pdf.Writer` + `append_doc_pages` range slicing.
+    let subset_pages = 0u64
+    let subset_bytes = 0u64
+    let spec_str = ""
+    if pages.len() > 0u64 {
+        let (p_lo, p_hi) = pub_studio.model.normalize_chapter_range(slice_start, slice_end, pages.len())
+        spec_str = if p_lo == p_hi { "${p_lo}" } else { "${p_lo}-${p_hi}" }
+        let selected = pdf.parse_page_spec(spec_str, pages.len()) catch { e => {
+            warn_notes.push("page_spec: ${pdf.format_pdf_error(e)}; ")
+            []
+        } }
+        if selected.len() > 0u64 {
+            let w = pdf.Writer.new(total_len)
+            let ok_slice = try {
+                pdf.append_doc_pages(mut w, data, mut doc, pages.view_of(), selected.view_of())?
+                pdf.finish_pdf(mut w)?
+                true
+            } catch { e => {
+                warn_notes.push("writer_slice: ${pdf.format_pdf_error(e)}; ")
+                false
+            } }
+            if ok_slice {
+                subset_pages = selected.len()
+                subset_bytes = w.out.len()
+            }
+        }
+    }
+
+    pub_studio.model.PdfSnapshot {
+        bytes: bytes.clone()
+        source_label: source_label.clone()
+        byte_len: total_len
+        version: "${summary.version.major}.${summary.version.minor}"
+        page_count: summary.pages
+        obj_count: summary.objects
+        stream_count: summary.streams
+        info: info
+        outlines: outlines
+        page_boxes: boxes
+        extracted_text: extracted
+        range_spec: spec_str
+        range_subset_pages: subset_pages
+        range_subset_bytes: subset_bytes
+        ok: true
+        error_msg: warn_notes
+    }
+}
+
+/// Builds a complete initial `StudioState` with live compiled EPUB 3, parsed BibTeX,
+/// flat-arena `html.Tree`, and pure-Blood inspected PDF 1.7 preview.
+pub fn initial_studio_state() -> pub_studio.model.StudioState {
+    let project = sample_project()
+    let (citations, bib_err) = parse_citations(project.bibtex_src)
+    let typo = pub_studio.model.TypographySettings {
+        font_size_pt: 15.0
+        line_height_pct: 155.0
+        page_margin_pt: 48.0
+        export_start: 1u64
+        export_end: project.chapters.len()
+    }
+    let epub_snap = compile_and_verify_epub(project, citations.view_of(), typo.export_start, typo.export_end)
+    let first_xhtml = if project.chapters.len() > 0u64 { project.chapters[0].xhtml.clone() } else { "" }
+    let dom_snap = parse_chapter_dom(first_xhtml)
+    let pdf_bytes = build_book_pdf(project, citations.view_of(), typo)
+    let pdf_snap = inspect_pdf_bytes(pdf_bytes, "Generated Book Preview (Pure Blood)", typo.export_start, typo.export_end)
+
+    pub_studio.model.StudioState {
+        theme: .Light
+        tab: .Reader
+        active_chapter: 0u64
+        typography: typo
+        project: project
+        citations: citations
+        bib_query: ""
+        bib_error: bib_err
+        epub_snap: epub_snap
+        dom_snap: dom_snap
+        pdf_snap: pdf_snap
+        status_line: "EPUB 3 (${epub_snap.byte_len} B) & PDF 1.7 (${pdf_snap.page_count}p, ${pdf_snap.byte_len} B) verified"
+        export_count: 0u64
+        edit_count: 0u64
+        show_dom_drawer: true
+        should_quit: false
+    }
+}
+
+/// Rebuilds EPUB 3, active chapter `html.Tree`, and pure-Blood PDF preview after any edit or range/typography change.
+pub fn recompile_studio(mut st: pub_studio.model.StudioState) {
+    let ch_count = st.project.chapters.len()
+    if ch_count > 0u64 {
+        if st.active_chapter >= ch_count {
+            st.active_chapter = ch_count - 1u64
+        }
+        let (lo, hi) = pub_studio.model.normalize_chapter_range(
+            st.typography.export_start,
+            st.typography.export_end,
+            ch_count,
+        )
+        st.typography.export_start = lo
+        st.typography.export_end = hi
+    }
+
+    let (cits, bib_err) = parse_citations(st.project.bibtex_src)
+    st.citations = cits
+    st.bib_error = bib_err
+
+    st.epub_snap = compile_and_verify_epub(
+        st.project,
+        st.citations.view_of(),
+        st.typography.export_start,
+        st.typography.export_end,
+    )
+    let active_xhtml = if st.active_chapter < ch_count {
+        st.project.chapters[st.active_chapter].xhtml.clone()
+    } else {
+        ""
+    }
+    st.dom_snap = parse_chapter_dom(active_xhtml)
+
+    let pdf_bytes = build_book_pdf(st.project, st.citations.view_of(), st.typography)
+    st.pdf_snap = inspect_pdf_bytes(
+        pdf_bytes,
+        "Generated Book Preview (Pure Blood)",
+        st.typography.export_start,
+        st.typography.export_end,
+    )
+    st.status_line = "Compiled Ch ${st.typography.export_start}..${st.typography.export_end} · EPUB ${st.epub_snap.byte_len} B · PDF ${st.pdf_snap.page_count}p (${st.pdf_snap.byte_len} B)"
+}
+
+/// Inserts a BibTeX citation `[key]` or XHTML snippet cleanly before `</body>` in the active chapter.
+pub fn insert_into_active_chapter(mut st: pub_studio.model.StudioState, snippet: str) -> str {
+    if st.active_chapter >= st.project.chapters.len() { return "" }
+    let x = st.project.chapters[st.active_chapter].xhtml.clone()
+    let updated = if x.contains("</body>") {
+        x.replace("</body>", "${snippet}\n</body>")
+    } else {
+        let copy = x.clone()
+        copy.push("\n")
+        copy.push(snippet)
+        copy
+    }
+    st.project.chapters[st.active_chapter].xhtml = updated.clone()
+    st.project.chapters[st.active_chapter].word_count = pub_studio.model.count_xhtml_words(std.bytes.of_str(updated).view_of())
+    st.edit_count += 1u64
+    recompile_studio(mut st)
+    updated
+}

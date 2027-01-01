@@ -9,8 +9,8 @@ pub enum Category {
     Packages
 }
 
-/// Every story page in the Blood GUI + TUI Gallery (31 pages covering all controls,
-/// layouts, tokens, typography, motion, GPU renderer, terminal caps, and 58+ pkg/* showcases).
+/// Every story page in the Blood GUI + TUI Gallery (32 pages covering all controls,
+/// layouts, tokens, typography, motion, GPU renderer, terminal caps, and 62+ pkg/* showcases).
 @derive(Copy, Eq, Hash, Show)
 pub enum StoryId {
     OverviewWall
@@ -44,6 +44,7 @@ pub enum StoryId {
     PkgPdfArchives
     PkgFont
     PkgMcp
+    PkgPublishing
 }
 
 /// Stage sub-view in the Atlas/Duet main pane.
@@ -220,8 +221,13 @@ pub struct StoryKnobs {
     pub slider_val: f32 = 0.64
     pub slider_step: f32 = 0.05
     pub slider_disabled: bool = false
-    pub field_text: str = "blood-ui-0.0.28"
-    pub editor_lines: u64 = 6u64
+    pub range_low: f32 = 0.25
+    pub range_high: f32 = 0.75
+    pub num_val: f64 = 42.5
+    pub num_commits: u64 = 0u64
+    pub num_status: str = "42.5 px (committed)"
+    pub field_text: str = "blood-ui-0.0.30"
+    pub editor_lines: u64 = 3u64
     pub dock_badge_on: bool = false
     pub desktop_result: str = "Click a native desktop action below"
 
@@ -338,6 +344,10 @@ pub struct StoryKnobs {
     pub mcp_mode: u64 = 0u64          // 0=Auto, 1=Modern, 2=Legacy
     pub mcp_tool_idx: u64 = 0u64      // 0..3
     pub mcp_oauth_idx: u64 = 0u64     // 0..3
+    pub epub_preset: u64 = 0u64       // 0..2
+    pub bib_preset: u64 = 0u64        // 0..2
+    pub sigv4_preset: u64 = 0u64      // 0..2
+    pub pub_log_level: u64 = 0u64     // 0=Trace, 1=Info, 2=Warn
 }
 
 /// Live telemetry filled by whichever shell (GUI or TUI) is rendering.
@@ -376,14 +386,13 @@ pub struct AppState {
     pub inspector_open: bool = true
     pub toasts: Vec<GalleryToast> = []
     pub next_toast_id: u64 = 1u64
-    pub status_line: str = "Ready · 31 interactive stories · ⌘K palette"
+    pub status_line: str = "Ready · 32 interactive stories · ⌘K palette"
     pub telemetry: Telemetry = Telemetry {}
     pub anim_tick: u64 = 0u64
     pub should_quit: bool = false
 }
 
 /// Unified action/message enum for both GUI (`ui.View<Msg>`) and TUI (`tui.View<Msg>`).
-@derive(Eq, Show)
 pub enum Msg {
     Noop
     SelectStory { id: StoryId }
@@ -448,6 +457,10 @@ pub enum Msg {
     SetSliderVal { val: f32 }
     SetSliderStep { step: f32 }
     ToggleSliderDisabled
+    SetRangeSlider { low: f32, high: f32 }
+    NumberInputEv { ev: ui.kit.NumberInput.Event }
+    StepNumberVal { delta: f64 }
+    EditorChanged { change: ui.EditorChange }
     SetFieldText { text: str }
     ToggleSelectOpen
     PickSelect { idx: u64 }
@@ -543,6 +556,10 @@ pub enum Msg {
     SetMcpMode { mode: u64 }
     SetMcpTool { idx: u64 }
     SetMcpOauth { idx: u64 }
+    SetEpubPreset { idx: u64 }
+    SetBibPreset { idx: u64 }
+    SetSigv4Preset { idx: u64 }
+    SetPubLogLevel { level: u64 }
     ResetDefaults
     Quit
 }

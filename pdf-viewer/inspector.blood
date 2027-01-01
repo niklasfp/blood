@@ -1,6 +1,6 @@
 namespace pdf_viewer.inspector
 
-/// Per-page structural facts decoded by Blood's pure `pkg/pdf` parser.
+/// Per-page structural facts decoded by Blood's pure `pkg/pdf` parser (including `pdf.page_box`).
 @derive(Copy, Eq, Show)
 pub struct PageStructure {
     pub index: u64 = 0u64
@@ -11,9 +11,13 @@ pub struct PageStructure {
     pub has_resources: bool = false
     pub has_rotate: bool = false
     pub rotation: i64 = 0i64
+    pub has_page_box: bool = false
+    pub box_width: f64 = 0.0
+    pub box_height: f64 = 0.0
+    pub box_rotate: i64 = 0i64
 }
 
-/// Complete structural inspection report produced by Blood's pure `pkg/pdf` engine.
+/// Complete structural, metadata, outline, and page-box report produced by Blood's pure `pkg/pdf` engine (zero FFI).
 pub struct PdfDossier {
     pub ok: bool = false
     pub error_msg: str = ""
@@ -26,10 +30,56 @@ pub struct PdfDossier {
     pub xref_count: u64 = 0u64
     pub has_xref_stream: bool = false
     pub has_info_dict: bool = false
+    pub info: pdf.Info = pdf.Info {}
+    pub outlines: Vec<pdf.OutlineItem> = []
+    pub meta_note: str = ""
     pub pages: Vec<PageStructure> = []
     pub extracted_text: str = ""
     pub extracted_chars: u64 = 0u64
     pub extracted_words: u64 = 0u64
+}
+
+/// Pure-Blood (zero-FFI) PDF metadata, outline, and page-box inspection bundle (`pkg/pdf`).
+pub struct PurePdfMetaReport {
+    pub info: pdf.Info = pdf.Info {}
+    pub outlines: Vec<pdf.OutlineItem> = []
+    pub page_boxes: Vec<Option<pdf.PageBox>> = []
+}
+
+/// Zero-FFI pure-Blood inspector reading `/Info`, `/Outlines`, and oriented `PageBox` geometry
+/// directly from raw PDF bytes via `pkg/pdf` (`read_info`, `read_outlines`, `page_box`).
+pub fn inspect_pure_pdf_meta(data: [u8]) -> PurePdfMetaReport fails { pdf.Error } {
+    let doc = pdf.parse_doc(data)?
+    let pages = pdf.collect_pages(data, mut doc)?
+    let info = pdf.read_info(data, mut doc)?
+    let outlines = pdf.read_outlines(data, mut doc, pages.view_of())?
+    let boxes: Vec<Option<pdf.PageBox>> = Vec.with_capacity(pages.len())
+    for i in 0u64..pages.len() {
+        boxes.push(pdf.page_box(data, mut doc, pages[i])?)
+    }
+    PurePdfMetaReport {
+        info: move info
+        outlines: move outlines
+        page_boxes: move boxes
+    }
+}
+
+/// Converts pure-Blood `pdf.OutlineItem` bookmarks into viewer `OutlineEntry` rows so
+/// `pkg/pdf` can act as a zero-FFI fallback whenever Darkline returns an empty outline.
+pub fn outline_to_viewer_entries(items: [pdf.OutlineItem]) -> Vec<pdf_viewer.darkline.OutlineEntry> {
+    let out: Vec<pdf_viewer.darkline.OutlineEntry> = Vec.with_capacity(items.len())
+    for item in items {
+        let pg: i32 = match item.page {
+            .Some(p) => p.to_i32()
+            .None => -1i32
+        }
+        out.push(pdf_viewer.darkline.OutlineEntry {
+            title: item.title.clone()
+            page: pg
+            depth: item.depth.to_u32()
+        })
+    }
+    move out
 }
 
 /// Counts whitespace-separated words in a UTF-8 string.
@@ -81,12 +131,34 @@ pub fn inspect_pdf_bytes(data: [u8]) -> PdfDossier {
             return move dossier
         }
     }
+    let meta_res: Result<PurePdfMetaReport, str> = try {
+        .Ok(inspect_pure_pdf_meta(data)?)
+    } catch {
+        e => .Err(pdf.format_pdf_error(e))
+    }
+    let page_boxes: Vec<Option<pdf.PageBox>> = match move meta_res {
+        .Ok(meta) => {
+            dossier.info = move meta.info
+            dossier.outlines = move meta.outlines
+            move meta.page_boxes
+        }
+        .Err(note) => {
+            dossier.meta_note = move note
+            []
+        }
+    }
+
     let page_list: Vec<PageStructure> = Vec.with_capacity(raw_pages.len())
     for i in 0u64..raw_pages.len() {
         let p = raw_pages[i]
         let rot = match p.inh_rotate {
             .Some(r) => r
             .None => 0i64
+        }
+        let pb_opt: Option<pdf.PageBox> = if i < page_boxes.len() { page_boxes[i] } else { .None }
+        let (has_pb, bw, bh, brot) = match pb_opt {
+            .Some(pb) => (true, pb.width, pb.height, pb.rotate)
+            .None => (false, 0.0f64, 0.0f64, rot)
         }
         page_list.push(PageStructure {
             index: i
@@ -96,7 +168,11 @@ pub fn inspect_pdf_bytes(data: [u8]) -> PdfDossier {
             has_cropbox: p.has_cropbox || p.inh_cropbox.is_some()
             has_resources: p.has_resources || p.inh_resources.is_some()
             has_rotate: p.has_rotate || p.inh_rotate.is_some()
-            rotation: rot
+            rotation: if has_pb { brot } else { rot }
+            has_page_box: has_pb
+            box_width: bw
+            box_height: bh
+            box_rotate: brot
         })
     }
     dossier.pages = move page_list
@@ -136,6 +212,17 @@ pub fn format_cli_report(title: str, d: PdfDossier) -> str {
     out.push("Objects  : ${d.object_count} (${d.stream_count} streams, ${d.compressed_objects} compressed)\n")
     let xref_kind = if d.has_xref_stream { "xref stream" } else { "classic table" }
     out.push("Xref     : ${d.xref_count} section(s) ($xref_kind)\n")
+    if d.info.title is .Some(t) { out.push("Title    : $t\n") }
+    if d.info.author is .Some(a) { out.push("Author   : $a\n") }
+    if d.info.creator is .Some(c) { out.push("Creator  : $c\n") }
+    if d.info.producer is .Some(p) { out.push("Producer : $p\n") }
+    if d.pages.len() > 0u64 && d.pages[0u64].has_page_box {
+        let p0 = d.pages[0u64]
+        let wi = (p0.box_width + 0.5).to_i64()
+        let hi = (p0.box_height + 0.5).to_i64()
+        out.push("PageBox1 : ${wi}x${hi} pt (rotate ${p0.box_rotate} deg)\n")
+    }
+    out.push("Outlines : ${d.outlines.len()} bookmark(s) (pure Blood pkg/pdf)\n")
     out.push("Text     : ${d.extracted_words} words / ${d.extracted_chars} bytes\n")
     out
 }

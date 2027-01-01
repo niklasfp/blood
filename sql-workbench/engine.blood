@@ -229,7 +229,7 @@ pub fn format_cents_decimal(cents: i64) -> str {
 
 /// Formats any `decimal.Decimal` rounded to 2 decimal places (`HalfEven`) with exact digits.
 pub fn format_decimal_2dp(d: decimal.Decimal) -> str {
-    let r = d.round_dp_with(2u8, .HalfEven) ?? d
+    let r = d.round_dp(2u8, .HalfEven) ?? d
     let s = r.to_str()
     // Ensure trailing .00 or .x0 for aligned financial display.
     let dot_idx = try { Option.Some(s.find(".")?) } catch { std.NotFound {} => .None }
@@ -311,7 +311,7 @@ pub fn format_f64_compact(v: f64) -> str {
     let dec = (try decimal.Decimal.from_f64(v)).ok()
     match dec {
         .Some(d) => {
-            let rounded = d.round_dp_with(2u8, .HalfEven) ?? d
+            let rounded = d.round_dp(2u8, .HalfEven) ?? d
             rounded.normalize().to_str()
         }
         .None => "$v"
@@ -531,18 +531,18 @@ pub fn inspect_parquet_bytes(path: str, bytes: [u8]) -> sql_workbench.model.Parq
         if stats_opt is .Some(st) {
             count = st.count
             nulls = st.nulls
-            if st.has_int {
-                min_lbl = "${st.min_int}"
-                max_lbl = "${st.max_int}"
-            } else if st.has_uint {
-                min_lbl = "${st.min_uint}"
-                max_lbl = "${st.max_uint}"
-            } else if st.has_float {
-                min_lbl = format_f64_compact(st.min_float)
-                max_lbl = format_f64_compact(st.max_float)
-            } else if st.has_bytes {
-                min_lbl = std.text.from_utf8_lossy(st.min_bytes)
-                max_lbl = std.text.from_utf8_lossy(st.max_bytes)
+            if st.int_bounds is .Some((lo, hi)) {
+                min_lbl = "$lo"
+                max_lbl = "$hi"
+            } else if st.uint_bounds is .Some((lo, hi)) {
+                min_lbl = "$lo"
+                max_lbl = "$hi"
+            } else if st.float_bounds is .Some((lo, hi)) {
+                min_lbl = format_f64_compact(lo)
+                max_lbl = format_f64_compact(hi)
+            } else if st.bytes_bounds is .Some((lo, hi)) {
+                min_lbl = std.text.from_utf8_lossy(lo)
+                max_lbl = std.text.from_utf8_lossy(hi)
             }
         } else {
             // Fall back to Parquet footer column-chunk statistics (e.g., BOOLEAN columns).
