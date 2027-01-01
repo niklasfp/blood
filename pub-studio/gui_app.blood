@@ -1317,7 +1317,12 @@ priv fn flush_pending_exports(mut gs: GuiState) needs { std.sys.Fs, ui.desktop.H
     if gs.pending_reveal_export {
         gs.pending_reveal_export = false
         if gs.last_export_path != "" {
-            let _ = try ui.desktop.reveal_file(gs.last_export_path)
+            match try ui.desktop.reveal_file(gs.last_export_path) {
+                .Ok(_) => ()
+                .Err(e) => {
+                    gs.studio.status_line = "Could not reveal in Finder: ${e}"
+                }
+            }
         }
     }
 }
